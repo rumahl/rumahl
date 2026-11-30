@@ -84,6 +84,14 @@ export function SettingsIcon(props: IconProps) {
   );
 }
 
+export function LockIcon(props: IconProps) {
+  return <IconBase {...props} name="lock"><rect x="4.5" y="10" width="15" height="10.5" rx="2.5" /><path d="M8 10V7.5a4 4 0 0 1 8 0V10" /></IconBase>;
+}
+
+export function PowerIcon(props: IconProps) {
+  return <IconBase {...props} name="power"><path d="M12 3.5v8" /><path d="M6.3 6.4a8 8 0 1 0 11.4 0" /></IconBase>;
+}
+
 export function SearchIcon(props: IconProps) {
   return (
     <IconBase {...props} name="search">

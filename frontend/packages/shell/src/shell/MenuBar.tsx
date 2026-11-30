@@ -14,6 +14,8 @@ import { openMobileTour } from "./MobileTutorial";
 import { MenuDropdown } from "./MenuDropdown";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { flushSessionSnapshot } from "./session-snapshot";
+import { lockSession, setSessionLocked } from "./lock";
+import { hostPowerAction } from "../apps/recovery-client";
 import { WeatherWarnings } from "./WeatherWarnings";
 
 type MenuId = "system" | "go" | "view" | "window";
@@ -35,6 +37,22 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   const bar = useRef<HTMLElement>(null);
   const anchors = useRef<{ [key: string]: HTMLElement | null }>({});
   const signingOut = useRef(false);
+  const administrator = snapshot.user.role === "owner" || snapshot.user.role === "administrator";
+  const signOut = () => {
+    // A fresh sign-in must start unlocked.
+    setSessionLocked(false);
+    const form = document.getElementById("rumahl-sign-out") as HTMLFormElement | null;
+    form?.requestSubmit();
+  };
+  const power = async (action: "reboot" | "poweroff"): Promise<boolean> => {
+    if (!live) return false;
+    try {
+      const response = await hostPowerAction(live.request, action);
+      return response.ok;
+    } catch {
+      return false;
+    }
+  };
   useEffect(() => {
     document.documentElement.lang = locale;
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -170,7 +188,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
         <button className="topbar__button" type="button" aria-haspopup="dialog" aria-expanded={controlOpen}
           aria-label={t("controlCenter.label")} title={t("controlCenter.label")} onClick={() => setControlOpen((value) => !value)}><SlidersIcon /></button>
         <MenuDropdown anchor={{ current: anchors.current.control ?? null }} open={controlOpen} align="right" className="menubar__dropdown menubar__dropdown--right menubar__dropdown--control">
-          <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error} userName={snapshot.user.displayName} windowCount={state.windows.length} onOpenSettings={act(() => open("/settings"))} onOpenSwitcher={() => { setControlOpen(false); dispatch({ type: "toggle-app-switcher" }); }} onOpenTour={(mode === "launcher" || mode === "mobile") && viewport.phone ? () => { setControlOpen(false); openMobileTour(); } : undefined} onClose={() => setControlOpen(false)} />
+          <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error} userName={snapshot.user.displayName} windowCount={state.windows.length} administrator={administrator} demo={Boolean(live?.demo)} onOpenSettings={act(() => open("/settings"))} onOpenSwitcher={() => { setControlOpen(false); dispatch({ type: "toggle-app-switcher" }); }} onOpenTour={(mode === "launcher" || mode === "mobile") && viewport.phone ? () => { setControlOpen(false); openMobileTour(); } : undefined} onLock={live && !live.demo ? lockSession : undefined} onSignOut={live && !live.demo ? signOut : undefined} onPower={live && !live.demo ? power : undefined} onClose={() => setControlOpen(false)} />
         </MenuDropdown>
       </div>
       <div className="topbar__mode" role="group" aria-label={t("mode.label")}>

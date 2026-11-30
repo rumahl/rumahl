@@ -31,6 +31,7 @@
 @import "@rumahl/ui/group.css";
 @import "./shell/font-scale.css";
 @import "./apps/store.css";
+@import "./pages/network.css";
 @import "./shell/mobile-system.css";
 @import "./shell/weather-warnings.css";
 @import "./shell/kinetics.css";
@@ -1544,4 +1545,253 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Pending OS install: dimmed icon with a progress ring, like a mobile home screen. */
+.app-tile[data-pending="true"] { cursor: default; }
+.app-tile[data-pending="true"] .app-tile__icon { position: relative; opacity: .55; filter: grayscale(.35); }
+.app-tile[data-pending="true"] .app-tile__icon::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: color-mix(in srgb, var(--rumahl-ui-color-canvas-background, #000) 22%, transparent);
+}
+.app-tile__progress {
+  position: absolute; z-index: 1; inset: -5px; display: block; pointer-events: none;
+  border-radius: 28%;
+  background: conic-gradient(
+    var(--rumahl-ui-color-accent) var(--pending-progress, 0%),
+    color-mix(in srgb, currentColor 16%, transparent) 0
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+}
+.app-tile[data-pending="true"] small { color: var(--rumahl-ui-color-text-muted, inherit); font-variant-numeric: tabular-nums; }
+
+/* Desktop pending install: dimmed icon, progress ring, percentage below. */
+.desktop-icon[data-pending="true"] { cursor: default; opacity: 1; }
+.desktop-icon[data-pending="true"] .desktop-icon__art { position: relative; opacity: .55; filter: grayscale(.35); }
+.desktop-icon[data-pending="true"] .desktop-icon__art::after {
+  content: ""; position: absolute; inset: 0; border-radius: 24%;
+  background: color-mix(in srgb, var(--rumahl-ui-color-canvas-background, #000) 22%, transparent);
+}
+.desktop-icon[data-pending="true"] .desktop-icon__art .app-tile__progress { inset: -5px; }
+.desktop-icon__pending { font-size: 10px; font-variant-numeric: tabular-nums; opacity: .8; }
+
+/* First-run welcome: a rumahl window over a dimmed desktop. */
+.first-run {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 18%, color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent), transparent 72%), rgb(0 0 0 / .28);
+  backdrop-filter: blur(10px) saturate(1.08);
+  -webkit-backdrop-filter: blur(10px) saturate(1.08);
+  animation: first-run-backdrop 180ms ease-out both;
+}
+@keyframes first-run-backdrop { from { opacity: 0; } to { opacity: 1; } }
+.first-run__window {
+  width: min(100%, 560px);
+  max-height: min(86dvh, 720px);
+  overflow: auto;
+  border: .5px solid var(--surface-hairline);
+  border-radius: var(--rumahl-ui-shape-radius-window);
+  background: var(--surface-tint), var(--surface-sheen), var(--surface-fill);
+  box-shadow: var(--surface-rim), var(--surface-elevation);
+  color: var(--rumahl-ui-color-text-primary);
+  backdrop-filter: var(--surface-filter);
+  -webkit-backdrop-filter: var(--surface-filter);
+  animation: first-run-window 480ms var(--rumahl-ui-motion-easing-spring, cubic-bezier(.2,.9,.3,1.1)) both;
+}
+@keyframes first-run-window { from { opacity: 0; transform: translateY(18px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.first-run__titlebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding-inline: 16px 10px;
+  border-bottom: .5px solid var(--surface-hairline);
+  background: var(--surface-tint), var(--surface-sheen), var(--surface-fill);
+  backdrop-filter: var(--surface-filter);
+  -webkit-backdrop-filter: var(--surface-filter);
+}
+.first-run__mark {
+  display: grid; place-items: center;
+  width: 26px; height: 26px; flex: none;
+  border-radius: 8px;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+  font-size: 14px; font-weight: 700; line-height: 1;
+}
+.first-run__titlebar strong { font-size: 13px; font-weight: 600; letter-spacing: -.01em; }
+.first-run__badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 34%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent) 84%, var(--rumahl-ui-color-text-primary));
+  font-size: 10px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase;
+}
+.first-run__body {
+  padding: 24px 26px;
+  background: var(--surface-tint), color-mix(in srgb, var(--rumahl-ui-color-panel-background) 96%, transparent);
+}
+.first-run__progress {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 18px; padding: 0; list-style: none;
+  color: var(--rumahl-ui-color-text-muted); font-size: 11px; font-weight: 600;
+}
+.first-run__progress li { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; white-space: nowrap; }
+.first-run__progress li > span { width: 6px; height: 6px; flex: none; border-radius: 50%; background: color-mix(in srgb, currentColor 32%, transparent); transition: width var(--rumahl-ui-motion-duration-fast, 150ms) ease; }
+.first-run__progress li[data-state="done"] > span { background: var(--rumahl-ui-color-accent); }
+.first-run__progress li[data-state="current"] { color: var(--rumahl-ui-color-text-primary); }
+.first-run__progress li[data-state="current"] > span { width: 18px; border-radius: 99px; background: var(--rumahl-ui-color-accent); }
+.first-run__progress li:not(:last-child)::after { content: ""; flex: 1; height: 1px; margin-inline: 2px; background: color-mix(in srgb, currentColor 18%, transparent); }
+.first-run__panel { display: grid; gap: 0; }
+.first-run__hero {
+  display: grid; place-items: center;
+  width: 46px; height: 46px; margin-bottom: 14px;
+  border-radius: 14px;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+  font-size: 24px; font-weight: 750; line-height: 1;
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--rumahl-ui-color-accent) 70%, transparent);
+}
+.first-run__panel h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -.03em; }
+.first-run__panel p { margin: 0; color: var(--rumahl-ui-color-text-muted); font-size: 13px; line-height: 1.55; }
+.first-run__facts { display: grid; gap: 8px; margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--surface-edge); border-radius: 12px; background: var(--surface-fill); }
+.first-run__facts div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; }
+.first-run__facts dt { color: var(--rumahl-ui-color-text-muted); }
+.first-run__facts dd { margin: 0; font-weight: 600; }
+.first-run__choices { display: grid; gap: 8px; margin-top: 16px; }
+.first-run__choice {
+  display: grid; gap: 2px; width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--surface-edge);
+  border-radius: 12px;
+  background: var(--surface-fill);
+  color: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--rumahl-ui-motion-duration-fast, 150ms) ease;
+}
+.first-run__choice:hover { background: var(--control-fill); }
+.first-run__choice strong { font-size: 13px; font-weight: 600; }
+.first-run__choice small { color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; line-height: 1.4; }
+.first-run__actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.first-run__skip { border: 0; background: none; color: var(--rumahl-ui-color-text-muted); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.first-run__buttons { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  .first-run { padding: 14px; }
+  .first-run__window { max-height: 92dvh; }
+  .first-run__actions { flex-direction: column-reverse; align-items: stretch; }
+  .first-run__buttons { justify-content: stretch; }
+  .first-run__buttons .btn { flex: 1; }
+  .first-run__skip { text-align: center; }
+  .first-run__progress { font-size: 10px; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .first-run, .first-run__window { animation: none; }
+  .first-run__progress li > span, .first-run__choice { transition: none; }
+}
+
+/* Session lock: the desktop stays behind a dark, blurred glass surface. */
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  justify-items: center;
+  align-items: start;
+  padding: clamp(24px, 6vh, 72px) 20px 40px;
+  color: #f4f7f5;
+  background:
+    radial-gradient(ellipse at 50% 10%, rgb(255 255 255 / .08), transparent 60%),
+    rgb(5 9 7 / .58);
+  backdrop-filter: blur(28px) saturate(1.05);
+  -webkit-backdrop-filter: blur(28px) saturate(1.05);
+  animation: lock-screen-in .2s ease-out both;
+}
+@keyframes lock-screen-in { from { opacity: 0; } to { opacity: 1; } }
+.lock-screen__clock {
+  margin-bottom: clamp(24px, 7vh, 64px);
+  text-align: center;
+}
+.lock-screen__clock time {
+  display: block;
+  font-size: clamp(58px, 9vw, 112px);
+  font-weight: 250;
+  letter-spacing: -.045em;
+  line-height: .95;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 30px rgb(0 0 0 / .35);
+}
+.lock-screen__clock span {
+  display: block;
+  margin-top: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  opacity: .8;
+}
+.lock-screen__card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(100%, 340px);
+  padding: 24px 22px 20px;
+  border: .5px solid rgb(255 255 255 / .22);
+  border-radius: 22px;
+  background: rgb(16 22 19 / .58);
+  box-shadow: 0 30px 80px rgb(0 0 0 / .42), inset 0 1px rgb(255 255 255 / .13);
+  backdrop-filter: blur(24px) saturate(1.1);
+  -webkit-backdrop-filter: blur(24px) saturate(1.1);
+  text-align: center;
+}
+.lock-screen__avatar {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--rumahl-ui-color-accent, #28694c);
+  color: var(--rumahl-ui-color-on-accent, #fff);
+  font-size: 22px;
+  font-weight: 700;
+}
+.lock-screen__card h1 {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.lock-screen__card > p {
+  max-width: 260px;
+  margin: 0;
+  color: rgb(255 255 255 / .66);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.lock-screen__field { width: 100%; }
+.lock-screen .rumahl-input {
+  width: 100%;
+  min-height: 40px;
+  border-color: rgb(255 255 255 / .22);
+  background: rgb(255 255 255 / .12);
+  color: #fff;
+}
+.lock-screen .rumahl-input::placeholder { color: rgb(255 255 255 / .45); }
+.lock-screen .btn { width: 100%; }
+.lock-screen__error { color: #ffb4b4 !important; }
+.lock-screen__signout {
+  border: 0;
+  background: none;
+  color: rgb(255 255 255 / .62);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.lock-screen__signout:hover { color: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .lock-screen { animation: none; }
 }

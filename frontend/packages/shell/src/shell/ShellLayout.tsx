@@ -57,6 +57,12 @@ import { useTestMedia } from "./test-media";
 import { mobileDesktopOptIn, resolveShellMode, setMobileDesktopOptIn, useDeviceViewport } from "./device";
 import { MobileOrientationHint } from "./MobileOrientationHint";
 import { FrontendUpdateNotice } from "./FrontendUpdateNotice";
+import { StoreUpdater } from "../apps/StoreUpdater";
+import { InstallBridge } from "../apps/InstallBridge";
+import { SystemUpdateNotice } from "../apps/SystemUpdateNotice";
+import { FirstRun } from "./FirstRun";
+import { LockScreen } from "./LockScreen";
+import { isSessionLocked, LOCK_EVENT, UNLOCK_EVENT } from "./lock";
 import { isDebug, setDebug, useDebug } from "./debug";
 import { useSystemMode } from "./system-scheme";
 import { usePrefersReducedMotion } from "./use-reduced-motion";
@@ -513,6 +519,9 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       <ToastStack />
       <MobileOrientationHint open={desktopHint} onDismiss={() => { setDesktopHint(false); setHintDismissed(true); }} />
       <FrontendUpdateNotice />
+      <StoreUpdater />
+      <InstallBridge />
+      <SystemUpdateNotice />
       <div className="shell__workspace">
         {theme.slots?.menubar ? <SlotRegion name="menubar" /> : <MenuBar warningsRevision={warningsRevision} />}
         <div className="workspace-surfaces">
@@ -541,6 +550,8 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
         <CommandPalette />
       </div>
       <AppSwitcher />
+      <FirstRun />
+      <SessionLock />
       <MobileTutorial phone={viewport.phone} />
       {theme.slots?.dock ? <SlotRegion name="dock" /> : variants.shellLayout === "taskbar" ? <Taskbar /> : <OsDock autoHide={dockAutoHide} />}
       {emergencyOpen ? <EmergencyShell /> : null}
@@ -548,4 +559,21 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       <div ref={setThemeOverlay} className="theme-layer theme-layer--overlay" aria-hidden="true" />
     </div>
   </ShellContext>;
+}
+
+/** A reload keeps the lock; the overlay is client-only so SSR stays neutral. */
+function SessionLock() {
+  const [locked, setLocked] = useState(false);
+  useEffect(() => {
+    setLocked(isSessionLocked());
+    const lock = () => setLocked(true);
+    const unlock = () => setLocked(false);
+    window.addEventListener(LOCK_EVENT, lock);
+    window.addEventListener(UNLOCK_EVENT, unlock);
+    return () => {
+      window.removeEventListener(LOCK_EVENT, lock);
+      window.removeEventListener(UNLOCK_EVENT, unlock);
+    };
+  }, []);
+  return locked ? <LockScreen /> : null;
 }

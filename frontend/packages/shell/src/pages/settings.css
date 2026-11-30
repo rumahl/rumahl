@@ -692,10 +692,12 @@
   font-size: 13px;
   font-weight: 620;
   color: var(--rumahl-ui-color-text-primary);
+  overflow-wrap: anywhere;
 }
 .settings-nav__text small {
   font-size: 12px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .settings-nav__chevron {
   color: var(--muted);

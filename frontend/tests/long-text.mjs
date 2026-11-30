@@ -107,6 +107,11 @@ try {
   await page.goto(`${base}/app/files`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1600);
   await probe("files-nav", ".files-nav__label");
+  const gridView = page.locator(".files-view-switch__icon--grid");
+  if (await gridView.count()) {
+    await gridView.click({ force: true });
+    await page.waitForTimeout(300);
+  }
   await probe("files-tile", ".files-tile__name");
   const listView = page.locator(".files-view-switch__icon--list");
   if (await listView.count()) {
@@ -117,8 +122,8 @@ try {
 
   await page.goto(`${base}/app/store`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1800);
-  await probe("store-heading", ".store-page-head h1");
-  await probe("store-card", ".store-grid-card__title strong", true);
+  await probe("store-heading", ".store-home-hero h2, .store-page-head h1");
+  await probe("store-card", ".store-shelf-card__body strong", true);
 
   await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1400);

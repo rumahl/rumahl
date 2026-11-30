@@ -2495,3 +2495,9 @@ body.light .files-menu {
 }
 .files-app[data-mobile="true"] .files-row__action { width: 44px; flex: none; }
 .files-app[data-mobile="true"] .files-row__action .files-item-menu { position: static; width: 44px; height: 44px; transform: none; }
+
+/* Mobile path submit keeps the OS 44px touch target. */
+@media (max-width: 760px) {
+  .files-address__go { height: 44px; min-height: 44px; }
+  .files-address--mobile { min-height: 44px; }
+}

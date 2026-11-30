@@ -36,16 +36,31 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
   const hostRef = useRef<HTMLDivElement>(null);
   const clockRef = useRef<HTMLElement>(null);
   const statusRef = useRef<HTMLElement>(null);
+  const startRef = useRef<HTMLElement>(null);
   const extensionRefs = useRef(new Map<string, HTMLElement | null>());
   const positions = useDesktopPositions();
   const [defaults, setDefaults] = useState<Record<string, { x: number; y: number }>>({});
   const [dragged, setDragged] = useState<null | { id: string; x: number; y: number }>(null);
+  // A brand-new device has no installed apps yet. The get-started card takes
+  // the place of the status widget until the first app arrives or the card is
+  // dismissed, so the desktop never opens with an alarming "review required".
+  const [startHidden, setStartHidden] = useState<boolean | null>(null);
+  useEffect(() => {
+    try { setStartHidden(localStorage.getItem("rumahl.get-started.v1") === "hidden"); }
+    catch { setStartHidden(false); }
+  }, []);
+  const showStart = startHidden === false && systemStatus.installedAppCount === 0;
+  const dismissStart = () => {
+    setStartHidden(true);
+    try { localStorage.setItem("rumahl.get-started.v1", "hidden"); } catch { /* per session */ }
+  };
   useGlassHost(clockRef, glassMaterialWithTint(GLASS_MATERIALS.widget, tint));
   useGlassHost(statusRef, glassMaterialWithTint(GLASS_MATERIALS.widget, tint));
+  useGlassHost(startRef, glassMaterialWithTint(GLASS_MATERIALS.widget, tint));
   // The CSS fallback and the adaptive-contrast sampler must see the same
   // scheme-aware tint as the refraction engine.
   useLayoutEffect(() => {
-    for (const element of [clockRef.current, statusRef.current, ...extensionRefs.current.values()]) {
+    for (const element of [clockRef.current, statusRef.current, startRef.current, ...extensionRefs.current.values()]) {
       element?.style.setProperty("--glass-tint", tint);
     }
   }, [tint, extensions]);
@@ -63,7 +78,7 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
       const width = host.clientWidth;
       const clockWidth = clock.offsetWidth || 230;
       const clockHeight = clock.offsetHeight || 120;
-      const statusWidth = statusRef.current?.offsetWidth || clockWidth;
+      const statusWidth = startRef.current?.offsetWidth || statusRef.current?.offsetWidth || clockWidth;
       const next: Record<string, { x: number; y: number }> = {
         "widget:clock": { x: Math.max(EDGE, width - clockWidth - EDGE), y: TOP_EDGE },
         "widget:status": { x: Math.max(EDGE, width - statusWidth - EDGE), y: TOP_EDGE + clockHeight + WIDGET_GAP }
@@ -89,12 +104,13 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
     observer.observe(host);
     observer.observe(clock);
     if (statusRef.current) observer.observe(statusRef.current);
+    if (startRef.current) observer.observe(startRef.current);
     for (const widget of extensions) {
       const element = extensionRefs.current.get(widget.id);
       if (element) observer.observe(element);
     }
     return () => observer.disconnect();
-  }, [extensions]);
+  }, [extensions, showStart]);
 
   const place = (id: string): { x: number; y: number } | undefined => dragged?.id === id ? dragged : positions[id] ?? defaults[id];
   // Apply positions with CSSOM: the shell's strict style-src CSP blocks an
@@ -102,7 +118,7 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
   useLayoutEffect(() => {
     const entries: [string, HTMLElement | null][] = [
       ["widget:clock", clockRef.current],
-      ["widget:status", statusRef.current],
+      ["widget:status", statusRef.current ?? startRef.current],
       ...extensions.map((widget) => [`widget:${widget.id}`, extensionRefs.current.get(widget.id) ?? null] as [string, HTMLElement | null])
     ];
     for (const [id, element] of entries) {
@@ -161,7 +177,28 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
       <strong className="desktop-widget__time">{now ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now) : "--:--"}</strong>
       <span>{now ? new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(now) : ""}</span>
     </article>
-    <article ref={statusRef}
+    {startHidden === null ? null : showStart ? <article ref={startRef}
+      onPointerDown={(event) => begin("widget:status", event)}
+      data-adaptive-text=""
+      data-adaptive-glass="true"
+      className="desktop-widget widget true-glass rumahl-glass-host desktop-widget--start">
+      <button
+        type="button"
+        className="desktop-widget__dismiss"
+        aria-label={t("start.dismiss")}
+        title={t("start.dismiss")}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={dismissStart}
+      ><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+      <p className="desktop-widget__eyebrow">{t("start.eyebrow")}</p>
+      <strong>{t("start.title")}</strong>
+      <span>{t("start.lead")}</span>
+      <div className="desktop-widget__links">
+        <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={() => open("/app/store")}>{t("start.store")}</button>
+        <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={() => open("/settings/display")}>{t("start.personalize")}</button>
+        <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={() => open("/settings/system")}>{t("start.updates")}</button>
+      </div>
+    </article> : <article ref={statusRef}
       onPointerDown={(event) => begin("widget:status", event)}
       data-adaptive-text=""
       data-adaptive-glass="true"
@@ -175,7 +212,7 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
         onPointerDown={(event) => event.stopPropagation()}
         onClick={() => open("/settings/system")}
       >{t("status.protection.open")}</button> : null}
-    </article>
+    </article>}
     {extensions.map((widget) => <article key={widget.id}
       ref={bindExtension(widget.id)}
       onPointerDown={(event) => begin(`widget:${widget.id}`, event)}

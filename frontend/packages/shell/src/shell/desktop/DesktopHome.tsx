@@ -33,7 +33,7 @@ export function DesktopHome() {
   const { snapshot, state, dispatch, open, live } = useShell();
   const settings = useShellPreferences();
   const workspace = useWorkspace();
-  const allApps = useShellApps();
+  const allApps = useShellApps({ includePending: true });
   const safeMode = useSafeMode();
   const apps = useMemo(() => (safeMode ? allApps.filter((app) => app.system) : allApps), [allApps, safeMode]);
   const byId = useMemo(() => new Map(apps.map((app) => [app.id, app])), [apps]);
@@ -246,6 +246,20 @@ export function DesktopHome() {
               onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
               <span className="desktop-icon__art is-file" aria-hidden="true">{item.file!.directory ? <FolderArtwork count={item.file!.children} /> : <FileArtwork className="desktop-file-art" name={item.file!.name} />}</span>
               <span className="desktop-icon__label" data-adaptive-text="" title={item.name}>{item.name}</span>
+            </button>
+          : item.app!.pending
+          ? <button key={item.id} type="button" className="desktop-icon desktop-app" data-pending="true" data-grid-id={item.id}
+              disabled
+              aria-label={`${item.app!.title} · ${item.app!.pending.phase === "needs-consent" ? t("store.installNeedsConsent") : `${Math.round(item.app!.pending.percent)}%`}`}>
+              <span className="desktop-icon__art" aria-hidden="true">
+                <AppIcon app={item.app!} />
+                <span
+                  className="app-tile__progress"
+                  ref={(node) => { node?.style.setProperty("--pending-progress", `${Math.max(3, Math.min(100, Math.round(item.app!.pending!.percent)))}%`); }}
+                />
+              </span>
+              <span className="desktop-icon__label" data-adaptive-text="" title={item.app!.title}>{item.app!.title}</span>
+              <span className="desktop-icon__pending">{item.app!.pending.phase === "needs-consent" ? t("store.installNeedsConsent") : `${Math.round(item.app!.pending.percent)}%`}</span>
             </button>
           : <ShellLink
             key={item.id}

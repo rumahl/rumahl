@@ -95,6 +95,17 @@ export function restartComponent(request: ShellRequest, target: "shell" | "app",
   });
 }
 
+/** Restart or power off the device. The privileged broker refuses this for
+ * non-administrator sessions. */
+export function hostPowerAction(request: ShellRequest, action: "reboot" | "poweroff"): Promise<Response> {
+  return request("/api/v1/recovery/host", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(action === "reboot" ? { action, safeMode: false } : { action }),
+  });
+}
+
 /** Reports a shell activity (navigation, mode, window) to the central log. */
 export function reportActivity(request: ShellRequest, action: string): void {
   void request("/api/v1/shell/report", {
@@ -110,7 +121,7 @@ export const AUDIT_ACTIONS = [
   "sign-in", "sign-in-failed", "sign-out", "reauthenticate", "reauthenticate-failed",
   "os-mode-changed", "app-launched", "app-launch-failed", "app-runtime-started",
   "app-runtime-stopped", "app-installed", "app-uninstalled", "app-imported",
-  "capability-invoked", "capability-denied", "grant-issued", "grant-revoked",
+  "native-execution-denied", "capability-invoked", "capability-denied", "grant-issued", "grant-revoked",
   "app-file-access", "host-file-changed", "app-crashed", "app-unresponsive",
   "service-started", "service-stopped", "service-stale", "service-recovered",
   "self-heal", "maintenance", "system-started", "system-stopped", "activity"

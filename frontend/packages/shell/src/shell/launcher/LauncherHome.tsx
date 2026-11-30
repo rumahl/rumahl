@@ -59,14 +59,14 @@ function useShellMaterial(): "solid" | "translucent" {
 export function LauncherHome() {
   const { t, locale } = useI18n();
   const { open, snapshot, live, state, mode } = useShell();
-  const allApps = useShellApps();
+  const allApps = useShellApps({ includePending: true });
   const statusIndicators = useAppStatusIndicators();
   const safeMode = useSafeMode();
   // Safe mode keeps third-party apps stopped.
   const apps = useMemo(() => (safeMode ? allApps.filter((app) => app.system) : allApps), [allApps, safeMode]);
   useEffect(() => {
     if (!statusIndicators || !live) return;
-    const targets = apps.filter((app) => app.runtime === "container" && app.installationId);
+    const targets = apps.filter((app) => (app.runtime === "container" || app.runtime === "native") && app.installationId);
     if (!targets.length) { setRuntimeStates({}); return; }
     const controller = new AbortController();
     const load = () => {
@@ -81,7 +81,7 @@ export function LauncherHome() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [apps, live, statusIndicators]);
   const statusFor = (app: ShellApp): "running" | "stopped" | "unknown" => {
-    if (app.runtime === "container") return runtimeStates[app.id] ?? "unknown";
+    if (app.runtime === "container" || app.runtime === "native") return runtimeStates[app.id] ?? "unknown";
     const openWindow = state.windows.some((item) => !item.minimized && (item.location === app.path || item.location?.startsWith(`${app.path}/`)));
     return openWindow ? "running" : "stopped";
   };
@@ -325,10 +325,10 @@ export function LauncherHome() {
       return [
         { label: t("launcher.menu.open"), onSelect: () => open(app.path) },
         ...(settingsTarget ? [{ label: t("launcher.menu.settings"), onSelect: () => open(settingsTarget) }] : []),
-        ...(app.runtime === "container" && app.installationId ? [
-          { label: t("settings.appStart"), icon: <PlayIcon />, disabled: runtime === "running", onSelect: () => void runtimeAction(app, "start") },
+        ...((app.runtime === "container" || app.runtime === "native") && app.installationId ? [
+          { label: t("settings.appStart"), icon: <PlayIcon />, disabled: app.revoked === true || runtime === "running", onSelect: () => void runtimeAction(app, "start") },
           { label: t("settings.appStop"), icon: <StopIcon />, disabled: runtime !== "running", onSelect: () => void runtimeAction(app, "stop") },
-          { label: t("settings.appRestart"), icon: <RefreshIcon />, disabled: runtime !== "running", onSelect: () => void runtimeAction(app, "restart") },
+          { label: t("settings.appRestart"), icon: <RefreshIcon />, disabled: app.revoked === true || runtime !== "running", onSelect: () => void runtimeAction(app, "restart") },
           { label: t("settings.appUninstall"), icon: <WarningTriangleIcon />, danger: true, onSelect: () => { setUninstallError(false); setPendingUninstall(app); } }
         ] : []),
         ...(currentFolder?.apps.includes(app.id) ? [{ label: t("launcher.menu.removeFromFolder"), danger: true, onSelect: () => removeFromFolder(currentFolder.id, app.id) }] : [])

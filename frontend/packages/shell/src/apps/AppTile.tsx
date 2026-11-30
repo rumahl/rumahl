@@ -3,6 +3,9 @@ import { SettingsIcon } from "../icons";
 import filesAppIcon from "./files/folder-icons/folder-app.svg";
 import petsAppIcon from "./pets/pet-icon.svg";
 import defaultAppIcon from "./default-icons/default-app.svg";
+import editorAppIcon from "./builtin-icons/editor.svg";
+import storeAppIcon from "./builtin-icons/store.svg";
+import settingsAppIcon from "./builtin-icons/settings.svg";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { rememberRecent } from "./recents";
@@ -14,6 +17,9 @@ export function AppIcon({ app }: { app: ShellApp }) {
   if (app.icon && !failed) return <img className="icon" src={app.icon} alt="" onError={() => setFailed(true)} />;
   if (app.id === "files") return <span className="app-icon-folder" aria-hidden="true"><img className="app-icon-folder__art" src={filesAppIcon} alt="" draggable={false} /></span>;
   if (app.id === "pets") return <img className="app-icon-pets" src={petsAppIcon} alt="" draggable={false} />;
+  if (app.id === "editor") return <img className="app-icon-default" src={editorAppIcon} alt="" draggable={false} />;
+  if (app.id === "store") return <img className="app-icon-default" src={storeAppIcon} alt="" draggable={false} />;
+  if (app.id === "settings") return <img className="app-icon-default" src={settingsAppIcon} alt="" draggable={false} />;
   return <img className="app-icon-default" src={defaultAppIcon} alt="" draggable={false} />;
 }
 
@@ -27,13 +33,32 @@ export function AppTile({ app, onNavigate, minimal = false, status }: {
 }) {
   const { t } = useI18n();
   const settingsTarget = app.managePath ?? app.settingsPath;
+  if (app.pending) {
+    // iOS-style pending install: dimmed icon, progress ring around it and the
+    // percentage instead of a launch affordance.
+    const percent = Math.max(3, Math.min(100, Math.round(app.pending.percent)));
+    const label = app.pending.phase === "needs-consent" ? t("store.installNeedsConsent") : `${percent}%`;
+    return <div className="app-tile-item">
+      <div className="app-tile" data-pending="true" role="status" aria-label={`${app.title} · ${label}`}>
+        <span className="app-tile__icon" aria-hidden="true">
+          <AppIcon app={app} />
+          <span
+            className="app-tile__progress"
+            ref={(node) => { node?.style.setProperty("--pending-progress", `${percent}%`); }}
+          />
+        </span>
+        <span>{app.title}</span>
+        <small>{label}</small>
+      </div>
+    </div>;
+  }
   return <div className="app-tile-item">
     <ShellLink className="app-tile" data-app-id={app.id} to={app.path} onClick={() => { rememberRecent(app.path); onNavigate?.(app.path); }}>
       <span className={`app-tile__icon${app.system ? " is-system" : ""}`} aria-hidden="true">
         <AppIcon app={app} />
         {status ? <i className={`app-tile__status app-tile__status--${status}`} /> : null}
       </span>
-      <span>{app.title}</span>{!minimal && !app.launchable ? <small>{t("apps.notLaunchable")}</small> : null}
+      <span>{app.title}</span>{!minimal && !app.launchable ? <small>{app.revoked ? t("apps.revoked") : app.runtime === "native" ? t("apps.headlessRuntime") : t("apps.notLaunchable")}</small> : null}
     </ShellLink>
     {!minimal && settingsTarget ? <ShellLink className="app-tile__settings" to={settingsTarget} aria-label={t("appSettings.open")} onClick={() => onNavigate?.(settingsTarget)}><SettingsIcon /></ShellLink> : null}
   </div>;

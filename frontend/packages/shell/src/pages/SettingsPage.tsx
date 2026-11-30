@@ -25,6 +25,9 @@ import { ThemeSettings } from "./ThemeSettings";
 import { AdminAuditSettings, AdminSessionsSettings, AdminUserDetailSettings, AdminUsersSettings, isAdministrator } from "./AdminSettings";
 import { AdminGroupsSettings, AdminPoliciesSettings } from "./AdminPolicies";
 import { SystemInfo } from "./SystemInfo";
+import { SystemUpdatesPanel } from "./SystemUpdates";
+import { NetworkSettingsPage } from "./NetworkSettings";
+import { replayFirstRun } from "../shell/FirstRun";
 import { buildLabel, versionLabel } from "../system-labels";
 import { OsModeSettings } from "./OsModeSettings";
 import { RumahlMark } from "../components/RumahlMark";
@@ -131,6 +134,7 @@ export function SettingsPage() {
     { path: "os", Component: OsModeSettings },
     { path: "system", Component: SystemSettings },
     { path: "system/device", Component: DeviceSettings },
+    { path: "system/network", Component: NetworkSettingsPage },
     { path: "system/version", Component: SystemVersion },
     { path: "system/about", Component: AboutSettings },
     { path: "system/licenses", Component: LicenseSettings },
@@ -320,11 +324,14 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   const isContainer = details?.runtime === "container";
   const lifecycle = details?.lifecycle ?? "on-demand";
   const runtimeKind = details?.runtime;
+  const hasRuntime = runtimeKind === "container" || runtimeKind === "native";
   const typeLabel = runtimeKind === "container"
     ? t("settings.appType.container")
-    : runtimeKind === "web" || runtimeKind === "native"
+    : runtimeKind === "native"
       ? t("settings.appType.native")
-      : t("settings.appType.unknown");
+      : runtimeKind === "web"
+        ? t("settings.appType.web")
+        : t("settings.appType.unknown");
   const nativeRunning = state.windows.some((item) => !item.minimized && (item.location === app.path || item.location?.startsWith(`${app.path}/`)));
 
   useEffect(() => {
@@ -337,13 +344,13 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   }, [live, details]);
 
   useEffect(() => {
-    if (!live || !details || !isContainer) { setRuntime(null); return; }
+    if (!live || !details || !hasRuntime) { setRuntime(null); return; }
     const controller = new AbortController();
     fetchAppRuntime(live.request, details, controller.signal)
       .then((value) => { if (!controller.signal.aborted) setRuntime(value.state); })
       .catch(() => { if (!controller.signal.aborted) setRuntime(null); });
     return () => controller.abort();
-  }, [live, details, isContainer]);
+  }, [live, details, hasRuntime]);
 
   useEffect(() => {
     if (!live || !details || !isContainer) { setSensors(null); setSensorsError(false); return; }
@@ -392,7 +399,10 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   }, [logsOpen]);
 
   async function runRuntime(action: "start" | "stop" | "restart") {
-    if (!live || !details || !isContainer || runtimeBusy) return;
+    if (!live || !details || !hasRuntime || runtimeBusy) return;
+    // A revoked publisher blocks starts, but the user must always be able to
+    // stop an already-running revoked process.
+    if (details.revoked && action !== "stop") return;
     setRuntimeBusy(true);
     setRuntimeError(false);
     const controller = new AbortController();
@@ -456,6 +466,9 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
           <div className="copy"><strong>{t("settings.appType")}</strong></div>
           <div className="visual"><span className="app-management__value">{typeLabel}</span></div>
         </div> : null}
+        {details?.revoked ? <div className="setting">
+          <div className="copy"><strong>{t("settings.appRevoked")}</strong><p>{t("settings.appRevokedHelp")}</p></div>
+        </div> : null}
         {details ? <div className="setting">
           <div className="copy"><strong>{t("settings.appEnabled")}</strong><p>{t("settings.appEnabledHelp")}</p></div>
           <div className="visual"><input type="checkbox" role="switch" aria-label={t("settings.appEnabled")} checked={!disabled.includes(app.id)} onChange={(event) => {
@@ -463,7 +476,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
             setAppEnabled(app.id, enabled);
             if (!enabled) {
               dispatch({ type: "close-window", id: `app:${app.id}` });
-              if (isContainer && live && details) void controlAppRuntime(live.request, { id: details.id, installationId: details.installationId }, "stop", new AbortController().signal).catch(() => undefined);
+              if (hasRuntime && live && details) void controlAppRuntime(live.request, { id: details.id, installationId: details.installationId }, "stop", new AbortController().signal).catch(() => undefined);
             }
           }} /></div>
         </div> : null}
@@ -471,7 +484,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
           <div className="copy"><strong>{t("settings.appStartBehavior")}</strong><p>{t(`settings.appStartBehavior.${lifecycle}Help`)}</p></div>
           <div className="visual"><span className="app-management__value">{t(`settings.appStartBehavior.${lifecycle}`)}</span></div>
         </div> : null}
-        {details && !isContainer && runtimeKind ? <div className="setting setting--value">
+        {details && !hasRuntime && runtimeKind ? <div className="setting setting--value">
           <div className="copy"><strong>{t("settings.appStatus")}</strong></div>
           <div className="visual"><span className={`app-management__status app-management__status--${nativeRunning ? "running" : "stopped"}`}><i aria-hidden="true" />{nativeRunning ? t("settings.appRuntime.running") : t("settings.appRuntime.closed")}</span></div>
         </div> : null}
@@ -495,7 +508,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
         </div>
         <p className="settings-footnote">{t("settings.appPermissionsHelp")}</p>
 
-        {isContainer ? <>
+        {hasRuntime ? <>
           <h3 className="section-title">{t("settings.appRuntime")}</h3>
           <div className="settings-group">
             <div className="setting">
@@ -504,9 +517,9 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
                 <p><span className={`app-management__status app-management__status--${runtime ?? "unknown"}`}><i aria-hidden="true" />{runtime ? t(`settings.appRuntime.${runtime}`) : t("settings.appRuntime.unavailable")}</span></p>
               </div>
               <div className="visual app-management__actions">
-                <Button size="sm" variant="primary" backgroundColor="#2f9e68" leftIcon={<PlayIcon />} disabled={runtimeBusy || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
+                <Button size="sm" variant="primary" backgroundColor="#2f9e68" leftIcon={<PlayIcon />} disabled={runtimeBusy || details?.revoked || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
                 <Button size="sm" variant="danger" leftIcon={<StopIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("stop")}>{t("settings.appStop")}</Button>
-                <Button size="sm" variant="danger" leftIcon={<RefreshIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("restart")}>{t("settings.appRestart")}</Button>
+                <Button size="sm" variant="danger" leftIcon={<RefreshIcon />} disabled={runtimeBusy || details?.revoked || runtime !== "running"} onClick={() => void runRuntime("restart")}>{t("settings.appRestart")}</Button>
               </div>
             </div>
             {runtimeError ? <p className="settings-footnote" role="alert">{t("settings.appRuntimeFailed")}</p> : null}
@@ -678,9 +691,11 @@ function SystemSettings() {
   return <section className="display-settings">
     <SettingsHeading title={t("settings.system")} help={t("settings.systemHelp")} back="/settings" />
     <SystemInfo />
+    <SystemUpdatesPanel />
     <h3 className="section-title">{t("settings.system.sections")}</h3>
     <div className="settings-group settings-nav">
       <NavRow to="/settings/system/device" icon={<DesktopIcon />} title={t("device.title")} subtitle={t("device.help")} />
+      <NavRow to="/settings/system/network" icon={<PulseIcon />} title={t("network.title")} subtitle={t("network.help")} />
       <NavRow to="/settings/system/version" icon={<InfoIcon />} title={t("settings.system.version")} subtitle={t("settings.system.versionHelp")} />
       <NavRow to="/settings/system/about" icon={<InfoIcon />} title={t("settings.system.about")} subtitle={t("settings.system.aboutHelp")} />
       <NavRow to="/settings/system/licenses" icon={<DocumentIcon />} title={t("settings.system.licenses")} subtitle={t("settings.system.licensesHelp")} />
@@ -707,6 +722,7 @@ function AboutSettings() {
   const { t } = useI18n();
   const { snapshot, mode, live } = useShell();
   const { theme } = useTheme();
+  const preferences = useShellPreferences();
   return <section className="display-settings">
     <SettingsHeading title={t("settings.system.about")} help={t("settings.system.aboutHelp")} back="/settings/system" />
 
@@ -722,6 +738,14 @@ function AboutSettings() {
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.user")}</strong></div><div className="visual"><span>{snapshot.user.displayName}</span></div></div>
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.mode")}</strong></div><div className="visual"><span>{t(`mode.${mode}`)}</span></div></div>
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.theme")}</strong></div><div className="visual"><span>{theme.name}</span></div></div>
+    </div>
+
+    <h3 className="section-title">{t("settings.system.help")}</h3>
+    <div className="settings-group">
+      <div className="setting">
+        <div className="copy"><strong>{t("firstRun.replay")}</strong><p>{t("firstRun.replayHelp")}</p></div>
+        <div className="visual"><Button onClick={() => replayFirstRun(preferences.preferences?.ownerId ?? snapshot.user.displayName)}>{t("firstRun.replayAction")}</Button></div>
+      </div>
     </div>
 
     <h3 className="section-title">{t("settings.system.legal")}</h3>

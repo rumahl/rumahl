@@ -57,3 +57,64 @@
 .desktop-widget--extension[data-size="large"] .contribution-card__frame {
   height: 150px;
 }
+
+/* First desktop after setup: three ways to make the device yours. */
+.desktop-widget--start {
+  position: relative;
+  width: min(252px, 46vw) !important;
+}
+.desktop-widget--start > strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.desktop-widget__links {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.desktop-widget__links button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.desktop-widget__links button::after {
+  content: "›";
+  margin-left: 8px;
+  font-size: 15px;
+  line-height: 1;
+  opacity: .45;
+}
+.desktop-widget__links button:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.desktop-widget__dismiss {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  opacity: .45;
+  cursor: pointer;
+}
+.desktop-widget__dismiss:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  opacity: .85;
+}
