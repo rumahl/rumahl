@@ -169,11 +169,11 @@ Docker process.
 
 The `rumahl-runtime-supervisor` binary hosts the runtime-control and
 runtime-secret sockets in a separate, unprivileged process. Its configuration
-is entirely explicit: fixed Docker executable, volatile runtime root,
-staged-image root, supervisor-owned network, instance name, both socket paths,
-and the platform service account whose UID is authenticated through
-`SO_PEERCRED`. It probes both the Docker daemon and configured network before
-accepting requests. Individual malformed requests, Docker command failures,
+is entirely explicit: fixed Docker and bubblewrap executables, volatile runtime
+root, staged-image and native-artifact roots, supervisor-owned network, instance
+name, control, secret, image and native socket paths, and the platform service
+account whose UID is authenticated through `SO_PEERCRED`. It probes the Docker
+daemon, configured network and native executable before accepting requests. Individual malformed requests, Docker command failures,
 and timeouts are rejected without terminating the accept loops; an
 unrecoverable listener failure exits so the service manager can replace the
 process.
@@ -200,6 +200,17 @@ file. The platform service holds no Docker access and requests the import over
 the authenticated image-import socket (`--image-socket`); the supervisor
 authenticates the peer UID and owns the archive and image roots.
 
+`UnixNativeArtifactServer` follows the same boundary for signed native
+executables. The platform sends the verified bytes over the authenticated
+`--native-socket`; the supervisor re-checks the SHA-256, writes a
+content-addressed executable below `--native-root` with owner-only metadata and
+an absolute size limit. `NativeRuntimeTarget` executes only that staged file in
+an unprivileged bubblewrap sandbox with `--unshare-all`, no capabilities, a
+cleared environment, read-only system bindings and a private `/data`
+directory. Missing, symlinked, size-mismatched or foreign-ABI artifacts fail
+closed. Native execution remains default-deny through the device policy and
+publisher allowlist.
+
 The resolver rejects symlinked files, non-regular files, unexpected ownership,
 group/world-writable paths, oversized or non-canonical metadata, mismatched
 artifact paths, and mutable image references. The importer remains separately
@@ -215,8 +226,8 @@ ships its own target and service/drop-in while leaving the platform service
 unchanged. The [image external tree](image/README.md) creates `rumahl-runtime`,
 `rumahl-platform`, and the `rumahl-runtime-control` group, adds only those two
 accounts to that group, installs both units plus
-`systemd/rumahl-app-network.service`, creates the `rumahl-apps` network, and
-enables the supervisor. The Docker engine and `tpm2-tools` are part of the
+and enables the supervisor. There is no shared app network: the supervisor
+creates and labels one network per installation. The Docker engine and `tpm2-tools` are part of the
 `rumahl_qemu_x86_64_defconfig`; a different board supplies its own image
 configuration with the same service contract.
 
@@ -232,7 +243,14 @@ allocates a dynamic TCP port per installation by binding to port 0, writes the
 matching nginx server block under `/run/nginx/rumahl-apps/`, persists the
 mapping in `/var/lib/rumahl-host/app-ports.json`, and reloads nginx. The
 platform reads the published port map to accept `<ip>:<port>` app hosts and to
-launch apps through the address the browser used. The broker also re-signs the
+launch apps through the address the browser used. For a container app with an
+HTTP endpoint the supervisor reports the container's private bridge address;
+the broker writes that `ip:port` into the installation's nginx block. No host
+port is published. `/launch/<token>/…` is still served by the platform, which
+exchanges the lease for an app-scoped cookie; every other request passes an
+`auth_request` to the platform before reaching the container. The supervisor
+waits for the declared health path (or a TCP connect) on the container address
+before reporting activation. The broker also re-signs the
 device certificate from the device-local CA in `/var/lib/rumahl-ca` with DNS
 SANs for every shell host, `*.apps.<host>` and IP SANs for the current device
 addresses, so direct IP access does not depend on local name resolution.

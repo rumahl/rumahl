@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "keys": [
+    {
+      "keyId": "rumahl-apps-2026-1",
+      "publisherId": "com.rumahl",
+      "publicKey": "tnZFsXxJJf_8hKUOPIwloJoGVYgbCii1juk0qWUqLFU"
+    },
+    {
+      "keyId": "rumahl-apps-2026-2",
+      "publisherId": "com.rumahl",
+      "publicKey": "0KW8UVB5Zy-2QULhoXHdNe_3em8yOpzlZfUQ24a12gk"
+    }
+  ],
+  "revokedPublishers": [],
+  "revokedKeys": []
+}

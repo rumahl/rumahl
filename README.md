@@ -23,8 +23,10 @@ The repository is split into independent platform components including the
 domain core, platform APIs and services, authentication, persistence, and the
 rumahl OS frontend.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the system overview and
-[`docs/architecture`](docs/architecture/) for detailed architecture documents.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system overview,
+[`docs/architecture`](docs/architecture/) for detailed architecture documents
+and [`docs/release-checklist.md`](docs/release-checklist.md) for the release
+blockers.
 
 ## Current development milestone
 

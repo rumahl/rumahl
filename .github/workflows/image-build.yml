@@ -33,10 +33,11 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'rumahl_qemu_x86_64_defconfig' }}
+    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'rumahl_x86_64_uefi_defconfig' || inputs.target || 'rumahl_qemu_x86_64_defconfig' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
+      TARGET: ${{ startsWith(github.ref, 'refs/tags/v') && 'rumahl_x86_64_uefi_defconfig' || inputs.target || 'rumahl_qemu_x86_64_defconfig' }}
       RUMAHL_BUILDROOT_JOBS: '4'
       RUMAHL_BUILDROOT_SOURCE: /mnt/rumahl-build/buildroot
       RUMAHL_BUILDROOT_OUTPUT: /mnt/rumahl-build/output
@@ -61,7 +62,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes \
             build-essential cpio unzip rsync bc file wget patch gettext gawk \
-            libncurses-dev libelf-dev libssl-dev acl attr ccache
+            libncurses-dev libelf-dev libssl-dev acl attr ccache zstd
 
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
@@ -84,25 +85,45 @@ jobs:
             ~/.cache/buildroot
             ~/.cargo/registry
             ~/.cargo/git
-          key: buildroot-${{ inputs.target || 'rumahl_qemu_x86_64_defconfig' }}-${{ hashFiles('platform-buildroot/image/buildroot-source.json', 'Cargo.lock') }}
+          key: buildroot-${{ startsWith(github.ref, 'refs/tags/v') && 'rumahl_x86_64_uefi_defconfig' || inputs.target || 'rumahl_qemu_x86_64_defconfig' }}-${{ hashFiles('platform-buildroot/image/buildroot-source.json', 'Cargo.lock') }}
           restore-keys: |
-            buildroot-${{ inputs.target || 'rumahl_qemu_x86_64_defconfig' }}-
+            buildroot-${{ startsWith(github.ref, 'refs/tags/v') && 'rumahl_x86_64_uefi_defconfig' || inputs.target || 'rumahl_qemu_x86_64_defconfig' }}-
             buildroot-
 
       - name: Build the image
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p /mnt/rumahl-build "$RUMAHL_BUILDROOT_SOURCE" /mnt/rumahl-build/dl
+          version_args=()
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            version_args=(--version "${GITHUB_REF_NAME#v}")
+          fi
           platform-buildroot/image/build.sh \
-            --defconfig "${{ inputs.target || 'rumahl_qemu_x86_64_defconfig' }}" \
+            --defconfig "$TARGET" \
             --config-fragment platform-buildroot/image/ccache.fragment \
-            --download /mnt/rumahl-build/dl
+            --download /mnt/rumahl-build/dl \
+            "${version_args[@]}"
+
+      - name: Compress and checksum the release image
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          image="$RUMAHL_BUILDROOT_OUTPUT/images/rumahl-disk.img"
+          compressed="$RUMAHL_BUILDROOT_OUTPUT/images/rumahl-os-${version}.img.zst"
+          zstd -T0 -19 --force "$image" -o "$compressed"
+          (cd "$RUMAHL_BUILDROOT_OUTPUT/images" && sha256sum "rumahl-os-${version}.img.zst" > SHA256SUMS)
+          ls -lh "$compressed" "$RUMAHL_BUILDROOT_OUTPUT/images/SHA256SUMS"
 
       - name: Report image artifacts
         run: |
           ls -lh "$RUMAHL_BUILDROOT_OUTPUT/images" || true
           df -h /
 
-      - name: Upload image artifacts
+      - name: Upload development image artifact
+        if: startsWith(github.ref, 'refs/tags/v') == false
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rumahl-os-image-${{ inputs.target || 'rumahl_qemu_x86_64_defconfig' }}
@@ -110,3 +131,45 @@ jobs:
             ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/*
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload release image artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rumahl-os-release
+          path: |
+            ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/rumahl-os-*.img.zst
+            ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rumahl-os-release
+          path: release
+
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          notes="$(printf '%s\n' "rumahl OS ${version}" "" "Install with platform-buildroot/image/flash.sh <image> <device> --grow." "The SHA-256 checksum is attached. System updates are disabled unless the image ships the privileged updater.")"
+          prerelease=()
+          case "$tag" in *-alpha*|*-beta*|*-rc*) prerelease=(--prerelease) ;; esac
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "rumahl OS ${version}" --notes "$notes" "${prerelease[@]}"
+          fi
+          gh release upload "$tag" release/* --clobber

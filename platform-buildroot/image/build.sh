@@ -34,7 +34,9 @@ Options:
   --download DIR    directory that caches the source archive
                     (default: the parent of --source)
   --jobs N          parallel build jobs (default: $RUMAHL_BUILDROOT_JOBS or nproc)
-  --trust-store FILE  bake a development package trust store into the image
+  --trust-store FILE  override the package trust store (default:
+                      platform-buildroot/deployment/package-trust-store.json)
+  --version VERSION   version written into platform.env (default: git describe)
   --first-boot-env FILE  bake an unattended first-boot setup file (dev only)
   --config-fragment FILE  merge a Kconfig fragment after the defconfig
                     (repeatable; used for BR2_CCACHE, see image/ccache.fragment)
@@ -75,7 +77,10 @@ source="${RUMAHL_BUILDROOT_SOURCE:-$repo/buildroot/buildroot-$version}"
 output="${RUMAHL_BUILDROOT_OUTPUT:-$repo/buildroot/output}"
 artifacts="${RUMAHL_ARTIFACTS:-$repo/buildroot/artifacts}"
 jobs="${RUMAHL_BUILDROOT_JOBS:-$(nproc)}"
-trust_store=""
+trust_store="$repo/platform-buildroot/deployment/package-trust-store.json"
+[ -f "$trust_store" ] || trust_store=""
+os_version="$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)"
+os_version="${os_version#v}"
 first_boot_env=""
 config_fragments=()
 
@@ -88,6 +93,7 @@ while [ "$#" -gt 0 ]; do
     --download) download="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --trust-store) trust_store="$2"; shift 2 ;;
+    --version) os_version="$2"; shift 2 ;;
     --first-boot-env) first_boot_env="$2"; shift 2 ;;
     --config-fragment) config_fragments+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -137,7 +143,9 @@ if [ "${#config_fragments[@]}" -gt 0 ]; then
   for fragment in "${config_fragments[@]}"; do
     [ -f "$fragment" ] || die "config fragment not found: $fragment"
     echo "==> Merging config fragment $(basename "$fragment")"
-    "$merge" -m "$output/.config" "$(realpath "$fragment")"
+    # -O makes merge_config.sh write the merged result back to
+    # $output/.config; with only -m it would write to ./.config.
+    "$merge" -m -O "$output" "$output/.config" "$(realpath "$fragment")"
   done
 fi
 make -C "$source" O="$output" olddefconfig
@@ -179,6 +187,7 @@ fi
 if [ -n "$first_boot_env" ]; then
   stage_args+=(--first-boot-env "$(realpath "$first_boot_env")")
 fi
+stage_args+=(--version "$os_version")
 python3 "$repo/platform-buildroot/deployment/stage.py" "${stage_args[@]}"
 
 # 7. Build the image. A previously built local package must be cleaned so it

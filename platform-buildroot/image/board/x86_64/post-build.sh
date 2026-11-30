@@ -15,6 +15,11 @@ fi
 rm -rf "$target/root"
 install -d -m 0700 "$target/rumahl" "$target/rumahl/root"
 install -d -m 0755 "$target/home" "$target/apps"
+# The kernel enables unprivileged user namespaces. bubblewrap must not carry
+# setuid root; the supervisor itself runs with NoNewPrivileges.
+if [ -e "$target/usr/bin/bwrap" ]; then
+    chmod 0755 "$target/usr/bin/bwrap"
+fi
 mkdir -p "$target/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/nginx.service "$target/etc/systemd/system/multi-user.target.wants/nginx.service"
 if [ -e "$target/usr/lib/systemd/system/docker.service" ]; then
@@ -42,3 +47,11 @@ fi
 # Headless installations need a serial login after first-boot setup.
 mkdir -p "$target/etc/systemd/system/getty.target.wants"
 ln -sf /usr/lib/systemd/system/serial-getty@.service "$target/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"
+
+# Correct time is required for TLS (store, updates) and audit timestamps. The
+# board may have no RTC battery.
+if [ -e "$target/usr/lib/systemd/system/systemd-timesyncd.service" ]; then
+    mkdir -p "$target/etc/systemd/system/sysinit.target.wants"
+    ln -sf /usr/lib/systemd/system/systemd-timesyncd.service \
+        "$target/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
+fi

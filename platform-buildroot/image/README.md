@@ -139,10 +139,13 @@ exercise the sealed secret-store key):
 platform-buildroot/image/boot-uefi.sh --output <repo>/buildroot/uefi-output --tpm
 ```
 
-On a real device the first boot runs an interactive console setup on
-`/dev/console` (HDMI or serial) and asks for the admin account, display name,
-hostname and password. It creates the device CA, an initial TLS certificate and
-the first local account. If a TPM 2.0 device is present it seals a random
+On a real device the first boot prepares the device CA, the initial TLS
+certificate, the state directories and (when a TPM is present) the sealed
+secret-store key. The first account is created in the browser: open
+`https://<device-ip>/`, complete the setup form (admin username, display name,
+device name, password with at least 6 characters) and sign in. The setup form is
+only available while no local account exists. Unattended images can still bake
+`first-boot.env` with `FIRST_BOOT_PASSWORD` to create the account on boot. If a TPM 2.0 device is present it seals a random
 32-byte secret-store key and persists it at handle `0x81000001` (no PCR policy
 yet). The host-config broker then adds the current IP SANs. If
 `first-boot.env` was baked in, the setup runs unattended; `FIRST_BOOT_WIFI_*`
@@ -194,9 +197,9 @@ Pass `--tpm` to `boot.sh` to start `swtpm` and attach a TPM 2.0 device. This
 only supplies the device: creating the sealed platform key object that
 `RUMAHL_SECRET_KEY_OBJECT` references remains device lifecycle work, and the
 secret store fails closed until it is provisioned. Container app installation
-needs the running Docker engine, the `rumahl-app-network` unit and the
-`rumahl-runtime-supervisor` service; the platform service never talks to
-Docker directly.
+needs the running Docker engine and the `rumahl-runtime-supervisor` service;
+the supervisor creates a labelled network per installation and the platform
+service never talks to Docker directly.
 
 Dynamic app ports are allocated at runtime and persisted on the data disk.
 To reach an installed app from the host in the development VM, forward the port

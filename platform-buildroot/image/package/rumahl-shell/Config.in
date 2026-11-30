@@ -7,6 +7,7 @@ config BR2_PACKAGE_RUMAHL_SHELL
     select BR2_PACKAGE_ATTR
     select BR2_PACKAGE_E2FSPROGS
     select BR2_PACKAGE_DOCKER_CLI
+    select BR2_PACKAGE_BUBBLEWRAP
     depends on BR2_INIT_SYSTEMD
     depends on BR2_PACKAGE_NODEJS
     depends on BR2_PACKAGE_NGINX_HTTP_SSL_MODULE
@@ -14,6 +15,7 @@ config BR2_PACKAGE_RUMAHL_SHELL
     depends on BR2_PACKAGE_NGINX_HTTP_PROXY_MODULE
     depends on BR2_PACKAGE_NGINX_HTTP_REWRITE_MODULE
     depends on BR2_PACKAGE_NGINX_HTTP_LIMIT_REQ_MODULE
+    depends on BR2_PACKAGE_NGINX_HTTP_AUTH_REQUEST_MODULE
     help
       Install a staged, target-matching platform binary, bundled renderer,
       client assets and service configuration. TLS certificates, a password
