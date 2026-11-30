@@ -11,6 +11,7 @@ use axum::{
 };
 use rand::Rng;
 use rumahl_core::{AppId, InstallationId, PackagePath, SessionId};
+use serde::Serialize;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +21,10 @@ pub struct CatalogApp {
     pub title: String,
     pub version: String,
     pub launchable: bool,
+    /// The app's publisher or signing key was revoked. Installed state is kept
+    /// so the user can still inspect or uninstall it, but launch and runtime
+    /// control are denied.
+    pub revoked: bool,
     /// Permission ids the installed app's manifest declares, exposed so the
     /// shell can gate the app <-> OS bridge per method.
     pub capabilities: Vec<String>,
@@ -31,7 +36,8 @@ pub struct CatalogApp {
     pub connectors: Vec<String>,
 }
 /// One permission an app's manifest requests, typed for the shell's consent view.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppPermissionRequestInfo {
     pub permission: String,
     /// `user-selected`, `explicit`, `user-own`, `app-private`, `family-shared`
@@ -142,7 +148,8 @@ pub enum AppFileDeny {
     QuotaExceeded,
 }
 /// One rendered setting declared by an app manifest, typed for the shell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettingInfo {
     pub key: String,
     pub title: String,
@@ -152,10 +159,83 @@ pub struct AppSettingInfo {
     pub required: bool,
     pub options: Vec<AppSettingOptionInfo>,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettingOptionInfo {
     pub value: String,
     pub label: String,
+}
+/// The verified, signed description of a package before installation.
+///
+/// This is derived from the exact manifest bytes the signature covers, not
+/// from store index metadata. It intentionally carries no image digest: the
+/// image is imported only during install. `artifact_sha256` is the archive
+/// digest from the signed file list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackagePreview {
+    pub app_id: String,
+    pub title: String,
+    pub version: String,
+    pub publisher_id: String,
+    pub signing_key_id: String,
+    /// SHA-256 of the exact signed `package.json` bytes.
+    pub manifest_sha256: String,
+    /// `web`, `container` or `native`.
+    pub runtime: String,
+    /// `on-demand` or `always-on`.
+    pub lifecycle: String,
+    /// False when the signed manifest would fail install-time validation.
+    pub installable: bool,
+    pub validation_error: Option<String>,
+    pub permissions: Vec<AppPermissionRequestInfo>,
+    pub settings: Vec<AppSettingInfo>,
+    pub container: Option<ContainerPackagePreview>,
+    /// Native artifact metadata; execution is still rejected.
+    pub native: Option<NativePackagePreview>,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    /// Stable warning codes; the shell owns the user-facing copy.
+    pub warnings: Vec<String>,
+}
+/// Container-specific facts from the signed manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerPackagePreview {
+    pub artifact_path: String,
+    /// Size of the Docker/OCI archive in bytes.
+    pub artifact_bytes: u64,
+    /// SHA-256 of the archive from the signed file list.
+    pub artifact_sha256: String,
+    /// `None` for a headless container app without an HTTP endpoint.
+    pub endpoint: Option<ContainerEndpointPreview>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePackagePreview {
+    pub artifact_path: String,
+    pub artifact_bytes: u64,
+    pub artifact_sha256: String,
+    /// Target ABI, for example `x86_64-unknown-linux-gnu`.
+    pub abi: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerEndpointPreview {
+    pub protocol: String,
+    /// Port inside the container, never a host port.
+    pub port: u16,
+    pub path: String,
+    pub health: Option<String>,
+}
+/// A preview plus the one-time token that authorizes installing a non-web
+/// package whose exact manifest was previewed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackagePreviewResponse {
+    pub preview_version: u32,
+    pub preview: PackagePreview,
+    pub token: String,
 }
 /// The manifest-declared settings for one installed app plus the values the
 /// user has stored. Secrets are represented only by their key: the plaintext
@@ -244,6 +324,9 @@ pub enum AppData {
 pub enum AppAccessError {
     Denied,
     Unavailable,
+    /// The package previewed by the user is missing, stale or for different
+    /// bytes. Non-web installs always require this consent.
+    ConsentRequired,
 }
 /// The runtime activation state of an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +341,12 @@ impl RuntimeState {
             Self::Stopped => "stopped",
         }
     }
+}
+/// The HTTP surface of a container app that the app host proxies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerEndpointInfo {
+    /// Absolute path the app serves its UI under, usually `/`.
+    pub path: String,
 }
 /// A runtime control action requested for an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +372,15 @@ pub struct ImportedApp {
 pub struct AppAsset {
     pub bytes: Vec<u8>,
     pub content_type: &'static str,
+}
+/// The response to one app-host request.
+pub enum AppHostResponse {
+    /// A static package asset served by the platform.
+    Asset(AppAsset),
+    /// The launch token was valid for a container app. The platform hands the
+    /// browser an app-scoped session cookie and redirects to the app root, so
+    /// absolute subresource paths work after the first navigation.
+    ContainerLaunch { location: String, cookie: String },
 }
 /// A resource reference supplied with a capability invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,6 +427,15 @@ pub trait AppProvider: Send + Sync + 'static {
         identity: ShellIdentity,
         installation: InstallationId,
     ) -> Result<String, AppAccessError>;
+    /// The declared HTTP endpoint of a container app. Providers without a
+    /// container host return `None`, which keeps container launch closed.
+    fn container_endpoint(
+        &self,
+        _identity: ShellIdentity,
+        _installation: InstallationId,
+    ) -> Result<Option<ContainerEndpointInfo>, AppAccessError> {
+        Ok(None)
+    }
     /// Resolves a Tier B surface declaration to its signed web entrypoint.
     /// Fails closed when the app has no such surface or it is data-only.
     fn surface_entrypoint(
@@ -474,6 +581,43 @@ pub trait AppProvider: Send + Sync + 'static {
     ) -> Result<ImportedApp, AppAccessError> {
         Err(AppAccessError::Unavailable)
     }
+    /// Verifies a signed package and returns its signed description without
+    /// installing. Providers without a verifier fail closed.
+    fn preview_package(
+        &self,
+        _identity: ShellIdentity,
+        _files: Vec<PackageUploadFile>,
+    ) -> Result<PackagePreviewResponse, AppAccessError> {
+        Err(AppAccessError::Unavailable)
+    }
+    /// Installs a package with the consent token issued by `preview_package`.
+    /// Providers that do not support preview keep the old install behavior.
+    fn import_package_consented(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        _consent: Option<&str>,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.import_package(identity, files)
+    }
+    /// Installs a signed package without a user session (OS update scheduler).
+    /// Providers must verify the app is an existing installation of `user` and
+    /// keep the update web-only; the default denies every request.
+    fn system_import_update(
+        &self,
+        _user: rumahl_core::UserId,
+        _files: Vec<PackageUploadFile>,
+        _expected_id: &str,
+    ) -> Result<ImportedApp, AppAccessError> {
+        Err(AppAccessError::Denied)
+    }
+    /// Catalog without a live session, for the update scheduler only.
+    fn system_catalog(
+        &self,
+        _user: rumahl_core::UserId,
+    ) -> Result<Vec<CatalogApp>, AppAccessError> {
+        Err(AppAccessError::Denied)
+    }
     /// Authorizes and delivers a capability invocation to the providing app.
     /// Fails closed when no dispatcher is wired.
     fn invoke_capability(
@@ -575,6 +719,9 @@ struct Lease {
     installation: InstallationId,
     /// `Some` for a Tier B surface lease; `None` for a normal window lease.
     surface: Option<String>,
+    /// `Some` for a container app: the path the browser is redirected to
+    /// after the launch token is exchanged for an app-scoped cookie.
+    container_path: Option<String>,
     expires: Instant,
 }
 /// Resolves the dynamic port a hosted app uses for IP-based access.
@@ -594,6 +741,8 @@ pub struct AppAccess {
     ports: Option<Arc<dyn AppPortProvider>>,
     leases: Mutex<HashMap<String, Lease>>,
     policies: Option<Arc<dyn crate::PolicyEngine>>,
+    /// OS-owned install jobs; they outlive any single shell request.
+    pub install_jobs: Arc<crate::install_jobs::InstallJobs>,
 }
 pub struct AppLaunch {
     pub app: CatalogApp,
@@ -816,6 +965,7 @@ impl AppAccess {
             ports,
             leases: Mutex::new(HashMap::new()),
             policies: None,
+            install_jobs: Arc::new(crate::install_jobs::InstallJobs::new()),
         })
     }
     /// Attach the policy engine so consented app file writes respect the
@@ -1072,12 +1222,37 @@ impl AppAccess {
             RuntimeAction::Stop => self.provider.stop_runtime(identity, app.installation_id),
         }
     }
+    pub fn preview_package(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+    ) -> Result<PackagePreviewResponse, AppAccessError> {
+        self.provider.preview_package(identity, files)
+    }
     pub fn import_package(
         &self,
         identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
     ) -> Result<ImportedApp, AppAccessError> {
-        self.provider.import_package(identity, files)
+        self.provider
+            .import_package_consented(identity, files, consent)
+    }
+    /// OS-initiated update install (no session); providers enforce update-only.
+    pub fn system_import_update(
+        &self,
+        user: rumahl_core::UserId,
+        files: Vec<PackageUploadFile>,
+        expected_id: &str,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.provider.system_import_update(user, files, expected_id)
+    }
+    /// OS-initiated catalog read (no session), used by the update scheduler.
+    pub fn system_catalog(
+        &self,
+        user: rumahl_core::UserId,
+    ) -> Result<Vec<CatalogApp>, AppAccessError> {
+        self.provider.system_catalog(user)
     }
     pub fn invoke_capability(
         &self,
@@ -1104,8 +1279,29 @@ impl AppAccess {
                 app.id == id && app.installation_id.to_string() == installation && app.launchable
             })
             .ok_or(AppAccessError::Denied)?;
-        let entry = self.provider.entrypoint(identity, app.installation_id)?;
-        PackagePath::parse(&entry).map_err(|_| AppAccessError::Unavailable)?;
+        let (entry, container_path) = if app.runtime == "container" {
+            // Starting is idempotent and bounded by the supervisor's readiness
+            // check, so renewing a lease never launches a second instance.
+            let endpoint = self
+                .provider
+                .container_endpoint(identity, app.installation_id)?
+                .ok_or(AppAccessError::Denied)?;
+            if !valid_container_path(&endpoint.path) {
+                return Err(AppAccessError::Unavailable);
+            }
+            let state = self
+                .provider
+                .start_runtime(identity, app.installation_id)
+                .map_err(|_| AppAccessError::Unavailable)?;
+            if state != RuntimeState::Running {
+                return Err(AppAccessError::Unavailable);
+            }
+            (String::new(), Some(endpoint.path))
+        } else {
+            let entry = self.provider.entrypoint(identity, app.installation_id)?;
+            PackagePath::parse(&entry).map_err(|_| AppAccessError::Unavailable)?;
+            (entry, None)
+        };
         let mut leases = self
             .leases
             .lock()
@@ -1119,6 +1315,7 @@ impl AppAccess {
                     lease.identity == identity
                         && lease.installation == app.installation_id
                         && lease.surface.is_none()
+                        && lease.container_path == container_path
                 })
                 .ok_or(AppAccessError::Denied)?;
             previous.to_owned()
@@ -1142,11 +1339,15 @@ impl AppAccess {
                 identity,
                 installation: app.installation_id,
                 surface: None,
+                container_path: container_path.clone(),
                 expires: now + Duration::from_secs(90),
             },
         );
         let authority = self.launch_authority(app.installation_id, shell_host)?;
-        let frame_url = format!("https://{authority}/launch/{token}/{entry}");
+        let frame_url = match container_path {
+            Some(path) => format!("https://{authority}/launch/{token}{path}"),
+            None => format!("https://{authority}/launch/{token}/{entry}"),
+        };
         Ok(AppLaunch {
             app,
             lease: token,
@@ -1206,6 +1407,7 @@ impl AppAccess {
                 identity,
                 installation: app.installation_id,
                 surface: Some(surface_id.to_owned()),
+                container_path: None,
                 expires: now + Duration::from_secs(90),
             },
         );
@@ -1221,7 +1423,7 @@ impl AppAccess {
         })
     }
 
-    pub fn resource(&self, host: &str, path: &str) -> Result<AppAsset, AppAccessError> {
+    pub fn resource(&self, host: &str, path: &str) -> Result<AppHostResponse, AppAccessError> {
         let rest = path
             .strip_prefix("/launch/")
             .ok_or(AppAccessError::Denied)?;
@@ -1229,7 +1431,6 @@ impl AppAccess {
         if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(AppAccessError::Denied);
         }
-        PackagePath::parse(asset).map_err(|_| AppAccessError::Denied)?;
         let lease = self
             .leases
             .lock()
@@ -1241,8 +1442,77 @@ impl AppAccess {
         if !self.host_matches_installation(host, lease.installation) {
             return Err(AppAccessError::Denied);
         }
+        if let Some(location) = lease.container_path {
+            return Ok(AppHostResponse::ContainerLaunch {
+                location,
+                cookie: container_session_cookie(lease.installation, token),
+            });
+        }
+        PackagePath::parse(asset).map_err(|_| AppAccessError::Denied)?;
         self.provider
             .asset(lease.identity, lease.installation, asset)
+            .map(AppHostResponse::Asset)
+    }
+
+    /// Validates the app-scoped cookie that nginx sends as an auth subrequest.
+    /// The cookie is the launch token; it is bound to one installation and
+    /// expires with the lease.
+    pub fn authorize_container(
+        &self,
+        host: &str,
+        cookie_header: Option<&str>,
+    ) -> Result<(), AppAccessError> {
+        let Some(installation) = self.installation_for_authority(host) else {
+            return Err(AppAccessError::Denied);
+        };
+        let name = format!("__Host-rumahl_app_{installation}");
+        let Some(cookie_header) = cookie_header else {
+            return Err(AppAccessError::Denied);
+        };
+        let token = cookie_header.split(';').find_map(|pair| {
+            let (key, value) = pair.trim().split_once('=')?;
+            (key == name).then_some(value)
+        });
+        let Some(token) = token else {
+            return Err(AppAccessError::Denied);
+        };
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(AppAccessError::Denied);
+        }
+        let leases = self
+            .leases
+            .lock()
+            .map_err(|_| AppAccessError::Unavailable)?;
+        leases
+            .get(token)
+            .filter(|lease| {
+                lease.expires > Instant::now()
+                    && lease.installation == installation
+                    && lease.container_path.is_some()
+            })
+            .map(|_| ())
+            .ok_or(AppAccessError::Denied)
+    }
+
+    fn installation_for_authority(&self, authority: &str) -> Option<InstallationId> {
+        if let Some((id, _)) = authority.split_once('.')
+            && let Ok(installation) = InstallationId::parse(id)
+        {
+            return self
+                .host_matches_installation(authority, installation)
+                .then_some(installation);
+        }
+        // Device-IP app access uses an allocated TLS port instead of a
+        // per-installation host name. IPv4 addresses contain dots, so this
+        // branch must be reachable even when `split_once` matched.
+        let (_, port) = split_ip_port(authority)?;
+        let installation = self
+            .ports
+            .as_ref()?
+            .installation_for_port(port)
+            .and_then(|value| InstallationId::parse(&value).ok())?;
+        self.host_matches_installation(authority, installation)
+            .then_some(installation)
     }
     pub fn asset_response(&self, host: &str, asset: AppAsset) -> Response {
         let mut response = Response::new(Body::from(asset.bytes));
@@ -1285,6 +1555,7 @@ pub fn app_error(error: AppAccessError) -> Response {
     *response.status_mut() = match error {
         AppAccessError::Denied => StatusCode::NOT_FOUND,
         AppAccessError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        AppAccessError::ConsentRequired => StatusCode::CONFLICT,
     };
     response
         .headers_mut()
@@ -1318,6 +1589,27 @@ fn split_ip_port(authority: &str) -> Option<(&str, u16)> {
     Some((host, port))
 }
 
+/// The manifest endpoint parser already normalizes paths; this is the last
+/// line of defence before a path becomes a redirect target or proxy prefix.
+fn container_session_cookie(installation: InstallationId, token: &str) -> String {
+    // A session cookie: the launch token itself expires with the 90-second
+    // lease, and the shell renews that lease while the app window is open.
+    format!("__Host-rumahl_app_{installation}={token}; Path=/; HttpOnly; Secure; SameSite=Lax")
+}
+
+fn valid_container_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path != "/launch"
+        && !path.starts_with("/launch/")
+        && path != "/_rumahl/authorize"
+        && !path.contains('%')
+        && !path.contains("//")
+        && !path.split('/').any(|segment| matches!(segment, "." | ".."))
+        && path
+            .chars()
+            .all(|character| character.is_ascii_graphic() && !matches!(character, '?' | '#' | '\\'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1335,6 +1627,7 @@ mod tests {
                     title: "Test".into(),
                     version: "1.0.0".into(),
                     launchable: true,
+                    revoked: false,
                     capabilities: vec!["com.rumahl.os.window".into()],
                     runtime: "web".into(),
                     lifecycle: "on-demand".into(),
@@ -1473,6 +1766,201 @@ mod tests {
             })
         }
     }
+    struct ContainerProvider {
+        owner: ShellIdentity,
+        installation: InstallationId,
+    }
+    impl AppProvider for ContainerProvider {
+        fn catalog(&self, identity: ShellIdentity) -> Result<Vec<CatalogApp>, AppAccessError> {
+            Ok(if identity == self.owner {
+                vec![CatalogApp {
+                    id: "org.jellyfin.server".into(),
+                    installation_id: self.installation,
+                    title: "Jellyfin".into(),
+                    version: "1.0.0".into(),
+                    launchable: true,
+                    revoked: false,
+                    capabilities: vec![],
+                    runtime: "container".into(),
+                    lifecycle: "on-demand".into(),
+                    connectors: vec![],
+                }]
+            } else {
+                vec![]
+            })
+        }
+        fn entrypoint(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+        ) -> Result<String, AppAccessError> {
+            Err(AppAccessError::Denied)
+        }
+        fn container_endpoint(
+            &self,
+            identity: ShellIdentity,
+            installation: InstallationId,
+        ) -> Result<Option<ContainerEndpointInfo>, AppAccessError> {
+            Ok(
+                (identity == self.owner && installation == self.installation).then_some(
+                    ContainerEndpointInfo {
+                        path: "/app".into(),
+                    },
+                ),
+            )
+        }
+        fn start_runtime(
+            &self,
+            identity: ShellIdentity,
+            installation: InstallationId,
+        ) -> Result<RuntimeState, AppAccessError> {
+            if identity == self.owner && installation == self.installation {
+                Ok(RuntimeState::Running)
+            } else {
+                Err(AppAccessError::Denied)
+            }
+        }
+        fn asset(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+            _: &str,
+        ) -> Result<AppAsset, AppAccessError> {
+            Err(AppAccessError::Denied)
+        }
+        fn settings(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+        ) -> Result<Vec<AppSettingInfo>, AppAccessError> {
+            Ok(vec![])
+        }
+        fn data(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+            _: &str,
+        ) -> Result<AppData, AppAccessError> {
+            Err(AppAccessError::Denied)
+        }
+    }
+
+    #[test]
+    fn container_launch_exchanges_the_token_for_an_app_scoped_cookie() {
+        let owner = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let installation = InstallationId::new();
+        let access = AppAccess::new(
+            Arc::new(ContainerProvider {
+                owner,
+                installation,
+            }),
+            &Url::parse("https://localhost:8443").unwrap(),
+            &[Url::parse("https://localhost:8443").unwrap()],
+            &["apps.localhost".to_owned()],
+            None,
+        )
+        .unwrap();
+        let launch = access
+            .launch(
+                owner,
+                "org.jellyfin.server",
+                &installation.to_string(),
+                None,
+                "localhost:8443",
+            )
+            .unwrap();
+        let url = Url::parse(&launch.frame_url).unwrap();
+        let host = access.authority(installation);
+        assert!(launch.frame_url.ends_with("/app"));
+
+        let AppHostResponse::ContainerLaunch { location, cookie } =
+            access.resource(&host, url.path()).unwrap()
+        else {
+            panic!("expected a container redirect");
+        };
+        assert_eq!(location, "/app");
+        assert!(cookie.starts_with(&format!("__Host-rumahl_app_{installation}=")));
+        assert!(cookie.contains("HttpOnly"));
+        assert!(cookie.contains("Secure"));
+        assert!(access.authorize_container(&host, Some(&cookie)).is_ok());
+        assert!(access.authorize_container(&host, None).is_err());
+        assert!(
+            access
+                .authorize_container("other.apps.localhost:8443", Some(&cookie))
+                .is_err()
+        );
+        assert!(
+            access
+                .resource("other.apps.localhost:8443", url.path())
+                .is_err()
+        );
+    }
+
+    struct FixedPorts(InstallationId);
+    impl AppPortProvider for FixedPorts {
+        fn ensure_port(&self, _installation: &str) -> Option<u16> {
+            Some(30443)
+        }
+        fn port_for(&self, installation: &str) -> Option<u16> {
+            (installation == self.0.to_string()).then_some(30443)
+        }
+        fn installation_for_port(&self, port: u16) -> Option<String> {
+            (port == 30443).then(|| self.0.to_string())
+        }
+        fn all_ports(&self) -> Vec<u16> {
+            vec![30443]
+        }
+    }
+
+    #[test]
+    fn device_ip_app_host_authorizes_the_same_cookie() {
+        let owner = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let installation = InstallationId::new();
+        let access = AppAccess::new(
+            Arc::new(ContainerProvider {
+                owner,
+                installation,
+            }),
+            &Url::parse("https://127.0.0.1:8443").unwrap(),
+            &[Url::parse("https://127.0.0.1:8443").unwrap()],
+            &["apps.127.0.0.1".to_owned()],
+            Some(Arc::new(FixedPorts(installation))),
+        )
+        .unwrap();
+        let launch = access
+            .launch(
+                owner,
+                "org.jellyfin.server",
+                &installation.to_string(),
+                None,
+                "127.0.0.1",
+            )
+            .unwrap();
+        let url = Url::parse(&launch.frame_url).unwrap();
+        let authority = url.host_str().unwrap().to_owned() + ":30443";
+        let AppHostResponse::ContainerLaunch { cookie, .. } =
+            access.resource(&authority, url.path()).unwrap()
+        else {
+            panic!("expected a container redirect");
+        };
+        assert!(
+            access
+                .authorize_container(&authority, Some(&cookie))
+                .is_ok()
+        );
+        assert!(
+            access
+                .authorize_container("127.0.0.1:30444", Some(&cookie))
+                .is_err()
+        );
+    }
+
     #[test]
     fn import_delegates_to_the_provider() {
         let owner = ShellIdentity {
@@ -1498,6 +1986,7 @@ mod tests {
                     path: "package.json".into(),
                     bytes: b"{}".to_vec(),
                 }],
+                None,
             )
             .unwrap();
         assert_eq!(imported.installation_id, installation);
@@ -1721,7 +2210,10 @@ mod tests {
                 .frame_url,
             launch.frame_url
         );
-        let response = access.asset_response(&host, access.resource(&host, url.path()).unwrap());
+        let AppHostResponse::Asset(asset) = access.resource(&host, url.path()).unwrap() else {
+            panic!("expected a static asset");
+        };
+        let response = access.asset_response(&host, asset);
         assert_eq!(response.headers()["access-control-allow-origin"], "null");
         assert!(
             !response
@@ -1904,12 +2396,16 @@ mod tests {
             )
             .unwrap();
         let authority = format!("{installation}.apps.localhost:8443");
-        let asset = access
+        let asset = match access
             .resource(
                 &authority,
                 &format!("/launch/{}/web/surface.html", surface.lease),
             )
-            .unwrap();
+            .unwrap()
+        {
+            AppHostResponse::Asset(asset) => asset,
+            AppHostResponse::ContainerLaunch { .. } => panic!("expected a static asset"),
+        };
         assert_eq!(asset.content_type, "text/html; charset=utf-8");
         assert!(
             access

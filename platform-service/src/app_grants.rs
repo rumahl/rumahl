@@ -196,7 +196,7 @@ fn grant_info(grant: &PermissionGrant) -> AppGrantInfo {
     }
 }
 
-fn scope_name(scope: PermissionScope) -> &'static str {
+pub(crate) fn scope_name(scope: PermissionScope) -> &'static str {
     match scope {
         PermissionScope::AppPrivate => "app-private",
         PermissionScope::UserOwn => "user-own",

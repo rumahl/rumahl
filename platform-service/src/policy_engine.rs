@@ -62,6 +62,19 @@ impl PolicyEngine for LocalPolicyEngine {
             .unwrap_or(false)
     }
 
+    fn native_enabled(&self) -> bool {
+        self.effective_device(&key("rumahl.apps.native_enabled"))
+            .as_bool()
+            .unwrap_or(false)
+    }
+
+    fn native_publishers(&self) -> Vec<String> {
+        self.effective_device(&key("rumahl.apps.native_publishers"))
+            .as_list()
+            .unwrap_or_default()
+            .to_vec()
+    }
+
     fn full_access_themes_allowed(&self) -> bool {
         self.effective_device(&key("rumahl.os.allow_full_access_themes"))
             .as_bool()
@@ -179,6 +192,8 @@ mod tests {
             rumahl_core::DEFAULT_APP_STORAGE_QUOTA_BYTES
         );
         assert!(engine.allowed_publishers().is_empty());
+        assert!(!engine.native_enabled());
+        assert!(engine.native_publishers().is_empty());
     }
 
     #[test]
@@ -232,6 +247,22 @@ mod tests {
                 Some(rumahl_core::PolicyValue::Boolean(false)),
             )
             .unwrap();
+        store
+            .set_assignment(
+                rumahl_core::PolicySubject::Device,
+                key("rumahl.apps.native_enabled"),
+                Some(rumahl_core::PolicyValue::Boolean(true)),
+            )
+            .unwrap();
+        store
+            .set_assignment(
+                rumahl_core::PolicySubject::Device,
+                key("rumahl.apps.native_publishers"),
+                Some(rumahl_core::PolicyValue::List(vec![
+                    "com.rumahl".to_owned(),
+                ])),
+            )
+            .unwrap();
         drop(store);
 
         let engine = LocalPolicyEngine::open(&path).unwrap();
@@ -241,5 +272,7 @@ mod tests {
         assert_eq!(engine.password_rules().minimum_characters, 24);
         assert_eq!(engine.password_rules().required_character_classes, 3);
         assert_eq!(engine.allowed_publishers(), vec!["com.rumahl".to_owned()]);
+        assert!(engine.native_enabled());
+        assert_eq!(engine.native_publishers(), vec!["com.rumahl".to_owned()]);
     }
 }

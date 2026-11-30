@@ -1,8 +1,8 @@
 [Unit]
 Description=rumahl OS app runtime supervisor
 Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
-Wants=docker.service rumahl-app-network.service
-After=docker.service rumahl-app-network.service
+Wants=docker.service
+After=docker.service
 StartLimitIntervalSec=60
 StartLimitBurst=10
 
@@ -10,13 +10,13 @@ StartLimitBurst=10
 Type=simple
 User=rumahl-runtime
 Group=rumahl-runtime-control
-SupplementaryGroups=docker
+SupplementaryGroups=docker rumahl-apps
 RuntimeDirectory=rumahl-runtime-supervisor
 RuntimeDirectoryMode=0750
 StateDirectory=rumahl-runtime-images
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/usr/bin/rumahl-runtime-supervisor --docker /usr/bin/docker --runtime-root /run/rumahl-runtime-supervisor --image-root /var/lib/rumahl-runtime-images --network rumahl-apps --instance system --control-socket /run/rumahl-runtime-supervisor/control.sock --secret-socket /run/rumahl-runtime-supervisor/secrets.sock --image-socket /run/rumahl-runtime-supervisor/images.sock --platform-user rumahl-platform --apps-root /apps --channel-dir /run/rumahl-platform/channel
+ExecStart=/usr/bin/rumahl-runtime-supervisor --docker /usr/bin/docker --runtime-root /run/rumahl-runtime-supervisor --image-root /var/lib/rumahl-runtime-images --native-root /var/lib/rumahl-runtime-images/native --native-socket /run/rumahl-runtime-supervisor/native.sock --bwrap /usr/bin/bwrap --network rumahl-apps --instance system --control-socket /run/rumahl-runtime-supervisor/control.sock --secret-socket /run/rumahl-runtime-supervisor/secrets.sock --image-socket /run/rumahl-runtime-supervisor/images.sock --platform-user rumahl-platform --apps-root /apps --channel-dir /run/rumahl-platform/channel
 Restart=always
 RestartSec=2s
 TimeoutStopSec=15s
@@ -27,6 +27,8 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
+# The supervisor creates per-service volumes below the app data directory.
+ReadWritePaths=/apps
 ProtectClock=true
 ProtectKernelLogs=true
 ProtectKernelModules=true
@@ -35,7 +37,12 @@ ProtectControlGroups=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictRealtime=true
-RestrictAddressFamilies=AF_UNIX
+# The supervisor needs Unix sockets plus private Docker bridge ranges for
+# readiness probes of each app container. Its Docker socket is already the
+# privileged boundary; this unit does not add network privileges of its own.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressAllow=localhost 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16
+IPAddressDeny=any
 SystemCallArchitectures=native
 
 [Install]

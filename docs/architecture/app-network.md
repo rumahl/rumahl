@@ -141,3 +141,12 @@ consent or an upstream failure; the app must not interpret these as success.
 - No direct app socket, no cookie/session sharing and no native bridge.
 - No network access from an app that did not declare the capability, even if
   the user approved an origin earlier for another app.
+
+## Container apps
+
+A container app that declares `com.rumahl.os.network` gets a normal
+per-installation Docker bridge with outbound connectivity. Without the
+permission the bridge is `--internal` and has no default route. The same
+signed declaration is shown in the install preview; there is no separate
+per-origin brokered consent for container traffic yet. See
+[app hosting](app-hosting.md#container-apps-and-the-app-host-proxy).

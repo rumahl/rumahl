@@ -33,40 +33,51 @@ const RECORD_FILE_MODE: u32 = 0o600;
 pub(crate) struct RuntimeRecord {
     pub image: String,
     pub environment: Vec<(String, String)>,
+    /// Service id to immutable local image, in manifest order.
+    pub services: Vec<(String, String)>,
 }
 
 impl RuntimeRecord {
     fn from_published(published: &PublishedInstall) -> Option<Self> {
-        let PublishedInstall::Container {
-            image, environment, ..
-        } = published
-        else {
+        let PublishedInstall::Container { images } = published else {
             return None;
         };
+        let first = images.first()?;
         Some(Self {
-            image: image.as_str().to_owned(),
-            environment: environment
+            image: first.image.as_str().to_owned(),
+            environment: first
+                .environment
                 .iter()
                 .map(|entry: &ImportEnvironment| (entry.name.clone(), entry.value.clone()))
+                .collect(),
+            services: images
+                .iter()
+                .map(|image| (image.service.clone(), image.image.as_str().to_owned()))
                 .collect(),
         })
     }
 
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "version": 1,
+            "version": 2,
             "image": self.image,
             "environment": self
                 .environment
                 .iter()
                 .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
                 .collect::<Vec<_>>(),
+            "services": self
+                .services
+                .iter()
+                .map(|(service, image)| serde_json::json!({"service": service, "image": image}))
+                .collect::<Vec<_>>(),
         })
     }
 
     fn from_json(value: serde_json::Value) -> Option<Self> {
         let object = value.as_object()?;
-        if object.len() != 3 || object.get("version") != Some(&serde_json::json!(1)) {
+        let version = object.get("version")?.as_u64()?;
+        if !matches!(version, 1 | 2) {
             return None;
         }
         let image = object.get("image")?.as_str()?;
@@ -96,9 +107,30 @@ impl RuntimeRecord {
             }
             environment.push((name.to_owned(), value.to_owned()));
         }
+        let mut services = Vec::new();
+        if version == 2 {
+            let entries = object.get("services")?.as_array()?;
+            if entries.len() > 8 {
+                return None;
+            }
+            for entry in entries {
+                let record = entry.as_object()?;
+                if record.len() != 2 {
+                    return None;
+                }
+                let service = record.get("service")?.as_str()?;
+                let image = record.get("image")?.as_str()?;
+                if service.is_empty() || service.len() > 63 || image.is_empty() || image.len() > 512
+                {
+                    return None;
+                }
+                services.push((service.to_owned(), image.to_owned()));
+            }
+        }
         Some(Self {
             image: image.to_owned(),
             environment,
+            services,
         })
     }
 }
@@ -215,12 +247,14 @@ mod tests {
 
     fn container_install(environment: Vec<(String, String)>) -> PublishedInstall {
         PublishedInstall::Container {
-            images: 1,
-            image: DockerImageReference::parse(format!("sha256:{}", "a".repeat(64))).unwrap(),
-            environment: environment
-                .into_iter()
-                .map(|(name, value)| ImportEnvironment { name, value })
-                .collect(),
+            images: vec![rumahl_platform_buildroot::PublishedContainerImage {
+                service: "main".to_owned(),
+                image: DockerImageReference::parse(format!("sha256:{}", "a".repeat(64))).unwrap(),
+                environment: environment
+                    .into_iter()
+                    .map(|(name, value)| ImportEnvironment { name, value })
+                    .collect(),
+            }],
         }
     }
 

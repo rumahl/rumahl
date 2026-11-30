@@ -7,12 +7,16 @@ mod docker_image_channel;
 mod docker_image_importer;
 mod docker_runtime_target;
 mod namespace_secret_target;
+mod native_artifact_channel;
+mod native_artifact_importer;
+mod native_runtime_target;
 mod os_events;
 mod os_layout;
 mod package_importer;
 mod runtime_provider;
 mod runtime_secret_server;
 mod runtime_secrets;
+mod runtime_target_router;
 mod staged_docker_image_resolver;
 mod staged_docker_image_writer;
 #[cfg(test)]
@@ -30,12 +34,29 @@ pub use docker_image_importer::{
     MAX_IMAGE_ENV_LINE_BYTES, StagedImage, StagedImageEnvironment,
 };
 pub use docker_runtime_target::{
-    DockerImageReference, DockerImageReferenceError, DockerImageResolver, DockerRuntimeTarget,
-    DockerRuntimeTargetConfig, DockerRuntimeTargetConfigError, DockerRuntimeTargetError,
+    ContainerImageSource, DockerImageReference, DockerImageReferenceError, DockerImageResolver,
+    DockerRuntimeTarget, DockerRuntimeTargetConfig, DockerRuntimeTargetConfigError,
+    DockerRuntimeTargetError,
 };
 pub use namespace_secret_target::{
     NamespaceRuntimeSecretTarget, NamespaceRuntimeSecretTargetConfig,
     NamespaceRuntimeSecretTargetConfigError, NamespaceRuntimeSecretTargetError,
+};
+pub use native_artifact_channel::{
+    UnixNativeArtifactImporter, UnixNativeArtifactImporterConfig,
+    UnixNativeArtifactImporterConfigError, UnixNativeArtifactImporterError,
+    UnixNativeArtifactServer, UnixNativeArtifactServerConfig, UnixNativeArtifactServerConfigError,
+    UnixNativeArtifactServerError,
+};
+pub use native_artifact_importer::{
+    MAX_NATIVE_ARTIFACT_BYTES, NativeArtifactImporter, NativeArtifactReadError,
+    NativeArtifactStore, NativeArtifactStoreConfig, NativeArtifactStoreConfigError,
+    NativeArtifactStoreError, NativeArtifactTarget, NativeArtifactUnavailable,
+    StagedNativeArtifact, UnavailableNativeArtifactImporter, read_staged_native_artifact,
+};
+pub use native_runtime_target::{
+    NativeRuntimeTarget, NativeRuntimeTargetConfig, NativeRuntimeTargetConfigError,
+    NativeRuntimeTargetError,
 };
 pub use os_events::{append_os_event, os_event_spool_path, report_os_event};
 pub use os_layout::{
@@ -43,14 +64,15 @@ pub use os_layout::{
     USER_DIRECTORIES,
 };
 pub use package_importer::{
-    InstalledPackage, PackageImportError, PackageImporter, PackageImporterConfig,
-    PackageImporterConfigError, PublishedInstall,
+    InstalledPackage, NativeTrustPolicy, PackageImportError, PackageImporter,
+    PackageImporterConfig, PackageImporterConfigError, PublishedContainerImage, PublishedInstall,
 };
 pub use runtime_provider::{
-    RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeInstallationSpec,
-    UnixAppRuntimeProvider, UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderConfigError,
-    UnixAppRuntimeProviderError, UnixRuntimeControlServer, UnixRuntimeControlServerConfig,
-    UnixRuntimeControlServerConfigError, UnixRuntimeControlServerError,
+    RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeEndpointAddress,
+    RuntimeEndpointAddressError, RuntimeInstallationSpec, RuntimeSpecFlags, UnixAppRuntimeProvider,
+    UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderConfigError, UnixAppRuntimeProviderError,
+    UnixRuntimeControlServer, UnixRuntimeControlServerConfig, UnixRuntimeControlServerConfigError,
+    UnixRuntimeControlServerError,
 };
 pub use runtime_secret_server::{
     RuntimeOidcClientSecret, RuntimeSecretRemoval, RuntimeSecretTarget, RuntimeSecretTargetOutcome,
@@ -61,6 +83,7 @@ pub use runtime_secrets::{
     UnixRuntimeSecretDelivery, UnixRuntimeSecretDeliveryConfig,
     UnixRuntimeSecretDeliveryConfigError, UnixRuntimeSecretDeliveryError,
 };
+pub use runtime_target_router::{RuntimeTargetRouter, RuntimeTargetRouterError};
 pub use staged_docker_image_resolver::{
     StagedDockerImageResolver, StagedDockerImageResolverConfig,
     StagedDockerImageResolverConfigError, StagedDockerImageResolverError,

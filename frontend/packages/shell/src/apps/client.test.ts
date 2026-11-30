@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { controlAppRuntime, fetchAppRuntime, invokeCapability, launchApp, parseAppData, parseAppSettings, parseCapabilityInvocation, parseCatalog, parseImport, parseLaunch, parseSurfaceFrame, requestSurfaceFrame, SafeModeError, uninstallApp } from "./client";
+import { controlAppRuntime, fetchAppRuntime, invokeCapability, launchApp, parseAppData, parseAppSettings, parseCapabilityInvocation, parseCatalog, parseImport, parseLaunch, parseSurfaceFrame, previewPackage, importPackage, PreviewRequiredError, requestSurfaceFrame, SafeModeError, uninstallApp } from "./client";
 const app = { id: "com.rumahl.notes", installationId: "01990000-0000-7000-8000-000000000001", title: "Notes", version: "1.0.0", launchable: true };
 const lease = "a".repeat(64);
 const launch = { launchVersion: 1, id: app.id, installationId: app.installationId, lease, frameUrl: `https://${app.installationId}.apps.localhost:8443/launch/${lease}/web/index.html`, renewAfterSeconds: 30 };
@@ -36,10 +36,11 @@ describe("installed app contracts", () => {
     expect(() => parseLaunch({ ...launch, renewAfterSeconds: 99999 }, app, "https://localhost:8443")).toThrow();
   });
   it("accepts declared capabilities and lifecycle, and rejects malformed ones", () => {
-    const withMeta = { ...app, capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] };
-    expect(parseCatalog({ catalogVersion: 1, apps: [withMeta] })[0]).toMatchObject({ capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] });
+    const withMeta = { ...app, revoked: true, capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] };
+    expect(parseCatalog({ catalogVersion: 1, apps: [withMeta] })[0]).toMatchObject({ revoked: true, capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] });
     expect(parseCatalog({ catalogVersion: 1, apps: [{ ...app }] })[0]?.capabilities).toBeUndefined();
     const cases = [
+      { ...app, revoked: "yes" },
       { ...app, capabilities: "window" },
       { ...app, capabilities: [""] },
       { ...app, capabilities: ["x".repeat(300)] },
@@ -179,5 +180,90 @@ describe("installed app contracts", () => {
       { ...file, text: 42 },
     ];
     for (const value of cases) expect(() => parseAppData(value)).toThrow();
+  });
+
+  it("parses a signed container preview and requires its consent token", async () => {
+    const preview = {
+      previewVersion: 1,
+      token: "a".repeat(43),
+      preview: {
+        appId: "org.jellyfin.server",
+        title: "Jellyfin",
+        version: "1.0.0",
+        publisherId: "org.jellyfin",
+        signingKeyId: "key-1",
+        manifestSha256: "b".repeat(64),
+        runtime: "container",
+        lifecycle: "on-demand",
+        installable: true,
+        validationError: null,
+        permissions: [{ permission: "com.rumahl.os.window", scope: "user-own", required: true, reason: "Show a window" }],
+        settings: [{ key: "server.url", title: "Server URL", description: null, kind: "text", required: true, options: [] }],
+        container: {
+          artifactPath: "runtime/server.oci",
+          artifactBytes: 1234,
+          artifactSha256: "c".repeat(64),
+          endpoint: { protocol: "http", port: 8096, path: "/", health: "/health" },
+        },
+        native: null,
+        fileCount: 2,
+        totalBytes: 1234,
+        warnings: ["container-network-unrestricted"],
+      },
+    };
+    const request = (async () => new Response(JSON.stringify(preview), { status: 200, headers: { "content-type": "application/json" } })) as unknown as ShellRequest;
+    const parsed = await previewPackage(request, [{ path: "package.json", content: "e30=" }], "device", new AbortController().signal, "store");
+    expect(parsed.preview.runtime).toBe("container");
+    expect(parsed.preview.container?.endpoint?.port).toBe(8096);
+    expect(parsed.token).toHaveLength(43);
+
+    const withoutToken = { ...preview, token: "" };
+    const noToken = (async () => new Response(JSON.stringify(withoutToken), { status: 200, headers: { "content-type": "application/json" } })) as unknown as ShellRequest;
+    await expect(previewPackage(noToken, [{ path: "package.json", content: "e30=" }], "device", new AbortController().signal)).rejects.toThrow();
+  });
+  it("parses a native preview as sandboxed artifact metadata", async () => {
+    const preview = {
+      previewVersion: 1,
+      token: "t".repeat(43),
+      preview: {
+        appId: "com.rumahl.native",
+        title: "Native",
+        version: "1.0.0",
+        publisherId: "com.rumahl",
+        signingKeyId: "key-1",
+        manifestSha256: "d".repeat(64),
+        runtime: "native",
+        lifecycle: "on-demand",
+        installable: true,
+        validationError: null,
+        permissions: [],
+        settings: [],
+        container: null,
+        native: {
+          artifactPath: "runtime/app",
+          artifactBytes: 6,
+          artifactSha256: "e".repeat(64),
+          abi: "x86_64-unknown-linux-gnu",
+        },
+        fileCount: 1,
+        totalBytes: 6,
+        warnings: ["native-sandboxed", "native-headless", "native-network-isolated"],
+      },
+    };
+    const request = (async () => new Response(JSON.stringify(preview), { status: 200, headers: { "content-type": "application/json" } })) as unknown as ShellRequest;
+    const parsed = await previewPackage(request, [{ path: "package.json", content: "e30=" }], "device", new AbortController().signal);
+    expect(parsed.preview.runtime).toBe("native");
+    expect(parsed.preview.installable).toBe(true);
+    expect(parsed.preview.native?.abi).toBe("x86_64-unknown-linux-gnu");
+    expect(parsed.token).toHaveLength(43);
+  });
+  it("sends the preview token on import and maps a stale preview to PreviewRequiredError", async () => {
+    const calls: { body: unknown }[] = [];
+    const request = (async (_url: string, init?: RequestInit) => {
+      calls.push({ body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify({ error: "preview-required" }), { status: 409, headers: { "content-type": "application/json" } });
+    }) as unknown as ShellRequest;
+    await expect(importPackage(request, [{ path: "package.json", content: "e30=" }], "device", new AbortController().signal, "store", "token-1")).rejects.toBeInstanceOf(PreviewRequiredError);
+    expect(calls[0]?.body).toMatchObject({ previewToken: "token-1", installOrigin: "store" });
   });
 });

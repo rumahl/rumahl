@@ -46,6 +46,8 @@ pub enum PackageVerificationError {
     Manifest(PackageManifestError),
     Signature(SignatureEnvelopeError),
     UnknownSigningKey,
+    RevokedPublisher,
+    RevokedSigningKey,
     InvalidSignature,
     Walk {
         path: String,
@@ -114,6 +116,15 @@ impl PackageVerifier {
         let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
             .map_err(PackageVerificationError::Signature)?;
 
+        if self
+            .trust_store
+            .is_publisher_revoked(manifest.publisher_id())
+        {
+            return Err(PackageVerificationError::RevokedPublisher);
+        }
+        if self.trust_store.is_key_revoked(envelope.key_id()) {
+            return Err(PackageVerificationError::RevokedSigningKey);
+        }
         let verifying_key = self
             .trust_store
             .verifying_key(manifest.publisher_id(), envelope.key_id())
@@ -331,6 +342,8 @@ impl fmt::Display for PackageVerificationError {
             Self::UnknownSigningKey => {
                 write!(f, "package is signed by an unknown or untrusted key")
             }
+            Self::RevokedPublisher => write!(f, "package publisher is revoked"),
+            Self::RevokedSigningKey => write!(f, "package signing key is revoked"),
             Self::InvalidSignature => write!(f, "package signature does not verify"),
             Self::Walk { path, source } => {
                 write!(f, "package path '{path}' could not be read: {source}")
@@ -386,6 +399,8 @@ impl Error for PackageVerificationError {
             | Self::DocumentNotRegular(_)
             | Self::DocumentTooLarge(_)
             | Self::UnknownSigningKey
+            | Self::RevokedPublisher
+            | Self::RevokedSigningKey
             | Self::InvalidSignature
             | Self::NonUtf8Name
             | Self::TooManyFiles

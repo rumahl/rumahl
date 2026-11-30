@@ -27,6 +27,55 @@ impl BrokerAppPorts {
         }
     }
 
+    /// Reads the broker endpoints from the deployment environment. Missing or
+    /// relative paths leave container HTTP endpoints unavailable rather than
+    /// guessing a socket.
+    pub fn from_env() -> Option<Self> {
+        let socket = std::env::var_os("RUMAHL_HOST_CONFIG_SOCKET").map(PathBuf::from)?;
+        let ports_file = std::env::var_os("RUMAHL_APP_PORTS_FILE").map(PathBuf::from)?;
+        if !socket.is_absolute() || !ports_file.is_absolute() {
+            return None;
+        }
+        Some(Self::new(socket, ports_file))
+    }
+
+    /// Registers the supervisor-discovered container address as this
+    /// installation's nginx upstream. The broker validates that it is a
+    /// private address and rewrites the generated server block.
+    pub fn set_upstream(&self, installation: &str, host: &str, port: u16) -> bool {
+        let response = self.request(&serde_json::json!({
+            "op": "set-upstream",
+            "installation": installation,
+            "host": host,
+            "port": port,
+        }));
+        let accepted = response
+            .as_ref()
+            .and_then(|response| response.get("ok").and_then(|value| value.as_bool()))
+            == Some(true);
+        if let Ok(mut cache) = self.cache.lock() {
+            *cache = None;
+        }
+        accepted
+    }
+
+    /// Releases the app's public and upstream ports after uninstall. Returns
+    /// false when the broker is unavailable; the caller keeps its own cleanup
+    /// authoritative and never treats this as a reason to retain app data.
+    pub fn release(&self, installation: &str) -> bool {
+        let released = self
+            .request(&serde_json::json!({
+                "op": "release",
+                "installation": installation,
+            }))
+            .and_then(|response| response.get("ok").and_then(|value| value.as_bool()))
+            == Some(true);
+        if let Ok(mut cache) = self.cache.lock() {
+            *cache = None;
+        }
+        released
+    }
+
     fn load(&self) -> HashMap<String, u16> {
         let mut cache = self
             .cache
@@ -128,5 +177,62 @@ impl AppPortProvider for BrokerAppPorts {
         ports.sort_unstable();
         ports.dedup();
         ports
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn registers_upstreams_and_releases_through_the_broker() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("control.sock");
+        let ports_file = directory.path().join("ports.json");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            for (expected, response) in [
+                ("set-upstream", r#"{"ok":true}"#.to_owned()),
+                ("release", r#"{"ok":true}"#.to_owned()),
+            ] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(
+                    value.get("op").and_then(|value| value.as_str()),
+                    Some(expected)
+                );
+                assert_eq!(
+                    value.get("installation").and_then(|value| value.as_str()),
+                    Some("01990000-0000-7000-8000-000000000001")
+                );
+                if expected == "set-upstream" {
+                    assert_eq!(
+                        value.get("host").and_then(|value| value.as_str()),
+                        Some("172.30.0.2")
+                    );
+                    assert_eq!(
+                        value.get("port").and_then(|value| value.as_u64()),
+                        Some(30443)
+                    );
+                }
+                use std::io::Write;
+                let mut stream = stream;
+                stream.write_all(response.as_bytes()).unwrap();
+                stream.write_all(b"\n").unwrap();
+            }
+        });
+
+        let client = BrokerAppPorts::new(socket, ports_file);
+        assert!(client.set_upstream("01990000-0000-7000-8000-000000000001", "172.30.0.2", 30443));
+        assert!(client.release("01990000-0000-7000-8000-000000000001"));
+        server.join().unwrap();
+
+        // A closed broker is never treated as an accepted upstream.
+        assert!(!client.set_upstream("01990000-0000-7000-8000-000000000001", "172.30.0.2", 30443));
     }
 }

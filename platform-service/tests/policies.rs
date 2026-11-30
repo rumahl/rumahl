@@ -244,7 +244,9 @@ async fn administrators_manage_groups_and_assignments() {
             "rumahl.files.max_file_bytes",
             "rumahl.files.durable_grants",
             "rumahl.apps.storage_quota_bytes",
-            "rumahl.apps.allowed_publishers"
+            "rumahl.apps.allowed_publishers",
+            "rumahl.apps.native_enabled",
+            "rumahl.apps.native_publishers"
         ]
     );
     assert_eq!(value["assignments"].as_array().unwrap().len(), 0);
@@ -738,6 +740,7 @@ impl rumahl_platform_web::AppProvider for GateApps {
             title: "Gate".into(),
             version: "1.0.0".into(),
             launchable: true,
+            revoked: false,
             capabilities: Vec::new(),
             runtime: "web".into(),
             lifecycle: "on-demand".into(),

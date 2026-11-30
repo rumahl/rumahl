@@ -36,6 +36,9 @@ pub enum AuditAction {
     AppInstalled,
     AppUninstalled,
     AppImported,
+    /// A native package was described while the default-deny trust policy
+    /// rejected it, or the package itself cannot run on this host.
+    NativeExecutionDenied,
     // Capability use by sandboxed programs.
     CapabilityInvoked,
     CapabilityDenied,
@@ -76,6 +79,7 @@ impl AuditAction {
             Self::AppInstalled => "app-installed",
             Self::AppUninstalled => "app-uninstalled",
             Self::AppImported => "app-imported",
+            Self::NativeExecutionDenied => "native-execution-denied",
             Self::CapabilityInvoked => "capability-invoked",
             Self::CapabilityDenied => "capability-denied",
             Self::GrantIssued => "grant-issued",
@@ -111,6 +115,7 @@ impl AuditAction {
             "app-installed" => Self::AppInstalled,
             "app-uninstalled" => Self::AppUninstalled,
             "app-imported" => Self::AppImported,
+            "native-execution-denied" => Self::NativeExecutionDenied,
             "capability-invoked" => Self::CapabilityInvoked,
             "capability-denied" => Self::CapabilityDenied,
             "grant-issued" => Self::GrantIssued,
@@ -342,6 +347,7 @@ mod tests {
             AuditAction::AppInstalled,
             AuditAction::AppUninstalled,
             AuditAction::AppImported,
+            AuditAction::NativeExecutionDenied,
             AuditAction::CapabilityInvoked,
             AuditAction::CapabilityDenied,
             AuditAction::GrantIssued,

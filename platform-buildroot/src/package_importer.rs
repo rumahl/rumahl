@@ -12,12 +12,16 @@ use rumahl_app_packages::{
 };
 use rumahl_core::{
     AppDatabaseProvider, AppId, AppOperation, AppOperationKind, AppOperationRepository,
-    AppRuntimeProvider, InMemoryGrantStore, InstallationId, PackagePath,
+    AppRuntimeProvider, InMemoryGrantStore, InstallationId, NativeArtifact, PackagePath,
     PlatformSnapshotRepository, PlatformState, RuntimeEntrypointTarget, RuntimeKind, SecretStore,
+    native_abi_matches_host,
 };
 use rumahl_oidc_provider::{InstalledAppOriginResolver, OidcClientRepository};
 
-use crate::{ContainerImageImporter, DockerImageReference, StagedImage, StagedImageEnvironment};
+use crate::{
+    ContainerImageImporter, DockerImageReference, NativeArtifactImporter, StagedImageEnvironment,
+    UnavailableNativeArtifactImporter,
+};
 
 #[derive(Debug, Clone)]
 pub struct PackageImporterConfig {
@@ -32,11 +36,32 @@ pub enum PackageImporterConfigError {
     AssetRoot(WebAssetPublisherConfigError),
 }
 
+/// The device's native-execution trust decision. Default deny: native
+/// execution is disabled and no publisher is allowed until an administrator
+/// opts in. Even an allowed package still has no execution path today.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativeTrustPolicy {
+    pub enabled: bool,
+    pub publishers: Vec<String>,
+}
+
 /// Coordinates verification with publication for one package.
-pub struct PackageImporter<I> {
+pub struct PackageImporter<I, N = UnavailableNativeArtifactImporter> {
     verifier: PackageVerifier,
     assets: WebAssetPublisher,
     image_importer: I,
+    native_importer: N,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedContainerImage {
+    /// The signed service id, or `main` for a legacy single artifact.
+    pub service: String,
+    /// The resolved local image reference for an embedded artifact, or the
+    /// digest-pinned registry reference for a registry service.
+    pub image: DockerImageReference,
+    /// The image's own configuration environment, captured at import.
+    pub environment: Vec<StagedImageEnvironment>,
 }
 
 /// What a publish call produced, depending on the declared runtime.
@@ -44,12 +69,15 @@ pub struct PackageImporter<I> {
 pub enum PublishedInstall {
     Web(PublishedAssets),
     Container {
-        /// Number of declared container artifacts.
-        images: usize,
-        /// The immutable image reference the runtime resolves for this app.
-        image: DockerImageReference,
-        /// The image's own configuration environment, captured at import.
-        environment: Vec<StagedImageEnvironment>,
+        /// Every image the runtime will resolve, in manifest order.
+        images: Vec<PublishedContainerImage>,
+    },
+    Native {
+        /// The signed package-relative executable path.
+        artifact_path: String,
+        artifact_bytes: u64,
+        artifact_sha256: String,
+        abi: String,
     },
 }
 
@@ -71,9 +99,18 @@ pub enum PackageImportError {
     UnsupportedRuntime(RuntimeKind),
     MissingWebEntrypoint,
     MissingContainerArtifact,
+    MissingNativeArtifact,
     /// The publisher allowlist policy does not include this package's
     /// publisher.
     PublisherNotAllowed,
+    /// Native execution is disabled by the device policy.
+    NativeTrustDenied,
+    /// Native execution is enabled, but this publisher is not allowlisted.
+    NativePublisherNotAllowed,
+    /// The signed executable targets a different architecture or OS.
+    NativeAbiMismatch(String),
+    /// Staging the executable through the supervisor failed.
+    NativeArtifactImport(Box<dyn Error + Send + Sync + 'static>),
 }
 
 impl PackageImporterConfig {
@@ -90,7 +127,7 @@ impl PackageImporterConfig {
     }
 }
 
-impl<I> PackageImporter<I> {
+impl<I> PackageImporter<I, UnavailableNativeArtifactImporter> {
     pub fn new(
         config: PackageImporterConfig,
         image_importer: I,
@@ -104,7 +141,21 @@ impl<I> PackageImporter<I> {
             verifier: PackageVerifier::new(trust_store),
             assets: WebAssetPublisher::new(config.assets),
             image_importer,
+            native_importer: UnavailableNativeArtifactImporter,
         })
+    }
+}
+
+impl<I, N> PackageImporter<I, N> {
+    /// Enables native package publication through the supervisor's artifact
+    /// socket. Without this, native installs remain fail-closed.
+    pub fn with_native_artifacts<N2>(self, native_importer: N2) -> PackageImporter<I, N2> {
+        PackageImporter {
+            verifier: self.verifier,
+            assets: self.assets,
+            image_importer: self.image_importer,
+            native_importer,
+        }
     }
 
     pub fn verify(&self, package_root: &Path) -> Result<VerifiedPackage, PackageImportError> {
@@ -114,7 +165,11 @@ impl<I> PackageImporter<I> {
     }
 }
 
-impl<I: ContainerImageImporter> PackageImporter<I> {
+impl<I, N> PackageImporter<I, N>
+where
+    I: ContainerImageImporter,
+    N: NativeArtifactImporter,
+{
     /// Publishes a verified package for the given installation.
     ///
     /// Web runtimes publish their asset tree; container runtimes import the
@@ -136,27 +191,57 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                 Ok(PublishedInstall::Web(published))
             }
             RuntimeKind::Container => {
-                let artifacts = container_artifacts(package)?;
-                let mut staged: Option<StagedImage> = None;
-                for artifact in &artifacts {
-                    let image = self
-                        .image_importer
-                        .stage_image(installation_id, package_root, artifact)
-                        .map_err(|error| PackageImportError::ImageImport(Box::new(error)))?;
-                    // A container app runs exactly one image; the runtime
-                    // spec refuses more. Report the staged image the runtime
-                    // would resolve to, keeping the artifact count for
-                    // diagnostics.
-                    staged = Some(image);
+                let runtime = package.manifest().app().runtime();
+                if runtime.has_services() {
+                    // Registry images are pulled by the supervisor at prepare
+                    // time. The signed manifest already pins each digest, so
+                    // publishing only records the declared references.
+                    let mut images = Vec::with_capacity(runtime.services().len());
+                    for service in runtime.services() {
+                        let image = DockerImageReference::parse(service.image().as_str())
+                            .map_err(|error| PackageImportError::ImageImport(Box::new(error)))?;
+                        images.push(PublishedContainerImage {
+                            service: service.id().as_str().to_owned(),
+                            image,
+                            environment: Vec::new(),
+                        });
+                    }
+                    return Ok(PublishedInstall::Container { images });
                 }
-                let staged = staged.expect("container artifacts are non-empty");
+                let artifacts = container_artifacts(package)?;
+                let artifact = artifacts
+                    .first()
+                    .ok_or(PackageImportError::MissingContainerArtifact)?;
+                let staged = self
+                    .image_importer
+                    .stage_image(installation_id, package_root, artifact)
+                    .map_err(|error| PackageImportError::ImageImport(Box::new(error)))?;
                 Ok(PublishedInstall::Container {
-                    images: artifacts.len(),
-                    image: staged.reference().clone(),
-                    environment: staged.environment().to_vec(),
+                    images: vec![PublishedContainerImage {
+                        service: "main".to_owned(),
+                        image: staged.reference().clone(),
+                        environment: staged.environment().to_vec(),
+                    }],
                 })
             }
-            kind => Err(PackageImportError::UnsupportedRuntime(kind)),
+            RuntimeKind::Native => {
+                let artifact = native_artifact(package)?;
+                if !native_abi_matches_host(artifact.abi()) {
+                    return Err(PackageImportError::NativeAbiMismatch(
+                        artifact.abi().to_owned(),
+                    ));
+                }
+                let staged = self
+                    .native_importer
+                    .stage_artifact(installation_id, package_root, artifact)
+                    .map_err(|error| PackageImportError::NativeArtifactImport(Box::new(error)))?;
+                Ok(PublishedInstall::Native {
+                    artifact_path: artifact.path().as_str().to_owned(),
+                    artifact_bytes: staged.bytes(),
+                    artifact_sha256: staged.sha256().to_owned(),
+                    abi: staged.abi().to_owned(),
+                })
+            }
         }
     }
 
@@ -178,6 +263,7 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
         state: &mut PlatformState,
         grants: &mut InMemoryGrantStore,
         allowed_publishers: &[String],
+        native_trust: &NativeTrustPolicy,
     ) -> Result<InstalledPackage, PackageImportError>
     where
         J: AppOperationRepository,
@@ -202,6 +288,24 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                 .any(|publisher| publisher == manifest.publisher_id().as_str())
         {
             return Err(PackageImportError::PublisherNotAllowed);
+        }
+        if manifest.runtime().kind() == RuntimeKind::Native {
+            if !native_trust.enabled {
+                return Err(PackageImportError::NativeTrustDenied);
+            }
+            if !native_trust
+                .publishers
+                .iter()
+                .any(|publisher| publisher == manifest.publisher_id().as_str())
+            {
+                return Err(PackageImportError::NativePublisherNotAllowed);
+            }
+            let artifact = native_artifact(&verified)?;
+            if !native_abi_matches_host(artifact.abi()) {
+                return Err(PackageImportError::NativeAbiMismatch(
+                    artifact.abi().to_owned(),
+                ));
+            }
         }
         let app_id = verified.manifest().app().app_id().clone();
         let update_from = state
@@ -309,9 +413,35 @@ fn require_web_entrypoints(package: &VerifiedPackage) -> Result<(), PackageImpor
 #[cfg(test)]
 fn published_container_environment(published: &PublishedInstall) -> &[StagedImageEnvironment] {
     match published {
-        PublishedInstall::Container { environment, .. } => environment,
-        PublishedInstall::Web(_) => &[],
+        PublishedInstall::Container { images } => images
+            .first()
+            .map(|image| image.environment.as_slice())
+            .unwrap_or(&[]),
+        PublishedInstall::Web(_) | PublishedInstall::Native { .. } => &[],
     }
+}
+
+fn native_artifact(package: &VerifiedPackage) -> Result<&NativeArtifact, PackageImportError> {
+    let artifact = package
+        .manifest()
+        .app()
+        .runtime()
+        .entrypoints()
+        .iter()
+        .find_map(|entrypoint| entrypoint.target().native_artifact());
+    let Some(artifact) = artifact else {
+        return Err(PackageImportError::MissingNativeArtifact);
+    };
+    if !package
+        .files()
+        .iter()
+        .any(|file| file.path() == artifact.path())
+    {
+        return Err(PackageImportError::Verification(
+            PackageVerificationError::MissingFile(artifact.path().to_string()),
+        ));
+    }
+    Ok(artifact)
 }
 
 fn container_artifacts(package: &VerifiedPackage) -> Result<Vec<&PackagePath>, PackageImportError> {
@@ -377,11 +507,29 @@ impl fmt::Display for PackageImportError {
                     "container package declares no container-artifact entrypoint"
                 )
             }
+            Self::MissingNativeArtifact => {
+                write!(f, "native package declares no native-artifact entrypoint")
+            }
             Self::PublisherNotAllowed => {
                 write!(
                     f,
                     "the publisher allowlist does not include this package's publisher"
                 )
+            }
+            Self::NativeTrustDenied => {
+                write!(f, "native execution is disabled by the device policy")
+            }
+            Self::NativePublisherNotAllowed => {
+                write!(
+                    f,
+                    "the native publisher allowlist does not include this package's publisher"
+                )
+            }
+            Self::NativeAbiMismatch(abi) => {
+                write!(f, "native artifact ABI '{abi}' cannot run on this host")
+            }
+            Self::NativeArtifactImport(error) => {
+                write!(f, "native artifact staging failed: {error}")
             }
         }
     }
@@ -396,10 +544,15 @@ impl Error for PackageImportError {
             Self::ImageImport(error) => Some(error.as_ref()),
             Self::Journal(error) => Some(error.as_ref()),
             Self::Install(error) => Some(error),
+            Self::NativeArtifactImport(error) => Some(error.as_ref()),
             Self::UnsupportedRuntime(_)
             | Self::MissingWebEntrypoint
             | Self::MissingContainerArtifact
-            | Self::PublisherNotAllowed => None,
+            | Self::MissingNativeArtifact
+            | Self::PublisherNotAllowed
+            | Self::NativeTrustDenied
+            | Self::NativePublisherNotAllowed
+            | Self::NativeAbiMismatch(_) => None,
         }
     }
 }
@@ -425,9 +578,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
+        ContainerImageSource, DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
         StagedDockerImageResolver, StagedDockerImageResolverConfig, StagedDockerImageWriter,
-        test_support::unique_test_root,
+        StagedImage, StagedNativeArtifact, test_support::unique_test_root,
     };
 
     const KEY_ID: &str = "publisher-key-1";
@@ -455,6 +608,32 @@ mod tests {
             Ok(StagedImage::new(
                 reference,
                 vec![StagedImageEnvironment::parse("PATH=/usr/bin:/bin").unwrap()],
+            ))
+        }
+    }
+
+    struct TestNativeImporter {
+        native_root: PathBuf,
+    }
+
+    impl NativeArtifactImporter for TestNativeImporter {
+        type Error = std::convert::Infallible;
+
+        fn stage_artifact(
+            &self,
+            installation_id: &InstallationId,
+            _package_root: &Path,
+            artifact: &NativeArtifact,
+        ) -> Result<StagedNativeArtifact, Self::Error> {
+            let directory = self.native_root.join(installation_id.to_string());
+            fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("artifact");
+            fs::write(&path, b"binary").unwrap();
+            Ok(StagedNativeArtifact::new(
+                path,
+                "a".repeat(64),
+                artifact.abi(),
+                6,
             ))
         }
     }
@@ -640,8 +819,8 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            published,
-            PublishedInstall::Container { images: 1, .. }
+            &published,
+            PublishedInstall::Container { images } if images.len() == 1
         ));
         assert_eq!(
             published_container_environment(&published),
@@ -661,7 +840,10 @@ mod tests {
             RuntimeDescriptor::container(),
         );
         let image = resolver
-            .resolve_image(&spec, &PackagePath::parse("runtime/server.oci").unwrap())
+            .resolve_image(
+                &spec,
+                ContainerImageSource::Artifact(&PackagePath::parse("runtime/server.oci").unwrap()),
+            )
             .unwrap();
         assert_eq!(image.as_str(), format!("sha256:{}", "a".repeat(64)));
 
@@ -888,6 +1070,63 @@ mod tests {
         }
     }
 
+    /// Native installs succeed only after the artifact publisher has written
+    /// the staged executable. This mirrors the supervisor's fail-closed
+    /// prepare/activate contract without starting a real sandbox.
+    struct NativeStagingRuntime {
+        native_root: PathBuf,
+    }
+
+    impl NativeStagingRuntime {
+        fn staged(&self, installation_id: &InstallationId) -> bool {
+            self.native_root
+                .join(installation_id.to_string())
+                .join("artifact")
+                .is_file()
+        }
+    }
+
+    impl AppRuntimeProvider for NativeStagingRuntime {
+        type Error = TestError;
+
+        fn prepare_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
+            if self.staged(app.installation_id()) {
+                Ok(())
+            } else {
+                Err(TestError("native artifact is not staged"))
+            }
+        }
+
+        fn activate_installation(&self, _app: &InstalledApp) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn installation_state(
+            &self,
+            installation_id: &InstallationId,
+        ) -> Result<AppRuntimeInstallationState, Self::Error> {
+            Ok(if self.staged(installation_id) {
+                AppRuntimeInstallationState::Active
+            } else {
+                AppRuntimeInstallationState::Absent
+            })
+        }
+
+        fn deactivate_installation(
+            &self,
+            _installation_id: &InstallationId,
+        ) -> Result<bool, Self::Error> {
+            Ok(false)
+        }
+
+        fn remove_installation(
+            &self,
+            _installation_id: &InstallationId,
+        ) -> Result<bool, Self::Error> {
+            Ok(false)
+        }
+    }
+
     struct NoopOidc;
 
     impl OidcClientRepository for NoopOidc {
@@ -1012,6 +1251,20 @@ mod tests {
         )
     }
 
+    fn host_native_abi() -> String {
+        format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
+    }
+
+    fn native_package() -> SignedPackage {
+        build_package(
+            "native",
+            json!([
+                { "id": "main", "kind": "native-artifact", "path": "runtime/app", "abi": host_native_abi() },
+            ]),
+            &[("runtime/app", b"binary")],
+        )
+    }
+
     fn container_package_version(version: &str) -> SignedPackage {
         build_package_version(
             version,
@@ -1055,7 +1308,14 @@ mod tests {
         let mut grants = InMemoryGrantStore::new();
 
         let first = importer
-            .install(&runner, v1.directory.path(), &mut state, &mut grants, &[])
+            .install(
+                &runner,
+                v1.directory.path(),
+                &mut state,
+                &mut grants,
+                &[],
+                &NativeTrustPolicy::default(),
+            )
             .unwrap();
         let installation_id = *first.installation_id();
         let identity = state.installed_apps().apps()[0].identity().clone();
@@ -1083,7 +1343,14 @@ mod tests {
         // installation.
         let v2 = container_package_version("1.1.0");
         let updated = importer
-            .install(&runner, v2.directory.path(), &mut state, &mut grants, &[])
+            .install(
+                &runner,
+                v2.directory.path(),
+                &mut state,
+                &mut grants,
+                &[],
+                &NativeTrustPolicy::default(),
+            )
             .unwrap();
 
         assert_eq!(updated.installation_id(), &installation_id);
@@ -1139,6 +1406,7 @@ mod tests {
             &mut state,
             &mut grants,
             &["org.example".to_owned()],
+            &NativeTrustPolicy::default(),
         );
         assert!(matches!(
             refused,
@@ -1157,12 +1425,144 @@ mod tests {
                 &mut state,
                 &mut grants,
                 &[PUBLISHER.to_owned()],
+                &NativeTrustPolicy::default(),
             )
             .unwrap();
         assert_eq!(state.installed_apps().len(), 1);
 
         fs::remove_dir_all(asset_root).unwrap();
         fs::remove_dir_all(image_root).unwrap();
+    }
+
+    #[test]
+    fn native_install_is_default_deny_and_never_starts_a_runtime() {
+        let package = native_package();
+        let (_trust_dir, trust_store) = trust_store_file(&package);
+        let asset_root = unique_test_root('a');
+        let image_root = unique_test_root('g');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, &asset_root).unwrap(),
+            TestImageImporter {
+                image_root: image_root.clone(),
+            },
+        )
+        .unwrap();
+        let runner = AppOperationRunner::new(
+            MemoryJournal::default(),
+            NoopDatabases,
+            AppRuntimeServices::new(
+                StagingRuntime {
+                    image_root: image_root.clone(),
+                },
+                NoopSecretDelivery,
+            ),
+            NoopOidc,
+            TestOrigin,
+            MemorySnapshot::default(),
+            NoopSecrets,
+        );
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+
+        for (policy, expected) in [
+            (NativeTrustPolicy::default(), "native-trust-denied"),
+            (
+                NativeTrustPolicy {
+                    enabled: true,
+                    publishers: vec!["org.example".to_owned()],
+                },
+                "native-publisher-denied",
+            ),
+        ] {
+            let result = importer.install(
+                &runner,
+                package.directory.path(),
+                &mut state,
+                &mut grants,
+                &[],
+                &policy,
+            );
+            let label = match result {
+                Err(PackageImportError::NativeTrustDenied) => "native-trust-denied",
+                Err(PackageImportError::NativePublisherNotAllowed) => "native-publisher-denied",
+                _ => "unexpected",
+            };
+            assert_eq!(label, expected);
+            assert_eq!(state.installed_apps().len(), 0);
+            assert!(runner.journal().list_incomplete().unwrap().is_empty());
+        }
+
+        fs::remove_dir_all(asset_root).unwrap();
+        fs::remove_dir_all(image_root).unwrap();
+    }
+
+    #[test]
+    fn installs_a_native_package_after_staging_the_executable() {
+        let package = native_package();
+        let (_trust_dir, trust_store) = trust_store_file(&package);
+        let asset_root = unique_test_root('a');
+        let image_root = unique_test_root('g');
+        let native_root = unique_test_root('n');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, &asset_root).unwrap(),
+            TestImageImporter {
+                image_root: image_root.clone(),
+            },
+        )
+        .unwrap()
+        .with_native_artifacts(TestNativeImporter {
+            native_root: native_root.clone(),
+        });
+        let runner = AppOperationRunner::new(
+            MemoryJournal::default(),
+            NoopDatabases,
+            AppRuntimeServices::new(
+                NativeStagingRuntime {
+                    native_root: native_root.clone(),
+                },
+                NoopSecretDelivery,
+            ),
+            NoopOidc,
+            TestOrigin,
+            MemorySnapshot::default(),
+            NoopSecrets,
+        );
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let policy = NativeTrustPolicy {
+            enabled: true,
+            publishers: vec![PUBLISHER.to_owned()],
+        };
+
+        let installed = importer
+            .install(
+                &runner,
+                package.directory.path(),
+                &mut state,
+                &mut grants,
+                &[],
+                &policy,
+            )
+            .unwrap();
+        assert_eq!(state.installed_apps().len(), 1);
+        assert!(runner.journal().list_incomplete().unwrap().is_empty());
+        let PublishedInstall::Native {
+            artifact_path,
+            artifact_bytes,
+            artifact_sha256,
+            abi,
+        } = installed.published()
+        else {
+            panic!("expected a native publication");
+        };
+        assert_eq!(artifact_path, "runtime/app");
+        assert_eq!(*artifact_bytes, 6);
+        assert_eq!(artifact_sha256, &"a".repeat(64));
+        assert_eq!(abi, &host_native_abi());
+
+        fs::remove_dir_all(asset_root).unwrap();
+        fs::remove_dir_all(image_root).unwrap();
+        fs::remove_dir_all(native_root).unwrap();
     }
 
     #[test]
@@ -1204,6 +1604,7 @@ mod tests {
                 &mut state,
                 &mut grants,
                 &[],
+                &NativeTrustPolicy::default(),
             )
             .unwrap();
 
@@ -1214,7 +1615,7 @@ mod tests {
         );
         assert!(matches!(
             installed.published(),
-            PublishedInstall::Container { images: 1, .. }
+            PublishedInstall::Container { images } if images.len() == 1
         ));
         assert!(runner.journal().list_incomplete().unwrap().is_empty());
 

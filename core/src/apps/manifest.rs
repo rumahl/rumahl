@@ -3,7 +3,7 @@ use std::fmt;
 
 use crate::{
     AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PublisherId,
-    RuntimeDescriptor,
+    RuntimeDescriptor, RuntimeDescriptorError,
 };
 
 use super::settings::{self, AppSettingDeclaration};
@@ -76,6 +76,7 @@ pub enum AppManifestError {
     DuplicateConnector,
     DuplicateOidcClientDeclaration,
     DuplicateStreamPresentation,
+    InvalidRuntime(RuntimeDescriptorError),
 }
 
 impl AppManifest {
@@ -101,6 +102,10 @@ impl AppManifest {
         if display_name.chars().count() > 120 {
             return Err(AppManifestError::DisplayNameTooLong);
         }
+
+        runtime
+            .validate_services()
+            .map_err(AppManifestError::InvalidRuntime)?;
 
         Ok(Self {
             app_id,
@@ -444,6 +449,9 @@ impl fmt::Display for AppManifestError {
                     f,
                     "app manifest cannot declare more than one stream presentation"
                 )
+            }
+            Self::InvalidRuntime(error) => {
+                write!(f, "app runtime descriptor is invalid: {error}")
             }
         }
     }

@@ -4,11 +4,15 @@ use std::fmt;
 
 use rumahl_core::{
     AppId, AppManifest, AppSettingDeclaration, AppSettingKey, AppSettingKind, AppSettingOption,
-    AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget, ContributionId, PackagePath,
-    PermissionId, PermissionRequest, PermissionScope, PublisherId, RuntimeDescriptor,
-    RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId, RuntimeKind, RuntimeLifecycle,
-    SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot,
-    SurfaceTone,
+    AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
+    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentValue,
+    ContainerHttpEndpoint, ContainerHttpEndpointError, ContainerImageReference, ContainerNetwork,
+    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerServiceError,
+    ContainerSysctl, ContainerUser, ContainerVolume, ContributionId, NativeArtifact,
+    NativeArtifactError, PackagePath, PermissionId, PermissionRequest, PermissionScope,
+    PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
+    RuntimeKind, RuntimeLifecycle, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+    SurfaceSize, SurfaceSlot, SurfaceTone,
 };
 use serde::Deserialize;
 
@@ -82,6 +86,8 @@ pub enum PackageManifestError {
     UnexpectedEntrypointField,
     InvalidEntrypointPath,
     InvalidEndpointId,
+    InvalidContainerEndpoint(ContainerHttpEndpointError),
+    InvalidNativeArtifact(NativeArtifactError),
     InvalidFilePath,
     InvalidFileDigest,
     DuplicateFile,
@@ -95,6 +101,13 @@ pub enum PackageManifestError {
     InvalidCapability,
     InvalidConnector,
     InvalidSurface,
+    InvalidContainerImage(rumahl_core::ContainerImageReferenceError),
+    InvalidContainerService(ContainerServiceError),
+    InvalidContainerServiceId,
+    InvalidContainerServiceField(&'static str),
+    InvalidServiceEndpoint,
+    DuplicateService,
+    ContainerServicesWithPayload,
 }
 
 #[derive(Deserialize)]
@@ -187,7 +200,73 @@ struct RawSettingOption {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct RawRuntime {
     kind: String,
+    #[serde(default)]
+    services: Vec<RawService>,
     entrypoints: Vec<RawEntrypoint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawService {
+    id: String,
+    image: String,
+    #[serde(default)]
+    environment: Vec<RawEnvironment>,
+    #[serde(default)]
+    volumes: Vec<RawVolume>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    ports: Vec<RawPort>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    devices: Vec<String>,
+    #[serde(default)]
+    sysctls: Vec<RawSysctl>,
+    #[serde(default)]
+    network: Option<String>,
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    read_only_rootfs: Option<bool>,
+    #[serde(default)]
+    command: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawEnvironment {
+    name: String,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawVolume {
+    name: String,
+    path: String,
+    #[serde(default)]
+    read_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawPort {
+    container: u16,
+    host: u16,
+    #[serde(default)]
+    protocol: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawSysctl {
+    name: String,
+    value: String,
 }
 
 #[derive(Deserialize)]
@@ -195,10 +274,24 @@ struct RawRuntime {
 struct RawEntrypoint {
     id: String,
     kind: String,
+    /// Target path for `web-asset` and `container-artifact`; the HTTP path
+    /// prefix for an `endpoint` with a port.
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
     endpoint: Option<String>,
+    /// The container service an endpoint belongs to.
+    #[serde(default)]
+    service: Option<String>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    health: Option<String>,
+    /// Target ABI for a `native-artifact` entrypoint.
+    #[serde(default)]
+    abi: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -292,6 +385,10 @@ impl PackageManifest {
         // Fail closed on a manifest that the core would reject, so a parsed
         // manifest is always installable in principle.
         app.to_app_manifest(&publisher_id)?;
+
+        if app.runtime().has_services() && !files.is_empty() {
+            return Err(PackageManifestError::ContainerServicesWithPayload);
+        }
 
         Ok(Self {
             format_version: raw.format_version,
@@ -590,8 +687,33 @@ fn parse_runtime(raw: RawRuntime) -> Result<RuntimeDescriptor, PackageManifestEr
     let kind = parse_runtime_kind(&raw.kind)?;
     let mut descriptor = RuntimeDescriptor::new(kind);
 
+    let has_services = !raw.services.is_empty();
+    if has_services {
+        if kind != RuntimeKind::Container {
+            return Err(PackageManifestError::InvalidContainerServiceField(
+                "services require a container runtime",
+            ));
+        }
+        for service in raw.services {
+            let service = parse_service(service)?;
+            descriptor
+                .add_service(service)
+                .map_err(|error| match error {
+                    rumahl_core::RuntimeDescriptorError::DuplicateService => {
+                        PackageManifestError::DuplicateService
+                    }
+                    rumahl_core::RuntimeDescriptorError::InvalidService(error) => {
+                        PackageManifestError::InvalidContainerService(error)
+                    }
+                    _ => PackageManifestError::InvalidContainerServiceField(
+                        "container service is invalid",
+                    ),
+                })?;
+        }
+    }
+
     for entrypoint in raw.entrypoints {
-        let entrypoint = parse_entrypoint(entrypoint)?;
+        let entrypoint = parse_entrypoint(entrypoint, has_services)?;
         descriptor
             .add_entrypoint(entrypoint)
             .map_err(|error| match error {
@@ -601,10 +723,120 @@ fn parse_runtime(raw: RawRuntime) -> Result<RuntimeDescriptor, PackageManifestEr
                 rumahl_core::RuntimeDescriptorError::IncompatibleEntrypoint { .. } => {
                     PackageManifestError::InvalidRuntimeEntrypoint
                 }
+                _ => PackageManifestError::InvalidRuntimeEntrypoint,
             })?;
     }
 
+    descriptor
+        .validate_services()
+        .map_err(|_| PackageManifestError::InvalidServiceEndpoint)?;
+
     Ok(descriptor)
+}
+
+fn parse_service(raw: RawService) -> Result<ContainerService, PackageManifestError> {
+    let id = RuntimeEntrypointId::parse(raw.id)
+        .map_err(|_| PackageManifestError::InvalidContainerServiceId)?;
+    let image = ContainerImageReference::parse(raw.image)
+        .map_err(PackageManifestError::InvalidContainerImage)?;
+    let mut service = ContainerService::new(id, image);
+
+    let mut environment = Vec::with_capacity(raw.environment.len());
+    for entry in raw.environment {
+        let value = match (entry.value, entry.secret) {
+            (Some(value), None) => ContainerEnvironmentValue::Plain(value),
+            (None, Some(secret)) => ContainerEnvironmentValue::Secret(
+                RuntimeEntrypointId::parse(secret).map_err(|_| {
+                    PackageManifestError::InvalidContainerServiceField("secret name is invalid")
+                })?,
+            ),
+            _ => {
+                return Err(PackageManifestError::InvalidContainerServiceField(
+                    "environment entry must set exactly one of value or secret",
+                ));
+            }
+        };
+        environment.push(ContainerEnvironment::new(entry.name, value).map_err(|_| {
+            PackageManifestError::InvalidContainerServiceField("environment entry is invalid")
+        })?);
+    }
+    service = service.with_environment(environment);
+
+    let mut volumes = Vec::with_capacity(raw.volumes.len());
+    for volume in raw.volumes {
+        let name = RuntimeEntrypointId::parse(volume.name).map_err(|_| {
+            PackageManifestError::InvalidContainerServiceField("volume name is invalid")
+        })?;
+        let path = ContainerPath::parse(volume.path).map_err(|_| {
+            PackageManifestError::InvalidContainerServiceField("volume path is invalid")
+        })?;
+        volumes.push(ContainerVolume::new(name, path, volume.read_only));
+    }
+    service = service.with_volumes(volumes);
+
+    let mut dependencies = Vec::with_capacity(raw.depends_on.len());
+    for dependency in raw.depends_on {
+        dependencies.push(RuntimeEntrypointId::parse(dependency).map_err(|_| {
+            PackageManifestError::InvalidContainerServiceField("dependency id is invalid")
+        })?);
+    }
+    service = service.with_dependencies(dependencies);
+
+    let mut ports = Vec::with_capacity(raw.ports.len());
+    for port in raw.ports {
+        let protocol = ContainerPortProtocol::parse(port.protocol.as_deref().unwrap_or("tcp"))
+            .ok_or(PackageManifestError::InvalidContainerServiceField(
+                "port protocol is invalid",
+            ))?;
+        ports.push(
+            ContainerPort::new(port.container, port.host, protocol)
+                .map_err(PackageManifestError::InvalidContainerService)?,
+        );
+    }
+    service = service.with_ports(ports);
+
+    let mut capabilities = Vec::with_capacity(raw.capabilities.len());
+    for capability in raw.capabilities {
+        capabilities.push(ContainerCapability::parse(&capability).ok_or(
+            PackageManifestError::InvalidContainerServiceField("capability is not allowlisted"),
+        )?);
+    }
+    service = service.with_capabilities(capabilities);
+
+    let mut devices = Vec::with_capacity(raw.devices.len());
+    for device in raw.devices {
+        devices.push(ContainerDevice::parse(&device).ok_or(
+            PackageManifestError::InvalidContainerServiceField("device is not allowlisted"),
+        )?);
+    }
+    service = service.with_devices(devices);
+
+    let mut sysctls = Vec::with_capacity(raw.sysctls.len());
+    for sysctl in raw.sysctls {
+        sysctls.push(ContainerSysctl::parse(&sysctl.name, &sysctl.value).ok_or(
+            PackageManifestError::InvalidContainerServiceField("sysctl is not allowlisted"),
+        )?);
+    }
+    service = service.with_sysctls(sysctls);
+
+    if let Some(network) = raw.network {
+        service = service.with_network(ContainerNetwork::parse(&network).ok_or(
+            PackageManifestError::InvalidContainerServiceField("network mode is invalid"),
+        )?);
+    }
+    if let Some(user) = raw.user {
+        service = service.with_user(ContainerUser::parse(&user).ok_or(
+            PackageManifestError::InvalidContainerServiceField("user mode is invalid"),
+        )?);
+    }
+    if let Some(read_only) = raw.read_only_rootfs {
+        service = service.with_read_only_rootfs(read_only);
+    }
+    service = service.with_command(raw.command);
+    service
+        .validate()
+        .map_err(PackageManifestError::InvalidContainerService)?;
+    Ok(service)
 }
 
 fn parse_runtime_kind(value: &str) -> Result<RuntimeKind, PackageManifestError> {
@@ -616,13 +848,22 @@ fn parse_runtime_kind(value: &str) -> Result<RuntimeKind, PackageManifestError> 
     }
 }
 
-fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageManifestError> {
+fn parse_entrypoint(
+    raw: RawEntrypoint,
+    has_services: bool,
+) -> Result<RuntimeEntrypoint, PackageManifestError> {
     let id = RuntimeEntrypointId::parse(raw.id)
         .map_err(|_| PackageManifestError::InvalidEntrypointId)?;
 
     match raw.kind.as_str() {
         "web-asset" | "container-artifact" => {
-            if raw.endpoint.is_some() {
+            if raw.endpoint.is_some()
+                || raw.service.is_some()
+                || raw.protocol.is_some()
+                || raw.port.is_some()
+                || raw.health.is_some()
+                || raw.abi.is_some()
+            {
                 return Err(PackageManifestError::UnexpectedEntrypointField);
             }
             let path = raw
@@ -637,7 +878,11 @@ fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageMani
             })
         }
         "endpoint" => {
-            if raw.path.is_some() {
+            if raw
+                .protocol
+                .as_deref()
+                .is_some_and(|protocol| protocol.len() > 16)
+            {
                 return Err(PackageManifestError::UnexpectedEntrypointField);
             }
             let endpoint = raw
@@ -645,7 +890,66 @@ fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageMani
                 .ok_or(PackageManifestError::InvalidEndpointId)?;
             let endpoint = RuntimeEndpointId::parse(endpoint)
                 .map_err(|_| PackageManifestError::InvalidEndpointId)?;
-            Ok(RuntimeEntrypoint::endpoint(id, endpoint))
+            if raw.abi.is_some() {
+                return Err(PackageManifestError::UnexpectedEntrypointField);
+            }
+            let service = raw
+                .service
+                .map(RuntimeEntrypointId::parse)
+                .transpose()
+                .map_err(|_| PackageManifestError::InvalidServiceEndpoint)?;
+            if has_services != service.is_some() {
+                return Err(PackageManifestError::InvalidServiceEndpoint);
+            }
+            let Some(port) = raw.port else {
+                // An endpoint without a port is an identity-only declaration
+                // (for example an OIDC callback). HTTP metadata without a
+                // port would be ambiguous.
+                if raw.protocol.is_some() || raw.path.is_some() || raw.health.is_some() {
+                    return Err(PackageManifestError::UnexpectedEntrypointField);
+                }
+                return Ok(match service {
+                    Some(service) => RuntimeEntrypoint::service_endpoint(id, service, endpoint),
+                    None => RuntimeEntrypoint::endpoint(id, endpoint),
+                });
+            };
+            let protocol =
+                ContainerEndpointProtocol::parse(raw.protocol.as_deref().unwrap_or("http"))
+                    .map_err(PackageManifestError::InvalidContainerEndpoint)?;
+            let http = ContainerHttpEndpoint::new(
+                protocol,
+                port,
+                raw.path.as_deref().unwrap_or("/"),
+                raw.health.as_deref(),
+            )
+            .map_err(PackageManifestError::InvalidContainerEndpoint)?;
+            Ok(match service {
+                Some(service) => {
+                    RuntimeEntrypoint::container_endpoint_for_service(id, service, endpoint, http)
+                }
+                None => RuntimeEntrypoint::container_endpoint(id, endpoint, http),
+            })
+        }
+        "native-artifact" => {
+            if raw.endpoint.is_some()
+                || raw.service.is_some()
+                || raw.protocol.is_some()
+                || raw.port.is_some()
+                || raw.health.is_some()
+            {
+                return Err(PackageManifestError::UnexpectedEntrypointField);
+            }
+            let path = raw
+                .path
+                .ok_or(PackageManifestError::InvalidEntrypointPath)?;
+            let path = PackagePath::parse(path)
+                .map_err(|_| PackageManifestError::InvalidEntrypointPath)?;
+            let abi = raw.abi.ok_or(PackageManifestError::InvalidNativeArtifact(
+                NativeArtifactError::EmptyAbi,
+            ))?;
+            let artifact = NativeArtifact::new(path, abi)
+                .map_err(PackageManifestError::InvalidNativeArtifact)?;
+            Ok(RuntimeEntrypoint::native_artifact(id, artifact))
         }
         other => Err(PackageManifestError::InvalidEntrypointKind(
             other.to_owned(),
@@ -693,6 +997,18 @@ impl fmt::Display for PackageManifestError {
             Self::InvalidEntrypointPath => {
                 write!(f, "package manifest has an invalid entrypoint path")
             }
+            Self::InvalidContainerEndpoint(error) => {
+                write!(
+                    f,
+                    "package manifest has an invalid container endpoint: {error}"
+                )
+            }
+            Self::InvalidNativeArtifact(error) => {
+                write!(
+                    f,
+                    "package manifest has an invalid native artifact: {error}"
+                )
+            }
             Self::InvalidEndpointId => {
                 write!(f, "package manifest has an invalid endpoint id")
             }
@@ -735,6 +1051,43 @@ impl fmt::Display for PackageManifestError {
             Self::InvalidSurface => {
                 write!(f, "package manifest declares an invalid app surface")
             }
+            Self::InvalidContainerImage(error) => {
+                write!(
+                    f,
+                    "package manifest declares an invalid container image: {error}"
+                )
+            }
+            Self::InvalidContainerService(error) => {
+                write!(
+                    f,
+                    "package manifest declares an invalid container service: {error}"
+                )
+            }
+            Self::InvalidContainerServiceId => {
+                write!(
+                    f,
+                    "package manifest declares an invalid container service id"
+                )
+            }
+            Self::InvalidContainerServiceField(reason) => {
+                write!(f, "package manifest container service is invalid: {reason}")
+            }
+            Self::InvalidServiceEndpoint => {
+                write!(
+                    f,
+                    "package manifest container endpoint does not map to a declared service"
+                )
+            }
+            Self::DuplicateService => {
+                write!(
+                    f,
+                    "package manifest declares a duplicate container service id"
+                )
+            }
+            Self::ContainerServicesWithPayload => write!(
+                f,
+                "registry container services must not declare payload files"
+            ),
         }
     }
 }
@@ -743,6 +1096,10 @@ impl Error for PackageManifestError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Malformed(error) => Some(error),
+            Self::InvalidContainerEndpoint(error) => Some(error),
+            Self::InvalidNativeArtifact(error) => Some(error),
+            Self::InvalidContainerImage(error) => Some(error),
+            Self::InvalidContainerService(error) => Some(error),
             Self::TooLarge
             | Self::UnsupportedFormatVersion(_)
             | Self::InvalidPublisherId
@@ -770,7 +1127,12 @@ impl Error for PackageManifestError {
             | Self::InvalidPermission
             | Self::InvalidCapability
             | Self::InvalidConnector
-            | Self::InvalidSurface => None,
+            | Self::InvalidSurface
+            | Self::InvalidContainerServiceId
+            | Self::InvalidContainerServiceField(_)
+            | Self::InvalidServiceEndpoint
+            | Self::DuplicateService
+            | Self::ContainerServicesWithPayload => None,
         }
     }
 }
@@ -865,6 +1227,81 @@ mod tests {
 
         let bad_permission = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.notes","version":"1.0.0","displayName":"Notes","runtime":{"kind":"web","entrypoints":[{"id":"main","kind":"web-asset","path":"index.html"}]},"permissions":[{"id":"nope"}]},"files":[]}"#;
         assert!(PackageManifest::from_bytes(bad_permission.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn parses_a_native_artifact_and_requires_a_target_abi() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.example","app":{"appId":"com.example.native","version":"1.0.0","displayName":"Native","runtime":{"kind":"native","entrypoints":[{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"x86_64-unknown-linux-gnu"}]}},"files":[]}"#;
+        let app = PackageManifest::from_bytes(bytes.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        let artifact = app.runtime().entrypoints()[0]
+            .target()
+            .native_artifact()
+            .unwrap();
+        assert_eq!(artifact.path().as_str(), "runtime/app");
+        assert_eq!(artifact.abi(), "x86_64-unknown-linux-gnu");
+
+        for entrypoint in [
+            r#"{"id":"main","kind":"native-artifact","path":"runtime/app"}"#,
+            r#"{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"X86_64"}"#,
+            r#"{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"x86_64-unknown-linux-gnu","port":8080}"#,
+        ] {
+            let bytes = format!(
+                r#"{{"formatVersion":1,"publisherId":"com.example","app":{{"appId":"com.example.native","version":"1.0.0","displayName":"Native","runtime":{{"kind":"native","entrypoints":[{entrypoint}]}}}},"files":[]}}"#
+            );
+            assert!(PackageManifest::from_bytes(bytes.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn parses_a_container_http_endpoint_into_the_app_manifest() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"org.jellyfin","app":{"appId":"org.jellyfin.server","version":"1.0.0","displayName":"Jellyfin","runtime":{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","protocol":"http","port":8096,"path":"/","health":"/health"}]}},"files":[]}"#;
+        let app = PackageManifest::from_bytes(bytes.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        let (id, http) = app.runtime().container_http_endpoint().unwrap();
+        assert_eq!(id.as_str(), "main");
+        assert_eq!(http.protocol(), ContainerEndpointProtocol::Http);
+        assert_eq!(http.port(), 8096);
+        assert_eq!(http.path(), "/");
+        assert_eq!(http.health_path(), Some("/health"));
+    }
+
+    #[test]
+    fn legacy_container_endpoint_without_a_port_still_parses() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"org.jellyfin","app":{"appId":"org.jellyfin.server","version":"1.0.0","displayName":"Jellyfin","runtime":{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web"}]}},"files":[]}"#;
+        let app = PackageManifest::from_bytes(bytes.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        assert!(app.runtime().container_http_endpoint().is_none());
+    }
+
+    #[test]
+    fn rejects_partial_or_invalid_container_endpoint_metadata() {
+        for runtime in [
+            // HTTP metadata without a port.
+            r#"{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","path":"/"}]}"#,
+            // Zero port.
+            r#"{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","port":0}]}"#,
+            // Unknown protocol.
+            r#"{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","protocol":"https","port":443}]}"#,
+            // Relative path.
+            r#"{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","port":8080,"path":"app"}]}"#,
+            // HTTP fields on a web asset.
+            r#"{"kind":"web","entrypoints":[{"id":"main","kind":"web-asset","path":"index.html","port":8080}]}"#,
+        ] {
+            let bytes = format!(
+                r#"{{"formatVersion":1,"publisherId":"com.rumahl","app":{{"appId":"com.rumahl.notes","version":"1.0.0","displayName":"Notes","runtime":{runtime}}},"files":[]}}"#
+            );
+            assert!(
+                PackageManifest::from_bytes(bytes.as_bytes()).is_err(),
+                "{runtime} must be rejected"
+            );
+        }
     }
 
     #[test]

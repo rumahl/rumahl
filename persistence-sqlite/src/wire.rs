@@ -4,9 +4,10 @@ use std::fmt;
 use rumahl_core::{
     AppDatabaseDeclaration, AppDatabaseId, AppId, AppIdentity, AppManifest, AppSettingDeclaration,
     AppSettingKey, AppSettingKind, AppSettingOption, AppVersion, CapabilityId, CommandAction,
-    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget, ContributionDeclaration,
-    ContributionId, EventName, GrantId, GrantValidity, Identity, InstallationId,
-    InstalledAppSnapshot, OidcCallbackPath, OidcClientDeclaration, OidcClientType, OidcScope,
+    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget,
+    ContainerEndpointProtocol, ContainerHttpEndpoint, ContributionDeclaration, ContributionId,
+    EventName, GrantId, GrantValidity, Identity, InstallationId, InstalledAppSnapshot,
+    NativeArtifact, OidcCallbackPath, OidcClientDeclaration, OidcClientType, OidcScope,
     PackagePath, PermissionGrantSnapshot, PermissionId, PermissionRequest, PermissionScope,
     PlatformSnapshot, PreferredStreamSize, PublisherId, ResourceKey, ResourceKind,
     ResourceNamespace, ResourceRef, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
@@ -665,9 +666,36 @@ impl From<WireRuntimeKind> for RuntimeKind {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 enum WireRuntimeEntrypoint {
-    WebAsset { id: String, path: String },
-    ContainerArtifact { id: String, path: String },
-    Endpoint { id: String, endpoint: String },
+    WebAsset {
+        id: String,
+        path: String,
+    },
+    ContainerArtifact {
+        id: String,
+        path: String,
+    },
+    Endpoint {
+        id: String,
+        endpoint: String,
+        /// Absent in snapshots written before container HTTP endpoints.
+        #[serde(default)]
+        http: Option<WireContainerHttpEndpoint>,
+    },
+    NativeArtifact {
+        id: String,
+        path: String,
+        abi: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireContainerHttpEndpoint {
+    protocol: String,
+    port: u16,
+    path: String,
+    #[serde(default)]
+    health: Option<String>,
 }
 
 impl WireRuntimeEntrypoint {
@@ -685,7 +713,18 @@ impl WireRuntimeEntrypoint {
             },
             RuntimeEntrypointTarget::Endpoint(endpoint) => Self::Endpoint {
                 id,
-                endpoint: endpoint.as_str().to_owned(),
+                endpoint: endpoint.id().as_str().to_owned(),
+                http: endpoint.http().map(|http| WireContainerHttpEndpoint {
+                    protocol: http.protocol().as_str().to_owned(),
+                    port: http.port(),
+                    path: http.path().to_owned(),
+                    health: http.health_path().map(str::to_owned),
+                }),
+            },
+            RuntimeEntrypointTarget::NativeArtifact(artifact) => Self::NativeArtifact {
+                id,
+                path: artifact.path().as_str().to_owned(),
+                abi: artifact.abi().to_owned(),
             },
         }
     }
@@ -703,10 +742,35 @@ impl WireRuntimeEntrypoint {
                     WireSnapshotError::invalid("container artifact path", error)
                 })?,
             )),
-            Self::Endpoint { id, endpoint } => Ok(RuntimeEntrypoint::endpoint(
+            Self::Endpoint { id, endpoint, http } => {
+                let id = parse_entrypoint_id(&id)?;
+                let endpoint = RuntimeEndpointId::parse(&endpoint)
+                    .map_err(|error| WireSnapshotError::invalid("runtime endpoint", error))?;
+                let Some(http) = http else {
+                    return Ok(RuntimeEntrypoint::endpoint(id, endpoint));
+                };
+                let protocol =
+                    ContainerEndpointProtocol::parse(&http.protocol).map_err(|error| {
+                        WireSnapshotError::invalid("container endpoint protocol", error)
+                    })?;
+                let http = ContainerHttpEndpoint::new(
+                    protocol,
+                    http.port,
+                    &http.path,
+                    http.health.as_deref(),
+                )
+                .map_err(|error| WireSnapshotError::invalid("container endpoint", error))?;
+                Ok(RuntimeEntrypoint::container_endpoint(id, endpoint, http))
+            }
+            Self::NativeArtifact { id, path, abi } => Ok(RuntimeEntrypoint::native_artifact(
                 parse_entrypoint_id(&id)?,
-                RuntimeEndpointId::parse(&endpoint)
-                    .map_err(|error| WireSnapshotError::invalid("runtime endpoint", error))?,
+                NativeArtifact::new(
+                    PackagePath::parse(&path).map_err(|error| {
+                        WireSnapshotError::invalid("native artifact path", error)
+                    })?,
+                    abi,
+                )
+                .map_err(|error| WireSnapshotError::invalid("native artifact", error))?,
             )),
         }
     }
@@ -1114,6 +1178,62 @@ mod stream_presentation_tests {
                 .unwrap(),
             )
             .unwrap();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored: WireManifest = serde_json::from_slice(&json).unwrap();
+        assert_eq!(restored.into_domain().unwrap(), manifest);
+    }
+
+    #[test]
+    fn native_artifact_survives_manifest_wire_roundtrip() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                NativeArtifact::new(
+                    PackagePath::parse("runtime/app").unwrap(),
+                    "x86_64-unknown-linux-gnu",
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("com.rumahl.native").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Native",
+            runtime,
+        )
+        .unwrap();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored: WireManifest = serde_json::from_slice(&json).unwrap();
+        assert_eq!(restored.into_domain().unwrap(), manifest);
+    }
+
+    #[test]
+    fn container_http_endpoint_survives_manifest_wire_roundtrip() {
+        let mut runtime = RuntimeDescriptor::container();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_artifact(
+                RuntimeEntrypointId::parse("service").unwrap(),
+                PackagePath::parse("runtime/server.oci").unwrap(),
+            ))
+            .unwrap();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_endpoint(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                RuntimeEndpointId::parse("web").unwrap(),
+                ContainerHttpEndpoint::http(8096, "/", Some("/health")).unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap();
+
         let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
         let restored: WireManifest = serde_json::from_slice(&json).unwrap();
         assert_eq!(restored.into_domain().unwrap(), manifest);

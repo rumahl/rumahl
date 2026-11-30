@@ -336,14 +336,23 @@ function AppFrame({ app }: { app: InstalledApp }) {
     <span className="visually-hidden">{t("apps.loading")}</span>
   </div>;
   const url = new URL(frame);
-  // Key the fragment off this window's location, not the shared browser URL, so
-  // focusing or switching windows never changes the iframe source.
-  const query = new URLSearchParams(windowLocation ? (windowLocation.split("?")[1]?.split("#")[0] ?? "") : "");
-  query.delete("mode");
-  // App navigation is a fragment on the authorized entrypoint, never an asset path.
-  url.hash = `/${params["*"] ?? ""}${query.size ? `?${query}` : ""}`;
+  const container = app.runtime === "container";
+  if (!container) {
+    // Key the fragment off this window's location, not the shared browser URL, so
+    // focusing or switching windows never changes the iframe source.
+    const query = new URLSearchParams(windowLocation ? (windowLocation.split("?")[1]?.split("#")[0] ?? "") : "");
+    query.delete("mode");
+    // App navigation is a fragment on the authorized entrypoint, never an asset path.
+    url.hash = `/${params["*"] ?? ""}${query.size ? `?${query}` : ""}`;
+  }
+  // A container app lives on its own installation host, not the shell origin.
+  // It needs a real origin for cookies, forms and its own router; the app host
+  // proxy keeps shell cookies and identity headers away from it.
+  const sandbox = container
+    ? "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
+    : "allow-scripts";
   return <>
-    <iframe ref={frameRef} className="installed-app-frame" sandbox="allow-scripts" referrerPolicy="no-referrer"
+    <iframe ref={frameRef} className="installed-app-frame" sandbox={sandbox} referrerPolicy="no-referrer"
       title={app.title} src={url.href} onLoad={() => { if (!loaded.current && live) postReport(live.request, app.id, "launched"); loaded.current = true; }} onError={() => { cancel.current(); setFrame(null); setFailed(true); if (live) postReport(live.request, app.id, "crashed", app.installationId); }} />
     {filePicker
       ? <AppFilePickerDialog

@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "publisherId": "com.example",
+  "app": {
+    "appId": "com.example.container",
+    "version": "1.0.0",
+    "displayName": "Container example",
+    "runtime": {
+      "kind": "container",
+      "entrypoints": [
+        {
+          "id": "service",
+          "kind": "container-artifact",
+          "path": "runtime/server.oci"
+        },
+        {
+          "id": "main",
+          "kind": "endpoint",
+          "endpoint": "web",
+          "protocol": "http",
+          "port": 8080,
+          "path": "/",
+          "health": "/health"
+        }
+      ]
+    },
+    "lifecycle": "on-demand"
+  }
+}

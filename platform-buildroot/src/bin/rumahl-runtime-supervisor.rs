@@ -1,7 +1,9 @@
 use std::error::Error;
 use std::ffi::{CString, OsString};
 use std::fmt;
+use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -9,13 +11,17 @@ use rumahl_platform_buildroot::{
     DockerImageImporter, DockerImageImporterConfig, DockerImageImporterConfigError,
     DockerRuntimeTarget, DockerRuntimeTargetConfig, DockerRuntimeTargetConfigError,
     DockerRuntimeTargetError, NamespaceRuntimeSecretTarget, NamespaceRuntimeSecretTargetConfig,
-    NamespaceRuntimeSecretTargetConfigError, StagedDockerImageResolver,
-    StagedDockerImageResolverConfig, StagedDockerImageResolverConfigError,
-    StagedDockerImageResolverError, UnixDockerImageServer, UnixDockerImageServerConfig,
-    UnixDockerImageServerConfigError, UnixDockerImageServerError, UnixRuntimeControlServer,
-    UnixRuntimeControlServerConfig, UnixRuntimeControlServerConfigError,
-    UnixRuntimeControlServerError, UnixRuntimeSecretServer, UnixRuntimeSecretServerConfig,
-    UnixRuntimeSecretServerConfigError, UnixRuntimeSecretServerError,
+    NamespaceRuntimeSecretTargetConfigError, NativeArtifactStore, NativeArtifactStoreConfig,
+    NativeArtifactStoreConfigError, NativeRuntimeTarget, NativeRuntimeTargetConfig,
+    NativeRuntimeTargetConfigError, NativeRuntimeTargetError, RuntimeTargetRouter,
+    StagedDockerImageResolver, StagedDockerImageResolverConfig,
+    StagedDockerImageResolverConfigError, StagedDockerImageResolverError, UnixDockerImageServer,
+    UnixDockerImageServerConfig, UnixDockerImageServerConfigError, UnixDockerImageServerError,
+    UnixNativeArtifactServer, UnixNativeArtifactServerConfig, UnixNativeArtifactServerConfigError,
+    UnixNativeArtifactServerError, UnixRuntimeControlServer, UnixRuntimeControlServerConfig,
+    UnixRuntimeControlServerConfigError, UnixRuntimeControlServerError, UnixRuntimeSecretServer,
+    UnixRuntimeSecretServerConfig, UnixRuntimeSecretServerConfigError,
+    UnixRuntimeSecretServerError,
 };
 
 const HELP: &str = "\
@@ -23,6 +29,9 @@ Usage: rumahl-runtime-supervisor \\
   --docker PATH \\
   --runtime-root PATH \\
   --image-root PATH \\
+  --native-root PATH \\
+  --native-socket PATH \\
+  --bwrap PATH \\
   --network NAME \\
   --instance NAME \\
   --control-socket PATH \\
@@ -37,6 +46,9 @@ struct SupervisorArgs {
     docker: PathBuf,
     runtime_root: PathBuf,
     image_root: PathBuf,
+    native_root: PathBuf,
+    native_socket: PathBuf,
+    bwrap: PathBuf,
     network: String,
     instance: String,
     control_socket: PathBuf,
@@ -67,6 +79,12 @@ enum SupervisorError {
     ImageResolverConfig(StagedDockerImageResolverConfigError),
     TargetConfig(DockerRuntimeTargetConfigError),
     TargetProbe(DockerRuntimeTargetError<StagedDockerImageResolverError>),
+    NativeTargetConfig(NativeRuntimeTargetConfigError),
+    NativeTargetProbe(NativeRuntimeTargetError),
+    NativeRoot(io::Error),
+    NativeStoreConfig(NativeArtifactStoreConfigError),
+    NativeServerConfig(UnixNativeArtifactServerConfigError),
+    NativeServerBind(UnixNativeArtifactServerError),
     ServerConfig(UnixRuntimeControlServerConfigError),
     ServerBind(UnixRuntimeControlServerError),
     SecretTargetConfig(NamespaceRuntimeSecretTargetConfigError),
@@ -99,6 +117,9 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), SupervisorEr
     let image_root = args.image_root;
     let resolver = StagedDockerImageResolver::new(
         StagedDockerImageResolverConfig::new(&image_root)
+            .and_then(|config| {
+                config.with_docker(&args.docker, std::time::Duration::from_secs(300))
+            })
             .map_err(SupervisorError::ImageResolverConfig)?,
     );
     let runtime_root = args.runtime_root;
@@ -106,25 +127,52 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), SupervisorEr
     let mut target_config =
         DockerRuntimeTargetConfig::new(&docker, &runtime_root, args.network, args.instance)
             .map_err(SupervisorError::TargetConfig)?;
-    if let Some(apps_root) = args.apps_root {
+    if let Some(apps_root) = args.apps_root.clone() {
         // App containers run as the platform account so the mounted data
         // directory is writable by the same UID that measures it.
         target_config = target_config
             .with_app_storage(apps_root, platform_uid)
             .map_err(SupervisorError::TargetConfig)?;
     }
-    if let Some(channel_dir) = args.channel_dir {
+    if let Some(channel_dir) = args.channel_dir.clone() {
         target_config = target_config
             .with_channel_dir(channel_dir)
             .map_err(SupervisorError::TargetConfig)?;
     }
-    let target = DockerRuntimeTarget::new(target_config, resolver);
-    target.probe().map_err(SupervisorError::TargetProbe)?;
-    let server_config = UnixRuntimeControlServerConfig::new(args.control_socket, platform_uid)
+    let docker_target = DockerRuntimeTarget::new(target_config, resolver);
+    docker_target
+        .probe()
+        .map_err(SupervisorError::TargetProbe)?;
+
+    ensure_native_root(&args.native_root)?;
+    let mut native_config = NativeRuntimeTargetConfig::new(&args.bwrap, &args.native_root)
+        .map_err(SupervisorError::NativeTargetConfig)?;
+    if let Some(apps_root) = args.apps_root.clone() {
+        native_config = native_config
+            .with_apps_root(apps_root)
+            .map_err(SupervisorError::NativeTargetConfig)?;
+    }
+    let native_target = NativeRuntimeTarget::new(native_config);
+    native_target
+        .probe()
+        .map_err(SupervisorError::NativeTargetProbe)?;
+    let router = RuntimeTargetRouter::new(docker_target, native_target);
+    let server_config = UnixRuntimeControlServerConfig::new(&args.control_socket, platform_uid)
         .and_then(|config| config.with_socket_mode(0o660))
         .map_err(SupervisorError::ServerConfig)?;
-    let server = UnixRuntimeControlServer::bind(server_config, target)
+    let server = UnixRuntimeControlServer::bind(server_config, router)
         .map_err(SupervisorError::ServerBind)?;
+
+    let native_store = NativeArtifactStore::new(
+        NativeArtifactStoreConfig::with_default_limit(&args.native_root)
+            .map_err(SupervisorError::NativeStoreConfig)?,
+    );
+    let native_server_config =
+        UnixNativeArtifactServerConfig::new(&args.native_socket, platform_uid)
+            .and_then(|config| config.with_socket_mode(0o660))
+            .map_err(SupervisorError::NativeServerConfig)?;
+    let native_server = UnixNativeArtifactServer::bind(native_server_config, native_store)
+        .map_err(SupervisorError::NativeServerBind)?;
 
     let secret_target = NamespaceRuntimeSecretTarget::new(
         NamespaceRuntimeSecretTargetConfig::new(&runtime_root)
@@ -172,6 +220,21 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), SupervisorEr
         }
     });
 
+    std::thread::spawn(move || {
+        loop {
+            match native_server.serve_once() {
+                Ok(()) => {}
+                Err(UnixNativeArtifactServerError::Accept(_)) => {
+                    eprintln!("runtime supervisor native artifact listener failed");
+                    std::process::exit(1);
+                }
+                Err(error) => {
+                    eprintln!("runtime supervisor rejected one native artifact request: {error}");
+                }
+            }
+        }
+    });
+
     loop {
         match secret_server.serve_once() {
             Ok(()) => {}
@@ -191,6 +254,9 @@ fn parse_args(
     let mut docker = None;
     let mut runtime_root = None;
     let mut image_root = None;
+    let mut native_root = None;
+    let mut native_socket = None;
+    let mut bwrap = None;
     let mut network = None;
     let mut instance = None;
     let mut control_socket = None;
@@ -208,6 +274,9 @@ fn parse_args(
             "--docker" => set_once(&mut docker, PathBuf::from(value))?,
             "--runtime-root" => set_once(&mut runtime_root, PathBuf::from(value))?,
             "--image-root" => set_once(&mut image_root, PathBuf::from(value))?,
+            "--native-root" => set_once(&mut native_root, PathBuf::from(value))?,
+            "--native-socket" => set_once(&mut native_socket, PathBuf::from(value))?,
+            "--bwrap" => set_once(&mut bwrap, PathBuf::from(value))?,
             "--network" => set_once(
                 &mut network,
                 value
@@ -239,6 +308,10 @@ fn parse_args(
         docker: docker.ok_or(SupervisorArgsError::MissingOption("--docker"))?,
         runtime_root: runtime_root.ok_or(SupervisorArgsError::MissingOption("--runtime-root"))?,
         image_root: image_root.ok_or(SupervisorArgsError::MissingOption("--image-root"))?,
+        native_root: native_root.ok_or(SupervisorArgsError::MissingOption("--native-root"))?,
+        native_socket: native_socket
+            .ok_or(SupervisorArgsError::MissingOption("--native-socket"))?,
+        bwrap: bwrap.ok_or(SupervisorArgsError::MissingOption("--bwrap"))?,
         network: network.ok_or(SupervisorArgsError::MissingOption("--network"))?,
         instance: instance.ok_or(SupervisorArgsError::MissingOption("--instance"))?,
         control_socket: control_socket
@@ -251,6 +324,25 @@ fn parse_args(
         apps_root,
         channel_dir,
     })
+}
+
+/// Creates the native artifact directory below the existing supervisor image
+/// root. The root itself must already be owned by the runtime account.
+fn ensure_native_root(path: &std::path::Path) -> Result<(), SupervisorError> {
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(SupervisorError::NativeRoot(error)),
+    }
+    let metadata = fs::symlink_metadata(path).map_err(SupervisorError::NativeRoot)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(SupervisorError::NativeRoot(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native artifact root is not a directory",
+        )));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(SupervisorError::NativeRoot)
 }
 
 fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), SupervisorArgsError> {
@@ -325,6 +417,18 @@ impl fmt::Display for SupervisorError {
             Self::ImageResolverConfig(_) => write!(f, "staged image resolver configuration failed"),
             Self::TargetConfig(_) => write!(f, "Docker runtime target configuration failed"),
             Self::TargetProbe(_) => write!(f, "Docker runtime target probe failed"),
+            Self::NativeTargetConfig(_) => {
+                write!(f, "native runtime target configuration failed")
+            }
+            Self::NativeTargetProbe(_) => write!(f, "native runtime target probe failed"),
+            Self::NativeRoot(_) => write!(f, "native artifact root is unavailable"),
+            Self::NativeStoreConfig(_) => {
+                write!(f, "native artifact store configuration failed")
+            }
+            Self::NativeServerConfig(_) => {
+                write!(f, "native artifact server configuration failed")
+            }
+            Self::NativeServerBind(_) => write!(f, "native artifact server startup failed"),
             Self::ServerConfig(_) => write!(f, "runtime control server configuration failed"),
             Self::ServerBind(_) => write!(f, "runtime control server startup failed"),
             Self::SecretTargetConfig(_) => {
@@ -352,6 +456,12 @@ impl Error for SupervisorError {
             Self::ImageResolverConfig(error) => Some(error),
             Self::TargetConfig(error) => Some(error),
             Self::TargetProbe(error) => Some(error),
+            Self::NativeTargetConfig(error) => Some(error),
+            Self::NativeTargetProbe(error) => Some(error),
+            Self::NativeRoot(error) => Some(error),
+            Self::NativeStoreConfig(error) => Some(error),
+            Self::NativeServerConfig(error) => Some(error),
+            Self::NativeServerBind(error) => Some(error),
             Self::ServerConfig(error) => Some(error),
             Self::ServerBind(error) => Some(error),
             Self::SecretTargetConfig(error) => Some(error),
@@ -381,6 +491,12 @@ mod tests {
             "/run/rumahl-runtime-supervisor/apps",
             "--image-root",
             "/var/lib/rumahl-runtime-images",
+            "--native-root",
+            "/var/lib/rumahl-runtime-images/native",
+            "--native-socket",
+            "/run/rumahl-runtime-supervisor/native.sock",
+            "--bwrap",
+            "/usr/bin/bwrap",
             "--network",
             "rumahl-apps",
             "--instance",

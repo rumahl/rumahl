@@ -599,6 +599,7 @@ mod tests {
                 title: "Weather".to_owned(),
                 version: "1.0.0".to_owned(),
                 launchable: false,
+                revoked: false,
                 capabilities: self.capabilities.clone(),
                 runtime: "web".to_owned(),
                 lifecycle: "on-demand".to_owned(),

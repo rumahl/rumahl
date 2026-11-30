@@ -441,6 +441,22 @@ pub fn policy_catalog() -> &'static [PolicyDefinition] {
             maximum: 64,
             description: "Trusted publishers whose packages may be installed, one id per line (for example com.rumahl). Empty: every publisher in the trust store.",
         },
+        PolicyDefinition {
+            key: "rumahl.apps.native_enabled",
+            kind: PolicyKind::Boolean,
+            default: PolicyDefault::Boolean(false),
+            minimum: 0,
+            maximum: 0,
+            description: "Allow signed native apps to run in the bubblewrap sandbox. Off: every native package is refused. On: installation and launch additionally require the publisher allowlist.",
+        },
+        PolicyDefinition {
+            key: "rumahl.apps.native_publishers",
+            kind: PolicyKind::List,
+            default: PolicyDefault::List(&[]),
+            minimum: 0,
+            maximum: 64,
+            description: "Publishers allowed to ship native artifacts when native execution is enabled, one id per line. Empty: no native publisher.",
+        },
     ]
 }
 

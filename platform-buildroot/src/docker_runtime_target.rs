@@ -2,7 +2,8 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -14,11 +15,19 @@ use rumahl_core::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeInstallationSpec};
+use crate::{
+    RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeEndpointAddress,
+    RuntimeInstallationSpec,
+};
+
+mod docker_service_stack;
 
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_STOP_TIMEOUT_SECONDS: u8 = 10;
+const DEFAULT_ENDPOINT_READINESS_TIMEOUT: Duration = Duration::from_secs(30);
+const ENDPOINT_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const WAIT_INTERVAL: Duration = Duration::from_millis(10);
+const READINESS_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
 const CONTAINER_NAME_PREFIX: &str = "rumahl-app-";
 const MANAGED_LABEL: &str = "com.rumahl.managed";
@@ -26,6 +35,10 @@ const INSTALLATION_LABEL: &str = "com.rumahl.installation";
 const INSTANCE_LABEL: &str = "com.rumahl.supervisor";
 const SPEC_LABEL: &str = "com.rumahl.runtime-spec";
 const IMAGE_LABEL: &str = "com.rumahl.image-id";
+const SERVICE_LABEL: &str = "com.rumahl.service";
+const NETWORK_LABEL: &str = "com.rumahl.network";
+const ENDPOINT_PORT_LABEL: &str = "com.rumahl.endpoint-port";
+const MAX_NETWORK_PREFIX_LENGTH: usize = 24;
 const SECRET_MOUNT_PATH: &str = "/run/rumahl/secrets";
 /// Where the platform-owned app channel socket directory is mounted.
 const CHANNEL_MOUNT_PATH: &str = "/run/rumahl/channel";
@@ -35,6 +48,24 @@ const SECRET_DIRECTORY: &str = "secrets";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockerImageReference(String);
+
+/// Where the runtime gets a container image from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerImageSource<'a> {
+    /// A digest-pinned image inside the signed package payload.
+    Artifact(&'a PackagePath),
+    /// A registry image pinned by digest in the signed manifest.
+    Service(&'a rumahl_core::ContainerService),
+}
+
+impl ContainerImageSource<'_> {
+    pub fn key(&self) -> String {
+        match self {
+            Self::Artifact(path) => format!("artifact:{}", path.as_str()),
+            Self::Service(service) => format!("service:{}", service.id().as_str()),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockerImageReferenceError {
@@ -48,14 +79,15 @@ pub enum DockerImageReferenceError {
 pub trait DockerImageResolver {
     type Error: Error + Send + Sync + 'static;
 
-    /// Resolves an already-imported package artifact to an immutable local image.
+    /// Resolves a signed image source to an immutable local image.
     ///
-    /// Implementations own package verification and image import. The returned
-    /// reference must contain a SHA-256 digest; tags are deliberately rejected.
+    /// Implementations own registry pulling and package verification. The
+    /// returned reference must contain a SHA-256 digest; tags are deliberately
+    /// rejected.
     fn resolve_image(
         &self,
         spec: &RuntimeInstallationSpec,
-        artifact: &PackagePath,
+        source: ContainerImageSource<'_>,
     ) -> Result<DockerImageReference, Self::Error>;
 }
 
@@ -76,6 +108,8 @@ pub struct DockerRuntimeTargetConfig {
     /// Directory holding the app channel socket; mounted read-only at
     /// `/run/rumahl/channel` so always-on apps can connect.
     channel_dir: Option<PathBuf>,
+    /// How long activation waits for a declared HTTP endpoint to answer.
+    endpoint_readiness_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +124,7 @@ pub enum DockerRuntimeTargetConfigError {
     AppsRootMustBeAbsolute,
     InvalidAppUser,
     ChannelDirMustBeAbsolute,
+    ZeroEndpointReadinessTimeout,
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +163,14 @@ pub enum DockerRuntimeTargetError<E> {
     },
     OutputTooLarge(&'static str),
     InvalidOutput(&'static str),
+    /// The container started but its declared endpoint never answered.
+    EndpointNotReady,
+    /// A service data directory or secret could not be prepared.
+    ServiceStorage(io::Error),
+    /// A per-installation secret is malformed.
+    ServiceSecretInvalid,
+    /// More than one service container claims the app endpoint.
+    ServiceEndpointAmbiguous,
 }
 
 #[derive(Debug)]
@@ -244,6 +287,19 @@ impl DockerRuntimeTargetConfig {
         Ok(self)
     }
 
+    /// Overrides the readiness budget. Tests use short values; production
+    /// keeps enough time for cold starts of real images.
+    pub fn with_endpoint_readiness_timeout(
+        mut self,
+        timeout: Duration,
+    ) -> Result<Self, DockerRuntimeTargetConfigError> {
+        if timeout.is_zero() {
+            return Err(DockerRuntimeTargetConfigError::ZeroEndpointReadinessTimeout);
+        }
+        self.endpoint_readiness_timeout = timeout;
+        Ok(self)
+    }
+
     pub fn apps_root(&self) -> Option<&Path> {
         self.apps_root.as_deref()
     }
@@ -281,7 +337,7 @@ impl DockerRuntimeTargetConfig {
         {
             return Err(DockerRuntimeTargetConfigError::RuntimeRootCannotContainComma);
         }
-        if !valid_name(&network, 128) {
+        if !valid_name(&network, MAX_NETWORK_PREFIX_LENGTH) {
             return Err(DockerRuntimeTargetConfigError::InvalidNetwork);
         }
         if !valid_name(&supervisor_instance, 64) {
@@ -304,6 +360,7 @@ impl DockerRuntimeTargetConfig {
             apps_root: None,
             app_user: None,
             channel_dir: None,
+            endpoint_readiness_timeout: DEFAULT_ENDPOINT_READINESS_TIMEOUT,
         })
     }
 
@@ -329,6 +386,15 @@ impl DockerRuntimeTargetConfig {
 
     pub fn stop_timeout_seconds(&self) -> u8 {
         self.stop_timeout_seconds
+    }
+
+    pub fn endpoint_readiness_timeout(&self) -> Duration {
+        self.endpoint_readiness_timeout
+    }
+
+    /// Per-installation Docker network derived from the configured prefix.
+    pub fn network_name(&self, installation_id: &InstallationId) -> String {
+        format!("{}-{}", self.network, installation_id)
     }
 }
 
@@ -653,6 +719,168 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
             None => "65534:65534".to_owned(),
         }
     }
+
+    /// Waits until the declared endpoint answers on the container's private
+    /// bridge address. An app without an endpoint is ready as soon as Docker
+    /// reports it running.
+    fn wait_for_endpoint(
+        &self,
+        spec: &RuntimeInstallationSpec,
+        network: &str,
+    ) -> Result<(), DockerRuntimeTargetError<R::Error>> {
+        let Some((_, http)) = spec.runtime().container_http_endpoint() else {
+            return Ok(());
+        };
+        let port = http.port();
+        let deadline = Instant::now() + self.config.endpoint_readiness_timeout;
+        loop {
+            if let Some(host) = self.container_ip(spec.identity().installation_id(), network)?
+                && endpoint_answers(host, port, http.health_path())
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(DockerRuntimeTargetError::EndpointNotReady);
+            }
+            thread::sleep(READINESS_INTERVAL);
+        }
+    }
+
+    /// Reads the container's address on its per-app network. Docker only
+    /// assigns this after the container exists; a stopped container keeps it.
+    fn container_ip(
+        &self,
+        installation_id: &InstallationId,
+        network: &str,
+    ) -> Result<Option<Ipv4Addr>, DockerRuntimeTargetError<R::Error>> {
+        let name = container_name(installation_id);
+        let format = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+        let output = self.run_checked(
+            "container address inspection",
+            [
+                "container",
+                "inspect",
+                "--format",
+                format.as_str(),
+                name.as_str(),
+            ],
+        )?;
+        let output = output.trim();
+        if output.is_empty() {
+            return Ok(None);
+        }
+        let host = output
+            .parse::<Ipv4Addr>()
+            .map_err(|_| DockerRuntimeTargetError::InvalidOutput("container address inspection"))?;
+        Ok(Some(host))
+    }
+
+    /// Creates the installation's own bridge network. Apps without the
+    /// network permission get an internal network with no default route.
+    fn ensure_network(
+        &self,
+        installation_id: &InstallationId,
+        egress: bool,
+    ) -> Result<(String, bool), DockerRuntimeTargetError<R::Error>> {
+        let name = self.config.network_name(installation_id);
+        let filter = format!("name=^{name}$");
+        let output = self.run_checked(
+            "network lookup",
+            [
+                "network",
+                "ls",
+                "--filter",
+                filter.as_str(),
+                "--format",
+                "{{.Name}}",
+            ],
+        )?;
+        let names: Vec<&str> = output.lines().filter(|line| !line.is_empty()).collect();
+        match names.as_slice() {
+            [] => {
+                let mut arguments = vec![
+                    "network".to_owned(),
+                    "create".to_owned(),
+                    "--label".to_owned(),
+                    format!("{MANAGED_LABEL}=true"),
+                    "--label".to_owned(),
+                    format!("{INSTALLATION_LABEL}={installation_id}"),
+                    "--opt".to_owned(),
+                    "com.docker.network.bridge.enable_icc=false".to_owned(),
+                ];
+                if !egress {
+                    arguments.push("--internal".to_owned());
+                }
+                arguments.push(name.clone());
+                self.run_checked("network create", &arguments)?;
+                Ok((name, true))
+            }
+            [existing] if *existing == name => {
+                // Never attach to a lookalike network: it must be ours, belong
+                // to this installation and have the exact egress mode.
+                let format = format!(
+                    "{{{{.Internal}}}}|{{{{index .Labels \"{MANAGED_LABEL}\"}}}}|{{{{index .Labels \"{INSTALLATION_LABEL}\"}}}}"
+                );
+                let metadata = self.run_checked(
+                    "network inspection",
+                    [
+                        "network",
+                        "inspect",
+                        "--format",
+                        format.as_str(),
+                        name.as_str(),
+                    ],
+                )?;
+                let mut fields = metadata.trim().split('|');
+                let internal = fields.next().unwrap_or("");
+                let managed = fields.next().unwrap_or("");
+                let owner = fields.next().unwrap_or("");
+                if internal != if egress { "false" } else { "true" }
+                    || managed != "true"
+                    || owner != installation_id.to_string()
+                {
+                    return Err(DockerRuntimeTargetError::InvalidOutput(
+                        "network inspection",
+                    ));
+                }
+                Ok((name, false))
+            }
+            _ => Err(DockerRuntimeTargetError::InvalidOutput("network lookup")),
+        }
+    }
+}
+
+/// A TCP connect proves a plain endpoint is listening; a declared health path
+/// additionally has to return a non-error HTTP status.
+fn endpoint_answers(host: Ipv4Addr, port: u16, health_path: Option<&str>) -> bool {
+    let address = SocketAddr::from((host, port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, ENDPOINT_PROBE_TIMEOUT) else {
+        return false;
+    };
+    let Some(path) = health_path else {
+        return true;
+    };
+    let _ = stream.set_read_timeout(Some(ENDPOINT_PROBE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(ENDPOINT_PROBE_TIMEOUT));
+    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut status = [0_u8; 64];
+    let Ok(read) = stream.read(&mut status) else {
+        return false;
+    };
+    let Ok(line) = std::str::from_utf8(&status[..read]) else {
+        return false;
+    };
+    let mut parts = line.split_whitespace();
+    let Some(version) = parts.next() else {
+        return false;
+    };
+    let Some(code) = parts.next().and_then(|value| value.parse::<u16>().ok()) else {
+        return false;
+    };
+    version.starts_with("HTTP/1.") && (200..400).contains(&code)
 }
 
 impl<R> RuntimeControlTarget for DockerRuntimeTarget<R>
@@ -665,7 +893,13 @@ where
         &self,
         spec: RuntimeInstallationSpec,
     ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
-        let (fingerprint, artifact) = spec_fingerprint_and_artifact(&spec)?;
+        if spec.runtime().has_services() {
+            return self.prepare_stack(&spec);
+        }
+        let (fingerprint, sources) = spec_fingerprint_and_sources(&spec)?;
+        let source = *sources
+            .first()
+            .ok_or(DockerRuntimeTargetError::InvalidRuntimeSpec)?;
         let installation_id = spec.identity().installation_id();
         if let Some(name) = self.matching_container(installation_id, &fingerprint)? {
             if name.is_empty() {
@@ -683,7 +917,7 @@ where
         let channel_mount = self.channel_mount()?;
         let image = self
             .image_resolver
-            .resolve_image(&spec, artifact)
+            .resolve_image(&spec, source)
             .map_err(DockerRuntimeTargetError::ImageResolution)?;
         let image_id = self.run_checked(
             "image inspection",
@@ -691,13 +925,20 @@ where
         )?;
         validate_image_id(&image_id)?;
 
+        let (network, network_created) =
+            self.ensure_network(installation_id, spec.network_egress())?;
         let (namespace, namespace_created) = self.ensure_namespace(installation_id)?;
         let name = container_name(installation_id);
+        let endpoint_port = spec
+            .runtime()
+            .container_http_endpoint()
+            .map(|(_, http)| http.port());
         let managed_label = format!("{MANAGED_LABEL}=true");
         let installation_label = format!("{INSTALLATION_LABEL}={installation_id}");
         let instance_label = format!("{INSTANCE_LABEL}={}", self.config.supervisor_instance);
         let spec_label = format!("{SPEC_LABEL}={fingerprint}");
         let image_label = format!("{IMAGE_LABEL}={image_id}");
+        let network_label = format!("{NETWORK_LABEL}={network}");
         let mount = format!(
             "type=bind,src={},dst={SECRET_MOUNT_PATH},readonly,bind-propagation=rprivate",
             namespace.join(SECRET_DIRECTORY).display()
@@ -719,9 +960,11 @@ where
             spec_label,
             "--label".to_owned(),
             image_label,
+            "--label".to_owned(),
+            network_label,
             "--read-only".to_owned(),
             "--network".to_owned(),
-            self.config.network.clone(),
+            network.clone(),
             "--cap-drop".to_owned(),
             "ALL".to_owned(),
             "--security-opt".to_owned(),
@@ -739,6 +982,16 @@ where
             "--mount".to_owned(),
             mount,
         ];
+        if spec.always_on() {
+            // Restart crash-looping services, but `docker stop` remains an
+            // explicit stop that Docker does not undo.
+            arguments.push("--restart".to_owned());
+            arguments.push("unless-stopped".to_owned());
+        }
+        if let Some(port) = endpoint_port {
+            arguments.push("--label".to_owned());
+            arguments.push(format!("{ENDPOINT_PORT_LABEL}={port}"));
+        }
         if let Some(channel_mount) = channel_mount {
             arguments.push("--mount".to_owned());
             arguments.push(channel_mount);
@@ -749,9 +1002,14 @@ where
         }
         arguments.push(image.as_str().to_owned());
         let result = self.run_checked("container create", &arguments);
-        if result.is_err() && namespace_created {
-            let _ = fs::remove_dir(namespace.join(SECRET_DIRECTORY));
-            let _ = fs::remove_dir(&namespace);
+        if result.is_err() {
+            if namespace_created {
+                let _ = fs::remove_dir(namespace.join(SECRET_DIRECTORY));
+                let _ = fs::remove_dir(&namespace);
+            }
+            if network_created {
+                let _ = self.run_checked("network removal", ["network", "rm", network.as_str()]);
+            }
         }
         result?;
 
@@ -765,7 +1023,10 @@ where
         &self,
         spec: RuntimeInstallationSpec,
     ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
-        let (fingerprint, _) = spec_fingerprint_and_artifact(&spec)?;
+        if spec.runtime().has_services() {
+            return self.activate_stack(&spec);
+        }
+        let (fingerprint, _) = spec_fingerprint_and_sources(&spec)?;
         let installation_id = spec.identity().installation_id();
         let Some(name) = self.matching_container(installation_id, &fingerprint)? else {
             return Ok(RuntimeControlTargetOutcome::Rejected);
@@ -783,6 +1044,12 @@ where
         if self.container_state(installation_id)? != AppRuntimeInstallationState::Active {
             return Ok(RuntimeControlTargetOutcome::Rejected);
         }
+        let network = self.config.network_name(installation_id);
+        if let Err(error) = self.wait_for_endpoint(&spec, &network) {
+            // Do not leave a container running that the OS cannot route to.
+            let _ = self.deactivate(*installation_id);
+            return Err(error);
+        }
         Ok(RuntimeControlTargetOutcome::Accepted {
             state: AppRuntimeInstallationState::Active,
             changed: true,
@@ -794,40 +1061,39 @@ where
         installation_id: InstallationId,
     ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
         Ok(RuntimeControlTargetOutcome::Accepted {
-            state: self.container_state(&installation_id)?,
+            state: self.stack_state(&installation_id)?,
             changed: false,
         })
+    }
+
+    fn endpoint(
+        &self,
+        installation_id: InstallationId,
+    ) -> Result<Option<RuntimeEndpointAddress>, Self::Error> {
+        if self.stack_state(&installation_id)? != AppRuntimeInstallationState::Active {
+            return Ok(None);
+        }
+        self.managed_endpoint(&installation_id)
     }
 
     fn deactivate(
         &self,
         installation_id: InstallationId,
     ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
-        let state = self.container_state(&installation_id)?;
+        let state = self.stack_state(&installation_id)?;
         if state != AppRuntimeInstallationState::Active {
             return Ok(RuntimeControlTargetOutcome::Accepted {
                 state,
                 changed: false,
             });
         }
-        let name = container_name(&installation_id);
-        let timeout = self.config.stop_timeout_seconds.to_string();
-        self.run_checked(
-            "container stop",
-            [
-                "container",
-                "stop",
-                "--time",
-                timeout.as_str(),
-                name.as_str(),
-            ],
-        )?;
-        if self.container_state(&installation_id)? == AppRuntimeInstallationState::Active {
+        let changed = self.stop_managed(&installation_id)?;
+        if self.stack_state(&installation_id)? == AppRuntimeInstallationState::Active {
             return Ok(RuntimeControlTargetOutcome::Rejected);
         }
         Ok(RuntimeControlTargetOutcome::Accepted {
             state: AppRuntimeInstallationState::Prepared,
-            changed: true,
+            changed,
         })
     }
 
@@ -835,8 +1101,13 @@ where
         &self,
         installation_id: InstallationId,
     ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
-        match self.container_state(&installation_id)? {
+        match self.stack_state(&installation_id)? {
+            AppRuntimeInstallationState::Active => {
+                return Ok(RuntimeControlTargetOutcome::Rejected);
+            }
             AppRuntimeInstallationState::Absent => {
+                let network = self.config.network_name(&installation_id);
+                let _ = self.run_checked("network removal", ["network", "rm", network.as_str()]);
                 remove_namespace_if_empty::<R::Error>(
                     &self.config.runtime_root.join(installation_id.to_string()),
                 )?;
@@ -845,16 +1116,12 @@ where
                     changed: false,
                 });
             }
-            AppRuntimeInstallationState::Active => {
-                return Ok(RuntimeControlTargetOutcome::Rejected);
-            }
             AppRuntimeInstallationState::Prepared => {}
         }
-        let name = container_name(&installation_id);
-        self.run_checked("container remove", ["container", "rm", name.as_str()])?;
-        remove_namespace_if_empty::<R::Error>(
-            &self.config.runtime_root.join(installation_id.to_string()),
-        )?;
+        let changed = self.remove_managed(&installation_id)?;
+        if !changed {
+            return Ok(RuntimeControlTargetOutcome::Rejected);
+        }
         Ok(RuntimeControlTargetOutcome::Accepted {
             state: AppRuntimeInstallationState::Absent,
             changed: true,
@@ -955,9 +1222,9 @@ fn container_name(installation_id: &InstallationId) -> String {
     format!("{CONTAINER_NAME_PREFIX}{installation_id}")
 }
 
-fn spec_fingerprint_and_artifact<E>(
-    spec: &RuntimeInstallationSpec,
-) -> Result<(String, &PackagePath), DockerRuntimeTargetError<E>> {
+fn spec_fingerprint_and_sources<'a, E>(
+    spec: &'a RuntimeInstallationSpec,
+) -> Result<(String, Vec<ContainerImageSource<'a>>), DockerRuntimeTargetError<E>> {
     if spec.runtime().kind() != RuntimeKind::Container {
         return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
     }
@@ -967,28 +1234,134 @@ fn spec_fingerprint_and_artifact<E>(
     hash_field(&mut hasher, spec.identity().publisher_id().as_str());
     hash_field(&mut hasher, spec.version().to_string());
     hash_field(&mut hasher, "container");
-    let mut artifact = None;
-    for entrypoint in spec.runtime().entrypoints() {
-        hash_field(&mut hasher, entrypoint.id().as_str());
-        match entrypoint.target() {
-            RuntimeEntrypointTarget::ContainerArtifact(path) => {
-                if artifact.replace(path).is_some() {
+    hash_field(&mut hasher, "network-egress");
+    hash_field(&mut hasher, if spec.network_egress() { "1" } else { "0" });
+    hash_field(&mut hasher, "always-on");
+    hash_field(&mut hasher, if spec.always_on() { "1" } else { "0" });
+
+    let mut sources = Vec::new();
+    if spec.runtime().has_services() {
+        hash_field(&mut hasher, "services");
+        for service in spec.runtime().services() {
+            hash_service(&mut hasher, service);
+            sources.push(ContainerImageSource::Service(service));
+        }
+    } else {
+        let mut artifact = None;
+        for entrypoint in spec.runtime().entrypoints() {
+            hash_field(&mut hasher, entrypoint.id().as_str());
+            match entrypoint.target() {
+                RuntimeEntrypointTarget::ContainerArtifact(path) => {
+                    if artifact.replace(path).is_some() {
+                        return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
+                    }
+                    hash_field(&mut hasher, "container-artifact");
+                    hash_field(&mut hasher, path.as_str());
+                }
+                RuntimeEntrypointTarget::Endpoint(endpoint) => {
+                    hash_endpoint(&mut hasher, endpoint);
+                }
+                RuntimeEntrypointTarget::WebAsset(_)
+                | RuntimeEntrypointTarget::NativeArtifact(_) => {
                     return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
                 }
-                hash_field(&mut hasher, "container-artifact");
-                hash_field(&mut hasher, path.as_str());
             }
-            RuntimeEntrypointTarget::Endpoint(endpoint) => {
-                hash_field(&mut hasher, "endpoint");
-                hash_field(&mut hasher, endpoint.as_str());
-            }
-            RuntimeEntrypointTarget::WebAsset(_) => {
-                return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
+        }
+        let artifact = artifact.ok_or(DockerRuntimeTargetError::InvalidRuntimeSpec)?;
+        sources.push(ContainerImageSource::Artifact(artifact));
+    }
+
+    if spec.runtime().has_services() {
+        for entrypoint in spec.runtime().entrypoints() {
+            hash_field(&mut hasher, entrypoint.id().as_str());
+            match entrypoint.target() {
+                RuntimeEntrypointTarget::Endpoint(endpoint) => {
+                    hash_endpoint(&mut hasher, endpoint);
+                }
+                _ => return Err(DockerRuntimeTargetError::InvalidRuntimeSpec),
             }
         }
     }
-    let artifact = artifact.ok_or(DockerRuntimeTargetError::InvalidRuntimeSpec)?;
-    Ok((hex(&hasher.finalize()), artifact))
+
+    Ok((hex(&hasher.finalize()), sources))
+}
+
+fn hash_endpoint(hasher: &mut Sha256, endpoint: &rumahl_core::ContainerEndpoint) {
+    hash_field(hasher, "endpoint");
+    hash_field(hasher, endpoint.id().as_str());
+    if let Some(service) = endpoint.service() {
+        hash_field(hasher, "service");
+        hash_field(hasher, service.as_str());
+    }
+    if let Some(http) = endpoint.http() {
+        hash_field(hasher, "http");
+        hash_field(hasher, http.protocol().as_str());
+        hash_field(hasher, http.port().to_string());
+        hash_field(hasher, http.path());
+        hash_field(hasher, http.health_path().unwrap_or_default());
+    }
+}
+
+fn hash_service(hasher: &mut Sha256, service: &rumahl_core::ContainerService) {
+    hash_field(hasher, service.id().as_str());
+    hash_field(hasher, service.image().as_str());
+    hash_field(hasher, service.network().as_str());
+    hash_field(hasher, service.user().as_str());
+    hash_field(
+        hasher,
+        if service.read_only_rootfs() {
+            "read-only"
+        } else {
+            "writable"
+        },
+    );
+    for dependency in service.depends_on() {
+        hash_field(hasher, "depends-on");
+        hash_field(hasher, dependency.as_str());
+    }
+    for entry in service.environment() {
+        hash_field(hasher, "environment");
+        hash_field(hasher, entry.name().as_str());
+        match entry.value() {
+            rumahl_core::ContainerEnvironmentValue::Plain(value) => {
+                hash_field(hasher, "value");
+                hash_field(hasher, value);
+            }
+            rumahl_core::ContainerEnvironmentValue::Secret(name) => {
+                hash_field(hasher, "secret");
+                hash_field(hasher, name.as_str());
+            }
+        }
+    }
+    for volume in service.volumes() {
+        hash_field(hasher, "volume");
+        hash_field(hasher, volume.name().as_str());
+        hash_field(hasher, volume.path().as_str());
+        hash_field(hasher, if volume.read_only() { "1" } else { "0" });
+    }
+    for port in service.ports() {
+        hash_field(hasher, "port");
+        hash_field(hasher, port.container().to_string());
+        hash_field(hasher, port.host().to_string());
+        hash_field(hasher, port.protocol().as_str());
+    }
+    for capability in service.capabilities() {
+        hash_field(hasher, "capability");
+        hash_field(hasher, capability.as_str());
+    }
+    for device in service.devices() {
+        hash_field(hasher, "device");
+        hash_field(hasher, device.as_path());
+    }
+    for sysctl in service.sysctls() {
+        hash_field(hasher, "sysctl");
+        hash_field(hasher, sysctl.name());
+        hash_field(hasher, sysctl.value());
+    }
+    for argument in service.command() {
+        hash_field(hasher, "command");
+        hash_field(hasher, argument);
+    }
 }
 
 fn hash_field(hasher: &mut Sha256, value: impl AsRef<[u8]>) {
@@ -1059,6 +1432,9 @@ impl fmt::Display for DockerRuntimeTargetConfigError {
             Self::ChannelDirMustBeAbsolute => {
                 write!(f, "app channel directory must be an absolute path")
             }
+            Self::ZeroEndpointReadinessTimeout => {
+                write!(f, "endpoint readiness timeout must be non-zero")
+            }
         }
     }
 }
@@ -1117,6 +1493,15 @@ where
             Self::InvalidOutput(operation) => {
                 write!(f, "Docker operation '{operation}' returned invalid output")
             }
+            Self::EndpointNotReady => write!(
+                f,
+                "the container started but its declared HTTP endpoint did not become ready"
+            ),
+            Self::ServiceStorage(_) => write!(f, "container service storage preparation failed"),
+            Self::ServiceSecretInvalid => write!(f, "container service secret is malformed"),
+            Self::ServiceEndpointAmbiguous => {
+                write!(f, "more than one service container claims the app endpoint")
+            }
         }
     }
 }
@@ -1133,7 +1518,8 @@ where
             | Self::Spawn(error)
             | Self::Read(error)
             | Self::Wait(error)
-            | Self::Terminate(error) => Some(error),
+            | Self::Terminate(error)
+            | Self::ServiceStorage(error) => Some(error),
             _ => None,
         }
     }
@@ -1148,8 +1534,8 @@ mod tests {
     use super::*;
     use crate::test_support::unique_test_root;
     use rumahl_core::{
-        AppId, AppIdentity, AppVersion, InstallationId, PublisherId, RuntimeDescriptor,
-        RuntimeEntrypoint, RuntimeEntrypointId,
+        AppId, AppIdentity, AppVersion, ContainerHttpEndpoint, InstallationId, PublisherId,
+        RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
     };
 
     struct UnusedImageResolver;
@@ -1160,7 +1546,7 @@ mod tests {
         fn resolve_image(
             &self,
             _spec: &RuntimeInstallationSpec,
-            _artifact: &PackagePath,
+            _source: ContainerImageSource<'_>,
         ) -> Result<DockerImageReference, Self::Error> {
             unreachable!("namespace tests do not resolve images")
         }
@@ -1348,24 +1734,68 @@ mod tests {
                 .clone(),
         );
 
-        let original_fingerprint = spec_fingerprint_and_artifact::<Infallible>(&original)
+        let original_fingerprint = spec_fingerprint_and_sources::<Infallible>(&original)
             .unwrap()
             .0;
         assert_eq!(
             original_fingerprint,
-            spec_fingerprint_and_artifact::<Infallible>(&original)
+            spec_fingerprint_and_sources::<Infallible>(&original)
                 .unwrap()
                 .0
         );
         assert_ne!(
             original_fingerprint,
-            spec_fingerprint_and_artifact::<Infallible>(&changed_version)
+            spec_fingerprint_and_sources::<Infallible>(&changed_version)
                 .unwrap()
                 .0
         );
         assert_ne!(
             original_fingerprint,
-            spec_fingerprint_and_artifact::<Infallible>(&changed_artifact)
+            spec_fingerprint_and_sources::<Infallible>(&changed_artifact)
+                .unwrap()
+                .0
+        );
+
+        let with_endpoint = |port| {
+            let mut runtime = original.runtime().clone();
+            runtime
+                .add_entrypoint(RuntimeEntrypoint::container_endpoint(
+                    RuntimeEntrypointId::parse("main").unwrap(),
+                    RuntimeEndpointId::parse("web").unwrap(),
+                    ContainerHttpEndpoint::http(port, "/", None).unwrap(),
+                ))
+                .unwrap();
+            RuntimeInstallationSpec::new(original.identity().clone(), original.version(), runtime)
+        };
+        let first = spec_fingerprint_and_sources::<Infallible>(&with_endpoint(8080))
+            .unwrap()
+            .0;
+        let second = spec_fingerprint_and_sources::<Infallible>(&with_endpoint(9090))
+            .unwrap()
+            .0;
+        assert_ne!(first, second);
+
+        let egress = RuntimeInstallationSpec::new(
+            original.identity().clone(),
+            original.version(),
+            original.runtime().clone(),
+        )
+        .with_network_egress(true);
+        let always_on = RuntimeInstallationSpec::new(
+            original.identity().clone(),
+            original.version(),
+            original.runtime().clone(),
+        )
+        .with_always_on(true);
+        assert_ne!(
+            original_fingerprint,
+            spec_fingerprint_and_sources::<Infallible>(&egress)
+                .unwrap()
+                .0
+        );
+        assert_ne!(
+            original_fingerprint,
+            spec_fingerprint_and_sources::<Infallible>(&always_on)
                 .unwrap()
                 .0
         );
@@ -1401,6 +1831,141 @@ mod tests {
             Err(DockerRuntimeTargetError::NamespacePermissions(0o770))
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn derives_a_per_installation_network_name() {
+        let root = unique_test_root('n');
+        let config =
+            DockerRuntimeTargetConfig::new("/usr/bin/docker", &root, "rumahl-apps", "system")
+                .unwrap();
+        let installation = InstallationId::new();
+        let name = config.network_name(&installation);
+        assert_eq!(name, format!("rumahl-apps-{installation}"));
+        assert!(valid_name(&name, 63));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn endpoint_addresses_must_be_private_container_addresses() {
+        assert!(RuntimeEndpointAddress::new(Ipv4Addr::new(172, 30, 0, 2), 8080).is_ok());
+        for host in [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(169, 254, 1, 1),
+            Ipv4Addr::new(8, 8, 8, 8),
+        ] {
+            assert!(RuntimeEndpointAddress::new(host, 8080).is_err());
+        }
+        assert!(RuntimeEndpointAddress::new(Ipv4Addr::new(172, 30, 0, 2), 0).is_err());
+    }
+
+    #[test]
+    fn per_app_network_is_created_internal_or_with_egress_and_verified() {
+        let root = unique_test_root('n');
+        let executable = root.join("docker");
+        let installation = InstallationId::new();
+        let name = format!("rumahl-apps-{installation}");
+        let log = root.join("args.log");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1 $2\" in\n  'network ls') echo '{}' ;;\n  'network inspect') echo 'false|true|{}' ;;\n  'network create') exit 0 ;;\n  *) exit 1 ;;\nesac\n",
+            log.display(),
+            name,
+            installation
+        );
+        fs::write(&executable, script).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let config =
+            DockerRuntimeTargetConfig::new(&executable, &root, "rumahl-apps", "system").unwrap();
+        let target = DockerRuntimeTarget::new(config, UnusedImageResolver);
+        assert_eq!(
+            target.ensure_network(&installation, true).unwrap(),
+            (name.clone(), false)
+        );
+
+        // A lookalike network with the wrong egress mode is never attached.
+        let script = format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'network ls') echo '{}' ;;\n  'network inspect') echo 'true|true|{}' ;;\n  *) exit 1 ;;\nesac\n",
+            name, installation
+        );
+        fs::write(&executable, script).unwrap();
+        assert!(matches!(
+            target.ensure_network(&installation, true),
+            Err(DockerRuntimeTargetError::InvalidOutput(
+                "network inspection"
+            ))
+        ));
+
+        // A missing network is created with --internal when egress is denied.
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1 $2\" in\n  'network ls') exit 0 ;;\n  'network create') exit 0 ;;\n  *) exit 1 ;;\nesac\n",
+            log.display()
+        );
+        fs::write(&executable, script).unwrap();
+        assert_eq!(
+            target.ensure_network(&installation, false).unwrap(),
+            (name.clone(), true)
+        );
+        let arguments = fs::read_to_string(&log).unwrap();
+        assert!(arguments.contains("network create"));
+        assert!(arguments.contains("--internal"));
+        assert!(arguments.contains("--opt com.docker.network.bridge.enable_icc=false"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn readiness_probe_requires_a_live_endpoint_and_a_successful_health_status() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0_u8; 512];
+                let _ = stream.read(&mut request);
+                let body = b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+                stream.write_all(body).unwrap();
+            }
+        });
+
+        assert!(endpoint_answers(Ipv4Addr::LOCALHOST, port, None));
+        assert!(endpoint_answers(Ipv4Addr::LOCALHOST, port, Some("/health")));
+        server.join().unwrap();
+
+        // The listener is gone: the port no longer answers.
+        assert!(!endpoint_answers(Ipv4Addr::LOCALHOST, port, None));
+    }
+
+    #[test]
+    fn readiness_probe_rejects_an_error_status() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+
+        assert!(!endpoint_answers(
+            Ipv4Addr::LOCALHOST,
+            port,
+            Some("/health")
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_a_zero_endpoint_readiness_timeout() {
+        let root = unique_test_root('r');
+        assert_eq!(
+            DockerRuntimeTargetConfig::new("/usr/bin/docker", &root, "rumahl-apps", "system")
+                .unwrap()
+                .with_endpoint_readiness_timeout(Duration::ZERO)
+                .unwrap_err(),
+            DockerRuntimeTargetConfigError::ZeroEndpointReadinessTimeout
+        );
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

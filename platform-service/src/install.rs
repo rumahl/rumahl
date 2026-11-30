@@ -13,11 +13,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rumahl_app_operations::{AppOperationRunner, AppRuntimeServices};
+use rumahl_app_packages::{MANIFEST_FILE, PackageVerifier, TrustStore};
 use rumahl_core::{
-    AccountStateRepository, AppRuntimeInstallationState, AppRuntimeProvider, GrantAuthority,
+    APP_NETWORK_PERMISSION, AccountStateRepository, AppManifestValidator,
+    AppRuntimeInstallationState, AppRuntimeProvider, AppSettingKind, GrantAuthority,
     GrantIssuerPolicy, Identity, InMemoryGrantStore, InstallationId, InstalledApp, PermissionId,
     PermissionScope, PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, PlatformState,
-    ResourceRef, RuntimeEntrypointId, RuntimeKind, UserIdentity, UserRole,
+    ResourceRef, RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind, RuntimeLifecycle,
+    UserIdentity, UserRole,
 };
 use rumahl_oidc_provider::InstalledAppOriginResolver;
 use rumahl_persistence_sqlite::{
@@ -26,11 +29,18 @@ use rumahl_persistence_sqlite::{
     SqliteSnapshotRepository,
 };
 use rumahl_platform_buildroot::{
-    PackageImportError, PackageImporter, PackageImporterConfig, PackageImporterConfigError,
-    Tpm2Authorization, Tpm2Object, Tpm2SealedKey, Tpm2UnsealKeyProvider, UnixAppRuntimeProvider,
-    UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderError, UnixDockerImageImporter,
-    UnixDockerImageImporterConfig, UnixRuntimeSecretDelivery, UnixRuntimeSecretDeliveryConfig,
+    NativeTrustPolicy, PackageImportError, PackageImporter, PackageImporterConfig,
+    PackageImporterConfigError, RuntimeSpecFlags, Tpm2Authorization, Tpm2Object, Tpm2SealedKey,
+    Tpm2UnsealKeyProvider, UnixAppRuntimeProvider, UnixAppRuntimeProviderConfig,
+    UnixAppRuntimeProviderError, UnixDockerImageImporter, UnixDockerImageImporterConfig,
+    UnixNativeArtifactImporter, UnixNativeArtifactImporterConfig, UnixRuntimeSecretDelivery,
+    UnixRuntimeSecretDeliveryConfig,
 };
+use rumahl_platform_web::{
+    AppPermissionRequestInfo, AppSettingInfo, AppSettingOptionInfo, ContainerPackagePreview,
+    NativePackagePreview, PackagePreview,
+};
+use sha2::{Digest, Sha256};
 
 /// Routes app runtime operations: container apps use the supervisor, static web
 /// apps have no external runtime and are accepted as a no-op.
@@ -38,6 +48,7 @@ struct PlatformRuntimeProvider {
     supervisor: UnixAppRuntimeProvider,
     storage: Option<(PathBuf, QuotaSource)>,
     channel: Option<std::sync::Arc<crate::channel::ChannelTokens>>,
+    endpoint_ports: Option<std::sync::Arc<crate::app_ports::BrokerAppPorts>>,
 }
 
 /// Where the per-app storage quota comes from: a fixed deployment value or a
@@ -64,6 +75,8 @@ pub enum PlatformRuntimeError {
     QuotaExceeded,
     /// The app's private data directory cannot be prepared for the container.
     AppData(std::io::Error),
+    /// A container endpoint could not be discovered or published to nginx.
+    EndpointUnavailable,
 }
 
 impl fmt::Display for PlatformRuntimeError {
@@ -72,6 +85,9 @@ impl fmt::Display for PlatformRuntimeError {
             Self::Supervisor(error) => write!(f, "runtime supervisor failed: {error}"),
             Self::QuotaExceeded => write!(f, "the app's storage quota is exhausted"),
             Self::AppData(error) => write!(f, "app data directory is unavailable: {error}"),
+            Self::EndpointUnavailable => {
+                write!(f, "the container HTTP endpoint is not reachable")
+            }
         }
     }
 }
@@ -82,6 +98,7 @@ impl Error for PlatformRuntimeError {
             Self::Supervisor(error) => Some(error),
             Self::QuotaExceeded => None,
             Self::AppData(error) => Some(error),
+            Self::EndpointUnavailable => None,
         }
     }
 }
@@ -92,6 +109,7 @@ impl PlatformRuntimeProvider {
             supervisor,
             storage: None,
             channel: None,
+            endpoint_ports: None,
         }
     }
 
@@ -119,6 +137,53 @@ impl PlatformRuntimeProvider {
         self
     }
 
+    /// The root broker owns app host ports and nginx routes. Without it, a
+    /// container that declares an HTTP endpoint cannot be published.
+    fn with_endpoint_ports(
+        mut self,
+        ports: std::sync::Arc<crate::app_ports::BrokerAppPorts>,
+    ) -> Self {
+        self.endpoint_ports = Some(ports);
+        self
+    }
+
+    fn runtime_flags(app: &InstalledApp) -> RuntimeSpecFlags {
+        RuntimeSpecFlags {
+            network_egress: app
+                .manifest()
+                .permission_requests()
+                .iter()
+                .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION),
+            always_on: app.manifest().lifecycle() == RuntimeLifecycle::AlwaysOn,
+        }
+    }
+
+    /// Hands the supervisor-discovered container address to the root broker,
+    /// which rewrites the installation's nginx server block.
+    fn publish_endpoint(&self, app: &InstalledApp) -> Result<(), PlatformRuntimeError> {
+        if app.manifest().runtime().container_http_endpoint().is_none() {
+            return Ok(());
+        }
+        let installation = *app.identity().installation_id();
+        let endpoint = self
+            .supervisor
+            .endpoint(&installation)
+            .map_err(PlatformRuntimeError::Supervisor)?
+            .ok_or(PlatformRuntimeError::EndpointUnavailable)?;
+        let ports = self
+            .endpoint_ports
+            .as_ref()
+            .ok_or(PlatformRuntimeError::EndpointUnavailable)?;
+        if !ports.set_upstream(
+            &installation.to_string(),
+            &endpoint.host().to_string(),
+            endpoint.port(),
+        ) {
+            return Err(PlatformRuntimeError::EndpointUnavailable);
+        }
+        Ok(())
+    }
+
     /// Creates the private data directory (traversable by the supervisor's
     /// group) and hands the app its channel descriptor. The supervisor mounts
     /// the directory at `/data`, so both steps must happen before prepare.
@@ -127,9 +192,21 @@ impl PlatformRuntimeProvider {
             return Ok(());
         };
         let identity = app.identity();
+        let native = app.manifest().runtime().kind() == RuntimeKind::Native;
+        let services = app.manifest().runtime().has_services();
         let directory = root.join(identity.app_id().as_str());
-        crate::channel::create_private_directory(&directory, 0o750)
+        // The native supervisor creates its private `/data` directory below
+        // this one and writes as the runtime group. A container stack needs
+        // the same group write so the supervisor can create its service
+        // volumes; a legacy single-artifact container only needs traversal.
+        let mode = if native || services { 0o770 } else { 0o750 };
+        crate::channel::create_private_directory(&directory, mode)
             .map_err(PlatformRuntimeError::AppData)?;
+        // Native apps have no channel, database or OIDC contract. Do not give
+        // them broker material they cannot use.
+        if native {
+            return Ok(());
+        }
         if let Some(channel) = self.channel.as_ref() {
             let installation = *identity.installation_id();
             match channel.issue(installation) {
@@ -177,7 +254,7 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         self.within_quota(app)?;
         self.prepare_app_storage(app)?;
         self.supervisor
-            .prepare_installation(app)
+            .prepare_installation_with_flags(app, Self::runtime_flags(app))
             .map_err(PlatformRuntimeError::Supervisor)
     }
 
@@ -186,8 +263,15 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
             return Ok(());
         }
         self.supervisor
-            .activate_installation(app)
-            .map_err(PlatformRuntimeError::Supervisor)
+            .activate_installation_with_flags(app, Self::runtime_flags(app))
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        if let Err(error) = self.publish_endpoint(app) {
+            let _ = self
+                .supervisor
+                .deactivate_installation(app.identity().installation_id());
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn installation_state(
@@ -218,6 +302,9 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
             .map_err(PlatformRuntimeError::Supervisor)?;
         if let Some(channel) = self.channel.as_ref() {
             channel.revoke(installation_id);
+        }
+        if let Some(ports) = self.endpoint_ports.as_ref() {
+            ports.release(&installation_id.to_string());
         }
         Ok(removed)
     }
@@ -282,6 +369,7 @@ struct InstallConfig {
     control_socket: PathBuf,
     secret_socket: PathBuf,
     image_socket: PathBuf,
+    native_socket: PathBuf,
     trust_store: PathBuf,
     tpm_executable: PathBuf,
     secret_key_id: SecretEncryptionKeyId,
@@ -303,6 +391,7 @@ impl InstallConfig {
             control_socket: required_path("RUMAHL_RUNTIME_CONTROL_SOCKET")?,
             secret_socket: required_path("RUMAHL_RUNTIME_SECRET_SOCKET")?,
             image_socket: required_path("RUMAHL_RUNTIME_IMAGE_SOCKET")?,
+            native_socket: required_path("RUMAHL_RUNTIME_NATIVE_SOCKET")?,
             trust_store: required_path("RUMAHL_PACKAGE_TRUST_STORE")?,
             tpm_executable: required_path("RUMAHL_TPM2_EXECUTABLE")?,
             secret_key_id,
@@ -362,6 +451,9 @@ fn runtime_provider(
     provider = provider.with_channel(std::sync::Arc::new(
         crate::channel::ChannelTokens::in_state(state_dir),
     ));
+    if let Some(ports) = crate::app_ports::BrokerAppPorts::from_env() {
+        provider = provider.with_endpoint_ports(std::sync::Arc::new(ports));
+    }
     Ok(provider)
 }
 
@@ -386,7 +478,16 @@ pub fn runtime_adapters_from_env(
         .ok()?;
     registry
         .register(Box::new(
-            rumahl_core::ProviderRuntimeAdapter::new(rumahl_core::RuntimeKind::Container, provider)
+            rumahl_core::ProviderRuntimeAdapter::new(
+                rumahl_core::RuntimeKind::Container,
+                provider.clone(),
+            )
+            .with_channels(std::sync::Arc::clone(channels)),
+        ))
+        .ok()?;
+    registry
+        .register(Box::new(
+            rumahl_core::ProviderRuntimeAdapter::new(rumahl_core::RuntimeKind::Native, provider)
                 .with_channels(std::sync::Arc::clone(channels)),
         ))
         .ok()?;
@@ -414,6 +515,310 @@ pub struct InstalledPackageInfo {
     pub installation_id: InstallationId,
     pub title: String,
     pub version: String,
+}
+
+/// Verifies a signed package and describes it without installing anything.
+///
+/// The preview is derived from the exact signed manifest and file list. It is
+/// the consent surface for container installs: the manifest digest binds the
+/// later install to the bytes the user actually saw.
+pub fn preview_package_dir(package_dir: &Path) -> Result<PackagePreview, InstallError> {
+    let trust_store = env::var_os("RUMAHL_PACKAGE_TRUST_STORE")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(InstallError::MissingEnv("RUMAHL_PACKAGE_TRUST_STORE"))?;
+    preview_package_with_trust_store(package_dir, &trust_store)
+}
+
+fn preview_package_with_trust_store(
+    package_dir: &Path,
+    trust_store: &Path,
+) -> Result<PackagePreview, InstallError> {
+    let trust_bytes = std::fs::read(trust_store).map_err(InstallError::Io)?;
+    let trust = TrustStore::from_bytes(&trust_bytes)
+        .map_err(|error| InstallError::Importer(PackageImporterConfigError::TrustStore(error)))?;
+    let verified = PackageVerifier::new(trust)
+        .verify(package_dir)
+        .map_err(|error| InstallError::Import(PackageImportError::Verification(error)))?;
+    let manifest_bytes =
+        std::fs::read(package_dir.join(MANIFEST_FILE)).map_err(InstallError::Io)?;
+    let manifest_sha256 = sha256_hex(&manifest_bytes);
+    let package = verified.manifest();
+    let package_app = package.app();
+    let app_manifest = verified
+        .to_app_manifest()
+        .map_err(|error| InstallError::Import(PackageImportError::Manifest(error)))?;
+    let mut validation_error = AppManifestValidator::new()
+        .validate(&app_manifest)
+        .err()
+        .map(|error| error.to_string());
+    let runtime = package_app.runtime();
+    let runtime_name = match runtime.kind() {
+        RuntimeKind::Web => "web",
+        RuntimeKind::Container => "container",
+        RuntimeKind::Native => "native",
+    }
+    .to_owned();
+
+    let native = (runtime.kind() == RuntimeKind::Native).then(|| {
+        let artifact = runtime
+            .entrypoints()
+            .iter()
+            .filter(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::NativeArtifact)
+            .filter_map(|entrypoint| entrypoint.target().native_artifact())
+            .collect::<Vec<_>>();
+        match artifact.as_slice() {
+            [artifact] => {
+                if !rumahl_core::native_abi_matches_host(artifact.abi()) {
+                    validation_error.get_or_insert_with(|| {
+                        format!(
+                            "native artifact ABI '{}' cannot run on this host",
+                            artifact.abi()
+                        )
+                    });
+                }
+                let file = verified
+                    .files()
+                    .iter()
+                    .find(|file| file.path() == artifact.path());
+                let (bytes, sha256) = match file {
+                    Some(file) => (file.size(), sha256_hex(file.sha256())),
+                    None => {
+                        validation_error
+                            .get_or_insert_with(|| "the native artifact is missing".to_owned());
+                        (0, String::new())
+                    }
+                };
+                NativePackagePreview {
+                    artifact_path: artifact.path().as_str().to_owned(),
+                    artifact_bytes: bytes,
+                    artifact_sha256: sha256,
+                    abi: artifact.abi().to_owned(),
+                }
+            }
+            [] => {
+                validation_error.get_or_insert_with(|| "the native artifact is missing".to_owned());
+                NativePackagePreview {
+                    artifact_path: String::new(),
+                    artifact_bytes: 0,
+                    artifact_sha256: String::new(),
+                    abi: String::new(),
+                }
+            }
+            _ => {
+                validation_error.get_or_insert_with(|| {
+                    "a native package must declare exactly one native artifact".to_owned()
+                });
+                NativePackagePreview {
+                    artifact_path: String::new(),
+                    artifact_bytes: 0,
+                    artifact_sha256: String::new(),
+                    abi: String::new(),
+                }
+            }
+        }
+    });
+
+    let container = (runtime.kind() == RuntimeKind::Container).then(|| {
+        let (artifact_path, artifact_bytes, artifact_sha256) = if runtime.has_services() {
+            // Registry services are pulled by the supervisor; the package
+            // document itself contains no container artifact.
+            (String::new(), 0, String::new())
+        } else {
+            let artifact = runtime
+                .entrypoints()
+                .iter()
+                .find(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::ContainerArtifact)
+                .and_then(|entrypoint| entrypoint.target().package_path());
+            match artifact.and_then(|path| {
+                verified
+                    .files()
+                    .iter()
+                    .find(|file| file.path() == path)
+                    .map(|file| (path, file))
+            }) {
+                Some((path, file)) => (
+                    path.as_str().to_owned(),
+                    file.size(),
+                    sha256_hex(file.sha256()),
+                ),
+                None => {
+                    validation_error.get_or_insert_with(|| {
+                        "the declared container artifact is missing".to_owned()
+                    });
+                    (String::new(), 0, String::new())
+                }
+            }
+        };
+        let endpoint = runtime.container_http_endpoint().map(|(_, http)| {
+            rumahl_platform_web::ContainerEndpointPreview {
+                protocol: http.protocol().as_str().to_owned(),
+                port: http.port(),
+                path: http.path().to_owned(),
+                health: http.health_path().map(str::to_owned),
+            }
+        });
+        ContainerPackagePreview {
+            artifact_path,
+            artifact_bytes,
+            artifact_sha256,
+            endpoint,
+        }
+    });
+
+    let permissions = app_manifest
+        .permission_requests()
+        .iter()
+        .take(64)
+        .map(|request| AppPermissionRequestInfo {
+            permission: request.permission().as_str().to_owned(),
+            scope: crate::app_grants::scope_name(request.requested_scope()).to_owned(),
+            required: request.required(),
+            reason: request.reason().map(|reason| preview_text(reason, 512)),
+        })
+        .collect();
+    let settings = app_manifest
+        .settings()
+        .iter()
+        .take(64)
+        .map(|setting| AppSettingInfo {
+            key: setting.key().as_str().to_owned(),
+            title: preview_text(setting.title(), 256),
+            description: setting
+                .description()
+                .map(|description| preview_text(description, 1024)),
+            kind: setting.kind().as_str().to_owned(),
+            required: setting.is_required(),
+            options: match setting.kind() {
+                AppSettingKind::Select { options } => options
+                    .iter()
+                    .take(32)
+                    .map(|option| AppSettingOptionInfo {
+                        value: preview_text(option.value(), 256),
+                        label: preview_text(option.label(), 256),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+        })
+        .collect();
+
+    let mut warnings = Vec::new();
+    if runtime.kind() == RuntimeKind::Container {
+        if app_manifest
+            .permission_requests()
+            .iter()
+            .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION)
+        {
+            warnings.push("container-network-egress".to_owned());
+        } else {
+            warnings.push("container-network-isolated".to_owned());
+        }
+        warnings.push("container-local-reachable".to_owned());
+        warnings.push("container-image-unsigned".to_owned());
+        if runtime
+            .services()
+            .iter()
+            .any(|service| !service.ports().is_empty())
+        {
+            warnings.push("container-host-ports".to_owned());
+        }
+        if runtime
+            .services()
+            .iter()
+            .any(|service| service.network() == rumahl_core::ContainerNetwork::Host)
+        {
+            warnings.push("container-host-network".to_owned());
+        }
+        if runtime
+            .services()
+            .iter()
+            .any(|service| !service.capabilities().is_empty() || !service.devices().is_empty())
+        {
+            warnings.push("container-special-privileges".to_owned());
+        }
+        if runtime
+            .container_http_endpoint()
+            .is_none_or(|(_, http)| http.health_path().is_none())
+        {
+            warnings.push("no-health-check".to_owned());
+        }
+        if !app_manifest.settings().is_empty() {
+            warnings.push("container-settings-not-delivered".to_owned());
+        }
+    }
+    if package_app.lifecycle() == rumahl_core::RuntimeLifecycle::AlwaysOn {
+        warnings.push("always-on".to_owned());
+    }
+    if runtime.kind() == RuntimeKind::Native {
+        warnings.push("native-sandboxed".to_owned());
+        warnings.push("native-headless".to_owned());
+        if app_manifest
+            .permission_requests()
+            .iter()
+            .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION)
+        {
+            warnings.push("native-network-egress".to_owned());
+        } else {
+            warnings.push("native-network-isolated".to_owned());
+        }
+        if !app_manifest.settings().is_empty() {
+            warnings.push("native-settings-not-delivered".to_owned());
+        }
+        if app_manifest
+            .permission_requests()
+            .iter()
+            .any(|request| request.permission().as_str() != APP_NETWORK_PERMISSION)
+        {
+            warnings.push("native-permissions-not-delivered".to_owned());
+        }
+    }
+
+    let total_bytes = verified
+        .files()
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.size()));
+    let installable = validation_error.is_none();
+    if validation_error
+        .as_ref()
+        .is_some_and(|message| message.len() > 512)
+    {
+        validation_error =
+            validation_error.map(|message| message.chars().take(512).collect::<String>());
+    }
+    Ok(PackagePreview {
+        app_id: package_app.app_id().as_str().to_owned(),
+        title: package_app.display_name().to_owned(),
+        version: package_app.version().to_string(),
+        publisher_id: verified.publisher_id().as_str().to_owned(),
+        signing_key_id: verified.signing_key_id().to_owned(),
+        manifest_sha256,
+        runtime: runtime_name,
+        lifecycle: package_app.lifecycle().as_str().to_owned(),
+        installable,
+        validation_error,
+        permissions,
+        settings,
+        container,
+        native,
+        file_count: verified.files().len(),
+        total_bytes,
+        warnings,
+    })
+}
+
+fn preview_text(value: &str, maximum: usize) -> String {
+    value.chars().take(maximum).collect()
+}
+
+fn sha256_hex(value: &[u8]) -> String {
+    let digest = Sha256::digest(value);
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(encoded, "{byte:02x}");
+    }
+    encoded
 }
 
 /// Removes an installed app and every resource recorded in its operation plan.
@@ -519,6 +924,10 @@ fn install_with(
         UnixDockerImageImporterConfig::new(&config.image_socket, config.runtime_uid)
             .map_err(InstallError::provider)?,
     );
+    let native_importer = UnixNativeArtifactImporter::new(
+        UnixNativeArtifactImporterConfig::new(&config.native_socket, config.runtime_uid)
+            .map_err(InstallError::provider)?,
+    );
 
     let key_provider = secret_key_provider(config)?;
     let secret_store =
@@ -549,7 +958,8 @@ fn install_with(
             .map_err(InstallError::Importer)?,
         image_importer,
     )
-    .map_err(InstallError::Importer)?;
+    .map_err(InstallError::Importer)?
+    .with_native_artifacts(native_importer);
 
     // The publisher allowlist is a device policy; an empty list keeps every
     // trusted publisher installable.
@@ -562,6 +972,10 @@ fn install_with(
         )))
     })?;
     let allowed_publishers = rumahl_platform_web::PolicyEngine::allowed_publishers(&allowed_engine);
+    let native_trust = NativeTrustPolicy {
+        enabled: rumahl_platform_web::PolicyEngine::native_enabled(&allowed_engine),
+        publishers: rumahl_platform_web::PolicyEngine::native_publishers(&allowed_engine),
+    };
     let installed = importer
         .install(
             &runner,
@@ -569,6 +983,7 @@ fn install_with(
             &mut state,
             &mut grants,
             &allowed_publishers,
+            &native_trust,
         )
         .map_err(InstallError::Import)?;
 
@@ -584,11 +999,21 @@ fn install_with(
         installed.published(),
     )?;
 
-    // Give the app its own directory under the apps volume, owner-only.
+    // Give the app its own directory under the apps volume. Native apps need
+    // group write so the supervisor can create their private sandbox data
+    // directory; container apps keep the narrower owner-only mode.
     if let Some(apps_root) = crate::apps_data_root() {
         let directory = apps_root.join(&info.app_id);
         std::fs::create_dir_all(&directory)?;
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750))?;
+        let mode = if matches!(
+            installed.published(),
+            rumahl_platform_buildroot::PublishedInstall::Native { .. }
+        ) {
+            0o770
+        } else {
+            0o750
+        };
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode))?;
     }
 
     // Access is granted, not an install side effect: every existing account gets
@@ -833,11 +1258,14 @@ mod tests {
         AppId, AppManifest, AppManifestValidator, AppVersion, InstalledApp, PackagePath,
         PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
     };
+    use rumahl_core::{PolicyKey, PolicySubject, PolicyValue};
+    use rumahl_persistence_sqlite::SqlitePolicyStore;
     use rumahl_platform_buildroot::{
-        DockerImageReference, DockerImageTarget, RuntimeControlTarget, RuntimeControlTargetOutcome,
-        RuntimeInstallationSpec, StagedDockerImageWriter, StagedImage, StagedImageEnvironment,
-        UnixDockerImageServer, UnixDockerImageServerConfig, UnixRuntimeControlServer,
-        UnixRuntimeControlServerConfig,
+        DockerImageReference, DockerImageTarget, NativeArtifactStore, NativeArtifactStoreConfig,
+        RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeInstallationSpec,
+        StagedDockerImageWriter, StagedImage, StagedImageEnvironment, UnixDockerImageServer,
+        UnixDockerImageServerConfig, UnixNativeArtifactServer, UnixNativeArtifactServerConfig,
+        UnixRuntimeControlServer, UnixRuntimeControlServerConfig,
     };
     use serde_json::json;
 
@@ -1027,6 +1455,222 @@ mod tests {
     }
 
     #[test]
+    fn previews_a_registry_service_package() {
+        let package = tempfile::tempdir().unwrap();
+        let trust = tempfile::tempdir().unwrap();
+        let generated = GeneratedKey::generate("publisher-1").unwrap();
+        let trust_store_path = trust.path().join("trust-store.json");
+        fs::write(
+            &trust_store_path,
+            serde_json::to_vec(&trust_store_json(
+                "publisher-1",
+                "com.rumahl",
+                &generated.public_key(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let template = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.stack",
+                "version": "1.0.0",
+                "displayName": "Stack",
+                "runtime": {
+                    "kind": "container",
+                    "services": [
+                        {
+                            "id": "app",
+                            "image": format!("ghcr.io/rumahl/app@sha256:{}", "a".repeat(64)),
+                            "volumes": [{"name": "data", "path": "/data"}],
+                            "user": "image",
+                        }
+                    ],
+                    "entrypoints": [
+                        {
+                            "id": "main",
+                            "kind": "endpoint",
+                            "service": "app",
+                            "endpoint": "web",
+                            "protocol": "http",
+                            "port": 8080,
+                            "path": "/",
+                        }
+                    ],
+                },
+                "lifecycle": "always-on",
+                "permissions": [
+                    { "id": "com.rumahl.os.network", "scope": "user-selected", "required": true, "reason": "Connect to services" }
+                ],
+            },
+        });
+        let manifest =
+            PackageManifest::from_bytes(&serde_json::to_vec(&template).unwrap()).unwrap();
+        generated
+            .key_store()
+            .signer()
+            .unwrap()
+            .sign(package.path(), &manifest)
+            .unwrap();
+
+        let preview = preview_package_with_trust_store(package.path(), &trust_store_path).unwrap();
+        assert!(preview.installable, "{:?}", preview.validation_error);
+        assert!(preview.validation_error.is_none());
+        assert_eq!(preview.runtime, "container");
+        assert_eq!(preview.container.as_ref().unwrap().artifact_path, "");
+        assert_eq!(preview.container.as_ref().unwrap().artifact_bytes, 0);
+        assert_eq!(
+            preview
+                .container
+                .as_ref()
+                .unwrap()
+                .endpoint
+                .as_ref()
+                .unwrap()
+                .port,
+            8080
+        );
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|warning| warning == "always-on")
+        );
+    }
+
+    #[test]
+    fn previews_signed_container_and_native_packages() {
+        let package = tempfile::tempdir().unwrap();
+        let generated = GeneratedKey::generate("publisher-1").unwrap();
+        let trust_store_path = package.path().join("trust-store.json");
+        fs::write(
+            &trust_store_path,
+            serde_json::to_vec(&trust_store_json(
+                "publisher-1",
+                "com.rumahl",
+                &generated.public_key(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(package.path().join("runtime")).unwrap();
+        fs::write(package.path().join("runtime/server.oci"), b"image-archive").unwrap();
+        let template = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.cloud",
+                "version": "1.0.0",
+                "displayName": "Cloud",
+                "runtime": {
+                    "kind": "container",
+                    "entrypoints": [
+                        { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+                        { "id": "main", "kind": "endpoint", "endpoint": "web", "protocol": "http", "port": 8080, "path": "/", "health": "/health" },
+                    ],
+                },
+                "permissions": [
+                    { "id": "com.rumahl.os.window", "scope": "user-own", "required": true, "reason": "Show a window" },
+                ],
+            },
+        });
+        let manifest =
+            PackageManifest::from_bytes(&serde_json::to_vec(&template).unwrap()).unwrap();
+        generated
+            .key_store()
+            .signer()
+            .unwrap()
+            .sign(package.path(), &manifest)
+            .unwrap();
+
+        let preview = preview_package_with_trust_store(package.path(), &trust_store_path).unwrap();
+        assert_eq!(preview.runtime, "container");
+        assert!(preview.installable);
+        assert_eq!(preview.permissions.len(), 1);
+        assert_eq!(preview.permissions[0].permission, "com.rumahl.os.window");
+        assert_eq!(
+            preview.container.as_ref().unwrap().artifact_path,
+            "runtime/server.oci"
+        );
+        assert_eq!(preview.container.as_ref().unwrap().artifact_bytes, 13);
+        assert_eq!(
+            preview.container.as_ref().unwrap().artifact_sha256.len(),
+            64
+        );
+        let endpoint = preview
+            .container
+            .as_ref()
+            .unwrap()
+            .endpoint
+            .as_ref()
+            .unwrap();
+        assert_eq!(endpoint.port, 8080);
+        assert_eq!(endpoint.path, "/");
+        assert_eq!(endpoint.health.as_deref(), Some("/health"));
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|warning| warning == "container-network-isolated")
+        );
+        assert_eq!(preview.manifest_sha256.len(), 64);
+
+        let native_package = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(native_package.path().join("runtime")).unwrap();
+        fs::write(native_package.path().join("runtime/app"), b"binary").unwrap();
+        let native_store = native_package.path().join("trust-store.json");
+        fs::write(
+            &native_store,
+            serde_json::to_vec(&trust_store_json(
+                "publisher-1",
+                "com.rumahl",
+                &generated.public_key(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let native_abi = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+        let native = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.native",
+                "version": "1.0.0",
+                "displayName": "Native",
+                "runtime": {
+                    "kind": "native",
+                    "entrypoints": [
+                        { "id": "main", "kind": "native-artifact", "path": "runtime/app", "abi": native_abi.clone() },
+                    ],
+                },
+            },
+        });
+        let native = PackageManifest::from_bytes(&serde_json::to_vec(&native).unwrap()).unwrap();
+        generated
+            .key_store()
+            .signer()
+            .unwrap()
+            .sign(native_package.path(), &native)
+            .unwrap();
+        let preview =
+            preview_package_with_trust_store(native_package.path(), &native_store).unwrap();
+        assert!(preview.installable, "{:?}", preview.validation_error);
+        assert!(preview.validation_error.is_none());
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|warning| warning == "native-sandboxed")
+        );
+        let artifact = preview.native.as_ref().unwrap();
+        assert_eq!(artifact.artifact_path, "runtime/app");
+        assert_eq!(artifact.artifact_bytes, 6);
+        assert_eq!(artifact.artifact_sha256.len(), 64);
+        assert_eq!(artifact.abi, native_abi);
+    }
+
+    #[test]
     fn installs_a_signed_web_package_end_to_end() {
         let state = tempfile::tempdir().unwrap();
         let package = tempfile::tempdir().unwrap();
@@ -1081,6 +1725,7 @@ mod tests {
             control_socket: state.path().join("control.sock"),
             secret_socket: state.path().join("secret.sock"),
             image_socket: state.path().join("image.sock"),
+            native_socket: state.path().join("native.sock"),
             trust_store: trust_store_path,
             tpm_executable: PathBuf::from("/usr/bin/tpm2_unseal"),
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
@@ -1176,6 +1821,7 @@ mod tests {
             control_socket: state.path().join("control.sock"),
             secret_socket: state.path().join("secret.sock"),
             image_socket: state.path().join("image.sock"),
+            native_socket: state.path().join("native.sock"),
             trust_store: trust_store_path,
             tpm_executable: PathBuf::from("/usr/bin/tpm2_unseal"),
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
@@ -1219,6 +1865,7 @@ mod tests {
     #[derive(Clone)]
     struct FakeRuntimeTarget {
         image_root: PathBuf,
+        native_root: Option<PathBuf>,
     }
 
     impl RuntimeControlTarget for FakeRuntimeTarget {
@@ -1229,11 +1876,17 @@ mod tests {
             spec: RuntimeInstallationSpec,
         ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
             let installation = spec.identity().installation_id();
-            let staged = self
-                .image_root
-                .join(installation.to_string())
-                .join("image-reference")
-                .is_file();
+            let staged = if spec.runtime().kind() == RuntimeKind::Native {
+                self.native_root.as_ref().is_some_and(|root| {
+                    rumahl_platform_buildroot::read_staged_native_artifact(root, installation)
+                        .is_ok()
+                })
+            } else {
+                self.image_root
+                    .join(installation.to_string())
+                    .join("image-reference")
+                    .is_file()
+            };
             Ok(if staged {
                 RuntimeControlTargetOutcome::Accepted {
                     state: AppRuntimeInstallationState::Prepared,
@@ -1411,6 +2064,7 @@ mod tests {
             uid,
             FakeRuntimeTarget {
                 image_root: image_root.clone(),
+                native_root: None,
             },
         );
         let _images = spawn_image_server(
@@ -1427,6 +2081,7 @@ mod tests {
             control_socket,
             secret_socket: state.path().join("secret.sock"),
             image_socket,
+            native_socket: state.path().join("native.sock"),
             trust_store: trust_store_path,
             tpm_executable: PathBuf::from("/usr/bin/tpm2_unseal"),
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
@@ -1509,5 +2164,130 @@ mod tests {
             crate::app_runtime::read_runtime_record(state.path(), installation_id).is_some(),
             "the update refreshes the recorded image metadata"
         );
+    }
+
+    fn spawn_native_artifact_server(
+        socket: &Path,
+        uid: u32,
+        root: &Path,
+    ) -> thread::JoinHandle<()> {
+        let store =
+            NativeArtifactStore::new(NativeArtifactStoreConfig::with_default_limit(root).unwrap());
+        let server = UnixNativeArtifactServer::bind(
+            UnixNativeArtifactServerConfig::new(socket, uid).unwrap(),
+            store,
+        )
+        .unwrap();
+        thread::spawn(move || while server.serve_once().is_ok() {})
+    }
+
+    #[test]
+    fn installs_a_signed_native_package_after_supervisor_staging() {
+        let state = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        let image_root = state.path().join("images");
+        let native_root = state.path().join("native");
+        fs::create_dir(&image_root).unwrap();
+        fs::create_dir(&native_root).unwrap();
+        let uid = fs::metadata(state.path()).unwrap().uid();
+
+        let generated = GeneratedKey::generate("publisher-1").unwrap();
+        let trust_store_path = state.path().join("trust-store.json");
+        fs::write(
+            &trust_store_path,
+            serde_json::to_vec(&trust_store_json(
+                "publisher-1",
+                "com.rumahl",
+                &generated.public_key(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let native_abi = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+        fs::create_dir_all(package.path().join("runtime")).unwrap();
+        fs::write(package.path().join("runtime/helper"), b"#!/bin/sh\ntrue\n").unwrap();
+        let template = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.native",
+                "version": "1.0.0",
+                "displayName": "Native Helper",
+                "runtime": {
+                    "kind": "native",
+                    "entrypoints": [
+                        { "id": "main", "kind": "native-artifact", "path": "runtime/helper", "abi": native_abi },
+                    ],
+                },
+            },
+        });
+        let manifest =
+            PackageManifest::from_bytes(&serde_json::to_vec(&template).unwrap()).unwrap();
+        generated
+            .key_store()
+            .signer()
+            .unwrap()
+            .sign(package.path(), &manifest)
+            .unwrap();
+
+        // Administrator opt-in: native execution plus this publisher.
+        let policies = SqlitePolicyStore::open(state.path().join("accounts.sqlite")).unwrap();
+        policies
+            .set_assignment(
+                PolicySubject::Device,
+                PolicyKey::parse("rumahl.apps.native_enabled").unwrap(),
+                Some(PolicyValue::Boolean(true)),
+            )
+            .unwrap();
+        policies
+            .set_assignment(
+                PolicySubject::Device,
+                PolicyKey::parse("rumahl.apps.native_publishers").unwrap(),
+                Some(PolicyValue::List(vec!["com.rumahl".to_owned()])),
+            )
+            .unwrap();
+        drop(policies);
+
+        let control_socket = state.path().join("control.sock");
+        let native_socket = state.path().join("native.sock");
+        let _control = spawn_control_server(
+            &control_socket,
+            uid,
+            FakeRuntimeTarget {
+                image_root: image_root.clone(),
+                native_root: Some(native_root.clone()),
+            },
+        );
+        let _native = spawn_native_artifact_server(&native_socket, uid, &native_root);
+
+        let config = InstallConfig {
+            runtime_uid: uid,
+            control_socket,
+            secret_socket: state.path().join("secret.sock"),
+            image_socket: state.path().join("image.sock"),
+            native_socket,
+            trust_store: trust_store_path,
+            tpm_executable: PathBuf::from("/usr/bin/tpm2_unseal"),
+            secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
+            secret_key_object: state.path().join("root-1.ctx").into(),
+            secret_key_policy_session: None,
+            app_host_suffix: "apps.rumahl.test".to_owned(),
+        };
+
+        install_with(&config, state.path(), package.path()).unwrap();
+
+        let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.installed_apps().len(), 1);
+        let installation_id = snapshot.installed_apps()[0].installation_id();
+        let staged =
+            rumahl_platform_buildroot::read_staged_native_artifact(&native_root, installation_id)
+                .expect("native install stages the signed executable");
+        assert_eq!(staged.abi(), native_abi);
+        assert_eq!(fs::read(staged.path()).unwrap(), b"#!/bin/sh\ntrue\n");
     }
 }

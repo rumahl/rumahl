@@ -42,8 +42,8 @@ runtime adapter:
 - A container app receives a connection through the runtime secret channel.
   Connection credentials never enter the manifest, platform snapshot, React
   bundle, command line, or normal app storage.
-- Native delivery remains disabled until the native runtime trust policy is
-  defined.
+- Native apps have no database contract yet and receive no database
+  credentials or connection descriptor.
 
 The initial Buildroot provider may select per-installation SQLite for small
 local apps and managed PostgreSQL for server workloads. That selection belongs

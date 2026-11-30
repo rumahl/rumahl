@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 axum = "0.8.9"
 rumahl-account-auth = { path = "../account-auth" }
+rumahl-app-packages = { path = "../app-packages" }
 rumahl-app-operations = { path = "../app-operations" }
 rumahl-core = { path = "../core" }
 rumahl-oidc-provider = { path = "../oidc-provider" }
@@ -25,7 +26,6 @@ url = "2"
 libc = "0.2"
 
 [dev-dependencies]
-rumahl-app-packages = { path = "../app-packages" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

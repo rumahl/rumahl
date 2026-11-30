@@ -111,6 +111,7 @@ fn app_error(value: AppAccessError) -> Response {
     match value {
         AppAccessError::Denied => error(StatusCode::NOT_FOUND),
         AppAccessError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE),
+        AppAccessError::ConsentRequired => error(StatusCode::CONFLICT),
     }
 }
 

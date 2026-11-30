@@ -112,16 +112,29 @@ async function prepareState() {
     await writeFile(marker, JSON.stringify({ kind: "rumahl-development-v1" }), { mode: 0o600, flag: "wx" });
   }
   const lock = join(state, "runner.lock");
+  let runningPid;
   try {
     const pid = Number(await readFile(lock, "utf8"));
-    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid developer-server lock; inspect runner.lock manually");
-    try { process.kill(pid, 0); }
+    if (!Number.isSafeInteger(pid) || pid < 1) {
+      throw new Error(`The developer-server lock at ${lock} is invalid. Check that no developer server is running, then remove the file manually.`);
+    }
+    try { process.kill(pid, 0); runningPid = pid; }
     catch (error) {
       if (error.code !== "ESRCH") throw error;
       await rm(lock);
     }
   } catch (error) { if (error.code !== "ENOENT") throw error; }
-  const handle = await open(lock, "wx", 0o600);
+  if (runningPid !== undefined) {
+    throw new Error(`A developer server is already running for this state directory (PID ${runningPid}). Stop it first with "kill ${runningPid}", or start another instance with a different --state-dir and --port. If PID ${runningPid} is not a developer server, remove ${lock} manually.`);
+  }
+  let handle;
+  try { handle = await open(lock, "wx", 0o600); }
+  catch (error) {
+    if (error.code === "EEXIST") {
+      throw new Error(`A developer server is already using ${state}. Stop it first or choose a different --state-dir.`, { cause: error });
+    }
+    throw error;
+  }
   ownsLock = true;
   await handle.writeFile(String(process.pid));
   await handle.close();
@@ -320,6 +333,7 @@ try {
     RUMAHL_RUNTIME_CONTROL_SOCKET: join(runtime, "control.sock"),
     RUMAHL_RUNTIME_SECRET_SOCKET: join(runtime, "secret.sock"),
     RUMAHL_RUNTIME_IMAGE_SOCKET: join(runtime, "image.sock"),
+    RUMAHL_RUNTIME_NATIVE_SOCKET: join(runtime, "native.sock"),
     RUMAHL_PACKAGE_TRUST_STORE: join(state, "keys", "trust-store.json"),
     RUMAHL_FILE_ENCRYPTION: "off",
     RUMAHL_TPM2_EXECUTABLE: "/bin/true",

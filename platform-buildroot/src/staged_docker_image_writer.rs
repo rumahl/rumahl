@@ -195,8 +195,8 @@ mod tests {
     use super::*;
     use crate::test_support::unique_test_root;
     use crate::{
-        DockerImageResolver, RuntimeInstallationSpec, StagedDockerImageResolver,
-        StagedDockerImageResolverConfig,
+        ContainerImageSource, DockerImageResolver, RuntimeInstallationSpec,
+        StagedDockerImageResolver, StagedDockerImageResolverConfig,
     };
 
     fn digest(byte: char) -> DockerImageReference {
@@ -227,7 +227,12 @@ mod tests {
             RuntimeDescriptor::container(),
         );
 
-        assert_eq!(resolver.resolve_image(&spec, &artifact).unwrap(), image);
+        assert_eq!(
+            resolver
+                .resolve_image(&spec, ContainerImageSource::Artifact(&artifact))
+                .unwrap(),
+            image
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -258,7 +263,10 @@ mod tests {
         );
 
         assert_eq!(
-            resolver.resolve_image(&spec, &artifact).unwrap().as_str(),
+            resolver
+                .resolve_image(&spec, ContainerImageSource::Artifact(&artifact))
+                .unwrap()
+                .as_str(),
             digest('b').as_str()
         );
 

@@ -40,6 +40,8 @@ export interface InstalledApp {
   title: string;
   version: string;
   launchable: boolean;
+  /** The publisher or signing key was revoked; launch and runtime control are denied. */
+  revoked?: boolean;
   /** Permission ids the app's manifest declares (used to gate the OS bridge). */
   capabilities?: readonly string[];
   /** Runtime kind declared by the app. Container apps can be controlled. */
@@ -69,6 +71,11 @@ export function parseCatalog(value: unknown): readonly InstalledApp[] {
         typeof app.installationId !== "string" || !INSTALLATION.test(app.installationId) ||
         typeof app.title !== "string" || !app.title.trim() || app.title.length > 256 ||
         typeof app.version !== "string" || app.version.length > 128 || typeof app.launchable !== "boolean") throw new Error("invalid app entry");
+    let revoked: boolean | undefined;
+    if (app.revoked !== undefined) {
+      if (typeof app.revoked !== "boolean") throw new Error("invalid app revocation");
+      revoked = app.revoked;
+    }
     let capabilities: readonly string[] | undefined;
     if (app.capabilities !== undefined) {
       if (!Array.isArray(app.capabilities) || app.capabilities.length > 64 ||
@@ -93,7 +100,7 @@ export function parseCatalog(value: unknown): readonly InstalledApp[] {
       connectors = app.connectors as string[];
     }
     ids.add(app.id);
-    return { id: app.id, installationId: app.installationId, title: app.title, version: app.version, launchable: app.launchable, ...(capabilities ? { capabilities } : {}), ...(runtime ? { runtime } : {}), ...(lifecycle ? { lifecycle } : {}), ...(connectors ? { connectors } : {}) };
+    return { id: app.id, installationId: app.installationId, title: app.title, version: app.version, launchable: app.launchable, ...(revoked ? { revoked } : {}), ...(capabilities ? { capabilities } : {}), ...(runtime ? { runtime } : {}), ...(lifecycle ? { lifecycle } : {}), ...(connectors ? { connectors } : {}) };
   });
 }
 export async function fetchCatalog(request: ShellRequest, signal: AbortSignal): Promise<readonly InstalledApp[]> {
@@ -183,13 +190,308 @@ export function parseImport(value: unknown): ImportedApp {
       typeof object.version !== "string" || object.version.length > 128) throw new Error("invalid app import");
   return { id: object.id, installationId: object.installationId, title: object.title, version: object.version };
 }
-export async function importPackage(request: ShellRequest, files: readonly PackageFile[], device: string, signal: AbortSignal, origin?: "store"): Promise<ImportedApp> {
-  return parseImport(await payload(await request("/api/v1/shell/apps/import", {
+export interface PackagePermissionPreview {
+  permission: string;
+  scope: string;
+  required: boolean;
+  reason: string | null;
+}
+export interface PackageSettingPreview {
+  key: string;
+  title: string;
+  description: string | null;
+  kind: string;
+  required: boolean;
+  options: readonly { value: string; label: string }[];
+}
+export interface ContainerEndpointPreview {
+  protocol: string;
+  port: number;
+  path: string;
+  health: string | null;
+}
+export interface ContainerPackagePreview {
+  artifactPath: string;
+  artifactBytes: number;
+  artifactSha256: string;
+  endpoint: ContainerEndpointPreview | null;
+}
+export interface NativePackagePreview {
+  artifactPath: string;
+  artifactBytes: number;
+  artifactSha256: string;
+  abi: string;
+}
+export interface PackagePreview {
+  appId: string;
+  title: string;
+  version: string;
+  publisherId: string;
+  signingKeyId: string;
+  manifestSha256: string;
+  runtime: "web" | "container" | "native";
+  lifecycle: "on-demand" | "always-on";
+  installable: boolean;
+  validationError: string | null;
+  permissions: readonly PackagePermissionPreview[];
+  settings: readonly PackageSettingPreview[];
+  container: ContainerPackagePreview | null;
+  native: NativePackagePreview | null;
+  fileCount: number;
+  totalBytes: number;
+  warnings: readonly string[];
+}
+export interface PackagePreviewResponse { preview: PackagePreview; token: string }
+const SHA256 = /^[0-9a-f]{64}$/;
+function parsePackagePreview(value: unknown): PackagePreview {
+  const object = record(value);
+  const preview = record(object.preview);
+  const text = (input: unknown, maximum: number) => typeof input === "string" && input.length <= maximum ? input : null;
+  const appId = text(preview.appId, 255);
+  const title = text(preview.title, 256);
+  const version = text(preview.version, 128);
+  const publisherId = text(preview.publisherId, 255);
+  const signingKeyId = text(preview.signingKeyId, 128);
+  const manifestSha256 = text(preview.manifestSha256, 64);
+  const runtime = preview.runtime;
+  const lifecycle = preview.lifecycle;
+  if (object.previewVersion !== 1 || !appId || !APP_ID.test(appId) || !title?.trim() || !version ||
+      !publisherId || !signingKeyId || !manifestSha256 || !SHA256.test(manifestSha256) ||
+      (runtime !== "web" && runtime !== "container" && runtime !== "native") ||
+      (lifecycle !== "on-demand" && lifecycle !== "always-on") ||
+      typeof preview.installable !== "boolean" ||
+      !(preview.validationError === null || typeof preview.validationError === "string") ||
+      !Array.isArray(preview.permissions) || preview.permissions.length > 64 ||
+      !Array.isArray(preview.settings) || preview.settings.length > 64 ||
+      !Array.isArray(preview.warnings) || preview.warnings.length > 16 ||
+      !Number.isInteger(preview.fileCount) || (preview.fileCount as number) < 0 || (preview.fileCount as number) > 2048 ||
+      !Number.isInteger(preview.totalBytes) || (preview.totalBytes as number) < 0 ||
+      typeof object.token !== "string" || object.token.length > 128)
+    throw new Error("invalid package preview");
+  const permissions: PackagePermissionPreview[] = [];
+  for (const entry of preview.permissions) {
+    const item = record(entry);
+    const permission = text(item.permission, 255);
+    const scope = text(item.scope, 32);
+    if (!permission || !scope || typeof item.required !== "boolean" ||
+        !(item.reason === null || typeof item.reason === "string")) throw new Error("invalid package permission");
+    permissions.push({ permission, scope, required: item.required, reason: item.reason as string | null });
+  }
+  const settings: PackageSettingPreview[] = [];
+  for (const entry of preview.settings) {
+    const item = record(entry);
+    const key = text(item.key, 255);
+    const settingTitle = text(item.title, 256);
+    const kind = text(item.kind, 16);
+    if (!key || !settingTitle || !kind || typeof item.required !== "boolean" ||
+        !(item.description === null || typeof item.description === "string") ||
+        !Array.isArray(item.options) || item.options.length > 32) throw new Error("invalid package setting");
+    const options = item.options.map((option) => {
+      const value = record(option);
+      const optionValue = text(value.value, 256);
+      const label = text(value.label, 256);
+      if (!optionValue || !label) throw new Error("invalid package setting option");
+      return { value: optionValue, label };
+    });
+    settings.push({ key, title: settingTitle, description: item.description as string | null, kind, required: item.required, options });
+  }
+  let native: NativePackagePreview | null = null;
+  if (preview.native !== null) {
+    const item = record(preview.native);
+    const artifactPath = text(item.artifactPath, 1024);
+    const artifactSha256 = text(item.artifactSha256, 64);
+    const abi = text(item.abi, 64);
+    if (!artifactPath || !artifactSha256 || !SHA256.test(artifactSha256) || !abi ||
+        !Number.isInteger(item.artifactBytes) || (item.artifactBytes as number) < 0)
+      throw new Error("invalid native preview");
+    native = { artifactPath, artifactBytes: item.artifactBytes as number, artifactSha256, abi };
+  }
+  let container: ContainerPackagePreview | null = null;
+  if (preview.container !== null) {
+    const item = record(preview.container);
+    const artifactPath = text(item.artifactPath, 1024);
+    const artifactSha256 = text(item.artifactSha256, 64);
+    if (!artifactPath || !artifactSha256 || !SHA256.test(artifactSha256) ||
+        !Number.isInteger(item.artifactBytes) || (item.artifactBytes as number) < 0 ||
+        !(item.endpoint === null || typeof item.endpoint === "object"))
+      throw new Error("invalid container preview");
+    let endpoint: ContainerEndpointPreview | null = null;
+    if (item.endpoint !== null) {
+      const value = record(item.endpoint);
+      const protocol = text(value.protocol, 16);
+      const path = text(value.path, 256);
+      if (protocol !== "http" || !path?.startsWith("/") ||
+          !Number.isInteger(value.port) || (value.port as number) < 1024 || (value.port as number) > 65535 ||
+          !(value.health === null || typeof value.health === "string"))
+        throw new Error("invalid container endpoint preview");
+      endpoint = { protocol, port: value.port as number, path, health: value.health as string | null };
+    }
+    container = { artifactPath, artifactBytes: item.artifactBytes as number, artifactSha256, endpoint };
+  }
+  const warnings = preview.warnings.map((warning) => {
+    const value = text(warning, 64);
+    if (!value) throw new Error("invalid package warning");
+    return value;
+  });
+  const token = object.token;
+  if (runtime !== "web" && preview.installable && !token) throw new Error("missing preview consent token");
+  if (runtime === "web" && token !== "") throw new Error("unexpected preview consent token");
+  return {
+    appId, title, version, publisherId, signingKeyId, manifestSha256,
+    runtime, lifecycle, installable: preview.installable,
+    validationError: preview.validationError as string | null,
+    permissions, settings, container, native, fileCount: preview.fileCount as number,
+    totalBytes: preview.totalBytes as number, warnings
+  };
+}
+export async function previewPackage(
+  request: ShellRequest, files: readonly PackageFile[], device: string, signal: AbortSignal, origin?: "store"
+): Promise<PackagePreviewResponse> {
+  const response = await request("/api/v1/shell/apps/preview", {
     method: "POST", cache: "no-store", credentials: "same-origin", signal,
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ importVersion: 1, device, files, ...(origin ? { installOrigin: origin } : {}) })
-  }), 4096));
+  });
+  if (!response.ok) throw new Error("package preview unavailable");
+  const value = await payload(response, 512 * 1024);
+  return { preview: parsePackagePreview(value), token: record(value).token as string };
 }
+export class PreviewRequiredError extends Error {
+  constructor() {
+    super("a fresh signed-package preview is required");
+    this.name = "PreviewRequiredError";
+  }
+}
+export async function importPackage(request: ShellRequest, files: readonly PackageFile[], device: string, signal: AbortSignal, origin?: "store", previewToken?: string): Promise<ImportedApp> {
+  const response = await request("/api/v1/shell/apps/import", {
+    method: "POST", cache: "no-store", credentials: "same-origin", signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      importVersion: 1, device, files,
+      ...(origin ? { installOrigin: origin } : {}),
+      ...(previewToken ? { previewToken } : {})
+    })
+  });
+  if (response.status === 409) throw new PreviewRequiredError();
+  return parseImport(await payload(response, 4096));
+}
+export type InstallJobState = "queued" | "downloading" | "verifying" | "consent-required" | "installing" | "done" | "failed";
+
+export interface InstallCertificate {
+  host: string;
+  fingerprint: string;
+}
+
+export interface InstallJobView {
+  id: string;
+  appId: string;
+  title: string;
+  version: string;
+  state: InstallJobState;
+  percent: number;
+  error: string | null;
+  preview: PackagePreviewResponse | null;
+  certificate: InstallCertificate | null;
+}
+
+function parseInstallJob(value: unknown): InstallJobView {
+  const object = record(value);
+  if (object.installVersion !== 1) throw new Error("invalid install job");
+  const id = typeof object.id === "string" && object.id.length <= 128 ? object.id : null;
+  const appId = typeof object.appId === "string" ? object.appId : "";
+  const title = typeof object.title === "string" ? object.title.slice(0, 256) : "";
+  const version = typeof object.version === "string" ? object.version.slice(0, 128) : "";
+  const state = object.state;
+  const states: readonly InstallJobState[] = ["queued", "downloading", "verifying", "consent-required", "installing", "done", "failed"];
+  if (!id || !states.includes(state as InstallJobState)) throw new Error("invalid install job");
+  const percent = typeof object.percent === "number" && Number.isFinite(object.percent)
+    ? Math.max(0, Math.min(100, Math.round(object.percent)))
+    : 0;
+  const error = typeof object.error === "string" ? object.error.slice(0, 64) : null;
+  let preview: PackagePreviewResponse | null = null;
+  if (object.preview !== undefined && object.preview !== null) {
+    const raw = object.preview;
+    preview = { preview: parsePackagePreview(raw), token: record(raw).token as string };
+  }
+  let certificate: InstallCertificate | null = null;
+  if (object.certificate !== undefined && object.certificate !== null) {
+    const raw = record(object.certificate);
+    const host = typeof raw.host === "string" ? raw.host.slice(0, 253) : null;
+    const fingerprint = typeof raw.fingerprint === "string" && /^[0-9a-f]{64}$/.test(raw.fingerprint) ? raw.fingerprint : null;
+    if (host && fingerprint) certificate = { host, fingerprint };
+  }
+  return { id, appId, title, version, state: state as InstallJobState, percent, error, preview, certificate };
+}
+
+export interface StartInstallInput {
+  device: string;
+  packageUrl: string;
+  expectedId?: string | undefined;
+  title?: string | undefined;
+  version?: string | undefined;
+  origin?: "store" | undefined;
+}
+
+/**
+ * Starts an OS-owned install job. The OS downloads `packageUrl` itself with the
+ * store fetch policy, so the download survives a closed window or reload.
+ */
+export async function startPackageInstall(
+  request: ShellRequest, input: StartInstallInput, signal: AbortSignal
+): Promise<InstallJobView> {
+  const response = await request("/api/v1/shell/apps/install", {
+    method: "POST", cache: "no-store", credentials: "same-origin", signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      importVersion: 1,
+      device: input.device,
+      packageUrl: input.packageUrl,
+      ...(input.origin ? { installOrigin: input.origin } : {}),
+      ...(input.expectedId ? { expectedId: input.expectedId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.version ? { version: input.version } : {})
+    })
+  });
+  if (!response.ok) throw new Error("install job unavailable");
+  return parseInstallJob(await payload(response, 512 * 1024));
+}
+
+export async function fetchInstallJob(request: ShellRequest, id: string, signal: AbortSignal): Promise<InstallJobView> {
+  const response = await request(`/api/v1/shell/apps/install/${encodeURIComponent(id)}`, {
+    cache: "no-store", credentials: "same-origin", signal, headers: { Accept: "application/json" }
+  });
+  if (!response.ok) throw new Error("install job unavailable");
+  return parseInstallJob(await payload(response, 512 * 1024));
+}
+
+export async function fetchActiveInstalls(request: ShellRequest, signal: AbortSignal): Promise<InstallJobView[]> {
+  const response = await request("/api/v1/shell/apps/installs", {
+    cache: "no-store", credentials: "same-origin", signal, headers: { Accept: "application/json" }
+  });
+  if (!response.ok) throw new Error("install jobs unavailable");
+  const value = await payload(response, 512 * 1024);
+  if (!Array.isArray(value)) throw new Error("invalid install jobs");
+  return value.map(parseInstallJob);
+}
+
+export async function confirmPackageInstall(request: ShellRequest, id: string, signal: AbortSignal): Promise<InstallJobView> {
+  const response = await request(`/api/v1/shell/apps/install/${encodeURIComponent(id)}/confirm`, {
+    method: "POST", cache: "no-store", credentials: "same-origin", signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({})
+  });
+  if (!response.ok) throw new Error("install confirmation failed");
+  return parseInstallJob(await payload(response, 512 * 1024));
+}
+
+export async function cancelPackageInstall(request: ShellRequest, id: string, signal: AbortSignal): Promise<void> {
+  await request(`/api/v1/shell/apps/install/${encodeURIComponent(id)}/cancel`, {
+    method: "POST", cache: "no-store", credentials: "same-origin", signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({})
+  });
+}
+
 export type AppRuntimeAction = "start" | "stop";
 export interface AppRuntime {
   id: string;

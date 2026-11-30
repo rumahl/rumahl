@@ -279,10 +279,105 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                 RuntimeEntrypointTarget::ContainerArtifact(path) => {
                     json!({ "id": id, "kind": "container-artifact", "path": path.as_str() })
                 }
+                RuntimeEntrypointTarget::NativeArtifact(artifact) => {
+                    json!({
+                        "id": id,
+                        "kind": "native-artifact",
+                        "path": artifact.path().as_str(),
+                        "abi": artifact.abi(),
+                    })
+                }
                 RuntimeEntrypointTarget::Endpoint(endpoint) => {
-                    json!({ "id": id, "kind": "endpoint", "endpoint": endpoint.as_str() })
+                    let mut value = json!({
+                        "id": id,
+                        "kind": "endpoint",
+                        "endpoint": endpoint.id().as_str(),
+                    });
+                    if let Some(service) = endpoint.service() {
+                        value["service"] = json!(service.as_str());
+                    }
+                    if let Some(http) = endpoint.http() {
+                        value["protocol"] = json!(http.protocol().as_str());
+                        value["port"] = json!(http.port());
+                        value["path"] = json!(http.path());
+                        if let Some(health) = http.health_path() {
+                            value["health"] = json!(health);
+                        }
+                    }
+                    value
                 }
             }
+        })
+        .collect::<Vec<_>>();
+
+    let services = runtime
+        .services()
+        .iter()
+        .map(|service| {
+            let environment = service
+                .environment()
+                .iter()
+                .map(|entry| match entry.value() {
+                    rumahl_core::ContainerEnvironmentValue::Plain(value) => json!({
+                        "name": entry.name().as_str(),
+                        "value": value,
+                    }),
+                    rumahl_core::ContainerEnvironmentValue::Secret(secret) => json!({
+                        "name": entry.name().as_str(),
+                        "secret": secret.as_str(),
+                    }),
+                })
+                .collect::<Vec<_>>();
+            json!({
+                "id": service.id().as_str(),
+                "image": service.image().as_str(),
+                "environment": environment,
+                "volumes": service
+                    .volumes()
+                    .iter()
+                    .map(|volume| json!({
+                        "name": volume.name().as_str(),
+                        "path": volume.path().as_str(),
+                        "readOnly": volume.read_only(),
+                    }))
+                    .collect::<Vec<_>>(),
+                "dependsOn": service
+                    .depends_on()
+                    .iter()
+                    .map(|dependency| dependency.as_str())
+                    .collect::<Vec<_>>(),
+                "ports": service
+                    .ports()
+                    .iter()
+                    .map(|port| json!({
+                        "container": port.container(),
+                        "host": port.host(),
+                        "protocol": port.protocol().as_str(),
+                    }))
+                    .collect::<Vec<_>>(),
+                "capabilities": service
+                    .capabilities()
+                    .iter()
+                    .map(|capability| capability.as_str())
+                    .collect::<Vec<_>>(),
+                "devices": service
+                    .devices()
+                    .iter()
+                    .map(|device| device.as_path())
+                    .collect::<Vec<_>>(),
+                "sysctls": service
+                    .sysctls()
+                    .iter()
+                    .map(|sysctl| json!({
+                        "name": sysctl.name(),
+                        "value": sysctl.value(),
+                    }))
+                    .collect::<Vec<_>>(),
+                "network": service.network().as_str(),
+                "user": service.user().as_str(),
+                "readOnlyRootfs": service.read_only_rootfs(),
+                "command": service.command(),
+            })
         })
         .collect::<Vec<_>>();
 
@@ -295,6 +390,7 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
             "displayName": manifest.app().display_name(),
             "runtime": {
                 "kind": runtime_kind_str(runtime.kind()),
+                "services": services,
                 "entrypoints": entrypoints,
             },
             "settings": manifest
@@ -478,7 +574,7 @@ impl Error for PackageSignError {
 #[cfg(test)]
 mod tests {
     use crate::signature::TrustStore;
-    use crate::verifier::PackageVerifier;
+    use crate::verifier::{PackageVerificationError, PackageVerifier};
 
     use super::*;
 
@@ -557,6 +653,49 @@ mod tests {
     }
 
     #[test]
+    fn signs_native_artifact_metadata_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/app"), b"binary").unwrap();
+        let manifest = PackageManifest::from_bytes(
+            br#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.native","version":"1.0.0","displayName":"Native","runtime":{"kind":"native","entrypoints":[{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"aarch64-unknown-linux-musl"}]}},"files":[]}"#,
+        )
+        .unwrap();
+
+        key().sign(directory.path(), &manifest).unwrap();
+
+        let written = fs::read(directory.path().join(MANIFEST_FILE)).unwrap();
+        let reloaded = PackageManifest::from_bytes(&written).unwrap();
+        let artifact = reloaded.app().runtime().entrypoints()[0]
+            .target()
+            .native_artifact()
+            .unwrap();
+        assert_eq!(artifact.abi(), "aarch64-unknown-linux-musl");
+        assert_eq!(artifact.path().as_str(), "runtime/app");
+    }
+
+    #[test]
+    fn signs_container_endpoint_metadata_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/server.oci"), b"image").unwrap();
+        let manifest = PackageManifest::from_bytes(
+            br#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.cloud","version":"1.0.0","displayName":"Cloud","runtime":{"kind":"container","entrypoints":[{"id":"service","kind":"container-artifact","path":"runtime/server.oci"},{"id":"main","kind":"endpoint","endpoint":"web","protocol":"http","port":8080,"path":"/app","health":"/app/health"}]}},"files":[]}"#,
+        )
+        .unwrap();
+
+        key().sign(directory.path(), &manifest).unwrap();
+
+        let written = fs::read(directory.path().join(MANIFEST_FILE)).unwrap();
+        let reloaded = PackageManifest::from_bytes(&written).unwrap();
+        let (id, http) = reloaded.app().runtime().container_http_endpoint().unwrap();
+        assert_eq!(id.as_str(), "main");
+        assert_eq!(http.port(), 8080);
+        assert_eq!(http.path(), "/app");
+        assert_eq!(http.health_path(), Some("/app/health"));
+    }
+
+    #[test]
     fn recomputes_digests_after_content_change() {
         let directory = tempfile::tempdir().unwrap();
         fs::create_dir_all(directory.path().join("runtime")).unwrap();
@@ -589,6 +728,34 @@ mod tests {
 
         let error = key().sign(directory.path(), &template("web")).unwrap_err();
         assert!(matches!(error, PackageSignError::Collection(_)));
+    }
+
+    #[test]
+    fn revoked_publishers_and_keys_cannot_verify_a_package() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("frontend")).unwrap();
+        fs::write(
+            directory.path().join("frontend/index.html"),
+            b"<html>notes</html>",
+        )
+        .unwrap();
+        key().sign(directory.path(), &template("web")).unwrap();
+
+        let mut publisher = trust_store_json("key-1", "com.rumahl", &key().public_key());
+        publisher["revokedPublishers"] = json!(["com.rumahl"]);
+        let trust = TrustStore::from_bytes(publisher.to_string().as_bytes()).unwrap();
+        assert!(matches!(
+            PackageVerifier::new(trust).verify(directory.path()),
+            Err(PackageVerificationError::RevokedPublisher)
+        ));
+
+        let mut signing_key = trust_store_json("key-1", "com.rumahl", &key().public_key());
+        signing_key["revokedKeys"] = json!(["key-1"]);
+        let trust = TrustStore::from_bytes(signing_key.to_string().as_bytes()).unwrap();
+        assert!(matches!(
+            PackageVerifier::new(trust).verify(directory.path()),
+            Err(PackageVerificationError::RevokedSigningKey)
+        ));
     }
 
     #[test]

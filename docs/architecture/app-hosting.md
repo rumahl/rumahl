@@ -40,11 +40,19 @@ without renewal, and exists only in platform memory. Restart invalidates it;
 the user can retry. Limits: 32 active leases per session, 1024 overall. A lease
 never authorizes shell APIs or arbitrary files.
 
-The iframe uses `sandbox="allow-scripts"` without `allow-same-origin`. A response
-CSP also applies this sandbox on direct navigation. Both development and nginx
-route app hosts only to the asset handler and strip cookies/Authorization. Rust
-never routes an app host into the shell API. Referrers and access logs omit lease
-URLs. Apps receive no shell session token or broad platform bearer credential.
+Static-web iframes use `sandbox="allow-scripts"` without `allow-same-origin`.
+A response CSP also applies this sandbox on direct navigation. Both development
+and nginx route web app hosts only to the asset handler and strip
+cookies/Authorization. Rust never routes an app host into the shell API.
+Referrers and access logs omit lease URLs. Apps receive no shell session token
+or broad platform bearer credential.
+
+Container app frames have a different contract: they need a real origin for
+cookies, forms and the app's own router. The iframe uses
+`allow-scripts allow-same-origin allow-forms allow-popups allow-downloads
+allow-modals` on the dedicated `<installation>.apps.<host>` origin; shell
+cookies remain host-only and the proxy strips shell identity headers. The app
+host is never the shell origin.
 
 CSP allows scripts/styles/images/fonts and connections only to the app's own
 asset origin (plus inline scripts/styles and image data URLs), blocks child
@@ -60,8 +68,13 @@ browser history back to the shell.
 
 ## Publication boundary and supported apps
 
-Only `RuntimeKind::Web` with a manifest `main` web-asset entrypoint is launchable.
-Assets must already be published under:
+A `RuntimeKind::Web` app is launchable when its manifest `main` web-asset
+entrypoint is published and readable. A `RuntimeKind::Container` app is
+launchable when its signed manifest declares a container HTTP endpoint and the
+runtime supervisor is configured; both appear in the catalog with `runtime` and
+`lifecycle` so the shell can present their different trust model.
+
+Web assets must already be published under:
 
 ```text
 $RUMAHL_STATE_DIR/app-assets/<installation-uuid>/<manifest-path>
@@ -79,11 +92,110 @@ verifies a signed directory package (detached Ed25519 signature over the exact
 manifest bytes, plus SHA-256 per payload file) and `PackageImporter` publishes the
 verified web assets under the installation root or stages the container image
 reference through the runtime supervisor. The `rumahl-package` CLI generates
-signing keys, signs packages and verifies them offline. An end-user
-permission-management flow remains separate work. `app_host_fixture` is only a
-disposable integration helper; it is not packaged into OS images. Container web
-proxies, OIDC app login, networked app backends and an action/message bridge need
-separate authorization contracts; this host does not silently grant them access.
+signing keys, signs packages and verifies them offline. Non-web installs require
+a verified preview and a one-time consent token bound to the signed manifest
+digest; see `app-store.md`. `app_host_fixture` is only a disposable integration
+helper; it is not packaged into OS images. Container web
+proxies are described below. OIDC app login, a generic action/message bridge and
+install-time consent previews still need separate contracts; this host does not
+silently grant them access.
+
+## Container apps and the app-host proxy
+
+A container package declares one `container-artifact` and may declare one HTTP
+endpoint in the signed manifest:
+
+```json
+{
+  "kind": "container",
+  "entrypoints": [
+    { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+    { "id": "main", "kind": "endpoint", "endpoint": "web",
+      "protocol": "http", "port": 8096, "path": "/", "health": "/health" }
+  ]
+}
+```
+
+`protocol` is currently `http` only: TLS terminates at the app host and the
+container network is private. `port` is the port inside the container, never a
+host port; it must be at least 1024 because app containers have no
+`CAP_NET_BIND_SERVICE`. `path` is the app's UI root; `health` is an optional
+readiness path on the same port. Paths are normalized ASCII, must start with
+`/`, and may not contain `%`, dot segments or empty segments. The paths
+`/launch/*` and `/_rumahl/authorize` are reserved by the app host proxy. An endpoint without a port stays an identity-only declaration
+(for example an OIDC callback) and does not make the app launchable. The
+validator rejects more than one container artifact or more than one HTTP
+endpoint.
+
+Every installation gets its **own** Docker network,
+`<network-prefix>-<installation-uuid>`. A container app that declares the
+signed `com.rumahl.os.network` permission gets a normal bridge with outbound
+egress; an app without it gets an `--internal` network with no default route.
+Either way, containers on different installations are on different bridges and
+cannot reach each other's internal ports. The network is labelled as managed by
+the supervisor and belongs to exactly one installation; the target refuses to
+attach to a look-alike network with the wrong owner or egress mode.
+
+The container is **never published on a host port**. After activation the
+supervisor reads the container's private IPv4 address from Docker and returns
+`ip:port` over the authenticated control socket. The platform passes that
+address to the root host-config broker, which writes the installation's nginx
+upstream. nginx proxies to `http://<container-ip>:<container-port>`; the host can
+reach container addresses on the Docker bridge directly. The address is
+refreshed on every activation, so a container restart with a new address
+updates nginx. The platform service still never opens a TCP socket; the
+supervisor may open private-range TCP only for readiness probes and already
+holds the Docker socket.
+
+Activation waits for the endpoint: a TCP connect when no health path is
+declared, or a non-error HTTP status on the health path. The probe sends
+`Host: localhost` from the host; an app that rejects that Host should omit
+`health` and rely on the TCP connect. A container that never becomes ready is
+stopped again instead of being left unreachable.
+
+The host can reach the container's private bridge address, so a local process
+can still bypass nginx and reach the app without the launch cookie. The app's
+own authentication therefore still matters. The OS auth gate protects the
+network path; local isolation would need a socket/sidecar design.
+
+nginx generates one exact `server_name <installation>.apps.<host>` block per
+container app (plus its public IP/port block). Requests to `/launch/<token>/…`
+go to the platform, which validates the 90-second lease and answers with a 303
+to the declared app path plus an app-scoped, `HttpOnly`, `Secure`,
+`SameSite=Lax` cookie. Every subsequent request, including absolute paths and
+non-GET methods, passes an `auth_request` to the platform before nginx proxies
+to the container address. The cookie is the launch token; it stops authorizing
+as soon as the lease expires or the platform restarts. The platform service
+itself never opens a TCP socket; its systemd unit keeps
+`RestrictAddressFamilies=AF_UNIX`.
+
+The proxy forwards the app's own `Cookie` and `Authorization` headers, strips
+`X-User-Id`, `X-Session-Id` and `X-Forwarded-User`, and supports WebSocket
+upgrades. It does not inject OS secrets or settings: a container receives its
+private `/data` directory, the OIDC secret directory and the app channel mount
+exactly as before. `proxy_cookie_domain` rewrites response cookie domains to the
+current app host, but JavaScript in a container app can still set a cookie for
+the shared `apps.<host>` parent domain. Container apps therefore have separate
+origins but not complete cookie isolation from sibling apps; use a dedicated
+suffix/registrable domain if that matters for a deployment. OS cookies remain
+host-only and `__Host-`-scoped.
+
+The `com.rumahl.os.network` manifest permission is the egress decision for a
+container: without it the network is internal, and the install preview warns
+accordingly. An internal bridge still lets the app reach host services on the
+bridge gateway; it blocks the LAN/internet, not the Docker host itself. The brokered-network consent still applies only to static web
+apps. Embedded image archives are imported from the package; registry services
+are pulled by digest at install time. Registry images carry no independent
+signature beyond the content-addressed digest. Always-on containers get Docker's
+`unless-stopped` restart policy; on-demand containers stay stopped after a
+crash until the next launch. Uninstall removes the container, its per-app
+network and its imported image when no other managed container uses that image,
+and removes the generated nginx block. On-demand containers are started by
+`POST /api/v1/shell/apps/:id/launch` and are not stopped automatically when a
+window closes; always-on containers start at install. A container HTTP endpoint
+remains the supported path for software that exposes a network service. Signed
+native executables run headless in a bubblewrap sandbox under a default-deny
+publisher policy; see [native runtime](native-runtime.md).
 
 ## App <-> OS bridge, runtime control and channels
 
@@ -154,7 +266,10 @@ covering the wildcard and `localhost`. Older generated certificates are replaced
 and need to be trusted again; custom certificates must cover both names.
 Production nginx uses `*.apps.rumahl.home.arpa`. Local DNS must resolve those
 hosts to the device, and trusted TLS must cover the wildcard and shell hostname.
-Custom suffixes require matching nginx, DNS and TLS configuration. SSR receives
+Custom suffixes require matching nginx, DNS and TLS configuration; the
+host-config broker currently generates container `server_name` blocks only for
+`<installation>.apps.<shell-host>`, so a custom `RUMAHL_APP_HOST_SUFFIX` must
+keep that shape for container launch and OIDC callbacks. SSR receives
 only the configured wildcard frame source, never leases or user credentials.
 
 Tests cover catalog/launch authentication and CSRF, user filtering, expired
@@ -184,7 +299,8 @@ https://<app-gateway>/<installation-uuid>/<lease>/<asset-path>
   use an address such as `127.0.0.1:<port>` with an explicit loopback allowance.
 
 The shell should select the mode from configuration (frame origin/pattern) plus
-the launch descriptor instead of assuming an installation subdomain. The iframe
-must keep `sandbox="allow-scripts"` without `allow-same-origin`; paths are not an
-isolation boundary on their own. Production should prefer a dedicated app-gateway
-origin over serving app documents under the shell origin.
+the launch descriptor instead of assuming an installation subdomain. Static-web
+iframes must keep `sandbox="allow-scripts"` without `allow-same-origin`; container
+apps need the isolated app host and its own origin for cookies and forms. Paths
+are not an isolation boundary on their own. Production should prefer a dedicated
+app-gateway origin over serving app documents under the shell origin.

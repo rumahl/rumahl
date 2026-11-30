@@ -113,6 +113,7 @@ async fn load(
             eprintln!("[dbg] denied");
             error(StatusCode::NOT_FOUND)
         }
+        Ok(Err(AppAccessError::ConsentRequired)) => error(StatusCode::CONFLICT),
         Ok(Err(AppAccessError::Unavailable)) => {
             eprintln!("[dbg] unavailable");
             error(StatusCode::SERVICE_UNAVAILABLE)
@@ -185,6 +186,7 @@ async fn storage(
             response
         }
         Ok(Err(AppAccessError::Denied)) => error(StatusCode::NOT_FOUND),
+        Ok(Err(AppAccessError::ConsentRequired)) => error(StatusCode::CONFLICT),
         Ok(Err(AppAccessError::Unavailable)) => error(StatusCode::SERVICE_UNAVAILABLE),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }

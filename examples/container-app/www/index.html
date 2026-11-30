@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Container example</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
+      main { max-width: 34rem; padding: 2rem; }
+      code { font-family: ui-monospace, monospace; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>It runs in a container.</h1>
+      <p>This page is served by <code>busybox httpd</code> inside the app
+      container. The OS proxies it through the installation's app host and only
+      after the launch lease was exchanged for an app-scoped cookie.</p>
+      <p>Its private data directory is mounted at <code>/data</code>.</p>
+    </main>
+  </body>
+</html>

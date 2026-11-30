@@ -442,7 +442,9 @@ fn handle_file_request<W: Write + Send>(
         (Some(key), None) => key,
         (None, Some(path)) => match files.resolve(identity, installation, &path) {
             Ok(key) => key,
-            Err(AppAccessError::Denied) => return deny("denied"),
+            Err(AppAccessError::Denied | AppAccessError::ConsentRequired) => {
+                return deny("denied");
+            }
             Err(AppAccessError::Unavailable) => return deny("unavailable"),
         },
         _ => return deny("invalid"),
@@ -496,7 +498,7 @@ fn handle_file_request<W: Write + Send>(
             AppFileDeny::OutsideScope => "outside-scope",
             AppFileDeny::QuotaExceeded => "quota",
         }),
-        Err(AppAccessError::Denied) => deny("denied"),
+        Err(AppAccessError::Denied | AppAccessError::ConsentRequired) => deny("denied"),
         Err(AppAccessError::Unavailable) => deny("unavailable"),
     }
 }

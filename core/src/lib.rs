@@ -85,14 +85,22 @@ pub use weather::{
 };
 
 pub use runtime::{
-    AppRuntimeInstallationState, AppRuntimeProvider, PackagePath, PackagePathError,
-    ProviderRuntimeAdapter, RuntimeAdapter, RuntimeAdapterError, RuntimeAdapterRegistry,
-    RuntimeAdapterRegistryError, RuntimeCapabilityExecution, RuntimeCapabilityResult,
-    RuntimeChannel, RuntimeChannelError, RuntimeChannelRegistry, RuntimeController,
-    RuntimeDescriptor, RuntimeDescriptorError, RuntimeEndpointId, RuntimeEndpointIdError,
-    RuntimeEntrypoint, RuntimeEntrypointId, RuntimeEntrypointIdError, RuntimeEntrypointKind,
-    RuntimeEntrypointTarget, RuntimeEvent, RuntimeKind, RuntimeRouter, RuntimeRoutingError,
-    RuntimeStatus,
+    AppRuntimeInstallationState, AppRuntimeProvider, ContainerCapability, ContainerDevice,
+    ContainerEndpoint, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentError,
+    ContainerEnvironmentName, ContainerEnvironmentNameError, ContainerEnvironmentValue,
+    ContainerHttpEndpoint, ContainerHttpEndpointError, ContainerImageReference,
+    ContainerImageReferenceError, ContainerNetwork, ContainerPath, ContainerPathError,
+    ContainerPort, ContainerPortProtocol, ContainerService, ContainerServiceError, ContainerSysctl,
+    ContainerUser, ContainerVolume, MAX_COMMAND_ARGUMENT_BYTES, MAX_COMMAND_ARGUMENTS,
+    MAX_CONTAINER_PATH_BYTES, MAX_ENDPOINT_PATH_LENGTH, MAX_ENVIRONMENT,
+    MAX_ENVIRONMENT_VALUE_BYTES, MAX_NATIVE_ABI_LENGTH, MAX_SERVICES, NativeArtifact,
+    NativeArtifactError, PackagePath, PackagePathError, ProviderRuntimeAdapter, RuntimeAdapter,
+    RuntimeAdapterError, RuntimeAdapterRegistry, RuntimeAdapterRegistryError,
+    RuntimeCapabilityExecution, RuntimeCapabilityResult, RuntimeChannel, RuntimeChannelError,
+    RuntimeChannelRegistry, RuntimeController, RuntimeDescriptor, RuntimeDescriptorError,
+    RuntimeEndpointId, RuntimeEndpointIdError, RuntimeEntrypoint, RuntimeEntrypointId,
+    RuntimeEntrypointIdError, RuntimeEntrypointKind, RuntimeEntrypointTarget, RuntimeEvent,
+    RuntimeKind, RuntimeRouter, RuntimeRoutingError, RuntimeStatus, native_abi_matches_host,
 };
 
 pub use permissions::{

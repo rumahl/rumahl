@@ -17,7 +17,13 @@ pub enum AppManifestValidationError {
         runtime: RuntimeKind,
         required: RuntimeEntrypointKind,
     },
-    NativeRuntimeUnsupported,
+    /// Native apps have no OIDC callback surface in the current contract.
+    NativeOidcUnsupported,
+    /// Native apps have no database delivery contract.
+    NativeDatabaseUnsupported,
+    MultipleNativeArtifacts,
+    MultipleContainerArtifacts,
+    MultipleContainerEndpoints,
     AlwaysOnRequiresContainerRuntime(RuntimeKind),
     ConnectorEntrypointMissing(RuntimeEntrypointId),
     ConnectorEntrypointIncompatible(RuntimeEntrypointId),
@@ -56,6 +62,7 @@ pub enum AppManifestValidationError {
         entrypoint: RuntimeEntrypointId,
         kind: RuntimeEntrypointKind,
     },
+    InvalidRuntime(crate::RuntimeDescriptorError),
 }
 
 impl AppManifestValidator {
@@ -64,7 +71,14 @@ impl AppManifestValidator {
     }
 
     pub fn validate(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
+        manifest
+            .runtime()
+            .validate_services()
+            .map_err(AppManifestValidationError::InvalidRuntime)?;
         self.validate_runtime(manifest)?;
+        if manifest.runtime().kind() == RuntimeKind::Native && !manifest.databases().is_empty() {
+            return Err(AppManifestValidationError::NativeDatabaseUnsupported);
+        }
         self.validate_lifecycle(manifest)?;
         self.validate_connectors(manifest)?;
         self.validate_stream_presentation(manifest)?;
@@ -108,9 +122,6 @@ impl AppManifestValidator {
         // Tier B surfaces run in an isolated frame on the app origin. The
         // declaration names an entrypoint; it never carries a URL or path.
         let runtime = manifest.runtime();
-        if runtime.kind() == RuntimeKind::Native {
-            return Err(AppManifestValidationError::NativeRuntimeUnsupported);
-        }
         // A Tier B surface is a static web asset served by the shell's frame
         // resolver. Container endpoints and native code are not frame targets.
         let expected_kind = RuntimeEntrypointKind::WebAsset;
@@ -209,7 +220,7 @@ impl AppManifestValidator {
             RuntimeKind::Web => OidcClientType::Public,
             RuntimeKind::Container => OidcClientType::Confidential,
             RuntimeKind::Native => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                return Err(AppManifestValidationError::NativeOidcUnsupported);
             }
         };
 
@@ -231,7 +242,7 @@ impl AppManifestValidator {
             RuntimeKind::Web => RuntimeEntrypointKind::WebAsset,
             RuntimeKind::Container => RuntimeEntrypointKind::Endpoint,
             RuntimeKind::Native => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                return Err(AppManifestValidationError::NativeOidcUnsupported);
             }
         };
 
@@ -254,23 +265,64 @@ impl AppManifestValidator {
         let required = match runtime.kind() {
             RuntimeKind::Web => RuntimeEntrypointKind::WebAsset,
             RuntimeKind::Container => RuntimeEntrypointKind::ContainerArtifact,
-            RuntimeKind::Native => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
-            }
+            RuntimeKind::Native => RuntimeEntrypointKind::NativeArtifact,
         };
 
-        if runtime
+        if runtime.kind() == RuntimeKind::Container && runtime.has_services() {
+            // A container stack declares its images as services instead of a
+            // package-embedded artifact. `validate_services` checks that every
+            // endpoint maps to a service.
+        } else if !runtime
             .entrypoints()
             .iter()
             .any(|entrypoint| entrypoint.kind() == required)
         {
-            return Ok(());
+            return Err(AppManifestValidationError::MissingRuntimeEntrypoint {
+                runtime: runtime.kind(),
+                required,
+            });
         }
 
-        Err(AppManifestValidationError::MissingRuntimeEntrypoint {
-            runtime: runtime.kind(),
-            required,
-        })
+        // The legacy artifact path supports one image per installation. A
+        // registry service stack declares its images under `runtime.services`
+        // instead and may have several.
+        if runtime.kind() == RuntimeKind::Container
+            && runtime
+                .entrypoints()
+                .iter()
+                .filter(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::ContainerArtifact)
+                .count()
+                > 1
+        {
+            return Err(AppManifestValidationError::MultipleContainerArtifacts);
+        }
+
+        // One executable per installation: staging, fingerprinting and the
+        // sandbox launch all bind to the single signed artifact.
+        if runtime.kind() == RuntimeKind::Native
+            && runtime
+                .entrypoints()
+                .iter()
+                .filter(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::NativeArtifact)
+                .count()
+                > 1
+        {
+            return Err(AppManifestValidationError::MultipleNativeArtifacts);
+        }
+
+        // One launchable web surface per app; additional endpoints may exist
+        // as OIDC-only declarations but only one can own the app host.
+        if runtime
+            .entrypoints()
+            .iter()
+            .filter(|entrypoint| entrypoint.target().http_endpoint().is_some())
+            .count()
+            > 1
+        {
+            return Err(AppManifestValidationError::MultipleContainerEndpoints);
+        }
+
+        Ok(())
     }
 
     fn validate_contribution(
@@ -309,11 +361,27 @@ impl fmt::Display for AppManifestValidationError {
                 )
             }
 
-            Self::NativeRuntimeUnsupported => {
+            Self::NativeOidcUnsupported => {
+                write!(f, "a native app cannot declare an OIDC client")
+            }
+
+            Self::NativeDatabaseUnsupported => {
+                write!(f, "a native app cannot declare an app database")
+            }
+
+            Self::MultipleNativeArtifacts => {
+                write!(f, "a native app must declare exactly one native artifact")
+            }
+
+            Self::MultipleContainerArtifacts => {
                 write!(
                     f,
-                    "native runtime installation requires a trust policy that is not available"
+                    "a container app must declare exactly one container artifact"
                 )
+            }
+
+            Self::MultipleContainerEndpoints => {
+                write!(f, "a container app must declare at most one HTTP endpoint")
             }
 
             Self::AlwaysOnRequiresContainerRuntime(runtime) => write!(
@@ -392,6 +460,9 @@ impl fmt::Display for AppManifestValidationError {
                 f,
                 "surface '{contribution}' entrypoint '{entrypoint}' of kind '{kind:?}' is incompatible with runtime '{runtime:?}'"
             ),
+            Self::InvalidRuntime(error) => {
+                write!(f, "runtime descriptor is invalid: {error}")
+            }
         }
     }
 }
@@ -404,11 +475,12 @@ mod tests {
 
     use crate::{
         AppId, AppVersion, CapabilityId, CommandAction, CommandContributionDeclaration,
-        ConnectorDeclaration, ConnectorTarget, ContributionId, OidcCallbackPath,
-        OidcClientDeclaration, OidcScope, PackagePath, PermissionId, PermissionRequest,
-        PermissionScope, PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
-        RuntimeEntrypointId, SearchContributionDeclaration, StreamPresentation, SurfaceDeclaration,
-        SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+        ConnectorDeclaration, ConnectorTarget, ContainerHttpEndpoint, ContributionId,
+        NativeArtifact, OidcCallbackPath, OidcClientDeclaration, OidcScope, PackagePath,
+        PermissionId, PermissionRequest, PermissionScope, PublisherId, RuntimeDescriptor,
+        RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId, SearchContributionDeclaration,
+        StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+        SurfaceSize, SurfaceSlot, SurfaceTone,
     };
 
     fn surface(entrypoint: Option<&str>) -> SurfaceDeclaration {
@@ -623,8 +695,147 @@ mod tests {
         );
     }
 
+    fn container_manifest_with_http_endpoint() -> AppManifest {
+        let mut runtime = RuntimeDescriptor::container();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_artifact(
+                RuntimeEntrypointId::parse("service").unwrap(),
+                PackagePath::parse("runtime/server.oci").unwrap(),
+            ))
+            .unwrap();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_endpoint(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                RuntimeEndpointId::parse("web").unwrap(),
+                ContainerHttpEndpoint::http(8080, "/", Some("/healthz")).unwrap(),
+            ))
+            .unwrap();
+        AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn rejects_native_runtime_until_trust_policy_exists() {
+    fn accepts_a_single_container_http_endpoint() {
+        let manifest = container_manifest_with_http_endpoint();
+
+        assert!(AppManifestValidator::new().validate(&manifest).is_ok());
+        let (id, http) = manifest.runtime().container_http_endpoint().unwrap();
+        assert_eq!(id.as_str(), "main");
+        assert_eq!(http.port(), 8080);
+    }
+
+    #[test]
+    fn rejects_a_second_container_artifact() {
+        let mut manifest = container_manifest_with_http_endpoint();
+        let mut runtime = manifest.runtime().clone();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_artifact(
+                RuntimeEntrypointId::parse("helper").unwrap(),
+                PackagePath::parse("runtime/helper.oci").unwrap(),
+            ))
+            .unwrap();
+        manifest = AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap();
+
+        assert_eq!(
+            AppManifestValidator::new().validate(&manifest).unwrap_err(),
+            AppManifestValidationError::MultipleContainerArtifacts
+        );
+    }
+
+    #[test]
+    fn rejects_a_second_container_http_endpoint() {
+        let mut manifest = container_manifest_with_http_endpoint();
+        let mut runtime = manifest.runtime().clone();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_endpoint(
+                RuntimeEntrypointId::parse("admin").unwrap(),
+                RuntimeEndpointId::parse("admin").unwrap(),
+                ContainerHttpEndpoint::http(9090, "/", None).unwrap(),
+            ))
+            .unwrap();
+        manifest = AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap();
+
+        assert_eq!(
+            AppManifestValidator::new().validate(&manifest).unwrap_err(),
+            AppManifestValidationError::MultipleContainerEndpoints
+        );
+    }
+
+    #[test]
+    fn legacy_endpoint_without_http_metadata_stays_installable() {
+        let mut runtime = RuntimeDescriptor::container();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_artifact(
+                RuntimeEntrypointId::parse("service").unwrap(),
+                PackagePath::parse("runtime/server.oci").unwrap(),
+            ))
+            .unwrap();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::endpoint(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                RuntimeEndpointId::parse("web").unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap();
+
+        assert!(AppManifestValidator::new().validate(&manifest).is_ok());
+        assert!(manifest.runtime().container_http_endpoint().is_none());
+    }
+
+    #[test]
+    fn accepts_a_native_artifact_entrypoint() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                NativeArtifact::new(
+                    PackagePath::parse("runtime/helper").unwrap(),
+                    "x86_64-unknown-linux-gnu",
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("com.rumahl.native-helper").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Native Helper",
+            runtime,
+        )
+        .unwrap();
+
+        assert!(AppManifestValidator::new().validate(&manifest).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_native_runtime_without_an_artifact() {
         let manifest = AppManifest::new(
             AppId::parse("com.rumahl.native-helper").unwrap(),
             PublisherId::parse("com.rumahl").unwrap(),
@@ -636,7 +847,73 @@ mod tests {
 
         assert_eq!(
             AppManifestValidator::new().validate(&manifest).unwrap_err(),
-            AppManifestValidationError::NativeRuntimeUnsupported
+            AppManifestValidationError::MissingRuntimeEntrypoint {
+                runtime: RuntimeKind::Native,
+                required: RuntimeEntrypointKind::NativeArtifact,
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_native_database_delivery() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                NativeArtifact::new(
+                    PackagePath::parse("runtime/helper").unwrap(),
+                    "x86_64-unknown-linux-gnu",
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let mut manifest = AppManifest::new(
+            AppId::parse("com.rumahl.native-helper").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Native Helper",
+            runtime,
+        )
+        .unwrap();
+        manifest
+            .add_database(crate::AppDatabaseDeclaration::new(
+                crate::AppDatabaseId::parse("primary").unwrap(),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            AppManifestValidator::new().validate(&manifest).unwrap_err(),
+            AppManifestValidationError::NativeDatabaseUnsupported
+        );
+    }
+
+    #[test]
+    fn rejects_multiple_native_artifacts() {
+        let mut runtime = RuntimeDescriptor::native();
+        for id in ["main", "second"] {
+            runtime
+                .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                    RuntimeEntrypointId::parse(id).unwrap(),
+                    NativeArtifact::new(
+                        PackagePath::parse(format!("runtime/{id}")).unwrap(),
+                        "x86_64-unknown-linux-gnu",
+                    )
+                    .unwrap(),
+                ))
+                .unwrap();
+        }
+        let manifest = AppManifest::new(
+            AppId::parse("com.rumahl.native-helper").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Native Helper",
+            runtime,
+        )
+        .unwrap();
+
+        assert_eq!(
+            AppManifestValidator::new().validate(&manifest).unwrap_err(),
+            AppManifestValidationError::MultipleNativeArtifacts
         );
     }
 

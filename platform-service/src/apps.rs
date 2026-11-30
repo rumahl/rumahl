@@ -8,7 +8,8 @@ use rumahl_platform_web::{
     AppAccessError, AppAsset, AppData, AppDataEntry, AppFileAccess, AppFileOutcome, AppGrantInfo,
     AppGrantState, AppProvider, AppRuntimeEnvironment, AppSettingInfo, AppSettingOptionInfo,
     AppStorageInfo, BrowserDelivery, CapabilityOutcome, CapabilityResource, CapabilityResult,
-    CatalogApp, GrantIssue, ImportedApp, PackageUploadFile, RuntimeState, ShellIdentity,
+    CatalogApp, ContainerEndpointInfo, GrantIssue, ImportedApp, PackagePreviewResponse,
+    PackageUploadFile, RuntimeState, ShellIdentity,
 };
 use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
 use std::collections::HashMap;
@@ -16,7 +17,8 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const APP_LAUNCH_PERMISSION: &str = "rumahl.apps.launch";
 pub fn app_launch_resource(installation: InstallationId) -> ResourceRef {
@@ -101,6 +103,20 @@ pub struct PersistentApps {
     pub(crate) network: Option<Arc<rumahl_persistence_sqlite::SqliteNetworkGrants>>,
     /// Session-only network consents, keyed by session and installation.
     pub(crate) network_sessions: NetworkSessions,
+    /// Verified package previews that may be installed once. Bound to the
+    /// user, session, runtime and exact signed manifest digest.
+    previews: Mutex<HashMap<String, PreviewConsent>>,
+    /// Publishers revoked through the trust store. Their apps stay visible for
+    /// inspection and uninstall but cannot launch or control a runtime.
+    revoked_publishers: std::collections::HashSet<String>,
+}
+
+struct PreviewConsent {
+    user_id: UserId,
+    session_id: SessionId,
+    manifest_sha256: String,
+    runtime: String,
+    expires: Instant,
 }
 
 /// Session-only network approvals: (session, installation) → [(origin, expiry, allow_private)].
@@ -154,7 +170,20 @@ impl PersistentApps {
             settings: None,
             network: None,
             network_sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
+            previews: Mutex::new(HashMap::new()),
+            revoked_publishers: std::collections::HashSet::new(),
         })
+    }
+
+    /// Applies the publisher revocations from the trusted package store.
+    pub fn with_revoked_publishers(mut self, publishers: impl IntoIterator<Item = String>) -> Self {
+        self.revoked_publishers = publishers.into_iter().collect();
+        self
+    }
+
+    fn publisher_is_revoked(&self, app: &InstalledAppSnapshot) -> bool {
+        self.revoked_publishers
+            .contains(app.identity().publisher_id().as_str())
     }
 
     /// Attaches the persisted setting values and durable network consents.
@@ -212,9 +241,13 @@ impl PersistentApps {
         &self,
         identity: ShellIdentity,
         installation: InstallationId,
+        allow_revoked: bool,
     ) -> Result<RuntimeController, AppAccessError> {
         let adapters = self.runtime.clone().ok_or(AppAccessError::Unavailable)?;
-        self.app(identity, installation)?;
+        let app = self.app(identity, installation)?;
+        if !allow_revoked && self.publisher_is_revoked(&app) {
+            return Err(AppAccessError::Denied);
+        }
         let snapshot = self
             .platform
             .load()
@@ -564,35 +597,184 @@ fn read_app_data_at(root: &Path, app_id: &str, path: &str) -> Result<AppData, Ap
     PersistentApps::list_app_directory(&directory)
 }
 
+impl PersistentApps {
+    fn catalog_from(&self, apps: Vec<InstalledAppSnapshot>) -> Vec<CatalogApp> {
+        apps.iter()
+            .map(|app| {
+                let revoked = self.publisher_is_revoked(app);
+                CatalogApp {
+                    id: app.identity().app_id().as_str().into(),
+                    installation_id: *app.installation_id(),
+                    title: app.manifest().display_name().into(),
+                    version: app.manifest().version().to_string(),
+                    launchable: !revoked
+                        && match app.manifest().runtime().kind() {
+                            RuntimeKind::Web => Self::web_entry(app).is_some_and(|path| {
+                                self.read_asset(*app.installation_id(), path, false).is_ok()
+                            }),
+                            RuntimeKind::Container => {
+                                self.runtime.is_some()
+                                    && app.manifest().runtime().container_http_endpoint().is_some()
+                            }
+                            RuntimeKind::Native => false,
+                        },
+                    revoked,
+                    capabilities: app_capabilities(app),
+                    runtime: match app.manifest().runtime().kind() {
+                        RuntimeKind::Web => "web",
+                        RuntimeKind::Container => "container",
+                        RuntimeKind::Native => "native",
+                    }
+                    .into(),
+                    lifecycle: app.manifest().lifecycle().as_str().into(),
+                    connectors: app
+                        .manifest()
+                        .connectors()
+                        .iter()
+                        .map(|connector| connector.target().as_str().to_owned())
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+    fn import_owned(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
+    ) -> Result<ImportedApp, AppAccessError> {
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let staging = state_dir.join("import-staging").join(format!(
+            "consent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let result = (|| {
+            write_staging(&staging, &files)?;
+            // Re-verify the exact bytes and bind them to the preview the user
+            // saw. The import then verifies the signature again.
+            let preview = crate::install::preview_package_dir(&staging).map_err(preview_error)?;
+            if !preview.installable {
+                return Err(AppAccessError::Denied);
+            }
+            if preview.runtime != "web" {
+                let token = consent.ok_or(AppAccessError::ConsentRequired)?;
+                let mut previews = self
+                    .previews
+                    .lock()
+                    .map_err(|_| AppAccessError::Unavailable)?;
+                let entry = previews
+                    .remove(token)
+                    .ok_or(AppAccessError::ConsentRequired)?;
+                if !consent_matches(&entry, identity, &preview.manifest_sha256, &preview.runtime) {
+                    return Err(AppAccessError::ConsentRequired);
+                }
+            }
+            crate::install::install_package_dir(state_dir, &staging)
+                .map_err(|error| install_error_access(state_dir, error))
+        })();
+        let _ = std::fs::remove_dir_all(&staging);
+        let info = result?;
+        Ok(ImportedApp {
+            id: info.app_id,
+            installation_id: info.installation_id,
+            title: info.title,
+            version: info.version,
+        })
+    }
+}
+
 impl AppProvider for PersistentApps {
     fn catalog(&self, identity: ShellIdentity) -> Result<Vec<CatalogApp>, AppAccessError> {
-        Ok(self
-            .apps(identity)?
+        let apps = self.apps(identity)?;
+        Ok(self.catalog_from(apps))
+    }
+    fn system_catalog(&self, user: UserId) -> Result<Vec<CatalogApp>, AppAccessError> {
+        // Background update checks need no browser session, but the account
+        // must still be active and the apps are filtered by its grants.
+        let accounts = self
+            .accounts
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?;
+        if !accounts
+            .accounts()
+            .get(&user)
+            .is_some_and(|account| account.can_authenticate())
+        {
+            return Err(AppAccessError::Denied);
+        }
+        let Some(snapshot) = self
+            .platform
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?
+        else {
+            return Ok(Vec::new());
+        };
+        let identity = ShellIdentity {
+            user_id: user,
+            session_id: SessionId::new(),
+        };
+        Ok(self.catalog_from(authorized_apps(&snapshot, identity)?))
+    }
+    fn system_import_update(
+        &self,
+        user: UserId,
+        files: Vec<PackageUploadFile>,
+        expected_id: &str,
+    ) -> Result<ImportedApp, AppAccessError> {
+        let accounts = self
+            .accounts
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?;
+        if !accounts
+            .accounts()
+            .get(&user)
+            .is_some_and(|account| account.can_authenticate())
+        {
+            return Err(AppAccessError::Denied);
+        }
+        // Sessionless installs are updates only: the app must already be
+        // installed for this account.
+        let Some(snapshot) = self
+            .platform
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?
+        else {
+            return Err(AppAccessError::Denied);
+        };
+        let identity = ShellIdentity {
+            user_id: user,
+            session_id: SessionId::new(),
+        };
+        let installed = authorized_apps(&snapshot, identity)?;
+        if !installed
             .iter()
-            .map(|app| CatalogApp {
-                id: app.identity().app_id().as_str().into(),
-                installation_id: *app.installation_id(),
-                title: app.manifest().display_name().into(),
-                version: app.manifest().version().to_string(),
-                launchable: Self::web_entry(app).is_some_and(|path| {
-                    self.read_asset(*app.installation_id(), path, false).is_ok()
-                }),
-                capabilities: app_capabilities(app),
-                runtime: match app.manifest().runtime().kind() {
-                    RuntimeKind::Web => "web",
-                    RuntimeKind::Container => "container",
-                    RuntimeKind::Native => "native",
-                }
-                .into(),
-                lifecycle: app.manifest().lifecycle().as_str().into(),
-                connectors: app
-                    .manifest()
-                    .connectors()
-                    .iter()
-                    .map(|connector| connector.target().as_str().to_owned())
-                    .collect(),
-            })
-            .collect())
+            .any(|app| app.identity().app_id().as_str() == expected_id)
+        {
+            return Err(AppAccessError::Denied);
+        }
+        // Verify the exact bytes first: the signed manifest must describe the
+        // same app and stay web-only (no consent is possible without a user).
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let staging = state_dir.join("import-staging").join(format!(
+            "system-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let preview = write_staging(&staging, &files)
+            .and_then(|()| crate::install::preview_package_dir(&staging).map_err(preview_error));
+        let _ = std::fs::remove_dir_all(&staging);
+        let preview = preview?;
+        if !preview.installable || preview.runtime != "web" || preview.app_id != expected_id {
+            return Err(AppAccessError::ConsentRequired);
+        }
+        self.import_owned(identity, files, None)
     }
     fn entrypoint(
         &self,
@@ -603,6 +785,20 @@ impl AppProvider for PersistentApps {
         let path = Self::web_entry(&app).ok_or(AppAccessError::Denied)?;
         self.read_asset(installation, path, false)?;
         Ok(path.into())
+    }
+    fn container_endpoint(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Option<ContainerEndpointInfo>, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        Ok(app
+            .manifest()
+            .runtime()
+            .container_http_endpoint()
+            .map(|(_, http)| ContainerEndpointInfo {
+                path: http.path().to_owned(),
+            }))
     }
     fn surface_entrypoint(
         &self,
@@ -741,7 +937,7 @@ impl AppProvider for PersistentApps {
         installation: InstallationId,
     ) -> Result<RuntimeState, AppAccessError> {
         runtime_state(
-            self.runtime_control(identity, installation)?
+            self.runtime_control(identity, installation, true)?
                 .status(&installation),
         )
     }
@@ -751,7 +947,7 @@ impl AppProvider for PersistentApps {
         installation: InstallationId,
     ) -> Result<RuntimeState, AppAccessError> {
         runtime_state(
-            self.runtime_control(identity, installation)?
+            self.runtime_control(identity, installation, false)?
                 .start(&installation),
         )
     }
@@ -760,8 +956,10 @@ impl AppProvider for PersistentApps {
         identity: ShellIdentity,
         installation: InstallationId,
     ) -> Result<RuntimeState, AppAccessError> {
+        // Stopping a revoked app is always allowed: revocation must never
+        // trap a running process that the user cannot shut down.
         runtime_state(
-            self.runtime_control(identity, installation)?
+            self.runtime_control(identity, installation, true)?
                 .stop(&installation),
         )
     }
@@ -777,48 +975,103 @@ impl AppProvider for PersistentApps {
         self.clear_app_configuration(&installation);
         Ok(())
     }
-    fn import_package(
+    fn preview_package(
         &self,
-        _identity: ShellIdentity,
+        identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
-    ) -> Result<ImportedApp, AppAccessError> {
+    ) -> Result<PackagePreviewResponse, AppAccessError> {
+        self.authenticate(identity)?;
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
-        let _ = std::fs::write(state_dir.join("last-import-stage"), b"started");
         let staging = state_dir.join("import-staging").join(format!(
-            "{}-{}",
+            "preview-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|elapsed| elapsed.as_nanos())
                 .unwrap_or(0)
         ));
-        let result = write_staging(&staging, &files).and_then(|()| {
-            crate::install::install_package_dir(state_dir, &staging).map_err(|error| {
-                // Keep the concrete failure available for local diagnosis; the
-                // API still fails closed with an empty service-unavailable body.
-                let _ = std::fs::write(state_dir.join("last-import-error"), format!("{error:?}"));
-                // A policy denial is a denial, not an outage: the publisher
-                // allowlist refuses this package's publisher.
-                if matches!(
-                    error,
-                    crate::install::InstallError::Import(
-                        rumahl_platform_buildroot::PackageImportError::PublisherNotAllowed
-                    )
-                ) {
-                    AppAccessError::Denied
-                } else {
-                    AppAccessError::Unavailable
-                }
-            })
-        });
+        let result = write_staging(&staging, &files)
+            .and_then(|()| crate::install::preview_package_dir(&staging).map_err(preview_error));
         let _ = std::fs::remove_dir_all(&staging);
-        let info = result?;
-        Ok(ImportedApp {
-            id: info.app_id,
-            installation_id: info.installation_id,
-            title: info.title,
-            version: info.version,
+        let mut preview = result?;
+        if preview.installable && preview.runtime == "native" {
+            // Preview reflects the same default-deny policy the importer
+            // enforces, so the Store cannot offer a package that is certain to
+            // fail after consent.
+            let engine =
+                crate::policy_engine::LocalPolicyEngine::open(&state_dir.join("accounts.sqlite"))
+                    .map_err(|_| AppAccessError::Unavailable)?;
+            if !rumahl_platform_web::PolicyEngine::native_enabled(&engine) {
+                preview.installable = false;
+                preview.validation_error =
+                    Some("native execution is disabled by the device policy".to_owned());
+                preview.warnings.push("native-trust-disabled".to_owned());
+            } else if !rumahl_platform_web::PolicyEngine::native_publishers(&engine)
+                .iter()
+                .any(|publisher| publisher == &preview.publisher_id)
+            {
+                preview.installable = false;
+                preview.validation_error = Some(
+                    "the native publisher allowlist does not include this publisher".to_owned(),
+                );
+                preview
+                    .warnings
+                    .push("native-publisher-not-allowed".to_owned());
+            }
+        }
+        // Only a non-web package needs a one-time consent token. Web installs
+        // keep their existing flow; native/container installs never bypass it.
+        let token = if preview.installable && preview.runtime != "web" {
+            let token = rumahl_account_auth::SessionToken::generate()
+                .map_err(|_| AppAccessError::Unavailable)?
+                .encode()
+                .to_string();
+            let now = Instant::now();
+            let mut previews = self
+                .previews
+                .lock()
+                .map_err(|_| AppAccessError::Unavailable)?;
+            previews.retain(|_, consent| consent.expires > now);
+            if previews.len() >= 128 {
+                return Err(AppAccessError::Unavailable);
+            }
+            previews.insert(
+                token.clone(),
+                PreviewConsent {
+                    user_id: identity.user_id,
+                    session_id: identity.session_id,
+                    manifest_sha256: preview.manifest_sha256.clone(),
+                    runtime: preview.runtime.clone(),
+                    expires: now + Duration::from_secs(300),
+                },
+            );
+            token
+        } else {
+            String::new()
+        };
+        Ok(PackagePreviewResponse {
+            preview_version: 1,
+            preview,
+            token,
         })
+    }
+    fn import_package_consented(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.authenticate(identity)?;
+        self.import_owned(identity, files, consent)
+    }
+    fn import_package(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+    ) -> Result<ImportedApp, AppAccessError> {
+        // The unchecked entry point must not be able to bypass the preview
+        // consent for container/native packages. Web installs still work.
+        self.import_package_consented(identity, files, None)
     }
     fn invoke_capability(
         &self,
@@ -1009,6 +1262,43 @@ impl AppProvider for PersistentApps {
 }
 
 /// Writes uploaded package files into a fresh owner-only staging directory.
+fn consent_matches(
+    entry: &PreviewConsent,
+    identity: ShellIdentity,
+    manifest_sha256: &str,
+    runtime: &str,
+) -> bool {
+    entry.user_id == identity.user_id
+        && entry.session_id == identity.session_id
+        && entry.expires > Instant::now()
+        && entry.manifest_sha256 == manifest_sha256
+        && entry.runtime == runtime
+}
+
+fn preview_error(error: crate::install::InstallError) -> AppAccessError {
+    match error {
+        crate::install::InstallError::Import(
+            rumahl_platform_buildroot::PackageImportError::Verification(_)
+            | rumahl_platform_buildroot::PackageImportError::Manifest(_),
+        ) => AppAccessError::Denied,
+        _ => AppAccessError::Unavailable,
+    }
+}
+
+fn install_error_access(state_dir: &Path, error: crate::install::InstallError) -> AppAccessError {
+    let _ = std::fs::write(state_dir.join("last-import-error"), format!("{error:?}"));
+    if matches!(
+        error,
+        crate::install::InstallError::Import(
+            rumahl_platform_buildroot::PackageImportError::PublisherNotAllowed
+        )
+    ) {
+        AppAccessError::Denied
+    } else {
+        AppAccessError::Unavailable
+    }
+}
+
 fn write_staging(dir: &Path, files: &[PackageUploadFile]) -> Result<(), AppAccessError> {
     let fail = |error: std::io::Error| {
         if let Some(state_dir) = dir.parent().and_then(Path::parent) {
@@ -1095,6 +1385,53 @@ mod tests {
             panic!("expected a file");
         };
         assert_eq!(bytes, b"# readme");
+    }
+
+    #[test]
+    fn preview_consent_is_bound_to_user_session_digest_and_runtime() {
+        let identity = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let consent = PreviewConsent {
+            user_id: identity.user_id,
+            session_id: identity.session_id,
+            manifest_sha256: "a".repeat(64),
+            runtime: "container".to_owned(),
+            expires: Instant::now() + Duration::from_secs(60),
+        };
+        assert!(consent_matches(
+            &consent,
+            identity,
+            &"a".repeat(64),
+            "container"
+        ));
+        assert!(!consent_matches(
+            &consent,
+            ShellIdentity {
+                session_id: SessionId::new(),
+                ..identity
+            },
+            &"a".repeat(64),
+            "container"
+        ));
+        assert!(!consent_matches(
+            &consent,
+            identity,
+            &"b".repeat(64),
+            "container"
+        ));
+        assert!(!consent_matches(&consent, identity, &"a".repeat(64), "web"));
+        let expired = PreviewConsent {
+            expires: Instant::now() - Duration::from_secs(1),
+            ..consent
+        };
+        assert!(!consent_matches(
+            &expired,
+            identity,
+            &"a".repeat(64),
+            "container"
+        ));
     }
 
     #[test]
