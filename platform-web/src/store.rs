@@ -20,6 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use rumahl_core::{BrowserProfileId, OsMode};
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -68,6 +69,9 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
 #[derive(Debug, Clone, serde::Deserialize)]
 struct FetchQuery {
     url: String,
+    /// Browser profile used to resolve the effective OS mode. HTTP sources are
+    /// only accepted in the OS Developer mode.
+    device: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,20 +98,25 @@ struct TrustEntry {
 }
 
 #[derive(Debug)]
-struct CertificateInfo {
-    host: String,
-    fingerprint: String,
+pub(crate) struct CertificateInfo {
+    pub(crate) host: String,
+    pub(crate) fingerprint: String,
 }
 
 /// Validate the source endpoint. Store sources are HTTPS-only and never carry
 /// credentials or fragments. Redirects are disabled at the client so a source
 /// cannot silently forward the authenticated fetch to another origin.
-fn source_url(value: &str) -> Option<Url> {
+///
+/// A local development server (public origin on loopback) may additionally use
+/// plain HTTP so a storefront running on `localhost` can be tested without TLS.
+/// Public deployments never allow it.
+pub(crate) fn source_url(value: &str, allow_http: bool) -> Option<Url> {
     if value.is_empty() || value.len() > 2048 {
         return None;
     }
     let url = Url::parse(value).ok()?;
-    if url.scheme() != "https"
+    let scheme_allowed = url.scheme() == "https" || (allow_http && url.scheme() == "http");
+    if !scheme_allowed
         || url.host_str().is_none()
         || url.username() != ""
         || url.password().is_some()
@@ -535,12 +544,13 @@ async fn resolve_public_target(host: &str, port: u16, allow_private: bool) -> Op
     addresses.first().copied()
 }
 
-struct RemoteResponse {
-    bytes: Vec<u8>,
-    content_type: Option<String>,
+pub(crate) struct RemoteResponse {
+    pub(crate) bytes: Vec<u8>,
+    #[allow(dead_code)]
+    pub(crate) content_type: Option<String>,
 }
 
-enum RemoteFailure {
+pub(crate) enum RemoteFailure {
     Certificate(CertificateInfo),
     NotFound,
     Unavailable,
@@ -558,13 +568,19 @@ fn remote_error(failure: RemoteFailure) -> Response {
     }
 }
 
-async fn fetch_remote(
+struct OpenRemote {
+    response: reqwest::Response,
+    content_type: Option<String>,
+    total: Option<u64>,
+}
+
+async fn open_remote(
     state: &Arc<GatewayState>,
     identity: &ShellIdentity,
     target: &Url,
     accept: &str,
     maximum: usize,
-) -> Result<RemoteResponse, RemoteFailure> {
+) -> Result<OpenRemote, RemoteFailure> {
     let Some(host) = target.host_str().map(str::to_owned) else {
         return Err(RemoteFailure::BadGateway);
     };
@@ -606,7 +622,9 @@ async fn fetch_remote(
     {
         Ok(response) => response,
         Err(_) => {
-            if let Some(info) = untrusted_certificate(&host, port, pinned.as_deref()).await {
+            if target.scheme() == "https"
+                && let Some(info) = untrusted_certificate(&host, port, pinned.as_deref()).await
+            {
                 return Err(RemoteFailure::Certificate(info));
             }
             return Err(RemoteFailure::Unavailable);
@@ -629,6 +647,27 @@ async fn fetch_remote(
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let total = response.content_length();
+    Ok(OpenRemote {
+        response,
+        content_type,
+        total,
+    })
+}
+
+pub(crate) async fn fetch_remote(
+    state: &Arc<GatewayState>,
+    identity: &ShellIdentity,
+    target: &Url,
+    accept: &str,
+    maximum: usize,
+) -> Result<RemoteResponse, RemoteFailure> {
+    let open = open_remote(state, identity, target, accept, maximum).await?;
+    let OpenRemote {
+        response,
+        content_type,
+        ..
+    } = open;
     let bytes = match response.bytes().await {
         Ok(bytes) if bytes.len() <= maximum => bytes.to_vec(),
         Ok(_) => return Err(RemoteFailure::TooLarge),
@@ -640,14 +679,61 @@ async fn fetch_remote(
     })
 }
 
+/// Streams a package body so the OS install job can report download progress.
+pub(crate) async fn fetch_remote_stream(
+    state: &Arc<GatewayState>,
+    identity: &ShellIdentity,
+    target: &Url,
+    accept: &str,
+    maximum: usize,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, RemoteFailure> {
+    let OpenRemote {
+        mut response,
+        total,
+        ..
+    } = open_remote(state, identity, target, accept, maximum).await?;
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() + chunk.len() > maximum {
+                    return Err(RemoteFailure::TooLarge);
+                }
+                bytes.extend_from_slice(&chunk);
+                progress(bytes.len() as u64, total);
+            }
+            Ok(None) => break,
+            Err(_) => return Err(RemoteFailure::Unavailable),
+        }
+    }
+    Ok(bytes)
+}
+
+/// HTTP is a Developer-mode testing affordance, not a public store policy.
+pub(crate) async fn developer_mode(
+    state: &Arc<GatewayState>,
+    identity: &ShellIdentity,
+    device: Option<&str>,
+) -> bool {
+    let Some(repository) = state.os_mode.clone() else {
+        return false;
+    };
+    let Some(device) = device.and_then(BrowserProfileId::parse) else {
+        return false;
+    };
+    let user = identity.user_id;
+    match tokio::task::spawn_blocking(move || repository.load(user, device)).await {
+        Ok(Ok(settings)) => settings.effective_mode() == OsMode::Developer,
+        _ => false,
+    }
+}
+
 async fn fetch(
     State(state): State<Arc<GatewayState>>,
     Query(query): Query<FetchQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(target) = source_url(&query.url) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
     let token = match credential(&headers) {
         Ok(token) => token,
         Err(_) => return error(StatusCode::UNAUTHORIZED),
@@ -655,6 +741,10 @@ async fn fetch(
     let identity = match authenticate(&state, &token).await {
         Ok(identity) => identity,
         Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let allow_http = developer_mode(&state, &identity, query.device.as_deref()).await;
+    let Some(target) = source_url(&query.url, allow_http) else {
+        return error(StatusCode::BAD_REQUEST);
     };
     let remote = match fetch_remote(
         &state,
@@ -687,9 +777,6 @@ async fn image(
     Query(query): Query<FetchQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(target) = source_url(&query.url) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
     let token = match credential(&headers) {
         Ok(token) => token,
         Err(_) => return error(StatusCode::UNAUTHORIZED),
@@ -697,6 +784,10 @@ async fn image(
     let identity = match authenticate(&state, &token).await {
         Ok(identity) => identity,
         Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let allow_http = developer_mode(&state, &identity, query.device.as_deref()).await;
+    let Some(target) = source_url(&query.url, allow_http) else {
+        return error(StatusCode::BAD_REQUEST);
     };
     let remote = match fetch_remote(
         &state,
@@ -848,11 +939,20 @@ mod tests {
 
     #[test]
     fn accepts_only_credential_free_https_urls() {
-        assert!(source_url("https://store.example/index.json").is_some());
-        assert!(source_url("http://store.example/index.json").is_none());
-        assert!(source_url("https://user:pass@store.example/index.json").is_none());
-        assert!(source_url("https://store.example/index.json#fragment").is_none());
-        assert!(source_url("file:///tmp/index.json").is_none());
+        assert!(source_url("https://store.example/index.json", false).is_some());
+        assert!(source_url("http://store.example/index.json", false).is_none());
+        assert!(source_url("https://user:pass@store.example/index.json", false).is_none());
+        assert!(source_url("https://store.example/index.json#fragment", false).is_none());
+        assert!(source_url("file:///tmp/index.json", false).is_none());
+        assert!(source_url("file:///tmp/index.json", true).is_none());
+    }
+
+    #[test]
+    fn development_may_use_http_but_still_rejects_credentials_and_fragments() {
+        assert!(source_url("http://localhost:3000/api/catalog", true).is_some());
+        assert!(source_url("http://store.example/index.json", true).is_some());
+        assert!(source_url("http://user:pass@store.example/index.json", true).is_none());
+        assert!(source_url("http://store.example/index.json#fragment", true).is_none());
     }
 
     #[test]

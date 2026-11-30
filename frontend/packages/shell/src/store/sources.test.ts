@@ -23,6 +23,55 @@ describe("store source protocol", () => {
     ] }, source)).toThrow();
   });
 
+  test("parses theme entries with their package and metadata", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [],
+      themes: [{
+        id: "com.example.paper",
+        title: "Paper",
+        version: "1.2.0",
+        summary: "Warm paper surfaces",
+        description: "A light and dark theme.",
+        author: "Example",
+        modes: ["light", "dark"],
+        categories: ["Warm"],
+        iconUrl: "./paper.png",
+        packageUrl: "https://packages.example/paper.theme.json",
+        featured: true
+      }]
+    }, source);
+    expect(index.themes[0]).toMatchObject({
+      id: "com.example.paper",
+      version: "1.2.0",
+      author: "Example",
+      description: "A light and dark theme.",
+      packageUrl: "https://packages.example/paper.theme.json",
+      iconUrl: "https://store.example/paper.png"
+    });
+    expect(index.themes[0]?.modes).toEqual(["light", "dark"]);
+    expect(index.themes[0]?.featured).toBe(true);
+    expect(parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [],
+      themes: [{ id: "com.example.paper", title: "Paper", packageUrl: "ftp://packages.example/paper.json" }]
+    }, source).themes[0]?.packageUrl).toBeNull();
+  });
+
+  test("surfaces why a store fetch failed", async () => {
+    const failing = (async () => new Response("{}", { status: 502 })) as unknown as ShellRequest;
+    await expect(
+      fetchStoreDocument(failing, "https://store.example/index.json", new AbortController().signal),
+    ).rejects.toMatchObject({ name: "StoreSourceError", code: "unavailable", status: 502 });
+
+    const invalid = (async () => new Response("not json", { status: 200 })) as unknown as ShellRequest;
+    await expect(
+      fetchStoreDocument(invalid, "https://store.example/index.json", new AbortController().signal),
+    ).rejects.toMatchObject({ name: "StoreSourceError", code: "invalid" });
+  });
+
   test("accepts a package document and rejects traversal paths", () => {
     expect(parseStorePackage({ packageVersion: 1, files: [{ path: "package.json", content: "e30=" }] })).toHaveLength(1);
     expect(() => parseStorePackage({ packageVersion: 1, files: [{ path: "../package.json", content: "e30=" }] })).toThrow();
@@ -64,8 +113,68 @@ describe("store metadata", () => {
       iconUrl: "https://store.example/media/tones-icon.png",
       screenshots: ["https://store.example/media/notes.png"]
     });
-    expect(storeImageUrl("https://store.example/media/notes.png"))
-      .toBe("/api/v1/shell/store/image?url=https%3A%2F%2Fstore.example%2Fmedia%2Fnotes.png");
+    const proxied = new URL(storeImageUrl("https://store.example/media/notes.png"), "https://shell.invalid");
+    expect(proxied.pathname).toBe("/api/v1/shell/store/image");
+    expect(proxied.searchParams.get("url")).toBe("https://store.example/media/notes.png");
+    expect(proxied.searchParams.get("device")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  test("parses shared editorial content and filters unknown featured ids", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [
+        { id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "notes.package.json" },
+        { id: "com.example.tasks", title: "Tasks", version: "1.0.0", packageUrl: "tasks.package.json" }
+      ],
+      editorial: {
+        hero: {
+          eyebrow: "Featured",
+          title: "A quieter home",
+          summary: "Apps for your home and your work.",
+          cta: "Explore the collection",
+          target: "featured",
+          image: "./editorial/hero.webp"
+        },
+        featured: ["com.example.tasks", "com.example.missing", 42],
+        popular: ["com.example.notes"],
+        recent: ["com.example.tasks"],
+        feature: {
+          eyebrow: "Your private cloud",
+          title: "Make your data feel at home.",
+          summary: "Small, local tools.",
+          cta: "Browse apps",
+          target: "All Apps",
+          appIds: ["com.example.notes", "com.example.missing"]
+        },
+        collections: [{
+          id: "home",
+          title: "A better home server",
+          summary: "Core apps for a capable, private home.",
+          category: "All Apps",
+          image: "/editorial/collection.webp"
+        }]
+      }
+    }, source);
+    expect(index.editorial).toMatchObject({
+      hero: { title: "A quieter home", image: "https://store.example/editorial/hero.webp" },
+      featured: ["com.example.tasks"],
+      popular: ["com.example.notes"],
+      recent: ["com.example.tasks"],
+      feature: { title: "Make your data feel at home.", appIds: ["com.example.notes"] },
+      collections: [{ category: "All Apps", image: "https://store.example/editorial/collection.webp" }]
+    });
+  });
+
+  test("ignores malformed editorial content without losing the apps", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{ id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "notes.package.json" }],
+      editorial: { hero: { title: "", summary: "" }, featured: ["com.example.notes"] }
+    }, source);
+    expect(index.apps).toHaveLength(1);
+    expect(index.editorial).toBeUndefined();
   });
 
   test("ignores invalid optional metadata without rejecting the source", () => {

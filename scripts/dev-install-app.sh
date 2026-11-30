@@ -83,6 +83,7 @@ RUMAHL_RUNTIME_UID="$(id -u)" \
 RUMAHL_RUNTIME_CONTROL_SOCKET="$work/dummy/control.sock" \
 RUMAHL_RUNTIME_SECRET_SOCKET="$work/dummy/secret.sock" \
 RUMAHL_RUNTIME_IMAGE_SOCKET="$work/dummy/image.sock" \
+RUMAHL_RUNTIME_NATIVE_SOCKET="$work/dummy/native.sock" \
 RUMAHL_PACKAGE_TRUST_STORE="$trust_store" \
 RUMAHL_TPM2_EXECUTABLE=/bin/true \
 RUMAHL_SECRET_KEY_ID=dev-root \

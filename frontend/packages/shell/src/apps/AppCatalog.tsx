@@ -7,6 +7,7 @@ export interface CatalogPreviewApp {
   id: string;
   title: string;
   launchable: boolean;
+  revoked?: boolean;
   installationId?: string;
   runtime?: "web" | "native" | "container";
 }

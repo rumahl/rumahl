@@ -1,0 +1,120 @@
+import type { ShellRequest } from "../snapshot-client";
+
+export type SystemUpdateChannel = "stable" | "beta";
+
+export interface SystemUpdateRelease {
+  version: string;
+  channel: string;
+  title: string;
+  notes: string;
+  page: string;
+  url: string;
+  size: number;
+}
+
+export interface SystemUpdateDownload {
+  version: string;
+  bytes: number;
+  total: number;
+  ready: boolean;
+}
+
+export interface SystemUpdateStatus {
+  disabled: string | null;
+  repository: string;
+  installedVersion: string;
+  channel: SystemUpdateChannel;
+  autoDownload: boolean;
+  checking: boolean;
+  checkedAt: number;
+  error: string | null;
+  installing: boolean;
+  update: SystemUpdateRelease | null;
+  download: SystemUpdateDownload | null;
+}
+
+function parseStatus(value: unknown): SystemUpdateStatus | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.systemUpdateVersion !== 1) return null;
+  const channel: SystemUpdateChannel = raw.channel === "beta" ? "beta" : "stable";
+  const update = raw.update && typeof raw.update === "object"
+    ? (() => {
+      const item = raw.update as Record<string, unknown>;
+      if (typeof item.version !== "string" || typeof item.url !== "string") return null;
+      return {
+        version: item.version,
+        channel: typeof item.channel === "string" ? item.channel : "stable",
+        title: typeof item.title === "string" ? item.title : item.version,
+        notes: typeof item.notes === "string" ? item.notes : "",
+        page: typeof item.page === "string" ? item.page : "",
+        url: item.url,
+        size: typeof item.size === "number" ? item.size : 0
+      } satisfies SystemUpdateRelease;
+    })()
+    : null;
+  const download = raw.download && typeof raw.download === "object"
+    ? (() => {
+      const item = raw.download as Record<string, unknown>;
+      if (typeof item.version !== "string") return null;
+      return {
+        version: item.version,
+        bytes: typeof item.bytes === "number" ? item.bytes : 0,
+        total: typeof item.total === "number" ? item.total : 0,
+        ready: item.ready === true
+      } satisfies SystemUpdateDownload;
+    })()
+    : null;
+  return {
+    disabled: typeof raw.disabled === "string" ? raw.disabled : null,
+    repository: typeof raw.repository === "string" ? raw.repository : "https://github.com/rumahl/rumahl",
+    installedVersion: typeof raw.installedVersion === "string" ? raw.installedVersion : "",
+    channel,
+    autoDownload: raw.autoDownload === true,
+    checking: raw.checking === true,
+    checkedAt: typeof raw.checkedAt === "number" ? raw.checkedAt : 0,
+    error: typeof raw.error === "string" ? raw.error : null,
+    installing: raw.installing === true,
+    update,
+    download
+  };
+}
+
+async function payload(request: ShellRequest, path: string, init: RequestInit = {}): Promise<unknown> {
+  const response = await request(path, {
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    ...init
+  });
+  if (!response.ok) throw new Error(`system update: ${response.status}`);
+  return response.json();
+}
+
+export async function fetchSystemUpdates(request: ShellRequest, signal: AbortSignal): Promise<SystemUpdateStatus | null> {
+  return parseStatus(await payload(request, "/api/v1/shell/system-updates", { signal }));
+}
+
+export async function saveSystemUpdateSettings(
+  request: ShellRequest,
+  settings: { channel: SystemUpdateChannel; autoDownload: boolean },
+  signal: AbortSignal
+): Promise<SystemUpdateStatus | null> {
+  return parseStatus(await payload(request, "/api/v1/shell/system-updates", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+    signal
+  }));
+}
+
+export async function checkSystemUpdates(request: ShellRequest, signal: AbortSignal): Promise<SystemUpdateStatus | null> {
+  return parseStatus(await payload(request, "/api/v1/shell/system-updates/check", { method: "POST", body: "{}", signal }));
+}
+
+export async function downloadSystemUpdate(request: ShellRequest, signal: AbortSignal): Promise<SystemUpdateStatus | null> {
+  return parseStatus(await payload(request, "/api/v1/shell/system-updates/download", { method: "POST", body: "{}", signal }));
+}
+
+export async function installSystemUpdate(request: ShellRequest, signal: AbortSignal): Promise<SystemUpdateStatus | null> {
+  return parseStatus(await payload(request, "/api/v1/shell/system-updates/install", { method: "POST", body: "{}", signal }));
+}
