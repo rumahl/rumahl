@@ -7,6 +7,10 @@ Wants=network-online.target systemd-networkd.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# DHCP is fast in normal networks. On a network without a DHCP server this
+# waits briefly for the link-local fallback so the banner and the shell
+# allowlist contain the address the device actually uses.
+ExecStartPre=/usr/libexec/rumahl-network-address 20
 ExecStart=/usr/libexec/rumahl-hosts.sh
 RuntimeDirectory=nginx rumahl
 RuntimeDirectoryMode=0755

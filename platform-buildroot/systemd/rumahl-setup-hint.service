@@ -1,0 +1,15 @@
+[Unit]
+Description=rumahl OS browser setup hint
+After=local-fs.target
+ConditionPathExists=!/var/lib/rumahl/.provisioned
+Conflicts=getty@tty1.service serial-getty@ttyS0.service
+Before=getty@tty1.service serial-getty@ttyS0.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/rumahl-setup-hint
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -135,6 +135,70 @@ impl Administration for LocalAdministration {
             .map_err(|_| AdminError::Unavailable)
     }
 
+    fn is_provisioned(&self) -> bool {
+        self.accounts
+            .load()
+            .map(|state| !state.accounts().accounts().is_empty())
+            .unwrap_or(true)
+    }
+
+    fn provision_device(
+        &self,
+        username: &str,
+        display_name: &str,
+        password: String,
+        hostname: Option<&str>,
+    ) -> Result<AdminUser, AdminError> {
+        let mut state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
+        if !state.accounts().accounts().is_empty() {
+            return Err(AdminError::Forbidden);
+        }
+        let blocklist_path = std::env::var_os("RUMAHL_PASSWORD_BLOCKLIST")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                self.path
+                    .parent()
+                    .map(|dir| dir.join("password-blocklist.txt"))
+            });
+        let blocklist = blocklist_path
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        let blocklist = LocalPasswordBlocklist(
+            blocklist
+                .lines()
+                .map(str::to_owned)
+                .collect::<std::collections::HashSet<_>>(),
+        );
+        let admin = LocalAccountAdministrationService::new(
+            SqliteLocalAccountAdministrationRepository::open(&self.path)
+                .map_err(|_| AdminError::Unavailable)?,
+            blocklist,
+        );
+        let now = UnixTimestamp::now().map_err(|_| AdminError::Unavailable)?;
+        let user_id = admin
+            .provision_password_account(&mut state, username, display_name, password, now)
+            .map_err(|_| AdminError::Invalid)?;
+        self.roles
+            .set_role(user_id, UserRole::Owner)
+            .map_err(|_| AdminError::Unavailable)?;
+        if let Some(directory) = self.path.parent() {
+            if let Some(hostname) = hostname.filter(|value| !value.trim().is_empty()) {
+                let _ =
+                    std::fs::write(directory.join("hostname"), format!("{}\n", hostname.trim()));
+            }
+            let _ = std::fs::write(directory.join(".provisioned"), b"");
+        }
+        let account = state
+            .accounts()
+            .get(&user_id)
+            .ok_or(AdminError::Unavailable)?;
+        if let Some(home_root) = self.home_root.as_deref() {
+            // Use the normalized account name, exactly like startup provisioning.
+            let _ = crate::user_homes::ensure_user_home(home_root, account.username().as_str());
+        }
+        Ok(self.admin_user(account, UserRole::Owner))
+    }
+
     fn list_users(&self, actor: UserId) -> Result<Vec<AdminUser>, AdminError> {
         self.require_admin(actor)?;
         let state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
@@ -584,5 +648,53 @@ fn core_role(role: ShellUserRole) -> UserRole {
         ShellUserRole::Manager => UserRole::Manager,
         ShellUserRole::Administrator => UserRole::Administrator,
         ShellUserRole::Owner => UserRole::Owner,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumahl_platform_web::Administration;
+
+    #[test]
+    fn provision_device_creates_exactly_one_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("accounts.sqlite");
+        let admin = LocalAdministration::open(&path, None).unwrap();
+        assert!(!admin.is_provisioned());
+
+        let owner = admin
+            .provision_device(
+                "admin",
+                "Administrator",
+                "ein langes passwort".to_owned(),
+                Some("rumahl"),
+            )
+            .unwrap();
+        assert_eq!(owner.role, rumahl_ui_contracts::ShellUserRole::Owner);
+        assert!(admin.is_provisioned());
+        assert_eq!(
+            admin.role(UserId::parse(&owner.id).unwrap()),
+            Ok(UserRole::Owner)
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("hostname")).unwrap(),
+            "rumahl\n"
+        );
+        assert!(directory.path().join(".provisioned").exists());
+
+        // A second setup call must not create another account.
+        assert!(
+            admin
+                .provision_device("second", "Second", "ein langes passwort".to_owned(), None)
+                .is_err()
+        );
+        assert_eq!(
+            admin
+                .list_users(UserId::parse(&owner.id).unwrap())
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

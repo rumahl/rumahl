@@ -49,8 +49,14 @@ if [ -n "$hosts_field" ]; then
     IFS="$old_ifs"
 fi
 
-# Current global unicast addresses (IPv4 and IPv6).
-ips="$(ip -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true)"
+# Current global unicast addresses (IPv4 and IPv6), plus the IPv4 link-local
+# fallback used when the network has no DHCP server.
+ips="$(
+    {
+        ip -o addr show scope global 2>/dev/null | awk '{print $4}'
+        ip -o -4 addr show scope link 2>/dev/null | awk '$4 ~ /^169\.254\./ {print $4}'
+    } | cut -d/ -f1 | sed '/^$/d' | sort -u || true
+)"
 
 mkdir -p /run/nginx /run/nginx/rumahl-apps /run/rumahl
 : > /run/rumahl/hosts

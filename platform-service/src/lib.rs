@@ -60,17 +60,24 @@ pub fn provision(
 ) -> Result<(), ServiceError> {
     let accounts = SqliteAccountStateRepository::open(path)?;
     let mut state = accounts.load()?;
+    let first_account = state.accounts().accounts().is_empty();
     let admin = LocalAccountAdministrationService::new(
         SqliteLocalAccountAdministrationRepository::open(path)?,
         blocklist,
     );
-    admin.provision_password_account(
+    let user_id = admin.provision_password_account(
         &mut state,
         username,
         display_name,
         password,
         UnixTimestamp::now()?,
     )?;
+    if first_account {
+        // The device owner owns the first account, independent of service start
+        // ordering (the platform may already be running when provisioning runs).
+        rumahl_persistence_sqlite::SqliteAccountRoles::open(path)?
+            .set_role(user_id, rumahl_core::UserRole::Owner)?;
+    }
     Ok(())
 }
 

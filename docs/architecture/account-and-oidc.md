@@ -199,8 +199,8 @@ also receive a random 256-bit secret exactly once for delivery through the
 runtime secret channel; SQLite stores only its SHA-256 digest. Public clients
 receive no secret. Both client types require Authorization Code with PKCE
 `S256`, and authorization requests are accepted only when the supplied redirect
-URI is byte-for-byte equal to the canonical registered URI. Native callback
-exceptions are deferred until the native runtime trust policy exists.
+URI is byte-for-byte equal to the canonical registered URI. Native apps have no
+OIDC client contract and the validator rejects a native OIDC declaration.
 
 The recovery-safe registrar is the only OIDC registration boundary. The
 in-process `OidcAppLifecycle` compatibility path was removed; installation

@@ -10,11 +10,11 @@ StartLimitBurst=10
 Type=simple
 User=rumahl-platform
 Group=rumahl-web
-SupplementaryGroups=rumahl-ssr rumahl-runtime-control
+SupplementaryGroups=rumahl-ssr rumahl-runtime-control rumahl-apps
 StateDirectory=rumahl
 StateDirectoryMode=0700
 RuntimeDirectory=rumahl-platform
-RuntimeDirectoryMode=0751
+RuntimeDirectoryMode=0750
 EnvironmentFile=/etc/rumahl/platform.env
 ExecStart=/usr/bin/rumahl-platform-service serve
 MemoryDenyWriteExecute=yes
@@ -34,7 +34,10 @@ ReadWritePaths=/home /apps
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+# The platform is the OS component that fetches the store catalog, update
+# metadata and weather warnings over HTTPS. Apps remain isolated in their own
+# units; this allowlist only covers the platform process.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=yes
 LockPersonality=yes
 TasksMax=64

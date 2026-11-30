@@ -455,8 +455,27 @@ def job(request):
         LOCK.release()
 
 
-def handle(request, operators):
-    if request.get('userId') not in operators:
+def role_operator(user_id):
+    """Device administrators and owners may use host maintenance.
+
+    The broker runs as root and reads the account database read-only; the
+    platform service is never involved in this decision.
+    """
+    try:
+        with closing(sqlite3.connect(
+            f"file:{ROOTS['state'] / 'accounts.sqlite'}?mode=ro", uri=True, timeout=2
+        )) as database:
+            row = database.execute(
+                'SELECT role FROM account_role WHERE user_id = ?', (user_id,)
+            ).fetchone()
+        return bool(row) and row[0] in ('administrator', 'owner')
+    except sqlite3.Error:
+        return False
+
+
+def handle(request, operators, role_check=role_operator):
+    user_id = request.get('userId')
+    if user_id not in operators and not role_check(user_id):
         return {'status': 403, 'error': 'operator permission required'}
     action = request.get('action')
     allowed = {

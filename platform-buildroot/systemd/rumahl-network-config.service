@@ -1,0 +1,20 @@
+[Unit]
+Description=Apply the saved rumahl network configuration
+After=local-fs.target systemd-networkd.service
+Wants=systemd-networkd.service
+Before=rumahl-hosts.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rumahl-network-config
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/run/systemd/network
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

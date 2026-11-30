@@ -3,13 +3,13 @@
 # and persistent state directories. Runs before the platform and nginx.
 #
 # With /etc/rumahl/first-boot.env present (development and acceptance images)
-# the setup runs unattended. Otherwise it prompts on /dev/console.
+# the admin account is created unattended. Otherwise the device stays
+# unprovisioned and the setup runs in the browser (/login -> setup form).
 set -eu
 
 state=/var/lib/rumahl
-marker="$state/.provisioned"
+marker="$state/.first-boot"
 log=/var/log/rumahl-first-boot.log
-console="${RUMAHL_FIRST_BOOT_CONSOLE:-/dev/tty1}"
 
 [ -e "$marker" ] && exit 0
 
@@ -35,38 +35,8 @@ if [ -r "$env_file" ]; then
     hostname="${FIRST_BOOT_HOSTNAME:-$hostname}"
 fi
 
-if [ -z "$admin_password" ]; then
-    if [ ! -t 0 ]; then
-        echo "no console and no $env_file; leaving the device unprovisioned"
-        exit 0
-    fi
-    printf '\n\nrumahl OS first-boot setup\n\n' >"$console"
-    printf 'Admin username [%s]: ' "$admin_user" >"$console"
-    read -r value <"$console" || value=
-    [ -n "${value:-}" ] && admin_user="$value"
-    printf 'Display name [%s]: ' "$admin_display" >"$console"
-    read -r value <"$console" || value=
-    [ -n "${value:-}" ] && admin_display="$value"
-    printf 'Hostname [%s]: ' "$hostname" >"$console"
-    read -r value <"$console" || value=
-    [ -n "${value:-}" ] && hostname="$value"
-    while :; do
-        printf 'Admin password (min 15 characters): ' >"$console"
-        stty -echo <"$console"
-        read -r first <"$console" || first=
-        stty echo <"$console"
-        printf '\nRepeat password: ' >"$console"
-        stty -echo <"$console"
-        read -r second <"$console" || second=
-        stty echo <"$console"
-        printf '\n' >"$console"
-        [ "$first" = "$second" ] || { echo 'Passwords do not match.' >"$console"; continue; }
-        [ ${#first} -ge 15 ] || { echo 'Password is too short.' >"$console"; continue; }
-        admin_password="$first"
-        break
-    done
-fi
-
+# Unattended provisioning only when a password was baked in; otherwise the
+# browser setup creates the first account. The job never waits for input.
 cat > "$state/password-blocklist.txt" <<'LIST'
 password
 password123
@@ -116,13 +86,22 @@ cat "$work/server.crt" /var/lib/rumahl-ca/ca.pem > /var/lib/rumahl-tls/fullchain
 cp "$work/key.pem" /var/lib/rumahl-tls/key.pem
 chmod 600 /var/lib/rumahl-tls/fullchain.pem /var/lib/rumahl-tls/key.pem
 
-printf '%s' "$admin_password" | \
-    RUMAHL_STATE_DIR="$state" \
-    RUMAHL_PASSWORD_BLOCKLIST="$state/password-blocklist.txt" \
-    /usr/bin/rumahl-platform-service provision-account "$admin_user" "$admin_display" --password-stdin
+if [ -n "$admin_password" ]; then
+    printf '%s' "$admin_password" | \
+        RUMAHL_STATE_DIR="$state" \
+        RUMAHL_PASSWORD_BLOCKLIST="$state/password-blocklist.txt" \
+        /usr/bin/rumahl-platform-service provision-account "$admin_user" "$admin_display" --password-stdin
+    touch "$state/.provisioned"
+    chmod 600 "$state/.provisioned"
+    echo "unattended admin account created"
+else
+    echo "device is unprovisioned; finish the setup in the browser at https://<device-ip>/"
+fi
 
-printf '%s\n' "$hostname" > "$state/hostname"
-chmod 600 "$state/hostname"
+if [ ! -f "$state/hostname" ]; then
+    printf '%s\n' "$hostname" > "$state/hostname"
+    chmod 600 "$state/hostname"
+fi
 if [ -f /etc/rumahl/package-trust-store.json ]; then
     echo "package trust store: present"
 else
@@ -167,5 +146,4 @@ if [ -n "${FIRST_BOOT_WIFI_SSID:-}" ] && [ -n "${FIRST_BOOT_WIFI_PASSWORD:-}" ];
 fi
 touch "$marker"
 chmod 600 "$marker"
-echo "=== first boot complete: user=$admin_user host=$hostname ==="
-printf '\nFirst-boot setup complete. Open https://<device-ip>/ after the services start.\n' >"$console"
+echo "=== first boot complete: host=$hostname ==="

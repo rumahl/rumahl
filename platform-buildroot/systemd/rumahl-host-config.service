@@ -18,6 +18,7 @@ ExecStart=/usr/bin/rumahl-host-config \
   --ca-dir /var/lib/rumahl-ca \
   --hosts-file /run/rumahl/hosts \
   --ips-file /run/rumahl/ips \
+  --network-dir /run/systemd/network \
   --platform-user rumahl-platform \
   --socket-group rumahl-runtime-control
 RuntimeDirectory=rumahl-host-config rumahl-host
@@ -35,7 +36,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host
+ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host /run/systemd/network
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=yes
 LockPersonality=yes

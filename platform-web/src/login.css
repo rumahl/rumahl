@@ -212,3 +212,190 @@ html[data-theme="com.rumahl.hallows"] :is(h1, #login-time, #login-date) {
   84% { filter: brightness(1.03) saturate(1.07); }
   90% { filter: brightness(0.99) saturate(1.04); }
 }
+
+/* ---------------------------------------------------------------------------
+   First-device setup: the same rumahl window, surface, radius, typography and
+   controls as the shell. Three calm steps, inline validation, no bespoke input
+   motion.
+   --------------------------------------------------------------------------- */
+body[data-setup="true"] main { place-items: center; padding-top: 12px; }
+body[data-setup="true"] .lock-clock { padding-top: clamp(18px, 4vh, 42px); }
+body[data-setup="true"] #login-time { font-size: clamp(38px, 5vw, 62px); }
+
+.setup-screen { width: min(100%, 470px); margin: 0 auto; }
+.setup-window {
+  overflow: hidden;
+  border: 0.5px solid var(--surface-hairline);
+  border-radius: var(--rumahl-ui-shape-radius-window);
+  color: var(--rumahl-color-text-primary, #18201c);
+  background: var(--surface-tint), var(--surface-sheen), var(--surface-fill);
+  box-shadow: var(--surface-rim), var(--surface-elevation);
+  backdrop-filter: var(--surface-filter);
+  -webkit-backdrop-filter: var(--surface-filter);
+}
+.setup-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding-inline: 16px 10px;
+  border-bottom: 0.5px solid var(--surface-hairline);
+  background: var(--surface-tint), var(--surface-sheen), var(--surface-fill);
+  backdrop-filter: var(--surface-filter);
+  -webkit-backdrop-filter: var(--surface-filter);
+}
+.setup-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.setup-title { font-size: 13px; font-weight: 600; letter-spacing: -.01em; color: var(--rumahl-color-text-muted, #5f6a62); }
+.setup-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 34%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent) 84%, var(--rumahl-color-text-primary, #18201c));
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.setup-body {
+  display: grid;
+  gap: 0;
+  padding: 20px 22px 20px;
+  text-align: left;
+  background: var(--surface-tint), color-mix(in srgb, var(--rumahl-color-panel-background, #f8faf7) 96%, transparent);
+  border-radius: 0 0 calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px) calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.setup-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  color: var(--rumahl-color-text-muted, #5f6a62);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.setup-progress li { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; white-space: nowrap; }
+.setup-progress li > span {
+  width: 6px; height: 6px; flex: none; border-radius: 50%;
+  background: color-mix(in srgb, currentColor 32%, transparent);
+  transition: width var(--rumahl-ui-motion-duration-fast, 150ms) ease, background-color var(--rumahl-ui-motion-duration-fast, 150ms) ease;
+}
+.setup-progress li[data-state="done"] > span { background: var(--rumahl-ui-color-accent); }
+.setup-progress li[data-state="current"] { color: var(--rumahl-color-text-primary, #18201c); }
+.setup-progress li[data-state="current"] > span { width: 18px; border-radius: 99px; background: var(--rumahl-ui-color-accent); }
+.setup-progress li:not(:last-child)::after {
+  content: ""; flex: 1; height: 1px; margin-inline: 2px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.setup-summary {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 38%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 10%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 78%, var(--rumahl-color-text-primary, #18201c));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.setup-summary strong { display: block; font-weight: 650; }
+.setup-summary ul { margin: 4px 0 0; padding-left: 16px; }
+.setup-summary a { text-decoration: underline; text-underline-offset: 2px; }
+.setup-panel { display: grid; gap: 0; }
+.setup-body[data-enhanced="true"] .setup-panel { display: none; }
+.setup-body[data-enhanced="true"] .setup-panel.is-current { display: grid; animation: setup-step-in var(--rumahl-ui-motion-duration, 240ms) var(--rumahl-ui-motion-easing-spring, cubic-bezier(.2,.9,.3,1.1)) both; }
+@keyframes setup-step-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.setup-hero {
+  display: grid; place-items: center;
+  width: 46px; height: 46px; margin-bottom: 14px;
+  border-radius: 14px;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+  font-size: 24px; font-weight: 750; line-height: 1;
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--rumahl-ui-color-accent) 70%, transparent);
+}
+.setup-body h1 { margin: 0 0 5px; font-size: 23px; line-height: 1.2; font-weight: 600; letter-spacing: -.03em; color: var(--rumahl-color-text-primary, #18201c); }
+.setup-lead { margin: 0 0 16px; color: var(--rumahl-color-text-muted, #5f6a62); font-size: 13px; line-height: 1.5; }
+.setup-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-tint), color-mix(in srgb, var(--rumahl-color-panel-background, #f8faf7) 70%, transparent); color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11.5px; line-height: 1.5; }
+.setup-form { width: 100%; text-align: left; }
+.setup-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.setup-field { display: grid; gap: 5px; }
+.setup-field .login-field-label { margin: 0; color: var(--rumahl-color-text-muted, #5f6a62); text-shadow: none; font-size: 11.5px; font-weight: 600; }
+.setup-field input.rumahl-input { width: 100%; min-height: 40px; }
+.setup-help { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 10.5px; line-height: 1.35; opacity: .9; }
+.setup-field-error { margin: 0; color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 82%, var(--rumahl-color-text-primary, #18201c)); font-size: 11px; line-height: 1.35; }
+.setup-field input[aria-invalid="true"] { border-color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 58%, transparent); }
+.setup-input { position: relative; display: grid; }
+.setup-input input.rumahl-input { padding-inline-end: 42px; }
+.setup-reveal {
+  position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--rumahl-color-text-muted, #5f6a62); cursor: pointer;
+}
+.setup-reveal:hover { background: var(--control-hover, color-mix(in srgb, currentColor 8%, transparent)); color: var(--rumahl-color-text-primary, #18201c); }
+.setup-strength { display: flex; align-items: center; gap: 8px; }
+.setup-strength[hidden] { display: none; }
+.setup-strength > span { flex: 1; height: 4px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.setup-strength i { display: block; height: 100%; width: 18%; border-radius: inherit; background: var(--rumahl-ui-color-warning, #d5a347); transition: width var(--rumahl-ui-motion-duration-fast, 150ms) ease, background-color var(--rumahl-ui-motion-duration-fast, 150ms) ease; }
+.setup-strength small { flex: none; font-size: 10px; color: var(--rumahl-color-text-muted, #5f6a62); }
+.setup-strength[data-level="okay"] i { background: color-mix(in srgb, var(--rumahl-ui-color-warning, #d5a347) 70%, var(--rumahl-ui-color-accent)); }
+.setup-strength[data-level="strong"] i { background: var(--rumahl-ui-color-accent); }
+.setup-account-card { display: grid; gap: 2px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--surface-hairline); border-radius: 10px; background: var(--surface-tint), var(--surface-fill); }
+.setup-account-card > span { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.setup-account-card strong { font-size: 14px; font-weight: 600; }
+.setup-account-card small { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11.5px; }
+.setup-network-card { gap: 6px; }
+.setup-network-card > strong { font-size: 14px; }
+.setup-network-list { display: grid; gap: 2px; margin: 2px 0 0; padding: 0; list-style: none; }
+.setup-network-list code { font-size: 12px; font-weight: 600; }
+.setup-network-empty { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11.5px; }
+.setup-network-details { display: grid; gap: 5px; margin: 10px 0 0; padding: 0; }
+.setup-network-details div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 11.5px; }
+.setup-network-details dt { color: var(--rumahl-color-text-muted, #5f6a62); }
+.setup-network-details dd { margin: 0; font-weight: 600; }
+.setup-network-details + .setup-note { margin-top: 12px; }
+.setup-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.setup-hint { margin: 0; color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11px; line-height: 1.4; }
+.setup-buttons { display: flex; align-items: center; gap: 8px; flex: none; }
+.setup-buttons .btn { min-height: 38px; padding-inline: 16px; }
+.setup-buttons .btn[hidden] { display: none; }
+.setup-body:not([data-enhanced]) .setup-back,
+.setup-body:not([data-enhanced]) .setup-next { display: none; }
+.setup-success {
+  max-width: 420px;
+  margin: 0 0 18px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e62) 38%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e62) 12%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e62) 72%, var(--rumahl-color-text-primary, #18201c));
+  font-size: 12.5px;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  body[data-setup="true"] .lock-clock { padding-top: 14px; }
+  body[data-setup="true"] #login-time { font-size: 34px; }
+  .setup-actions { flex-direction: column; align-items: stretch; }
+  .setup-buttons { justify-content: stretch; }
+  .setup-buttons .btn { flex: 1; }
+  .setup-progress { font-size: 10px; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-body[data-enhanced="true"] .setup-panel.is-current { animation: none; }
+  .setup-progress li > span, .setup-strength i { transition: none; }
+}

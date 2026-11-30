@@ -8,7 +8,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
-const DEFAULT_MINIMUM_CHARACTERS: usize = 15;
+const DEFAULT_MINIMUM_CHARACTERS: usize = 6;
 const DEFAULT_MAXIMUM_CHARACTERS: usize = 1_024;
 
 pub struct Password(Zeroizing<String>);
@@ -374,13 +374,13 @@ mod tests {
 
     #[test]
     fn policy_rejects_short_and_blocked_passwords() {
-        let short = Password::prepare("too short".to_owned()).unwrap();
+        let short = Password::prepare("short".to_owned()).unwrap();
         let blocked = Password::prepare("this password is blocked".to_owned()).unwrap();
         let policy = PasswordPolicy::default();
 
         assert!(matches!(
             policy.validate(&short, &TestBlocklist),
-            Err(PasswordPolicyError::TooShort { minimum: 15 })
+            Err(PasswordPolicyError::TooShort { minimum: 6 })
         ));
         assert_eq!(
             policy.validate(&blocked, &TestBlocklist),

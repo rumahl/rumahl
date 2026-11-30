@@ -1,5 +1,13 @@
 [Match]
 Name=eth* en*
 
+[Link]
+# The setup page must be reachable as soon as the cable is up, even when the
+# network has no DHCP server. Waiting for a routable address would stall boot.
+RequiredForOnline=carrier
+
 [Network]
 DHCP=yes
+# RFC 3927 fallback: when DHCP receives no answer, systemd-networkd assigns a
+# tested link-local 169.254.0.0/16 address, so the device stays reachable.
+LinkLocalAddressing=ipv4

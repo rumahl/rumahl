@@ -204,6 +204,19 @@ It builds and signs the built-in development app, installs it into
 appears in the launcher and Settings → Apps. This runs the same signed-package path as production,
 unlike the integration fixture below (which is not an installer).
 
+The Store verifies every package with the signed-manifest preview before
+installing; container/native installs need the one-time consent token returned
+by that preview. Container apps additionally need the privileged host-config
+broker and the runtime supervisor: the supervisor creates a per-installation
+Docker network, reports the container's private address, and the broker writes
+the nginx upstream for it. Native apps need the supervisor's native artifact
+socket and bubblewrap sandbox, plus an administrator opt-in through
+`rumahl.apps.native_enabled` and `rumahl.apps.native_publishers`. The plain
+`pnpm --dir frontend dev` runner starts neither, so container and native
+packages are buildable and signable with `examples/container-app/` but are
+installed and launched on a booted OS image (or a test host with those
+services). Static web apps remain fully supported in the developer server.
+
 The integration fixture is only for disposable developer state; it refuses to
 seed a platform that already has installations. It is not an installer:
 

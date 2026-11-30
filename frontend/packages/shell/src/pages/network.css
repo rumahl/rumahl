@@ -1,0 +1,59 @@
+/* Network settings: a small DHCP/static form inside the system page. */
+.network-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.network-mode {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.network-mode:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.network-mode[data-selected],
+.shell .settings-content .network-mode[data-selected] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 52%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent) 86%, var(--rumahl-ui-color-text-primary));
+}
+.network-addresses {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: right;
+}
+.network-fields {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f8faf7) 55%, transparent);
+}
+.network-field {
+  display: grid;
+  gap: 4px;
+}
+.network-field > span {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.network-field small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+.network-field input {
+  width: 100%;
+}

@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
@@ -23,7 +24,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MAX_REQUEST: usize = 8192;
+const MAX_DNS: usize = 3;
+/// Sorts before the default 20-wired.network, so it wins for one interface.
+const NETWORK_FILE: &str = "10-rumahl-static.network";
 
+#[derive(Clone)]
 struct Config {
     socket: PathBuf,
     state_dir: PathBuf,
@@ -33,13 +38,29 @@ struct Config {
     ca_dir: PathBuf,
     hosts_file: PathBuf,
     ips_file: PathBuf,
+    network_dir: PathBuf,
     platform_uid: u32,
     socket_gid: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AppRoute {
+    /// Public TLS port on the device IP, handled by nginx.
+    public: u16,
+    /// Private container address discovered by the runtime supervisor. `None`
+    /// keeps the public port a static-app route back to the platform.
+    upstream: Option<Upstream>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Upstream {
+    host: String,
+    port: u16,
+}
+
 #[derive(Default)]
 struct State {
-    ports: BTreeMap<String, u16>,
+    routes: BTreeMap<String, AppRoute>,
 }
 
 fn main() -> ExitCode {
@@ -124,13 +145,34 @@ fn serve(
     let response = match operation {
         "ports" => {
             let state = state.lock().map_err(|_| "state lock poisoned")?;
-            serde_json::json!({ "ok": true, "ports": state.ports })
+            serde_json::json!({
+                "ok": true,
+                "ports": public_ports(&state),
+                "upstreams": upstream_ports(&state),
+            })
         }
         "allocate" => {
             let installation = installation_arg(&value)?;
             let mut state = state.lock().map_err(|_| "state lock poisoned")?;
             match allocate(config, &mut state, &installation) {
                 Ok(port) => serde_json::json!({ "ok": true, "port": port }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error.to_string() }),
+            }
+        }
+        "set-upstream" => {
+            let installation = installation_arg(&value)?;
+            let host = value
+                .get("host")
+                .and_then(|value| value.as_str())
+                .ok_or("missing host")?;
+            let port = value
+                .get("port")
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u16::try_from(value).ok())
+                .ok_or("invalid port")?;
+            let mut state = state.lock().map_err(|_| "state lock poisoned")?;
+            match set_upstream(config, &mut state, &installation, host, port) {
+                Ok(()) => serde_json::json!({ "ok": true }),
                 Err(error) => serde_json::json!({ "ok": false, "error": error.to_string() }),
             }
         }
@@ -142,8 +184,40 @@ fn serve(
                 Err(error) => serde_json::json!({ "ok": false, "error": error.to_string() }),
             }
         }
+        "network" => {
+            let interfaces = physical_interfaces();
+            let network = load_network(config, &interfaces);
+            serde_json::json!({
+                "ok": true,
+                "config": network_json(&network),
+                "interfaces": interfaces,
+            })
+        }
+        "network-set" => {
+            let interfaces = physical_interfaces();
+            match parse_network_request(&value, &interfaces) {
+                Ok(network) => match apply_network(config, &network) {
+                    Ok(()) => serde_json::json!({
+                        "ok": true,
+                        "config": network_json(&network),
+                        "interfaces": interfaces,
+                    }),
+                    Err(error) => serde_json::json!({
+                        "ok": false,
+                        "error": "apply-failed",
+                        "detail": error.to_string(),
+                    }),
+                },
+                Err(code) => serde_json::json!({ "ok": false, "error": code }),
+            }
+        }
         "refresh-tls" => match refresh_tls(config) {
             Ok(()) => {
+                // Host names may have changed; exact server_name blocks for
+                // container app hosts must follow them.
+                if let Ok(state) = state.lock() {
+                    let _ = write_all_app_confs(config, &state);
+                }
                 let _ = reload_nginx(config);
                 serde_json::json!({ "ok": true })
             }
@@ -175,26 +249,97 @@ fn valid_installation(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) || byte == b'-')
 }
 
+fn docker_private(host: Ipv4Addr) -> bool {
+    let octets = host.octets();
+    host.is_private() || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+}
+
+fn reserve_public_port(used: &[u16]) -> io::Result<u16> {
+    for _ in 0..64 {
+        let listener = std::net::TcpListener::bind(("0.0.0.0", 0))?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+        if port > 1023 && port != 443 && !used.contains(&port) {
+            return Ok(port);
+        }
+    }
+    Err(io::Error::other("no public app port available"))
+}
+
 fn allocate(config: &Config, state: &mut State, installation: &str) -> io::Result<u16> {
-    if let Some(port) = state.ports.get(installation) {
-        return Ok(*port);
+    if let Some(route) = state.routes.get(installation) {
+        return Ok(route.public);
     }
     // The kernel picks a free port. Drop the listener before nginx reloads, so
     // nginx can bind it; the window is short and a collision simply retries.
-    let listener = std::net::TcpListener::bind(("0.0.0.0", 0))?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    state.ports.insert(installation.to_owned(), port);
-    write_app_conf(config, port)?;
+    // Reserved (possibly not yet bound) upstream ports must stay free too.
+    let used: Vec<u16> = state
+        .routes
+        .values()
+        .flat_map(|route| {
+            [
+                Some(route.public),
+                route.upstream.as_ref().map(|value| value.port),
+            ]
+        })
+        .flatten()
+        .collect();
+    let port = reserve_public_port(&used)?;
+    state.routes.insert(
+        installation.to_owned(),
+        AppRoute {
+            public: port,
+            upstream: None,
+        },
+    );
+    write_app_conf(config, state, installation)?;
     save_state(config, state)?;
     write_ports_file(config, state)?;
     let _ = reload_nginx(config);
     Ok(port)
 }
 
+fn set_upstream(
+    config: &Config,
+    state: &mut State,
+    installation: &str,
+    host: &str,
+    port: u16,
+) -> io::Result<()> {
+    let address = host
+        .parse::<Ipv4Addr>()
+        .map_err(|_| io::Error::other("invalid upstream host"))?;
+    if port <= 1023 || address.is_loopback() || !docker_private(address) {
+        return Err(io::Error::other(
+            "upstream must be a private container address",
+        ));
+    }
+    if !state.routes.contains_key(installation) {
+        allocate(config, state, installation)?;
+    }
+    let Some(route) = state.routes.get_mut(installation) else {
+        return Err(io::Error::other("app route disappeared"));
+    };
+    let replacement = Upstream {
+        host: host.to_owned(),
+        port,
+    };
+    // Launch leases renew every 30 seconds; do not rewrite nginx when the
+    // container kept its address.
+    if route.upstream.as_ref() == Some(&replacement) {
+        return Ok(());
+    }
+    route.upstream = Some(replacement);
+    write_app_conf(config, state, installation)?;
+    save_state(config, state)?;
+    write_ports_file(config, state)?;
+    let _ = reload_nginx(config);
+    Ok(())
+}
+
 fn release(config: &Config, state: &mut State, installation: &str) -> io::Result<()> {
-    if let Some(port) = state.ports.remove(installation) {
-        let _ = std::fs::remove_file(config.app_conf_dir.join(format!("{port}.conf")));
+    if let Some(route) = state.routes.remove(installation) {
+        let _ = std::fs::remove_file(config.app_conf_dir.join(format!("{}.conf", route.public)));
         save_state(config, state)?;
         write_ports_file(config, state)?;
         let _ = reload_nginx(config);
@@ -214,26 +359,47 @@ fn write_all_app_confs(config: &Config, state: &State) -> io::Result<()> {
             }
         }
     }
-    for port in state.ports.values() {
-        write_app_conf(config, *port)?;
+    for installation in state.routes.keys() {
+        write_app_conf(config, state, installation)?;
     }
     Ok(())
 }
 
-fn write_app_conf(config: &Config, port: u16) -> io::Result<()> {
-    std::fs::create_dir_all(&config.app_conf_dir)?;
-    let body = format!(
-        r#"server {{
-    listen {port} ssl;
-    server_name _;
-    ssl_certificate {tls}/fullchain.pem;
-    ssl_certificate_key {tls}/key.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    client_max_body_size 1k;
+fn public_ports(state: &State) -> BTreeMap<String, u16> {
+    state
+        .routes
+        .iter()
+        .map(|(installation, route)| (installation.clone(), route.public))
+        .collect()
+}
+
+fn upstream_ports(state: &State) -> BTreeMap<String, String> {
+    state
+        .routes
+        .iter()
+        .filter_map(|(installation, route)| {
+            route.upstream.as_ref().map(|upstream| {
+                (
+                    installation.clone(),
+                    format!("{}:{}", upstream.host, upstream.port),
+                )
+            })
+        })
+        .collect()
+}
+
+fn tls_head() -> &'static str {
+    r#"    ssl_protocols TLSv1.2 TLSv1.3;
     access_log off;
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
-    location / {{
+    add_header Origin-Agent-Cluster "?1" always;
+"#
+}
+
+fn platform_location() -> &'static str {
+    r#"    client_max_body_size 1k;
+    location / {
         proxy_pass http://rumahl_platform;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
@@ -246,16 +412,500 @@ fn write_app_conf(config: &Config, port: u16) -> io::Result<()> {
         proxy_set_header X-Forwarded-User "";
         proxy_buffering off;
         proxy_read_timeout 15s;
+    }
+"#
+}
+
+fn container_location(upstream: &Upstream) -> String {
+    format!(
+        r#"    client_max_body_size 64m;
+    # The launch token is exchanged for an app-scoped cookie by the platform.
+    # Every subsequent request, including absolute paths and POSTs, is
+    # authorized against that cookie before it reaches the container.
+    location = /_rumahl/authorize {{
+        internal;
+        proxy_pass http://rumahl_platform;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $http_host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Original-URI $request_uri;
     }}
-}}
+    location ^~ /launch/ {{
+        proxy_pass http://rumahl_platform;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header Connection close;
+        proxy_set_header X-User-Id "";
+        proxy_set_header X-Session-Id "";
+        proxy_set_header X-Forwarded-User "";
+        proxy_buffering off;
+        proxy_read_timeout 15s;
+    }}
+    location / {{
+        auth_request /_rumahl/authorize;
+        # Keep app cookies host-only; sibling app hosts share the parent
+        # domain and must not receive a cookie another app set.
+        proxy_cookie_domain ~.* $host;
+        proxy_pass http://{upstream}:{upstream_port};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $rumahl_connection;
+        # Shell identity headers never cross into app code.
+        proxy_set_header X-User-Id "";
+        proxy_set_header X-Session-Id "";
+        proxy_set_header X-Forwarded-User "";
+        proxy_set_header Forwarded "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }}
 "#,
-        tls = config.tls_dir.display()
-    );
+        upstream = upstream.host,
+        upstream_port = upstream.port,
+    )
+}
+
+fn write_app_conf(config: &Config, state: &State, installation: &str) -> io::Result<()> {
+    let Some(route) = state.routes.get(installation) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(&config.app_conf_dir)?;
+    let tls = config.tls_dir.display();
+    let location = match route.upstream.as_ref() {
+        Some(upstream) => container_location(upstream),
+        None => platform_location().to_owned(),
+    };
+    let mut body = String::new();
+    if route.upstream.is_some() {
+        // Exact server_name blocks win over the wildcard app-host block in the
+        // main nginx configuration.
+        let names: Vec<String> = read_lines(&config.hosts_file)
+            .into_iter()
+            .filter(|host| valid_host(host))
+            .map(|host| format!("{installation}.apps.{host}"))
+            .collect();
+        if !names.is_empty() {
+            body.push_str(&format!(
+                r#"server {{
+    listen 443 ssl;
+    server_name {names};
+    ssl_certificate {tls}/fullchain.pem;
+    ssl_certificate_key {tls}/key.pem;
+{tls_head}{location}}}
+"#,
+                names = names.join(" "),
+                tls = tls,
+                tls_head = tls_head(),
+                location = location,
+            ));
+        }
+        body.push_str(&format!(
+            r#"server {{
+    listen {port} ssl;
+    server_name _;
+    ssl_certificate {tls}/fullchain.pem;
+    ssl_certificate_key {tls}/key.pem;
+{tls_head}{location}}}
+"#,
+            port = route.public,
+            tls = tls,
+            tls_head = tls_head(),
+            location = location,
+        ));
+    } else {
+        body.push_str(&format!(
+            r#"server {{
+    listen {port} ssl;
+    server_name _;
+    ssl_certificate {tls}/fullchain.pem;
+    ssl_certificate_key {tls}/key.pem;
+{tls_head}{location}}}
+"#,
+            port = route.public,
+            tls = tls,
+            tls_head = tls_head(),
+            location = location,
+        ));
+    }
     atomic_write(
-        &config.app_conf_dir.join(format!("{port}.conf")),
+        &config.app_conf_dir.join(format!("{}.conf", route.public)),
         body.as_bytes(),
         0o600,
     )
+}
+
+fn valid_host(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 255
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+}
+
+/// The persisted network choice. The generated file is the source of truth
+/// for systemd-networkd; this copy lets the web UI show what is configured
+/// even before the address changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NetworkConfig {
+    interface: String,
+    mode: String,
+    address: Option<String>,
+    gateway: Option<String>,
+    dns: Vec<String>,
+}
+
+fn network_json(network: &NetworkConfig) -> serde_json::Value {
+    serde_json::json!({
+        "interface": network.interface,
+        "mode": network.mode,
+        "address": network.address,
+        "gateway": network.gateway,
+        "dns": network.dns,
+    })
+}
+
+fn network_state_path(config: &Config) -> PathBuf {
+    config.state_dir.join("network.json")
+}
+
+/// The durable copy on the data disk. `/run` is cleared on every boot, so a
+/// small root unit copies this file back into systemd-networkd's runtime
+/// directory before the shell starts.
+fn persistent_network_path(config: &Config) -> PathBuf {
+    config.state_dir.join(NETWORK_FILE)
+}
+
+fn static_network_path(config: &Config) -> PathBuf {
+    config.network_dir.join(NETWORK_FILE)
+}
+
+fn valid_interface_name(value: &str) -> bool {
+    (1..=15).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+        && !value.starts_with(|character: char| character.is_ascii_digit())
+}
+
+/// Physical Ethernet or Wi-Fi links. Bridges and container veths also carry
+/// addresses but must never be offered as a LAN interface.
+fn physical_interfaces_from(base: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(base) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "lo" || !valid_interface_name(&name) {
+                continue;
+            }
+            if !entry.path().join("device").exists() {
+                continue;
+            }
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+fn physical_interfaces() -> Vec<String> {
+    physical_interfaces_from(Path::new("/sys/class/net"))
+}
+
+fn network_default(interfaces: &[String]) -> NetworkConfig {
+    NetworkConfig {
+        interface: interfaces
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "eth0".to_owned()),
+        mode: "dhcp".to_owned(),
+        address: None,
+        gateway: None,
+        dns: Vec::new(),
+    }
+}
+
+fn load_network(config: &Config, interfaces: &[String]) -> NetworkConfig {
+    let fallback = network_default(interfaces);
+    let Ok(bytes) = std::fs::read(network_state_path(config)) else {
+        return fallback;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return fallback;
+    };
+    let Ok(network) = parse_network_request(&value, interfaces) else {
+        return fallback;
+    };
+    // A restored state file without the generated configuration would claim
+    // a mode the device is not using.
+    if network.mode == "static" && !persistent_network_path(config).is_file() {
+        return fallback;
+    }
+    network
+}
+
+fn save_network(config: &Config, network: &NetworkConfig) -> io::Result<()> {
+    let body = serde_json::to_vec(&network_json(network))?;
+    atomic_write(&network_state_path(config), &body, 0o600)
+}
+
+fn parse_ipv4_cidr(value: &str) -> Option<(Ipv4Addr, u8)> {
+    if value.len() > 64 {
+        return None;
+    }
+    let (address, prefix) = value.split_once('/')?;
+    let address: Ipv4Addr = address.parse().ok()?;
+    let prefix: u8 = prefix.parse().ok()?;
+    if prefix == 0
+        || prefix > 32
+        || address.is_loopback()
+        || address.is_unspecified()
+        || address.is_multicast()
+        || address.is_broadcast()
+        || address.is_link_local()
+    {
+        return None;
+    }
+    Some((address, prefix))
+}
+
+fn parse_gateway(value: &str) -> Option<Ipv4Addr> {
+    let address: Ipv4Addr = value.parse().ok()?;
+    (!address.is_loopback()
+        && !address.is_unspecified()
+        && !address.is_multicast()
+        && !address.is_broadcast()
+        && !address.is_link_local())
+    .then_some(address)
+}
+
+fn same_subnet(address: Ipv4Addr, prefix: u8, gateway: Ipv4Addr) -> bool {
+    if prefix >= 31 || address == gateway {
+        return false;
+    }
+    let mask = u32::MAX << (32 - u32::from(prefix));
+    (u32::from(address) & mask) == (u32::from(gateway) & mask)
+}
+
+fn parse_dns(value: &serde_json::Value) -> Result<Vec<String>, &'static str> {
+    let Some(items) = value.as_array() else {
+        return Err("invalid-dns");
+    };
+    if items.len() > MAX_DNS {
+        return Err("invalid-dns");
+    }
+    let mut servers: Vec<String> = Vec::new();
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err("invalid-dns");
+        };
+        let address: IpAddr = text.trim().parse().map_err(|_| "invalid-dns")?;
+        let usable = match address {
+            IpAddr::V4(address) => !address.is_unspecified() && !address.is_multicast(),
+            IpAddr::V6(address) => {
+                !address.is_unspecified()
+                    && !address.is_multicast()
+                    && address
+                        .segments()
+                        .first()
+                        .is_none_or(|segment| segment & 0xffc0 != 0xfe80)
+            }
+        };
+        if !usable {
+            return Err("invalid-dns");
+        }
+        let text = address.to_string();
+        if !servers.contains(&text) {
+            servers.push(text);
+        }
+    }
+    Ok(servers)
+}
+
+fn parse_network_request(
+    value: &serde_json::Value,
+    interfaces: &[String],
+) -> Result<NetworkConfig, &'static str> {
+    let interface = value
+        .get("interface")
+        .and_then(|value| value.as_str())
+        .ok_or("invalid-interface")?
+        .trim()
+        .to_owned();
+    if !valid_interface_name(&interface) {
+        return Err("invalid-interface");
+    }
+    if !interfaces.iter().any(|item| item == &interface) {
+        return Err("unknown-interface");
+    }
+    let mode = value
+        .get("mode")
+        .and_then(|value| value.as_str())
+        .ok_or("invalid-mode")?;
+    if mode == "dhcp" {
+        return Ok(NetworkConfig {
+            interface,
+            mode: "dhcp".to_owned(),
+            address: None,
+            gateway: None,
+            dns: Vec::new(),
+        });
+    }
+    if mode != "static" {
+        return Err("invalid-mode");
+    }
+    let address = value
+        .get("address")
+        .and_then(|value| value.as_str())
+        .ok_or("invalid-address")?
+        .trim()
+        .to_owned();
+    let (ip, prefix) = parse_ipv4_cidr(&address).ok_or("invalid-address")?;
+    let gateway = match value.get("gateway").and_then(|value| value.as_str()) {
+        Some(raw) if !raw.trim().is_empty() => {
+            let gateway = parse_gateway(raw.trim()).ok_or("invalid-gateway")?;
+            if !same_subnet(ip, prefix, gateway) {
+                return Err("gateway-outside-subnet");
+            }
+            Some(gateway.to_string())
+        }
+        _ => None,
+    };
+    let dns = match value.get("dns") {
+        Some(value) => parse_dns(value)?,
+        None => Vec::new(),
+    };
+    Ok(NetworkConfig {
+        interface,
+        mode: "static".to_owned(),
+        address: Some(format!("{ip}/{prefix}")),
+        gateway,
+        dns,
+    })
+}
+
+fn network_file_body(network: &NetworkConfig) -> String {
+    let mut body = String::from(
+        "# Generated by rumahl-host-config. Manual edits are replaced.\n[Match]\nName=",
+    );
+    body.push_str(&network.interface);
+    body.push_str(
+        "\n\n[Link]\nRequiredForOnline=carrier\n\n[Network]\nDHCP=no\nLinkLocalAddressing=ipv4\n",
+    );
+    if let Some(address) = network.address.as_deref() {
+        body.push_str("Address=");
+        body.push_str(address);
+        body.push('\n');
+    }
+    if let Some(gateway) = network.gateway.as_deref() {
+        body.push_str("Gateway=");
+        body.push_str(gateway);
+        body.push('\n');
+    }
+    for server in &network.dns {
+        body.push_str("DNS=");
+        body.push_str(server);
+        body.push('\n');
+    }
+    body
+}
+
+fn write_network_file(config: &Config, network: &NetworkConfig) -> io::Result<()> {
+    let body = network_file_body(network);
+    let paths = [persistent_network_path(config), static_network_path(config)];
+    if network.mode == "static" {
+        for path in paths {
+            atomic_write(&path, body.as_bytes(), 0o644)?;
+        }
+        return Ok(());
+    }
+    for path in paths {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn run_networkctl(arguments: &[&str]) -> io::Result<()> {
+    let status = Command::new("/usr/bin/networkctl")
+        .args(arguments)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "networkctl {} exited with {status}",
+            arguments.join(" ")
+        )))
+    }
+}
+
+fn apply_network(config: &Config, network: &NetworkConfig) -> io::Result<()> {
+    let previous = [persistent_network_path(config), static_network_path(config)]
+        .map(|path| std::fs::read(&path).ok());
+    write_network_file(config, network)?;
+    let applied = run_networkctl(&["reload"])
+        .and_then(|()| run_networkctl(&["reconfigure", &network.interface]));
+    if let Err(error) = applied {
+        // Put the old file back so a rejected change never leaves the device
+        // without the network it had before.
+        for (path, bytes) in [persistent_network_path(config), static_network_path(config)]
+            .into_iter()
+            .zip(previous)
+        {
+            match bytes {
+                Some(bytes) => {
+                    let _ = atomic_write(&path, &bytes, 0o644);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        let _ = run_networkctl(&["reload"]);
+        let _ = run_networkctl(&["reconfigure", &network.interface]);
+        return Err(error);
+    }
+    save_network(config, network)?;
+    schedule_host_refresh(config.clone());
+    Ok(())
+}
+
+/// Re-publish the addresses, certificate SANs and nginx host allowlist after
+/// networkd applies a change. Detached so the request returns before the
+/// connection possibly moves to a different address.
+fn schedule_host_refresh(config: Config) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        let _ = Command::new("/usr/bin/systemctl")
+            .args(["restart", "rumahl-hosts.service"])
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if let Err(error) = refresh_tls(&config) {
+            eprintln!("host config: TLS refresh after network change failed: {error}");
+        }
+        let _ = reload_nginx(&config);
+    });
 }
 
 fn load_state(config: &Config) -> io::Result<State> {
@@ -265,15 +915,57 @@ fn load_state(config: &Config) -> io::Result<State> {
     };
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let mut state = State::default();
-    if let Some(ports) = value.get("ports").and_then(|value| value.as_object()) {
+    if let Some(routes) = value.get("routes").and_then(|value| value.as_object()) {
+        for (installation, route) in routes {
+            if !valid_installation(installation) {
+                continue;
+            }
+            let Some(public) = route
+                .get("public")
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|port| *port > 1023)
+            else {
+                continue;
+            };
+            let upstream = route.get("upstream").and_then(|value| {
+                let host = value.get("host")?.as_str()?;
+                let address = host.parse::<Ipv4Addr>().ok()?;
+                let port = value
+                    .get("port")
+                    .and_then(|value| value.as_u64())
+                    .and_then(|value| u16::try_from(value).ok())
+                    .filter(|port| *port > 1023 && *port != public)?;
+                if address.is_loopback() || !docker_private(address) {
+                    return None;
+                }
+                Some(Upstream {
+                    host: host.to_owned(),
+                    port,
+                })
+            });
+            state
+                .routes
+                .insert(installation.clone(), AppRoute { public, upstream });
+        }
+    } else if let Some(ports) = value.get("ports").and_then(|value| value.as_object()) {
+        // State written before container app hosts existed.
         for (installation, port) in ports {
             if !valid_installation(installation) {
                 continue;
             }
-            if let Some(port) = port.as_u64().and_then(|port| u16::try_from(port).ok())
-                && port > 1023
+            if let Some(public) = port
+                .as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .filter(|port| *port > 1023)
             {
-                state.ports.insert(installation.clone(), port);
+                state.routes.insert(
+                    installation.clone(),
+                    AppRoute {
+                        public,
+                        upstream: None,
+                    },
+                );
             }
         }
     }
@@ -281,13 +973,30 @@ fn load_state(config: &Config) -> io::Result<State> {
 }
 
 fn save_state(config: &Config, state: &State) -> io::Result<()> {
-    let body = serde_json::to_vec(&serde_json::json!({ "ports": &state.ports }))?;
+    let routes: BTreeMap<&String, serde_json::Value> = state
+        .routes
+        .iter()
+        .map(|(installation, route)| {
+            let mut value = serde_json::json!({ "public": route.public });
+            if let Some(upstream) = route.upstream.as_ref() {
+                value["upstream"] = serde_json::json!({
+                    "host": upstream.host,
+                    "port": upstream.port,
+                });
+            }
+            (installation, value)
+        })
+        .collect();
+    let body = serde_json::to_vec(&serde_json::json!({ "routes": routes }))?;
     atomic_write(&config.state_dir.join("app-ports.json"), &body, 0o600)
 }
 
 /// Read-only copy for the unprivileged platform service.
 fn write_ports_file(config: &Config, state: &State) -> io::Result<()> {
-    let body = serde_json::to_vec(&serde_json::json!({ "ports": &state.ports }))?;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "ports": public_ports(state),
+        "upstreams": upstream_ports(state),
+    }))?;
     atomic_write(&config.ports_file, &body, 0o644)
 }
 
@@ -537,6 +1246,7 @@ fn parse_args(
     let mut ca_dir = None;
     let mut hosts_file = None;
     let mut ips_file = None;
+    let mut network_dir = None;
     let mut platform_user = None;
     let mut socket_group = Some("rumahl-runtime-control".to_owned());
     let mut arguments = arguments.into_iter();
@@ -553,6 +1263,7 @@ fn parse_args(
             "--ca-dir" => ca_dir = Some(PathBuf::from(value)),
             "--hosts-file" => hosts_file = Some(PathBuf::from(value)),
             "--ips-file" => ips_file = Some(PathBuf::from(value)),
+            "--network-dir" => network_dir = Some(PathBuf::from(value)),
             "--platform-user" => {
                 platform_user = Some(value.into_string().map_err(|_| "non-UTF-8 platform user")?);
             }
@@ -580,7 +1291,247 @@ fn parse_args(
         ca_dir: ca_dir.ok_or("missing --ca-dir")?,
         hosts_file: hosts_file.ok_or("missing --hosts-file")?,
         ips_file: ips_file.ok_or("missing --ips-file")?,
+        network_dir: network_dir.ok_or("missing --network-dir")?,
         platform_uid,
         socket_gid,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(root: &Path) -> Config {
+        Config {
+            socket: root.join("control.sock"),
+            state_dir: root.join("state"),
+            app_conf_dir: root.join("apps"),
+            ports_file: root.join("ports.json"),
+            tls_dir: root.join("tls"),
+            ca_dir: root.join("ca"),
+            hosts_file: root.join("hosts"),
+            ips_file: root.join("ips"),
+            network_dir: root.join("network"),
+            platform_uid: 0,
+            socket_gid: None,
+        }
+    }
+
+    fn installation() -> &'static str {
+        "01990000-0000-7000-8000-000000000001"
+    }
+
+    #[test]
+    fn container_route_generates_a_host_block_and_authenticated_upstream() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::write(&config.hosts_file, "rumahl.home.arpa\n").unwrap();
+        let mut state = State::default();
+        state.routes.insert(
+            installation().to_owned(),
+            AppRoute {
+                public: 30443,
+                upstream: Some(Upstream {
+                    host: "172.30.0.2".to_owned(),
+                    port: 30001,
+                }),
+            },
+        );
+
+        write_app_conf(&config, &state, installation()).unwrap();
+        let body = std::fs::read_to_string(config.app_conf_dir.join("30443.conf")).unwrap();
+
+        assert!(body.contains("listen 443 ssl;"));
+        assert!(body.contains(&format!(
+            "server_name {}.apps.rumahl.home.arpa;",
+            installation()
+        )));
+        assert!(body.contains("proxy_pass http://172.30.0.2:30001;"));
+        assert!(body.contains("auth_request /_rumahl/authorize;"));
+        assert!(body.contains("add_header Origin-Agent-Cluster \"?1\" always;"));
+        assert!(body.contains("proxy_cookie_domain ~.* $host;"));
+        assert!(body.contains("proxy_pass http://rumahl_platform;"));
+        assert!(body.contains("listen 30443 ssl;"));
+    }
+
+    #[test]
+    fn static_route_stays_on_the_platform_proxy() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::write(&config.hosts_file, "rumahl.home.arpa\n").unwrap();
+        let mut state = State::default();
+        state.routes.insert(
+            installation().to_owned(),
+            AppRoute {
+                public: 30444,
+                upstream: None,
+            },
+        );
+
+        write_app_conf(&config, &state, installation()).unwrap();
+        let body = std::fs::read_to_string(config.app_conf_dir.join("30444.conf")).unwrap();
+
+        assert!(body.contains("proxy_pass http://rumahl_platform;"));
+        assert!(!body.contains("auth_request"));
+        assert!(!body.contains("server_name {installation}"));
+    }
+
+    #[test]
+    fn state_round_trips_and_migrates_the_old_ports_shape() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let mut state = State::default();
+        state.routes.insert(
+            installation().to_owned(),
+            AppRoute {
+                public: 30445,
+                upstream: Some(Upstream {
+                    host: "172.30.0.3".to_owned(),
+                    port: 30002,
+                }),
+            },
+        );
+        save_state(&config, &state).unwrap();
+        let restored = load_state(&config).unwrap();
+        assert_eq!(restored.routes, state.routes);
+
+        std::fs::write(
+            config.state_dir.join("app-ports.json"),
+            format!(r#"{{"ports":{{"{}":30446}}}}"#, installation()),
+        )
+        .unwrap();
+        let migrated = load_state(&config).unwrap();
+        assert_eq!(
+            migrated.routes.get(installation()),
+            Some(&AppRoute {
+                public: 30446,
+                upstream: None
+            })
+        );
+    }
+
+    #[test]
+    fn upstream_must_be_a_private_container_address() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let mut state = State::default();
+        for (host, port) in [("127.0.0.1", 30448), ("8.8.8.8", 30448), ("172.30.0.2", 80)] {
+            assert!(set_upstream(&config, &mut state, installation(), host, port).is_err());
+        }
+        set_upstream(&config, &mut state, installation(), "172.30.0.2", 30448).unwrap();
+        assert_eq!(
+            state.routes.get(installation()).unwrap().upstream,
+            Some(Upstream {
+                host: "172.30.0.2".to_owned(),
+                port: 30448
+            })
+        );
+    }
+
+    fn interfaces() -> Vec<String> {
+        vec!["eth0".to_owned()]
+    }
+
+    #[test]
+    fn physical_interface_scan_ignores_bridges_and_loopback() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        for name in ["eth0", "lo", "docker0"] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+        }
+        std::fs::create_dir_all(base.join("eth0/device")).unwrap();
+        std::fs::create_dir_all(base.join("lo/device")).unwrap();
+        // docker0 is a bridge and has no `device` link.
+        assert_eq!(physical_interfaces_from(base), vec!["eth0"]);
+    }
+
+    #[test]
+    fn network_requests_are_validated() {
+        let interfaces = interfaces();
+        let dhcp = serde_json::json!({"interface": "eth0", "mode": "dhcp"});
+        let parsed = parse_network_request(&dhcp, &interfaces).unwrap();
+        assert_eq!(parsed.mode, "dhcp");
+        assert_eq!(parsed.interface, "eth0");
+        assert!(parsed.address.is_none());
+
+        let fixed = serde_json::json!({
+            "interface": "eth0",
+            "mode": "static",
+            "address": "192.168.1.50/24",
+            "gateway": "192.168.1.1",
+            "dns": ["1.1.1.1", "9.9.9.9"],
+        });
+        let parsed = parse_network_request(&fixed, &interfaces).unwrap();
+        assert_eq!(parsed.address.as_deref(), Some("192.168.1.50/24"));
+        assert_eq!(parsed.gateway.as_deref(), Some("192.168.1.1"));
+        assert_eq!(parsed.dns, vec!["1.1.1.1", "9.9.9.9"]);
+
+        for bad in [
+            serde_json::json!({"interface": "wlan9", "mode": "dhcp"}),
+            serde_json::json!({"interface": "eth0", "mode": "magic"}),
+            serde_json::json!({"interface": "eth0", "mode": "static", "address": "169.254.1.1/16"}),
+            serde_json::json!({"interface": "eth0", "mode": "static", "address": "192.168.1.50/33"}),
+            serde_json::json!({"interface": "eth0", "mode": "static", "address": "192.168.1.50/24", "gateway": "10.0.0.1"}),
+            serde_json::json!({"interface": "eth0", "mode": "static", "address": "192.168.1.50/24", "dns": ["not-an-ip"]}),
+            serde_json::json!({"interface": "eth0", "mode": "static", "address": "192.168.1.50/24", "dns": ["1.1.1.1", "1.0.0.1", "9.9.9.9", "8.8.8.8"]}),
+        ] {
+            assert!(parse_network_request(&bad, &interfaces).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn static_configuration_round_trips_and_dhcp_removes_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::create_dir_all(&config.network_dir).unwrap();
+        let network = NetworkConfig {
+            interface: "eth0".to_owned(),
+            mode: "static".to_owned(),
+            address: Some("192.168.1.50/24".to_owned()),
+            gateway: Some("192.168.1.1".to_owned()),
+            dns: vec!["1.1.1.1".to_owned()],
+        };
+        write_network_file(&config, &network).unwrap();
+        save_network(&config, &network).unwrap();
+        assert!(persistent_network_path(&config).is_file());
+        assert!(static_network_path(&config).is_file());
+        let body = std::fs::read_to_string(static_network_path(&config)).unwrap();
+        assert!(body.contains("Name=eth0"));
+        assert!(body.contains("DHCP=no"));
+        assert!(body.contains("Address=192.168.1.50/24"));
+        assert!(body.contains("Gateway=192.168.1.1"));
+        assert!(body.contains("DNS=1.1.1.1"));
+        assert_eq!(load_network(&config, &interfaces()), network);
+
+        let dhcp = NetworkConfig {
+            interface: "eth0".to_owned(),
+            mode: "dhcp".to_owned(),
+            address: None,
+            gateway: None,
+            dns: Vec::new(),
+        };
+        write_network_file(&config, &dhcp).unwrap();
+        save_network(&config, &dhcp).unwrap();
+        assert!(!static_network_path(&config).exists());
+        assert!(!persistent_network_path(&config).exists());
+        assert_eq!(load_network(&config, &interfaces()), dhcp);
+    }
+
+    #[test]
+    fn missing_generated_file_falls_back_to_dhcp() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let network = NetworkConfig {
+            interface: "eth0".to_owned(),
+            mode: "static".to_owned(),
+            address: Some("192.168.1.50/24".to_owned()),
+            gateway: None,
+            dns: Vec::new(),
+        };
+        save_network(&config, &network).unwrap();
+        assert_eq!(load_network(&config, &interfaces()).mode, "dhcp");
+    }
 }
