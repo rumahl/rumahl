@@ -42,7 +42,8 @@
   "scripts": {
     "test": "vitest run --pool=threads --maxWorkers=1",
     "test:coverage": "vitest run --pool=threads --maxWorkers=1 --coverage --coverage.reporter=lcov --coverage.reportsDirectory=coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/build-npm-package.mjs ."
   },
   "peerDependencies": {
     "react": ">=19"
@@ -60,5 +61,29 @@
     "typescript": "6.0.3",
     "vite": "8.3.5",
     "vitest": "5.1.1"
-  }
+  },
+  "description": "rumahl OS design system: React components, shell primitives, CSS materials, tokens and icons.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rumahl/rumahl.git",
+    "directory": "frontend/packages/ui"
+  },
+  "homepage": "https://github.com/rumahl/rumahl/tree/main/frontend/packages/ui",
+  "bugs": {
+    "url": "https://github.com/rumahl/rumahl/issues"
+  },
+  "keywords": [
+    "rumahl",
+    "os",
+    "design-system",
+    "react",
+    "ui",
+    "components"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ]
 }

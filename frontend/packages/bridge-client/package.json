@@ -10,7 +10,8 @@
   "scripts": {
     "test": "vitest run --pool=threads --maxWorkers=1",
     "test:coverage": "vitest run --pool=threads --maxWorkers=1 --coverage --coverage.reporter=lcov --coverage.reportsDirectory=coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/build-npm-package.mjs ."
   },
   "dependencies": {
     "@rumahl/contracts": "workspace:*"
@@ -19,5 +20,26 @@
     "jsdom": "30.1.1",
     "typescript": "6.0.3",
     "vitest": "5.1.1"
-  }
+  },
+  "description": "Framework-agnostic client for the rumahl OS app bridge (rumahl.bridge.v1).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rumahl/rumahl.git",
+    "directory": "frontend/packages/bridge-client"
+  },
+  "homepage": "https://github.com/rumahl/rumahl/tree/main/frontend/packages/bridge-client",
+  "bugs": {
+    "url": "https://github.com/rumahl/rumahl/issues"
+  },
+  "keywords": [
+    "rumahl",
+    "os",
+    "app",
+    "bridge",
+    "postmessage"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false
 }

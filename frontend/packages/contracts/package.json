@@ -10,5 +10,28 @@
     "./events": "./src/events.ts",
     "./widget": "./src/widget.ts",
     "./bridge": "./src/bridge.ts"
-  }
+  },
+  "description": "TypeScript contracts for rumahl OS apps, events, widgets and the app bridge.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rumahl/rumahl.git",
+    "directory": "frontend/packages/contracts"
+  },
+  "homepage": "https://github.com/rumahl/rumahl/tree/main/frontend/packages/contracts",
+  "bugs": {
+    "url": "https://github.com/rumahl/rumahl/issues"
+  },
+  "keywords": [
+    "rumahl",
+    "os",
+    "contracts",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-npm-package.mjs ."
+  },
+  "sideEffects": false
 }

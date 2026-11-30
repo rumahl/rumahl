@@ -19,7 +19,9 @@
     "theme-architecture": "node tests/theme-architecture.mjs",
     "ground-themes": "node tests/ground-themes.mjs",
     "adaptive-media": "node tests/adaptive-media.mjs",
-    "long-text": "node tests/long-text.mjs"
+    "long-text": "node tests/long-text.mjs",
+    "publish:npm": "node scripts/publish-npm.mjs",
+    "pack:npm": "node scripts/publish-npm.mjs --dry-run"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
