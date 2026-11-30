@@ -33,6 +33,8 @@ const labels: Record<string, MessageKey> = {
   "rumahl.files.durable_grants": "admin.policies.durableGrants",
   "rumahl.apps.storage_quota_bytes": "admin.policies.appQuotaBytes",
   "rumahl.apps.allowed_publishers": "admin.policies.allowedPublishers",
+  "rumahl.apps.native_enabled": "admin.policies.nativeEnabled",
+  "rumahl.apps.native_publishers": "admin.policies.nativePublishers",
 };
 
 type Scope = "device" | "group" | "user";

@@ -160,6 +160,21 @@ impl std::error::Error for AdminError {}
 /// on every mutating call; HTTP handlers also require an administrator role.
 pub trait Administration: Send + Sync + 'static {
     fn role(&self, user_id: UserId) -> Result<UserRole, AdminError>;
+    /// True once the device has at least one local account.
+    fn is_provisioned(&self) -> bool {
+        true
+    }
+    /// Creates the first device account (Owner). Only valid while no account
+    /// exists; providers without browser setup deny it.
+    fn provision_device(
+        &self,
+        _username: &str,
+        _display_name: &str,
+        _password: String,
+        _hostname: Option<&str>,
+    ) -> Result<AdminUser, AdminError> {
+        Err(AdminError::Forbidden)
+    }
     fn list_users(&self, actor: UserId) -> Result<Vec<AdminUser>, AdminError>;
     fn create_user(
         &self,

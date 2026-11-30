@@ -295,6 +295,15 @@ export interface PreparedThemeInstall {
  * Reads and validates a theme package without installing it, so the UI can ask
  * how executable code should run before anything is persisted.
  */
+/** Validates and prepares already-parsed theme data (store packages, tests). */
+export async function prepareThemeData(data: unknown): Promise<PreparedThemeInstall> {
+  const report = validateTheme(data);
+  if (!report.ok) throw new ThemeSafetyError(report);
+  const theme = defineTheme(data as ThemeInput);
+  const codeHash = theme.code ? await themeCodeHash(theme.code) : null;
+  return { data, theme, report, codeHash };
+}
+
 export async function prepareThemeFile(file: File): Promise<PreparedThemeInstall> {
   const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   const zip = head[0] === 0x50 && head[1] === 0x4b;
@@ -305,11 +314,7 @@ export async function prepareThemeFile(file: File): Promise<PreparedThemeInstall
     if (error instanceof Error && error.message === "invalid-theme") throw error;
     throw new Error("invalid-theme", { cause: error });
   }
-  const report = validateTheme(data);
-  if (!report.ok) throw new ThemeSafetyError(report);
-  const theme = defineTheme(data as ThemeInput);
-  const codeHash = theme.code ? await themeCodeHash(theme.code) : null;
-  return { data, theme, report, codeHash };
+  return prepareThemeData(data);
 }
 
 /** Installs a theme from a picked `.json` or `.zip` package. */
