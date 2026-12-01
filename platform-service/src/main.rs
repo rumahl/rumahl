@@ -381,8 +381,8 @@ async fn run() -> Result<(), ServiceError> {
         Arc::new(rumahl_platform_service::policy_engine::LocalPolicyEngine::open(&accounts)?);
     // Revoked publishers are part of the trusted package store. A malformed
     // configured store fails startup instead of silently dropping revocations.
-    let revoked_publishers = match std::env::var_os("RUMAHL_PACKAGE_TRUST_STORE") {
-        Some(path) if !path.is_empty() => match std::fs::read(&path) {
+    let revoked_publishers = match install::effective_trust_store() {
+        Some(path) => match std::fs::read(&path) {
             Ok(bytes) => {
                 let store =
                     rumahl_app_packages::TrustStore::from_bytes(&bytes).map_err(|error| {

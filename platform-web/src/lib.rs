@@ -54,6 +54,7 @@ mod apps;
 pub mod install_jobs;
 mod store_scheduler;
 mod store_sources;
+mod store_trust;
 mod system_updates;
 pub use apps::{
     AppAccess, AppAccessError, AppAsset, AppData, AppDataEntry, AppFileAccess, AppFileAction,

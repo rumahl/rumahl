@@ -35,6 +35,12 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 - [x] A/B root slots, per-slot kernels, GRUB env switch and an automatic
       rollback after two unsuccessful starts. The platform reports the slot
       state and refuses installs when the broker sees no A/B layout.
+- [x] Signed store trust metadata: root of trust in the image, root-signed
+      publisher keys/revocations, runtime merge and anti-rollback on the device.
+      A new publisher key no longer needs an OS image.
+- [ ] Catalog signing (`store.sig.json`, `catalogVersion`, `expires`) is the
+      next increment; `catalogKeys` are already authorized in the trust
+      metadata.
 - [ ] The release workflow produces the bundle as `*.tar.zst.unsigned`; a
       maintainer must sign it offline with `scripts/sign-system-update.sh`
       before the asset is installable.

@@ -237,6 +237,7 @@ async fn audit_activity(
 pub fn router(state: GatewayState) -> Router {
     let state = Arc::new(state);
     crate::store_scheduler::start(state.clone());
+    crate::store_trust::start(state.clone());
     crate::system_updates::start(state.clone());
     Router::new()
         .route("/", get(shell))

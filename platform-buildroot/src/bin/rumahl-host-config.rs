@@ -22,9 +22,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const MAX_REQUEST: usize = 8192;
+// Store trust metadata is up to 256 KiB; interactive requests stay tiny.
+const MAX_REQUEST: usize = 512 * 1024;
 const MAX_DNS: usize = 3;
 const MAX_SSID: usize = 32;
 const MAX_PASSPHRASE: usize = 63;
@@ -47,6 +48,9 @@ struct Config {
     nft: PathBuf,
     system_update: PathBuf,
     update_dir: PathBuf,
+    store_root_keys: PathBuf,
+    store_trust_dir: PathBuf,
+    package_trust_store: PathBuf,
     installer: PathBuf,
     installer_status_dir: PathBuf,
     platform_uid: u32,
@@ -249,6 +253,7 @@ fn serve(
                 "detail": error.detail,
             }),
         },
+        "store-trust-install" => store_trust_install(config, &value),
         "installer-status" => installer_status(config),
         "installer-start" => match installer_start(config, &value) {
             Ok(value) => value,
@@ -1510,6 +1515,78 @@ fn installer_start(
     Ok(serde_json::json!({ "ok": true, "disk": name }))
 }
 
+/// Verifies the root-signed store metadata and replaces the runtime trust
+/// store. The platform only supplies bytes; the trust decision stays with root.
+fn store_trust_install(config: &Config, value: &serde_json::Value) -> serde_json::Value {
+    let document = value
+        .get("document")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let signature = value
+        .get("signature")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if document.is_empty()
+        || signature.is_empty()
+        || document.len() > 256 * 1024
+        || signature.len() > 16 * 1024
+    {
+        return serde_json::json!({ "ok": false, "error": "invalid-request" });
+    }
+    let Ok(roots) = std::fs::read(&config.store_root_keys) else {
+        return serde_json::json!({ "ok": false, "error": "untrusted", "detail": "root keys are missing" });
+    };
+    let built_in = std::fs::read(&config.package_trust_store).unwrap_or_default();
+    let state_path = config.store_trust_dir.join("state.json");
+    let stored = match std::fs::read(&state_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return serde_json::json!({ "ok": false, "error": "io", "detail": error.to_string() });
+        }
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    match rumahl_app_packages::store_trust::install(
+        document.as_bytes(),
+        signature.as_bytes(),
+        &roots,
+        &built_in,
+        stored.as_deref(),
+        now,
+    ) {
+        Ok(installed) => {
+            let store_path = config.store_trust_dir.join("package-trust-store.json");
+            let result = atomic_write(&store_path, &installed.store, 0o644)
+                .and_then(|()| atomic_write(&state_path, &installed.state, 0o644));
+            match result {
+                Ok(()) => serde_json::json!({
+                    "ok": true,
+                    "version": installed.version,
+                    "expires": installed.expires,
+                    "publisherKeys": installed.publisher_keys,
+                    "catalogKeys": installed.catalog_keys,
+                }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "error": "io", "detail": error.to_string() })
+                }
+            }
+        }
+        Err(error) => {
+            let code = match &error {
+                rumahl_app_packages::store_trust::StoreTrustError::Rollback { .. } => "rollback",
+                rumahl_app_packages::store_trust::StoreTrustError::VersionReuse => "version-reuse",
+                rumahl_app_packages::store_trust::StoreTrustError::Expired => "expired",
+                rumahl_app_packages::store_trust::StoreTrustError::Untrusted(_) => "untrusted",
+                _ => "invalid",
+            };
+            serde_json::json!({ "ok": false, "error": code, "detail": error.to_string() })
+        }
+    }
+}
+
 fn system_update_status(config: &Config) -> serde_json::Value {
     if !config.system_update.is_file() {
         return serde_json::json!({ "ok": false, "error": "unsupported" });
@@ -2001,6 +2078,9 @@ fn parse_args(
     let mut update_dir = None;
     let mut installer = None;
     let mut installer_status_dir = None;
+    let mut store_root_keys = None;
+    let mut store_trust_dir = None;
+    let mut package_trust_store = None;
     let mut platform_user = None;
     let mut socket_group = Some("rumahl-runtime-control".to_owned());
     let mut arguments = arguments.into_iter();
@@ -2024,6 +2104,9 @@ fn parse_args(
             "--update-dir" => update_dir = Some(PathBuf::from(value)),
             "--installer" => installer = Some(PathBuf::from(value)),
             "--installer-status-dir" => installer_status_dir = Some(PathBuf::from(value)),
+            "--store-root-keys" => store_root_keys = Some(PathBuf::from(value)),
+            "--store-trust-dir" => store_trust_dir = Some(PathBuf::from(value)),
+            "--package-trust-store" => package_trust_store = Some(PathBuf::from(value)),
             "--platform-user" => {
                 platform_user = Some(value.into_string().map_err(|_| "non-UTF-8 platform user")?);
             }
@@ -2058,6 +2141,9 @@ fn parse_args(
         update_dir: update_dir.ok_or("missing --update-dir")?,
         installer: installer.ok_or("missing --installer")?,
         installer_status_dir: installer_status_dir.ok_or("missing --installer-status-dir")?,
+        store_root_keys: store_root_keys.ok_or("missing --store-root-keys")?,
+        store_trust_dir: store_trust_dir.ok_or("missing --store-trust-dir")?,
+        package_trust_store: package_trust_store.ok_or("missing --package-trust-store")?,
         platform_uid,
         socket_gid,
     })
@@ -2084,6 +2170,9 @@ mod tests {
             update_dir: root.join("updates"),
             installer: root.join("installer"),
             installer_status_dir: root.join("installer-status"),
+            store_root_keys: root.join("store-root-keys.json"),
+            store_trust_dir: root.join("store-trust"),
+            package_trust_store: root.join("package-trust-store.json"),
             platform_uid: 0,
             socket_gid: None,
         }

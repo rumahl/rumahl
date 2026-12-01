@@ -25,6 +25,9 @@ ExecStart=/usr/bin/rumahl-host-config \
   --update-dir /var/lib/rumahl/system-updates \
   --installer /usr/libexec/rumahl-install \
   --installer-status-dir /run/rumahl-install \
+  --store-root-keys /etc/rumahl/store-root-keys.json \
+  --store-trust-dir /var/lib/rumahl/store-trust \
+  --package-trust-store /etc/rumahl/package-trust-store.json \
   --platform-user rumahl-platform \
   --socket-group rumahl-runtime-control
 RuntimeDirectory=rumahl-host-config rumahl-host rumahl-install
@@ -42,7 +45,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host /run/systemd/network /var/lib/iwd /boot /var/lib/rumahl/system-update /run/rumahl-install
+ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host /run/systemd/network /var/lib/iwd /boot /var/lib/rumahl/system-update /run/rumahl-install /var/lib/rumahl/store-trust
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=yes
 LockPersonality=yes

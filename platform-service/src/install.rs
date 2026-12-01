@@ -378,6 +378,24 @@ struct InstallConfig {
     app_host_suffix: String,
 }
 
+/// Prefer the runtime trust store written by the signed store metadata. The
+/// built-in image store stays the fallback for development images and for the
+/// window before the first successful refresh.
+pub fn effective_trust_store() -> Option<PathBuf> {
+    let configured = env::var_os("RUMAHL_PACKAGE_TRUST_STORE")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty());
+    if let Some(state_dir) = env::var_os("RUMAHL_STATE_DIR").map(PathBuf::from) {
+        let runtime = state_dir
+            .join("store-trust")
+            .join("package-trust-store.json");
+        if runtime.is_file() {
+            return Some(runtime);
+        }
+    }
+    configured
+}
+
 impl InstallConfig {
     fn from_env() -> Result<Self, InstallError> {
         let secret_key_id = SecretEncryptionKeyId::parse(required("RUMAHL_SECRET_KEY_ID")?)
@@ -392,7 +410,8 @@ impl InstallConfig {
             secret_socket: required_path("RUMAHL_RUNTIME_SECRET_SOCKET")?,
             image_socket: required_path("RUMAHL_RUNTIME_IMAGE_SOCKET")?,
             native_socket: required_path("RUMAHL_RUNTIME_NATIVE_SOCKET")?,
-            trust_store: required_path("RUMAHL_PACKAGE_TRUST_STORE")?,
+            trust_store: effective_trust_store()
+                .ok_or(InstallError::MissingEnv("RUMAHL_PACKAGE_TRUST_STORE"))?,
             tpm_executable: required_path("RUMAHL_TPM2_EXECUTABLE")?,
             secret_key_id,
             secret_key_object: Tpm2Object::parse(&required("RUMAHL_SECRET_KEY_OBJECT")?)
@@ -523,10 +542,8 @@ pub struct InstalledPackageInfo {
 /// the consent surface for container installs: the manifest digest binds the
 /// later install to the bytes the user actually saw.
 pub fn preview_package_dir(package_dir: &Path) -> Result<PackagePreview, InstallError> {
-    let trust_store = env::var_os("RUMAHL_PACKAGE_TRUST_STORE")
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-        .ok_or(InstallError::MissingEnv("RUMAHL_PACKAGE_TRUST_STORE"))?;
+    let trust_store =
+        effective_trust_store().ok_or(InstallError::MissingEnv("RUMAHL_PACKAGE_TRUST_STORE"))?;
     preview_package_with_trust_store(package_dir, &trust_store)
 }
 

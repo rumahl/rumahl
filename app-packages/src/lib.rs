@@ -21,6 +21,7 @@ mod manifest;
 mod publish;
 mod sign;
 mod signature;
+pub mod store_trust;
 mod verifier;
 
 pub use manifest::{

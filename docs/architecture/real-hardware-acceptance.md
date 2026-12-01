@@ -114,6 +114,17 @@ the certificate SANs so the IP/host coverage can still be checked.
       `sgdisk -p /dev/nvme0n1` shows ESP, root A, root B and the data
       partition; the data partition is labelled `rumahl-data`.
 - [ ] The installer refuses the running disk and any disk smaller than 8 GiB.
+- [ ] Store trust refresh: the platform log shows
+      `store trust: version N (...)`, and
+      `/var/lib/rumahl/store-trust/package-trust-store.json` contains the
+      published publisher keys.
+- [ ] Add a new publisher key to `trust/store-trust.json`, bump `version`, sign
+      it offline and publish it. After the refresh the device accepts a package
+      signed with the new key **without a new OS image**.
+- [ ] Revoke the key the same way; the next install is rejected while existing
+      installations keep running.
+- [ ] Roll back the published trust document (lower `version`) and confirm the
+      device rejects it and keeps the higher stored version.
 - [ ] Secure Boot: when the image was built with `RUMAHL_SECURE_BOOT_KEY` and
       `RUMAHL_SECURE_BOOT_CERT`, enroll the certificate in the firmware db and
       boot with Secure Boot enabled; Settings → System → About shows

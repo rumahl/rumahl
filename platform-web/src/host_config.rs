@@ -11,7 +11,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const MAX_REQUEST: usize = 4096;
+// Trust metadata can be up to 256 KiB; other requests are tiny.
+const MAX_REQUEST: usize = 512 * 1024;
 const MAX_RESPONSE: usize = 64 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
