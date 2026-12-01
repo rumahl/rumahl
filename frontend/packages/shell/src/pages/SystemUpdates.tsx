@@ -69,6 +69,10 @@ export function SystemUpdatesPanel() {
   const update = state?.update ?? null;
   const download = state?.download ?? null;
   const ready = download?.ready === true && download.version === update?.version;
+  // Applying an update needs the privileged A/B helper; downloads still work,
+  // but an image without slots must not offer an install that cannot succeed.
+  const slots = state?.system ?? null;
+  const canInstall = slots?.ok === true;
   const downloading = download !== null && !download.ready && download.bytes >= 0;
 
   return <>
@@ -144,7 +148,7 @@ export function SystemUpdatesPanel() {
             <Button
               variant="primary"
               loading={Boolean(busy || state?.installing)}
-              disabled={!ready}
+              disabled={!ready || !canInstall}
               onClick={() => void run(() => installSystemUpdate(live.request, new AbortController().signal))}
             >{t("settings.system.installUpdate")}</Button>
           </div>

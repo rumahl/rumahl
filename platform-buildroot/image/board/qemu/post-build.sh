@@ -25,6 +25,19 @@ if [ -e "$target/usr/bin/bwrap" ]; then
 fi
 mkdir -p "$target/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/nginx.service "$target/etc/systemd/system/multi-user.target.wants/nginx.service"
+# The ESP is mounted at /boot (see fstab) and holds grubenv. The boot marker
+# must exist before systemd tries to mount it.
+install -d -m 0755 "$target/boot"
+# Remember a successful start so GRUB does not roll back a healthy slot.
+if [ -e "$target/etc/systemd/system/rumahl-boot-ok.service" ]; then
+    ln -sf /etc/systemd/system/rumahl-boot-ok.service \
+        "$target/etc/systemd/system/multi-user.target.wants/rumahl-boot-ok.service"
+fi
+# Default-deny inbound policy. The unit loads /etc/nftables.conf; nginx has an
+# After= drop-in so the HTTPS listener never starts before the policy.
+if [ -e "$target/usr/lib/systemd/system/nftables.service" ]; then
+    ln -sf /usr/lib/systemd/system/nftables.service "$target/etc/systemd/system/multi-user.target.wants/nftables.service"
+fi
 # The runtime supervisor hosts app containers through Docker. Enable the engine
 # and its socket whenever the image ships them.
 if [ -e "$target/usr/lib/systemd/system/docker.service" ]; then

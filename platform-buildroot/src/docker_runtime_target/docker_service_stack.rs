@@ -588,8 +588,11 @@ where
         }
         for port in service.ports() {
             arguments.push("--publish".to_owned());
+            // Published ports stay on the loopback interface. LAN access is
+            // the authenticated nginx app host; a published port must not
+            // become an unauthenticated hole past the inbound firewall.
             arguments.push(format!(
-                "{}:{}/{}",
+                "127.0.0.1:{}:{}/{}",
                 port.host(),
                 port.container(),
                 port.protocol().as_str()
@@ -946,7 +949,7 @@ mod tests {
         );
         let logged = fs::read_to_string(&log).unwrap();
         assert!(logged.contains("--network-alias app"));
-        assert!(logged.contains("--publish 18080:8080/tcp"));
+        assert!(logged.contains("--publish 127.0.0.1:18080:8080/tcp"));
         assert!(logged.contains("--cap-add NET_BIND_SERVICE"));
         assert!(logged.contains("--device /dev/net/tun:/dev/net/tun"));
         assert!(logged.contains("--sysctl net.ipv4.ip_forward=1"));

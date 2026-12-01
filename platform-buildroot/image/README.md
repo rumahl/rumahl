@@ -45,9 +45,10 @@ account databases are provisioned onto the data disk, never baked into the
 system image. Do not use `-snapshot` on the data disk for persistence acceptance.
 
 The current version is pinned in `buildroot-source.json`, including its archive
-SHA-256. This is a development target, not a completed signed-update or hardware
-release. A/B updates, boot verification, TPM provisioning, installer media and
-additional boards need their own acceptance work.
+SHA-256. This is a development target, not a completed hardware release. The
+UEFI image has A/B slots, a signed-update path and a browser installer, but
+TPM PCR binding, Secure Boot enforcement and physical acceptance still need
+their own validation.
 
 ## Build
 
@@ -158,8 +159,8 @@ The data partition is a fixed 8 GiB image. Grow it after flashing when the
 device has more space (`parted`/`growpart` plus `resize2fs`).
 
 Still open for this target: PCR/measured-boot binding of the TPM key,
-Secure Boot signing, installer media, A/B updates and rollback, and physical
-hardware acceptance.
+Secure Boot enforcement (signing is opt-in), installer acceptance on real
+hardware, and the A/B rollback run in `docs/architecture/real-hardware-acceptance.md`.
 
 ## Provision the persistent disk
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=Mark the active rumahl OS slot as successfully booted
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=rumahl-platform.service nginx.service rumahl-hosts.service
+Requires=rumahl-platform.service nginx.service
+ConditionPathExists=/usr/lib/rumahl/system-update
+ConditionPathExists=/boot/EFI/BOOT/grubenv
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/rumahl/system-update mark-boot-ok
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

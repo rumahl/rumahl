@@ -45,6 +45,11 @@ BR2_PACKAGE_NGINX_HTTP_LIMIT_REQ_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_AUTH_REQUEST_MODULE=y
 BR2_PACKAGE_CA_CERTIFICATES=y
 BR2_PACKAGE_E2FSPROGS=y
+# Default-deny inbound policy at boot (see /etc/nftables.conf).
+BR2_PACKAGE_NFTABLES=y
+# The installer partitions the target disk and formats the ESP.
+BR2_PACKAGE_GPTFDISK=y
+BR2_PACKAGE_DOSFSTOOLS=y
 BR2_PACKAGE_IPROUTE2=y
 # The runtime supervisor hosts app containers through the Docker engine and
 # reads TPM-sealed platform keys through the tpm2-tools CLI.

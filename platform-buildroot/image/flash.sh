@@ -15,7 +15,7 @@ usage: flash.sh IMAGE DEVICE [--grow] [--yes]
 
   IMAGE    disk image produced by build.sh (images/rumahl-disk.img)
   DEVICE   whole block device to overwrite, e.g. /dev/sdb (NOT a partition)
-  --grow   grow partition 3 and its filesystem to fill the device
+  --grow   grow the rumahl-data partition and its filesystem to fill the device
   --yes    skip the confirmation prompt
 
 This is destructive. The device must not have mounted partitions.
@@ -69,11 +69,12 @@ sync
 
 if [ "$grow" -eq 1 ]; then
   command -v parted >/dev/null 2>&1 || { echo "flash.sh: parted is required for --grow" >&2; exit 1; }
-  echo "Growing partition 3 to fill $device"
-  parted -s "$device" resizepart 3 100%
+  data="$(lsblk -nlo PATH,LABEL "$device" | awk '$2 == "rumahl-data" { print $1; exit }')"
+  [ -b "$data" ] || { echo "flash.sh: could not find the rumahl-data partition" >&2; exit 1; }
+  echo "Growing $data to fill $device"
+  parted -s "$device" resizepart "$(cat "/sys/class/block/$(basename "$data")/partition")" 100%
   partprobe "$device" 2>/dev/null || true
-  data="$(lsblk -nlo PATH "$device" | tail -n 1)"
-  [ -b "$data" ] || { echo "flash.sh: could not resolve the data partition" >&2; exit 1; }
+  udevadm settle 2>/dev/null || true
   e2fsck -f -y "$data" || true
   resize2fs "$data"
 fi

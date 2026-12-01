@@ -28,6 +28,22 @@ change while the system is running. Persistent, writable state lives on the
 separate data disk mounted at `/var`. `/home` and `/apps` are stable global
 names for writable storage and are backed by the data disk.
 
+## Disk layout
+
+The x86-64 UEFI image is GPT with four partitions:
+
+| # | Partition | Size | Purpose |
+| --- | --- | --- | --- |
+| 1 | ESP (vfat) | 512 MiB | GRUB, `grubenv`, one kernel per slot |
+| 2 | root A (ext4) | 1536 MiB | active or previous system slot |
+| 3 | root B (ext4) | 1536 MiB | the other system slot |
+| 4 | data (ext4) | rest (8 GiB in the image) | `/var`, `/home`, `/apps` |
+
+`/boot` is the ESP, mounted writable so the updater and the boot marker can
+write `grubenv`. The root slot is selected by GRUB and mounted read-only from
+the kernel command line; it is intentionally absent from `/etc/fstab`, because
+both slots run the same rootfs.
+
 ## Customization
 
 The roots are fixed for the first milestone. Buildroot will expose them as

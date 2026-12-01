@@ -57,6 +57,14 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
     Router::new()
         .route("/login", get(login_page).post(login))
         .route("/setup", post(setup_submit))
+        // Wi-Fi from the unprovisioned setup page. Available only while the
+        // device has no account, and only from the device origin.
+        .route("/setup/wifi", get(setup_wifi_state).post(setup_wifi_action))
+        // Install the running image onto a disk from the setup wizard.
+        .route(
+            "/setup/installer",
+            get(setup_installer_state).post(setup_installer_action),
+        )
         .route("/login/appearance.js", get(login_appearance))
         .route("/login/setup.js", get(login_setup))
         .route("/login/wallpaper.jpg", get(login_wallpaper))
@@ -280,6 +288,162 @@ async fn login_page(
 
 async fn logout_page(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
     page(&headers, true, false, &display_addresses(&state.config))
+}
+
+/// The setup surface closes as soon as the first account exists. A Wi-Fi
+/// request must not become a backdoor into a provisioned device.
+async fn setup_unprovisioned(state: &Arc<GatewayState>) -> bool {
+    let Some(sessions) = state.browser_sessions.clone() else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || {
+        sessions
+            .login_accounts()
+            .map(|accounts| accounts.is_empty())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn setup_json(value: serde_json::Value) -> Response {
+    let mut response = axum::Json(value).into_response();
+    secure_headers(&mut response);
+    response
+}
+
+fn setup_json_error(status: StatusCode, code: &str) -> Response {
+    let mut response = axum::Json(serde_json::json!({ "error": code })).into_response();
+    *response.status_mut() = status;
+    secure_headers(&mut response);
+    response
+}
+
+async fn setup_wifi_state(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
+    let _ = headers;
+    if !setup_unprovisioned(&state).await {
+        return setup_json_error(StatusCode::NOT_FOUND, "setup-complete");
+    }
+    setup_json(crate::network_wifi::wifi_state(false, None).await)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SetupWifiRequest {
+    action: String,
+    interface: Option<String>,
+    ssid: Option<String>,
+    passphrase: Option<String>,
+}
+
+async fn setup_wifi_action(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return setup_json_error(StatusCode::FORBIDDEN, "invalid-origin");
+    }
+    if headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
+        return setup_json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type");
+    }
+    if !setup_unprovisioned(&state).await {
+        return setup_json_error(StatusCode::NOT_FOUND, "setup-complete");
+    }
+    let Ok(request) = serde_json::from_slice::<SetupWifiRequest>(&body) else {
+        return setup_json_error(StatusCode::BAD_REQUEST, "invalid-request");
+    };
+    if request
+        .interface
+        .as_deref()
+        .is_some_and(|value| value.len() > 15)
+    {
+        return setup_json_error(StatusCode::BAD_REQUEST, "invalid-interface");
+    }
+    match request.action.as_str() {
+        "scan" => setup_json(crate::network_wifi::wifi_state(true, None).await),
+        "connect" => {
+            let (Some(ssid), passphrase) = (request.ssid, request.passphrase.unwrap_or_default())
+            else {
+                return setup_json_error(StatusCode::BAD_REQUEST, "invalid-ssid");
+            };
+            if ssid.is_empty() || ssid.len() > 32 || passphrase.len() > 63 {
+                return setup_json_error(StatusCode::BAD_REQUEST, "invalid-request");
+            }
+            let result =
+                crate::network_wifi::wifi_connect(request.interface, ssid, passphrase).await;
+            setup_json(result)
+        }
+        "disconnect" => setup_json(crate::network_wifi::wifi_disconnect(request.interface).await),
+        _ => setup_json_error(StatusCode::BAD_REQUEST, "invalid-action"),
+    }
+}
+
+async fn installer_broker(payload: serde_json::Value) -> serde_json::Value {
+    match tokio::task::spawn_blocking(move || crate::host_config::request(&payload)).await {
+        Ok(Ok(value)) => value,
+        _ => serde_json::json!({
+            "ok": false,
+            "available": false,
+            "error": "unavailable",
+        }),
+    }
+}
+
+async fn setup_installer_state(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = headers;
+    if !setup_unprovisioned(&state).await {
+        return setup_json_error(StatusCode::NOT_FOUND, "setup-complete");
+    }
+    setup_json(installer_broker(serde_json::json!({"op": "installer-status"})).await)
+}
+
+async fn setup_installer_action(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return setup_json_error(StatusCode::FORBIDDEN, "invalid-origin");
+    }
+    if headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
+        return setup_json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type");
+    }
+    if !setup_unprovisioned(&state).await {
+        return setup_json_error(StatusCode::NOT_FOUND, "setup-complete");
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct StartRequest {
+        action: String,
+        disk: Option<String>,
+    }
+    let Ok(request) = serde_json::from_slice::<StartRequest>(&body) else {
+        return setup_json_error(StatusCode::BAD_REQUEST, "invalid-request");
+    };
+    if request.action != "start" {
+        return setup_json_error(StatusCode::BAD_REQUEST, "invalid-action");
+    }
+    let Some(disk) = request.disk else {
+        return setup_json_error(StatusCode::BAD_REQUEST, "invalid-disk");
+    };
+    let result = installer_broker(serde_json::json!({
+        "op": "installer-start",
+        "disk": disk,
+    }))
+    .await;
+    setup_json(result)
 }
 
 /// First-device setup in the browser: only available while no account exists.
@@ -926,8 +1090,103 @@ fn setup_page_content(view: &SetupView<'_>, de: bool) -> String {
             "You can reopen this page at any time.",
         )
     };
+    let install_block;
+    {
+        let install = if de {
+            (
+                "Auf diesem Gerät installieren",
+                "Dieses Medium kann rumahl OS auf eine interne Festplatte schreiben. Alle Daten auf der gewählten Festplatte werden gelöscht.",
+                "Datenträger suchen",
+                "Ich verstehe, dass die gewählte Festplatte vollständig gelöscht wird.",
+                "Löschen und installieren",
+                "Keine geeignete Festplatte gefunden.",
+                "Die Installation ist auf diesem Medium nicht verfügbar.",
+                "Installation läuft … Das Gerät nicht ausschalten.",
+                "Fertig. Entferne das Installationsmedium und starte das Gerät neu.",
+                "Die Installation ist fehlgeschlagen.",
+            )
+        } else {
+            (
+                "Install on this device",
+                "This medium can write rumahl OS to an internal disk. Every file on the selected disk is erased.",
+                "Find disks",
+                "I understand that the selected disk will be erased completely.",
+                "Erase and install",
+                "No suitable disk found.",
+                "Installation is not available on this medium.",
+                "Installing … do not power off the device.",
+                "Done. Remove the installation medium and restart the device.",
+                "Installation failed.",
+            )
+        };
+        install_block = format!(
+            r#"<div class="setup-install" data-setup-install hidden data-msg-empty="{empty}" data-msg-unsupported="{unsupported}" data-msg-installing="{installing}" data-msg-done="{done}" data-msg-failed="{failed}"><div class="setup-install-head"><strong>{title}</strong><button type="button" class="btn btn--secondary btn--small" data-install-scan>{scan}</button></div><p class="setup-install-status" data-install-status>{hint}</p><ul class="setup-install-disks" data-install-disks hidden></ul><label class="setup-install-confirm" data-install-confirm hidden><input type="checkbox" data-install-accept><span>{confirm}</span></label><div class="setup-install-actions" data-install-actions hidden><button type="button" class="btn btn--primary btn--small" data-install-start disabled>{start}</button></div><p class="setup-field-error" data-install-error hidden role="alert"></p></div>"#,
+            title = escape(install.0),
+            hint = escape(install.1),
+            scan = escape(install.2),
+            confirm = escape(install.3),
+            start = escape(install.4),
+            empty = escape(install.5),
+            unsupported = escape(install.6),
+            installing = escape(install.7),
+            done = escape(install.8),
+            failed = escape(install.9),
+        );
+    }
+    let wifi = if de {
+        (
+            "WLAN",
+            "Netzwerke suchen",
+            "Verbinde das Gerät mit einem WLAN oder behalte das Kabelnetzwerk.",
+            "WLAN-Passwort",
+            "Verbinden",
+            "Trennen",
+            "Offen",
+            "Keine WLAN-Netzwerke gefunden.",
+            "Kein WLAN gefunden. Du kannst trotzdem fortfahren.",
+            "Verbinde …",
+            "Suche Netzwerke …",
+            "Verbunden. Die neue Adresse erscheint nach dem Wechsel.",
+            "Verbindung fehlgeschlagen. Prüfe das Passwort.",
+            "Der Verbindungsversuch ist abgelaufen.",
+        )
+    } else {
+        (
+            "Wi-Fi",
+            "Scan for networks",
+            "Connect the device to a Wi-Fi network or keep the cable.",
+            "Wi-Fi password",
+            "Connect",
+            "Disconnect",
+            "Open",
+            "No Wi-Fi networks found.",
+            "No Wi-Fi hardware found. You can continue anyway.",
+            "Connecting …",
+            "Scanning for networks …",
+            "Connected. The new address appears after the switch.",
+            "Connection failed. Check the password.",
+            "The connection attempt timed out.",
+        )
+    };
+    let wifi_block = format!(
+        r#"<div class="setup-wifi" data-setup-wifi data-msg-open="{open}" data-msg-connecting="{connecting}" data-msg-connected="{connected}" data-msg-failed="{failed}" data-msg-timeout="{timeout}" data-msg-empty="{empty}" data-msg-unavailable="{unavailable}" data-msg-password="{password}" data-msg-hint="{hint}" data-msg-scanning="{scanning}"><div class="setup-wifi-head"><strong>{title}</strong><button type="button" class="btn btn--secondary btn--small" data-wifi-scan>{scan}</button></div><p class="setup-wifi-status" data-wifi-status aria-live="polite">{hint}</p><ul class="setup-wifi-list" data-wifi-list hidden></ul><div class="setup-wifi-connect" data-wifi-connect hidden><label class="setup-field"><span class="login-field-label" data-wifi-pass-label>{password}</span><input class="rumahl-input" type="password" data-wifi-passphrase autocomplete="current-password" maxlength="63"></label><div class="setup-wifi-actions"><button type="button" class="btn btn--primary btn--small" data-wifi-submit>{join}</button><button type="button" class="btn btn--secondary btn--small" data-wifi-cancel>{cancel}</button></div></div><p class="setup-field-error" data-wifi-error hidden role="alert"></p></div>"#,
+        title = escape(wifi.0),
+        scan = escape(wifi.1),
+        hint = escape(wifi.2),
+        password = escape(wifi.3),
+        join = escape(wifi.4),
+        cancel = escape(wifi.5),
+        open = escape(wifi.6),
+        empty = escape(wifi.7),
+        unavailable = escape(wifi.8),
+        connecting = escape(wifi.9),
+        scanning = escape(wifi.10),
+        connected = escape(wifi.11),
+        failed = escape(wifi.12),
+        timeout = escape(wifi.13),
+    );
     format!(
-        r#"<div class="setup-screen"><section class="setup-window" aria-labelledby="setup-heading"><header class="setup-titlebar"><span class="setup-mark" aria-hidden="true">r</span><span class="setup-title">rumahl OS</span><span class="setup-badge">{badge}</span></header><div class="setup-body" data-setup-step="{step}"><ol class="setup-progress">{progress}</ol>{summary}<form method="post" action="/setup" data-login-form class="setup-form" data-setup-form data-step="{step}" data-msg-username="{msg_username}" data-msg-password="{msg_password}" data-msg-confirm="{msg_confirm}" data-msg-hostname="{msg_hostname}" data-msg-weak="{weak}" data-msg-okay="{okay}" data-msg-strong="{strong}" data-msg-show="{show}" data-msg-hide="{hide}"><section class="setup-panel{current1}" data-step-panel="1"><span class="setup-hero" aria-hidden="true">r</span><h1 id="setup-heading">{welcome_title}</h1><p class="setup-lead">{welcome_lead}</p><p class="setup-note">{welcome_note}</p></section><section class="setup-panel{current2}" data-step-panel="2"><h1>{account_title}</h1><p class="setup-lead">{account_lead}</p><div class="setup-grid"><label class="setup-field"><span class="login-field-label">{user_label}</span><input class="rumahl-input" id="setup-username" name="username" value="{username_value}" autocomplete="username" maxlength="128" required autofocus aria-describedby="setup-username-error"><small class="setup-help">{msg_username}</small>{username_error}</label><label class="setup-field"><span class="login-field-label">{display_label}</span><input class="rumahl-input" id="setup-display" name="displayName" value="{display_value}" maxlength="128" placeholder="Administrator"></label><label class="setup-field"><span class="login-field-label">{password_label}</span><div class="setup-input"><input class="rumahl-input" id="setup-password" name="password" type="password" autocomplete="new-password" maxlength="1024" required aria-describedby="setup-password-error"><button type="button" class="setup-reveal" data-reveal="setup-password" aria-label="{show}" title="{show}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div><div class="setup-strength" data-strength hidden><span><i></i></span><small></small></div>{password_error}</label><label class="setup-field"><span class="login-field-label">{confirm_label}</span><input class="rumahl-input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" maxlength="1024" required aria-describedby="setup-confirm-error">{confirm_error}</label></div></section><section class="setup-panel{current3}" data-step-panel="3"><h1>{network_title}</h1><p class="setup-lead">{network_lead}</p><div class="setup-account-card setup-network-card"><span>{connection_label}</span><strong>{network_mode}</strong>{network_addresses}</div>{network_details}<p class="setup-note">{network_note}</p></section><section class="setup-panel{current4}" data-step-panel="4"><h1>{device_title}</h1><p class="setup-lead">{device_lead}</p>{account_summary}<label class="setup-field"><span class="login-field-label">{hostname_label}</span><input class="rumahl-input" id="setup-hostname" name="hostname" value="{hostname_value}" maxlength="63" placeholder="rumahl" aria-describedby="setup-hostname-error">{hostname_error}<small class="setup-help">{msg_hostname}</small></label></section><footer class="setup-actions"><p class="setup-hint">{hint}</p><div class="setup-buttons"><button type="button" class="btn btn--secondary setup-back" data-setup-back>{back}</button><button type="button" class="btn btn--primary setup-next" data-setup-next>{next}</button><button type="submit" class="btn btn--primary setup-submit" data-setup-create>{create}</button></div></footer></form></div></section></div>"#,
+        r#"<div class="setup-screen"><section class="setup-window" aria-labelledby="setup-heading"><header class="setup-titlebar"><span class="setup-mark" aria-hidden="true">r</span><span class="setup-title">rumahl OS</span><span class="setup-badge">{badge}</span></header><div class="setup-body" data-setup-step="{step}"><ol class="setup-progress">{progress}</ol>{summary}<form method="post" action="/setup" data-login-form class="setup-form" data-setup-form data-step="{step}" data-msg-username="{msg_username}" data-msg-password="{msg_password}" data-msg-confirm="{msg_confirm}" data-msg-hostname="{msg_hostname}" data-msg-weak="{weak}" data-msg-okay="{okay}" data-msg-strong="{strong}" data-msg-show="{show}" data-msg-hide="{hide}"><section class="setup-panel{current1}" data-step-panel="1"><span class="setup-hero" aria-hidden="true">r</span><h1 id="setup-heading">{welcome_title}</h1><p class="setup-lead">{welcome_lead}</p><p class="setup-note">{welcome_note}</p>{install_block}</section><section class="setup-panel{current2}" data-step-panel="2"><h1>{account_title}</h1><p class="setup-lead">{account_lead}</p><div class="setup-grid"><label class="setup-field"><span class="login-field-label">{user_label}</span><input class="rumahl-input" id="setup-username" name="username" value="{username_value}" autocomplete="username" maxlength="128" required autofocus aria-describedby="setup-username-error"><small class="setup-help">{msg_username}</small>{username_error}</label><label class="setup-field"><span class="login-field-label">{display_label}</span><input class="rumahl-input" id="setup-display" name="displayName" value="{display_value}" maxlength="128" placeholder="Administrator"></label><label class="setup-field"><span class="login-field-label">{password_label}</span><div class="setup-input"><input class="rumahl-input" id="setup-password" name="password" type="password" autocomplete="new-password" maxlength="1024" required aria-describedby="setup-password-error"><button type="button" class="setup-reveal" data-reveal="setup-password" aria-label="{show}" title="{show}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div><div class="setup-strength" data-strength hidden><span><i></i></span><small></small></div>{password_error}</label><label class="setup-field"><span class="login-field-label">{confirm_label}</span><input class="rumahl-input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" maxlength="1024" required aria-describedby="setup-confirm-error">{confirm_error}</label></div></section><section class="setup-panel{current3}" data-step-panel="3"><h1>{network_title}</h1><p class="setup-lead">{network_lead}</p><div class="setup-account-card setup-network-card"><span>{connection_label}</span><strong>{network_mode}</strong>{network_addresses}</div>{network_details}<p class="setup-note">{network_note}</p>{wifi_block}</section><section class="setup-panel{current4}" data-step-panel="4"><h1>{device_title}</h1><p class="setup-lead">{device_lead}</p>{account_summary}<label class="setup-field"><span class="login-field-label">{hostname_label}</span><input class="rumahl-input" id="setup-hostname" name="hostname" value="{hostname_value}" maxlength="63" placeholder="rumahl" aria-describedby="setup-hostname-error">{hostname_error}<small class="setup-help">{msg_hostname}</small></label></section><footer class="setup-actions"><p class="setup-hint">{hint}</p><div class="setup-buttons"><button type="button" class="btn btn--secondary setup-back" data-setup-back>{back}</button><button type="button" class="btn btn--primary setup-next" data-setup-next>{next}</button><button type="submit" class="btn btn--primary setup-submit" data-setup-create>{create}</button></div></footer></form></div></section></div>"#,
         badge = step_labels.4,
         step = step,
         progress = progress,
@@ -1004,6 +1263,8 @@ fn setup_page_content(view: &SetupView<'_>, de: bool) -> String {
             "Repeat password"
         },
         hostname_label = if de { "Gerätename" } else { "Device name" },
+        wifi_block = wifi_block,
+        install_block = install_block,
         next = step_labels.1,
         back = step_labels.2,
         create = step_labels.3,

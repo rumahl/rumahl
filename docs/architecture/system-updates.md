@@ -33,22 +33,79 @@ treated as beta so every pre-release stays opt-in.
 
 ## Installing
 
-`POST /api/v1/shell/system-updates/install` applies a downloaded artifact:
+`POST /api/v1/shell/system-updates/install` applies a downloaded bundle:
 
 - requires an administrator account,
-- requires a fully downloaded artifact,
-- calls the image updater shipped by the release image:
+- requires a fully downloaded bundle,
+- asks the root host-config broker to run
+  `/usr/lib/rumahl/system-update apply <bundle>`; the platform never writes a
+  partition itself and the broker only accepts a `.tar.zst` path inside the
+  platform's download directory.
 
-  ```
-  /usr/lib/rumahl/system-update apply <artifact>
-  ```
+### Bundle
 
-  The helper can be overridden with `RUMAHL_SYSTEM_UPDATE_HELPER` (path). The
-  helper performs the A/B switch or equivalent and may reboot the device.
-  **The helper is not part of the current development image.** A release image
-  without it reports `unsupported` and hides every update control instead of
-  offering an install that can only fail. The A/B slots and rollback policy are
-  still open work; until they exist, a release must not advertise OTA updates.
+The release asset is `rumahl-update-<version>.tar.zst`, a zstd-compressed tar
+with exactly three members:
+
+```
+manifest.json   format version, version, key id, payload sizes and SHA-256
+rootfs.ext4     the slot filesystem
+bzImage         the matching kernel
+```
+
+Only this bundle is an in-place update. The full disk image
+(`rumahl-os-<version>.img.zst`) is a reflash artifact; a release without the
+bundle offers no update.
+
+### Signature
+
+The manifest carries an Ed25519 signature over the canonical string
+
+```
+rumahl-update-v1
+<version>
+<rootfs sha256>
+<kernel sha256>
+<key id>
+```
+
+and is verified against `/etc/rumahl/system-update-keys.json`. An unsigned,
+unknown-key or tampered bundle is rejected before any write. The private key
+never reaches CI: the release workflow builds the bundle as
+`rumahl-update-<version>.tar.zst.unsigned`, and a maintainer signs it offline
+with `scripts/sign-system-update.sh` before attaching it to the release.
+
+### A/B slots
+
+The GPT image has two 1536 MiB root slots and one kernel per slot on the ESP:
+
+```
+1  ESP       512 MiB, fixed partition UUID, contains GRUB, grubenv, bzImage-a/b
+2  root A    1536 MiB
+3  root B    1536 MiB
+4  data      rest, ext4 label rumahl-data
+```
+
+The updater writes the new rootfs and kernel into the inactive slot, sets
+`next_entry` in the GRUB environment block, and clears `boot_ok`. GRUB boots the
+new slot once and, if `rumahl-boot-ok.service` has not marked the boot as
+successful by the second start, switches `next_entry` back to the previous slot.
+The running slot is never modified; a failed write or a boot loop only damages
+the new slot.
+
+`GET /api/v1/shell/system-updates` includes a `system` object with the active
+and next slot, the boot marker and the rollback state. The settings page
+disables install when the broker reports no A/B layout.
+
+### Limits
+
+- The update writes the whole root filesystem; it is not a delta update.
+- The data partition, accounts and app data are untouched.
+- The signature covers the boot payloads, not the GitHub TLS session. The
+  artifact digest from the release API is still checked after download.
+- Hardware rollback has not been exercised in this workspace. Run the A/B items
+  in [`real-hardware-acceptance.md`](real-hardware-acceptance.md) before
+  treating OTA as production-ready.
 
 ## Development builds
 

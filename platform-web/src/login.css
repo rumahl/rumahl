@@ -369,6 +369,46 @@ body[data-setup="true"] #login-time { font-size: clamp(38px, 5vw, 62px); }
 .setup-network-details dt { color: var(--rumahl-color-text-muted, #5f6a62); }
 .setup-network-details dd { margin: 0; font-weight: 600; }
 .setup-network-details + .setup-note { margin-top: 12px; }
+.setup-wifi {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-hairline);
+  border-radius: 10px;
+  background: var(--surface-tint), var(--surface-fill);
+}
+.setup-wifi-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setup-wifi-head strong { font-size: 12px; font-weight: 650; letter-spacing: .01em; }
+.setup-wifi-head .btn { min-height: 28px; padding-inline: 10px; font-size: 11px; }
+.setup-wifi-status { margin: 0; color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11.5px; line-height: 1.4; }
+.setup-wifi-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 168px; overflow: auto; }
+.setup-wifi-list[hidden] { display: none; }
+.setup-wifi-network {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.setup-wifi-network:hover { background: var(--control-hover, color-mix(in srgb, currentColor 7%, transparent)); }
+.setup-wifi-network[data-connected="true"] { background: color-mix(in srgb, var(--rumahl-ui-color-accent) 10%, transparent); }
+.setup-wifi-network span { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.setup-wifi-network small { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.setup-wifi-network em { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 10px; font-style: normal; letter-spacing: .02em; }
+.setup-wifi-connect { display: grid; gap: 6px; }
+.setup-wifi-connect[hidden] { display: none; }
+.setup-wifi-actions { display: flex; gap: 6px; }
+.setup-wifi-actions .btn { min-height: 30px; padding-inline: 12px; font-size: 11.5px; }
+.setup-wifi[data-busy="true"] { opacity: .8; }
 .setup-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
 .setup-hint { margin: 0; color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11px; line-height: 1.4; }
 .setup-buttons { display: flex; align-items: center; gap: 8px; flex: none; }
@@ -399,3 +439,47 @@ body[data-setup="true"] #login-time { font-size: clamp(38px, 5vw, 62px); }
   .setup-body[data-enhanced="true"] .setup-panel.is-current { animation: none; }
   .setup-progress li > span, .setup-strength i { transition: none; }
 }
+.setup-install {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-hairline);
+  border-radius: 10px;
+  background: var(--surface-tint), var(--surface-fill);
+}
+.setup-install[hidden] { display: none; }
+.setup-install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setup-install-head strong { font-size: 12px; font-weight: 650; }
+.setup-install-head .btn { min-height: 28px; padding-inline: 10px; font-size: 11px; }
+.setup-install-status { margin: 0; color: var(--rumahl-color-text-muted, #5f6a62); font-size: 11.5px; line-height: 1.4; }
+.setup-install-disks { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.setup-install-disks[hidden] { display: none; }
+.setup-install-disk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.setup-install-disk:hover { background: var(--control-hover, color-mix(in srgb, currentColor 7%, transparent)); }
+.setup-install-disk[data-selected] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent);
+}
+.setup-install-disk span { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.setup-install-disk small { color: var(--rumahl-color-text-muted, #5f6a62); font-size: 10.5px; }
+.setup-install-confirm { display: flex; align-items: flex-start; gap: 7px; font-size: 11.5px; line-height: 1.4; color: var(--rumahl-color-text-muted, #5f6a62); }
+.setup-install-confirm[hidden] { display: none; }
+.setup-install-confirm input { margin-top: 2px; }
+.setup-install-actions[hidden] { display: none; }
+.setup-install-actions .btn { min-height: 30px; padding-inline: 12px; font-size: 11.5px; }
+.setup-install[data-installing="true"] .setup-install-status { color: var(--rumahl-color-text-primary, #18201c); font-weight: 600; }

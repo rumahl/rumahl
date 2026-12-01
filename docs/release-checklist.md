@@ -30,25 +30,27 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
       GitHub release with install notes.
 - [x] Release images without `/usr/lib/rumahl/system-update` report system
       updates as **unsupported** instead of offering a broken install.
-- [ ] **System update helper**: `/usr/lib/rumahl/system-update` is not shipped.
-      Either implement the privileged updater (A/B or safe reflash with
-      rollback) or declare this release **reflash-only** and keep updates
-      disabled.
-- [ ] A/B root slots, bootloader switch and rollback are not implemented. A
-      failed update must never brick the device; do not advertise OTA before
-      this exists.
-- [ ] Release image is signed (detached signature/minisign) and the updater
-      verifies it before applying. GitHub TLS + SHA-256 alone trusts GitHub,
-      not rumahl.
-- [ ] Boot chain: Secure Boot is disabled; GRUB/kernel are unsigned. Document
-      this and decide whether v1 accepts it.
+- [x] **System update helper**: `/usr/lib/rumahl/system-update` is built and
+      shipped; it verifies the bundle signature and writes the inactive slot.
+- [x] A/B root slots, per-slot kernels, GRUB env switch and an automatic
+      rollback after two unsuccessful starts. The platform reports the slot
+      state and refuses installs when the broker sees no A/B layout.
+- [ ] The release workflow produces the bundle as `*.tar.zst.unsigned`; a
+      maintainer must sign it offline with `scripts/sign-system-update.sh`
+      before the asset is installable.
+- [ ] A/B rollback has not been exercised on physical hardware. Run the
+      acceptance items before advertising OTA.
+- [ ] Boot chain: Secure Boot signing exists as an opt-in build step
+      (`sign-secure-boot.sh`); the default image is unsigned and must boot with
+      Secure Boot disabled. Kernel-signature enforcement is not enabled.
 
 ### Security
 
-- [ ] **Default inbound firewall** (nftables) is missing. The device exposes
-      HTTPS, app ports, mDNS and DHCP; Docker publishes ports outside a naive
-      userland firewall. Define the policy before connecting it to an untrusted
-      network.
+- [x] Default inbound firewall (nftables): default drop for new connections,
+      with loopback, established/related, ICMP, DHCP, mDNS, HTTPS and the
+      per-installation app host ports (set updated by `rumahl-host-config`).
+      Container ports are published on `127.0.0.1` only; LAN access goes through
+      the authenticated nginx app host. Re-verify on real hardware.
 - [ ] Data disk is not encrypted at rest. Decide whether v1 accepts this and
       document the physical-security requirement.
 - [ ] Package signing, the trust store, admin gates, audit log and the
@@ -97,11 +99,15 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 
 ## P1 — important, can follow shortly after
 
-- [ ] Wi-Fi setup in the web wizard (currently first-boot env or `iwctl`).
+- [x] Wi-Fi setup in the web wizard and in Settings → System → Network
+      (scan, join, disconnect; iwd profile written by the host broker).
 - [ ] Automatic data-partition growth on first boot if the image was written
       without `flash.sh --grow`.
-- [ ] Installer media / recovery USB instead of raw `dd`.
-- [ ] Secure Boot signing and TPM PCR policy.
+- [x] Browser installer that writes the running image to a disk (GPT with
+      A/B slots, ESP, data partition) from the setup wizard. Media creation
+      still uses `flash.sh`; the installer runs from that medium.
+- [~] Secure Boot signing is an opt-in build step; the default image stays
+      unsigned. TPM PCR policy is still open.
 - [ ] Per-app update E2E: signed newer version, store update, rollback on
       failure.
 - [ ] Storage/usage page for `/var`, `/home`, `/apps` and container images.
@@ -113,7 +119,8 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 
 ## P2 — later
 
-- [ ] A/B OTA with signed bundles and automatic rollback.
+- [x] A/B OTA with signed bundles and automatic rollback (code and image
+      layout; hardware acceptance pending).
 - [ ] Encrypted data disk with TPM unlock.
 - [ ] Multi-architecture images and more boards.
 - [ ] Telemetry-free crash reporting/opt-in diagnostics.

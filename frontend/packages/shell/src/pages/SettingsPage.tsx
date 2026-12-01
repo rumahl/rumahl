@@ -32,6 +32,7 @@ import { buildLabel, versionLabel } from "../system-labels";
 import { OsModeSettings } from "./OsModeSettings";
 import { RumahlMark } from "../components/RumahlMark";
 import { SettingsHeading } from "../components/SettingsHeading";
+import { SecureBootStatus } from "./SecureBootStatus";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button, ButtonLink } from "../components/Button";
 import { RumahlButtonGroup } from "../components/RumahlButtonGroup";
@@ -738,6 +739,11 @@ function AboutSettings() {
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.user")}</strong></div><div className="visual"><span>{snapshot.user.displayName}</span></div></div>
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.mode")}</strong></div><div className="visual"><span>{t(`mode.${mode}`)}</span></div></div>
       <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.theme")}</strong></div><div className="visual"><span>{theme.name}</span></div></div>
+    </div>
+
+    <h3 className="section-title">{t("settings.system.security")}</h3>
+    <div className="settings-group">
+      <SecureBootStatus />
     </div>
 
     <h3 className="section-title">{t("settings.system.help")}</h3>

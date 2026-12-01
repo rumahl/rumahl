@@ -265,14 +265,11 @@ fn channel_of(release: &Release) -> &'static str {
     }
 }
 
-fn is_artifact(name: &str) -> bool {
+/// A release asset the in-place updater can apply. The full disk image is a
+/// reflash artifact and is not an update. Only the signed A/B bundle is.
+fn is_update_artifact(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.starts_with("rumahl-os-")
-        && (name.ends_with(".img")
-            || name.ends_with(".img.zst")
-            || name.ends_with(".tar")
-            || name.ends_with(".tar.zst")
-            || name.ends_with(".raucb"))
+    name.starts_with("rumahl-update-") && name.ends_with(".tar.zst")
 }
 
 /// Picks the newest release in `channel` that is newer than `installed`.
@@ -289,11 +286,12 @@ fn pick_release<'a>(
 }
 
 fn asset_for(release: &Release) -> Option<ReleaseAsset> {
+    // No bundle means no in-place update. Never fall back to an image that the
+    // helper cannot verify and would not boot safely.
     release
         .assets
         .iter()
-        .find(|asset| is_artifact(&asset.name))
-        .or_else(|| release.assets.first())
+        .find(|asset| is_update_artifact(&asset.name))
         .cloned()
 }
 
@@ -315,6 +313,27 @@ fn available_from(release: &Release) -> Option<Available> {
         asset,
         page: release_page(release),
     })
+}
+
+/// Slot and rollback state comes from the privileged updater through the
+/// host-config broker. A broker without the helper reports unsupported.
+async fn system_status() -> Value {
+    match tokio::task::spawn_blocking(|| {
+        crate::host_config::request(&json!({"op": "system-update-status"}))
+    })
+    .await
+    {
+        Ok(Ok(value)) => value,
+        _ => json!({ "ok": false, "error": "unsupported" }),
+    }
+}
+
+async fn response_json(settings: &UpdateSettings) -> Value {
+    let mut value = state_json(settings);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("system".to_owned(), system_status().await);
+    }
+    value
 }
 
 fn state_json(settings: &UpdateSettings) -> Value {
@@ -616,7 +635,7 @@ async fn get_state(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -
             tokio::spawn(run_check(state.clone(), settings.channel.clone()));
         }
     }
-    json_response(state_json(&settings))
+    json_response(response_json(&settings).await)
 }
 
 #[derive(Debug, Deserialize)]
@@ -656,7 +675,7 @@ async fn save_settings(
         return error(StatusCode::SERVICE_UNAVAILABLE);
     }
     tokio::spawn(run_check(state.clone(), settings.channel.clone()));
-    json_response(state_json(&settings))
+    json_response(response_json(&settings).await)
 }
 
 async fn check_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
@@ -669,7 +688,7 @@ async fn check_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -
     }
     let settings = load_settings(state.state_dir.as_deref());
     tokio::spawn(run_check(state.clone(), settings.channel.clone()));
-    json_response(state_json(&settings))
+    json_response(response_json(&settings).await)
 }
 
 async fn download_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
@@ -682,7 +701,7 @@ async fn download_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap
     }
     spawn_download(state.clone());
     let settings = load_settings(state.state_dir.as_deref());
-    json_response(state_json(&settings))
+    json_response(response_json(&settings).await)
 }
 
 async fn install_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
@@ -697,9 +716,14 @@ async fn install_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap)
     if !administrator(&state, identity.user_id).await {
         return error(StatusCode::FORBIDDEN);
     }
-    let Some(helper) = updater_command() else {
+    if updater_command().is_none() {
         return error(StatusCode::NOT_IMPLEMENTED);
-    };
+    }
+    // The helper must be able to see A/B slots and its GRUB environment
+    // block. An image without them reports unsupported and installs nothing.
+    if system_status().await.get("ok").and_then(Value::as_bool) != Some(true) {
+        return error(StatusCode::NOT_IMPLEMENTED);
+    }
     let (path, version) = {
         let Ok(mut current) = STATE.lock() else {
             return error(StatusCode::SERVICE_UNAVAILABLE);
@@ -722,27 +746,36 @@ async fn install_now(State(state): State<Arc<GatewayState>>, headers: HeaderMap)
         current.installing = true;
         (path, version)
     };
-    let helper = helper.clone();
     let artifact = path.clone();
+    // Applying an image is privileged: the platform asks the root host-config
+    // broker, which validates the artifact path and runs the helper.
     let result = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(helper)
-            .arg("apply")
-            .arg(artifact)
-            .status()
+        crate::host_config::request(&json!({
+            "op": "system-update-apply",
+            "artifact": artifact,
+        }))
     })
     .await;
     if let Ok(mut current) = STATE.lock() {
         current.installing = false;
         match result {
-            Ok(Ok(status)) if status.success() => {
+            Ok(Ok(value)) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
                 current.installed_version = Some(version);
                 current.error = None;
             }
-            Ok(_) => current.error = Some("install-failed".to_owned()),
-            Err(_) => current.error = Some("unavailable".to_owned()),
+            Ok(Ok(value)) => {
+                current.error = Some(
+                    value
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("install-failed")
+                        .to_owned(),
+                );
+            }
+            _ => current.error = Some("unavailable".to_owned()),
         }
     }
-    json_response(state_json(&load_settings(state.state_dir.as_deref())))
+    json_response(response_json(&load_settings(state.state_dir.as_deref())).await)
 }
 
 /// Background check for automatic stable downloads.
@@ -810,11 +843,31 @@ mod tests {
     }
 
     #[test]
-    fn assets_match_the_os_image_convention() {
-        assert!(is_artifact("rumahl-os-1.2.0-x86_64.img.zst"));
-        assert!(is_artifact("rumahl-os-1.2.0.raucb"));
-        assert!(!is_artifact("SHA256SUMS"));
-        assert!(!is_artifact("rumahl-shell-1.2.0.tar"));
+    fn only_signed_ab_bundles_are_in_place_updates() {
+        assert!(is_update_artifact("rumahl-update-1.2.0.tar.zst"));
+        assert!(!is_update_artifact("rumahl-os-1.2.0-x86_64.img.zst"));
+        assert!(!is_update_artifact("rumahl-update-1.2.0.tar"));
+        assert!(!is_update_artifact("SHA256SUMS"));
+        assert!(!is_update_artifact("rumahl-shell-1.2.0.tar.zst"));
+    }
+
+    #[test]
+    fn a_release_without_a_bundle_offers_no_update() {
+        let mut release = release("v1.4.0", false);
+        release.assets = vec![ReleaseAsset {
+            name: "rumahl-os-1.4.0-x86_64.img.zst".to_owned(),
+            browser_download_url: "https://github.com/rumahl/rumahl/asset.img.zst".to_owned(),
+            size: 1,
+            digest: None,
+        }];
+        assert!(asset_for(&release).is_none());
+        release.assets.push(ReleaseAsset {
+            name: "rumahl-update-1.4.0.tar.zst".to_owned(),
+            browser_download_url: "https://github.com/rumahl/rumahl/update.tar.zst".to_owned(),
+            size: 2,
+            digest: None,
+        });
+        assert_eq!(asset_for(&release).unwrap().size, 2);
     }
 
     #[test]

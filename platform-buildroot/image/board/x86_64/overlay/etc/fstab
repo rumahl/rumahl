@@ -1,5 +1,8 @@
-# Real-device layout: GPT disk with labelled partitions.
-LABEL=rumahl-root / ext4 ro,noatime 0 1
+# Real-device layout: GPT disk with two root slots and a shared data partition.
+# The active root is chosen by GRUB and mounted read-only by the kernel
+# (root=PARTUUID=… ro); it is intentionally not listed here, because the same
+# rootfs runs from either slot.
+PARTUUID=3f4b6a2e-9c1d-4e8a-8b7f-2d6e5c4a1b30 /boot vfat defaults,noatime,umask=0022 0 0
 LABEL=rumahl-data /var ext4 defaults,nodev,nosuid 0 2
 /var/home /home none bind,x-systemd.requires-mounts-for=/var 0 0
 /var/apps /apps none bind,x-systemd.requires-mounts-for=/var 0 0

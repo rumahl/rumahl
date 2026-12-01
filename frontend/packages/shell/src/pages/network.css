@@ -57,3 +57,43 @@
 .network-field input {
   width: 100%;
 }
+
+/* Wi-Fi: network list, inline passphrase and actions. */
+.wifi-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.wifi-networks {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.wifi-network {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.wifi-network:hover:not(:disabled) { background: color-mix(in srgb, currentColor 7%, transparent); }
+.wifi-network[data-connected] { background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent); }
+.wifi-network:disabled { cursor: default; }
+.wifi-network__name { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.wifi-network__meta { color: var(--rumahl-ui-color-text-muted); font-size: 10.5px; letter-spacing: .03em; text-transform: uppercase; }
+.wifi-network__signal { color: var(--rumahl-ui-color-text-muted); font-size: 10px; letter-spacing: .02em; }
+.wifi-connect {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f8faf7) 55%, transparent);
+}
+.wifi-connect__actions { display: flex; gap: 8px; }

@@ -3,6 +3,7 @@ import { Button } from "@rumahl/ui/components";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
 import { SettingsHeading } from "../components/SettingsHeading";
+import { WifiSettings } from "./WifiSettings";
 import {
   fetchNetwork,
   saveNetwork,
@@ -195,6 +196,7 @@ export function NetworkSettingsPage() {
           {error ? <div className="setting"><div className="copy"><p className="settings-footnote" role="alert">{message(error)}</p></div></div> : null}
         </div>}
       </>}
+      <WifiSettings />
     </>}
   </section>;
 }

@@ -44,6 +44,8 @@ show the setup URL. Setup runs in the browser:
 
 - create the first administrator (minimum 6 characters); it becomes the owner;
 - review the automatically assigned network address, gateway and DNS;
+- optionally join a Wi-Fi network in the network step (scan, pick a network,
+  enter the passphrase); the same control is in Settings → System → Network;
 - name the device;
 - the browser signs in automatically and starts the first-run welcome.
 
@@ -81,6 +83,12 @@ the certificate SANs so the IP/host coverage can still be checked.
       addresses.
 - [ ] `/recovery` is reachable and the diagnostics render.
 - [ ] `rumahl.local` resolves from an mDNS-capable client (or use the IP).
+- [ ] `nft list ruleset` shows the `inet rumahl` table and the expected
+      `app_ports` elements; `ss -lnt` has no listener reachable from the LAN
+      besides 443 and the listed app ports.
+- [ ] From another host, `nmap -Pn -p- <device-ip>` (or a port scan) finds only
+      443 and the allocated app ports; Docker-published container ports are not
+      reachable from the LAN.
 - [ ] Settings → System → Network shows the correct DHCP/static state and can
       change to a fixed address; the connection recovers after the switch.
 - [ ] The session lock asks for the password and stores across tabs/reloads.
@@ -89,10 +97,34 @@ the certificate SANs so the IP/host coverage can still be checked.
 - [ ] Power loss: device boots again and data persists.
 - [ ] Install a signed app from the official store, launch it, and verify its
       data survives a reboot.
-- [ ] Optional: system update check reports the correct channel and, when the
-      image ships the updater helper, the update can be applied.
-- [ ] Optional Wi-Fi: `iwctl station <device> connect <ssid>` or the
-      first-boot `FIRST_BOOT_WIFI_*` profile.
+- [ ] A/B layout: `lsblk -o NAME,PARTLABEL,SIZE` shows `rumahl-root-a`,
+      `rumahl-root-b` and a 512 MiB ESP; `/boot` is mounted and
+      `/boot/EFI/BOOT/grubenv` is 1024 bytes.
+- [ ] `POST /api/v1/shell/system-updates/install` with a locally signed bundle
+      writes the inactive slot and reboots into it; the settings page shows the
+      new active slot and the new version.
+- [ ] Rollback: boot the new slot with `rumahl-boot-ok.service` masked (or
+      `boot_ok=0` in grubenv); after the second failed start GRUB boots the
+      previous slot again and the data partition is intact.
+- [ ] A bundle without a signature, with an unknown key or with a modified
+      manifest is rejected and no partition is written.
+- [ ] Installer: boot the flashable image from USB, open the setup page, use
+      *Install on this device*, choose the internal disk, confirm, and wait for
+      "Done". Remove the medium, boot the internal disk and run the setup.
+      `sgdisk -p /dev/nvme0n1` shows ESP, root A, root B and the data
+      partition; the data partition is labelled `rumahl-data`.
+- [ ] The installer refuses the running disk and any disk smaller than 8 GiB.
+- [ ] Secure Boot: when the image was built with `RUMAHL_SECURE_BOOT_KEY` and
+      `RUMAHL_SECURE_BOOT_CERT`, enroll the certificate in the firmware db and
+      boot with Secure Boot enabled; Settings → System → About shows
+      *Secure Boot firmware: enabled*. Without signing, the image must stay on
+      the disabled setting.
+- [ ] Wi-Fi: scan in the setup network step, join a WPA2 network, and confirm
+      the device gets a DHCP address; a wrong passphrase is rejected and does
+      not leave an autoconnect profile behind.
+- [ ] Wi-Fi in Settings → System → Network shows the connected SSID, can
+      disconnect and reconnect, and survives a reboot.
+- [ ] Optional: a first-boot `FIRST_BOOT_WIFI_*` profile still works.
 
 ## Evidence to record
 
@@ -103,14 +135,22 @@ the certificate SANs so the IP/host coverage can still be checked.
 
 ## Known limitations for this acceptance
 
-- Secure Boot must stay disabled (unsigned boot chain).
+- Secure Boot must stay disabled unless the image was built with the signing
+  key pair; the default image has an unsigned boot chain.
 - No installer, A/B slots or rollback; the whole disk is flashed and an OS
   update requires reflashing until the A/B updater exists.
 - The current development image does not ship `/usr/lib/rumahl/system-update`;
   Settings → System reports system updates as unsupported until it does.
 - TPM sealing uses the owner hierarchy without a PCR/measured-boot policy.
+- The installer and the A/B updater are implemented but have not been run on
+  physical hardware in this workspace; the checklist above is the acceptance
+  gate. The installer does not encrypt the data partition.
 - Avahi publishes the fixed name `rumahl.local`; the hostname is stored for the
   UI but does not rewrite the read-only Avahi configuration.
-- Wi-Fi is managed by iwd but has not been exercised on physical hardware here.
-- There is no default inbound firewall yet; run the device on a trusted network
-  until the nftables policy is part of the release.
+- Wi-Fi is managed by iwd; the browser flow has been exercised against a fake
+  broker, not on physical hardware. Only printable-ASCII SSIDs are accepted
+  (no `=`, `/` or `\`), because the iwd profile name is the SSID.
+- The nftables policy has been reviewed but not applied on physical hardware in
+  this workspace (no `CAP_NET_ADMIN`); the acceptance run must confirm it.
+- Container apps publish their declared ports on the loopback interface only;
+  direct LAN access to a container port is not part of the current policy.

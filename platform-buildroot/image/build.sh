@@ -169,6 +169,8 @@ cargo build --locked --release --target "$target" \
   -p rumahl-platform-buildroot --bin rumahl-runtime-supervisor
 cargo build --locked --release --target "$target" \
   -p rumahl-platform-buildroot --bin rumahl-host-config
+cargo build --locked --release --target "$target" \
+  -p rumahl-platform-buildroot --bin rumahl-system-update
 
 # 5. Build the frontend bundle the image serves.
 echo "==> Building frontend"
@@ -180,6 +182,7 @@ rm -rf "$artifacts"
 stage_args=(--binary "$repo/target/buildroot/$target/release/rumahl-platform-service"
   --supervisor-binary "$repo/target/buildroot/$target/release/rumahl-runtime-supervisor"
   --host-config-binary "$repo/target/buildroot/$target/release/rumahl-host-config"
+  --system-update-binary "$repo/target/buildroot/$target/release/rumahl-system-update"
   --output "$artifacts")
 if [ -n "$trust_store" ]; then
   stage_args+=(--trust-store "$(realpath "$trust_store")")

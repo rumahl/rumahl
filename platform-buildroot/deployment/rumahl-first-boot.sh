@@ -131,7 +131,9 @@ else
     tpm_status="no TPM device; secret store stays disabled"
 fi
 echo "TPM sealing: $tpm_status"
-printf 'TPM sealing: %s\n' "$tpm_status" >"$console"
+if [ -w /dev/console ]; then
+    printf 'TPM sealing: %s\n' "$tpm_status" >/dev/console 2>/dev/null || true
+fi
 
 # Optional Wi-Fi profile for the first boot; iwd owns the interface and its
 # built-in network configuration handles DHCP.

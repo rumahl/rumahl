@@ -19,6 +19,16 @@ export interface SystemUpdateDownload {
   ready: boolean;
 }
 
+export interface SystemSlotStatus {
+  ok: boolean;
+  activeSlot: string | null;
+  nextSlot: string | null;
+  bootOk: boolean;
+  bootCount: number;
+  rollbackArmed: boolean;
+  updatedVersion: string | null;
+}
+
 export interface SystemUpdateStatus {
   disabled: string | null;
   repository: string;
@@ -31,6 +41,7 @@ export interface SystemUpdateStatus {
   installing: boolean;
   update: SystemUpdateRelease | null;
   download: SystemUpdateDownload | null;
+  system: SystemSlotStatus | null;
 }
 
 function parseStatus(value: unknown): SystemUpdateStatus | null {
@@ -65,6 +76,21 @@ function parseStatus(value: unknown): SystemUpdateStatus | null {
       } satisfies SystemUpdateDownload;
     })()
     : null;
+  const system = raw.system && typeof raw.system === "object"
+    ? (() => {
+      const item = raw.system as Record<string, unknown>;
+      if (item.ok !== true) return { ok: false, activeSlot: null, nextSlot: null, bootOk: false, bootCount: 0, rollbackArmed: false, updatedVersion: null } satisfies SystemSlotStatus;
+      return {
+        ok: true,
+        activeSlot: typeof item.activeSlot === "string" ? item.activeSlot : null,
+        nextSlot: typeof item.nextSlot === "string" ? item.nextSlot : null,
+        bootOk: item.bootOk === true,
+        bootCount: typeof item.bootCount === "number" ? item.bootCount : 0,
+        rollbackArmed: item.rollbackArmed === true,
+        updatedVersion: typeof item.updatedVersion === "string" ? item.updatedVersion : null
+      } satisfies SystemSlotStatus;
+    })()
+    : null;
   return {
     disabled: typeof raw.disabled === "string" ? raw.disabled : null,
     repository: typeof raw.repository === "string" ? raw.repository : "https://github.com/rumahl/rumahl",
@@ -76,7 +102,8 @@ function parseStatus(value: unknown): SystemUpdateStatus | null {
     error: typeof raw.error === "string" ? raw.error : null,
     installing: raw.installing === true,
     update,
-    download
+    download,
+    system
   };
 }
 

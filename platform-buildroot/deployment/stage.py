@@ -9,6 +9,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--supervisor-binary", type=Path)
 parser.add_argument("--host-config-binary", type=Path)
+parser.add_argument("--system-update-binary", type=Path)
 parser.add_argument("--trust-store", type=Path)
 parser.add_argument("--first-boot-env", type=Path)
 parser.add_argument("--version", type=str)
@@ -26,6 +27,8 @@ if args.supervisor_binary is not None and not args.supervisor_binary.is_file():
     parser.error("target runtime supervisor binary is missing")
 if args.host_config_binary is not None and not args.host_config_binary.is_file():
     parser.error("target host config binary is missing")
+if args.system_update_binary is not None and not args.system_update_binary.is_file():
+    parser.error("target system update binary is missing")
 if args.trust_store is not None and not args.trust_store.is_file():
     parser.error("package trust store is missing")
 if args.first_boot_env is not None and not args.first_boot_env.is_file():
@@ -48,6 +51,11 @@ copy(repo / "platform-buildroot/deployment/rumahl-network-config.sh", "usr/libex
 (root / "usr/libexec/rumahl-network-config").chmod(0o755)
 copy(repo / "platform-buildroot/deployment/rumahl-first-boot.sh", "usr/libexec/rumahl-first-boot")
 (root / "usr/libexec/rumahl-first-boot").chmod(0o755)
+copy(repo / "platform-buildroot/deployment/rumahl-install.sh", "usr/libexec/rumahl-install")
+(root / "usr/libexec/rumahl-install").chmod(0o755)
+# The installer writes the same GRUB menu the image build uses.
+copy(repo / "platform-buildroot/image/board/x86_64/grub.cfg",
+     "usr/share/rumahl/installer/grub.cfg.in")
 copy(repo / "platform-buildroot/deployment/rumahl-setup-hint.sh", "usr/libexec/rumahl-setup-hint")
 (root / "usr/libexec/rumahl-setup-hint").chmod(0o755)
 supervisor_units = []
@@ -55,6 +63,9 @@ if args.supervisor_binary is not None:
     copy(args.supervisor_binary, "usr/bin/rumahl-runtime-supervisor")
     (root / "usr/bin/rumahl-runtime-supervisor").chmod(0o755)
     supervisor_units = ["rumahl-runtime-supervisor"]
+if args.system_update_binary is not None:
+    copy(args.system_update_binary, "usr/lib/rumahl/system-update")
+    (root / "usr/lib/rumahl/system-update").chmod(0o755)
 host_units = []
 if args.host_config_binary is not None:
     copy(args.host_config_binary, "usr/bin/rumahl-host-config")

@@ -1,11 +1,12 @@
 //! Privileged host configuration broker.
 //!
-//! Runs as root and owns three device-lifecycle operations that the unprivileged
+//! Runs as root and owns the device-lifecycle operations that the unprivileged
 //! platform service must not perform:
 //!
 //! - allocate a dynamic app port and write the matching nginx server block,
 //! - release it again,
-//! - re-sign the device certificate with the current host names and IP SANs.
+//! - re-sign the device certificate with the current host names and IP SANs,
+//! - apply a static network configuration and manage Wi-Fi through iwd.
 //!
 //! Requests are authenticated with SO_PEERCRED and accept only an installation
 //! ID. Paths and commands are fixed in configuration and never come from the
@@ -21,12 +22,15 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_REQUEST: usize = 8192;
 const MAX_DNS: usize = 3;
+const MAX_SSID: usize = 32;
+const MAX_PASSPHRASE: usize = 63;
 /// Sorts before the default 20-wired.network, so it wins for one interface.
 const NETWORK_FILE: &str = "10-rumahl-static.network";
+const IWCTL: &str = "/usr/bin/iwctl";
 
 #[derive(Clone)]
 struct Config {
@@ -39,6 +43,12 @@ struct Config {
     hosts_file: PathBuf,
     ips_file: PathBuf,
     network_dir: PathBuf,
+    iwd_dir: PathBuf,
+    nft: PathBuf,
+    system_update: PathBuf,
+    update_dir: PathBuf,
+    installer: PathBuf,
+    installer_status_dir: PathBuf,
     platform_uid: u32,
     socket_gid: Option<u32>,
 }
@@ -81,7 +91,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         let state = state.lock().map_err(|_| "state lock poisoned")?;
         write_all_app_confs(&config, &state)?;
-        write_ports_file(&config, &state)?;
+        publish_ports(&config, &state)?;
     }
     if let Err(error) = refresh_tls(&config) {
         eprintln!("host config: TLS refresh skipped: {error}");
@@ -211,6 +221,52 @@ fn serve(
                 Err(code) => serde_json::json!({ "ok": false, "error": code }),
             }
         }
+        "wifi" => wifi_state(&value),
+        "wifi-scan" => {
+            let interface = wifi_interface_arg(&value);
+            match scan_wifi(interface.as_deref()) {
+                Ok(()) => wifi_state(&value),
+                Err(error) => serde_json::json!({
+                    "ok": false,
+                    "error": "wifi-scan-failed",
+                    "detail": error.detail,
+                }),
+            }
+        }
+        "wifi-connect" => match connect_wifi(config, &value) {
+            Ok(()) => wifi_state(&value),
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": error.code,
+                "detail": error.detail,
+            }),
+        },
+        "wifi-disconnect" => match disconnect_wifi(&value) {
+            Ok(()) => wifi_state(&value),
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": error.code,
+                "detail": error.detail,
+            }),
+        },
+        "installer-status" => installer_status(config),
+        "installer-start" => match installer_start(config, &value) {
+            Ok(value) => value,
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": error.code,
+                "detail": error.detail,
+            }),
+        },
+        "system-update-status" => system_update_status(config),
+        "system-update-apply" => match system_update_apply(config, &value) {
+            Ok(value) => value,
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": error.code,
+                "detail": error.detail,
+            }),
+        },
         "refresh-tls" => match refresh_tls(config) {
             Ok(()) => {
                 // Host names may have changed; exact server_name blocks for
@@ -294,7 +350,7 @@ fn allocate(config: &Config, state: &mut State, installation: &str) -> io::Resul
     );
     write_app_conf(config, state, installation)?;
     save_state(config, state)?;
-    write_ports_file(config, state)?;
+    publish_ports(config, state)?;
     let _ = reload_nginx(config);
     Ok(port)
 }
@@ -332,7 +388,7 @@ fn set_upstream(
     route.upstream = Some(replacement);
     write_app_conf(config, state, installation)?;
     save_state(config, state)?;
-    write_ports_file(config, state)?;
+    publish_ports(config, state)?;
     let _ = reload_nginx(config);
     Ok(())
 }
@@ -341,7 +397,7 @@ fn release(config: &Config, state: &mut State, installation: &str) -> io::Result
     if let Some(route) = state.routes.remove(installation) {
         let _ = std::fs::remove_file(config.app_conf_dir.join(format!("{}.conf", route.public)));
         save_state(config, state)?;
-        write_ports_file(config, state)?;
+        publish_ports(config, state)?;
         let _ = reload_nginx(config);
     }
     Ok(())
@@ -888,6 +944,648 @@ fn apply_network(config: &Config, network: &NetworkConfig) -> io::Result<()> {
     Ok(())
 }
 
+/// A rejected Wi-Fi request. The code is a stable client-facing string; the
+/// detail is logging-only and never echoes the passphrase.
+#[derive(Debug)]
+struct BrokerError {
+    code: &'static str,
+    detail: String,
+}
+
+impl BrokerError {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Physical 802.11 links. iwd only manages these; Ethernet and container
+/// interfaces must not be offered as Wi-Fi targets.
+fn wireless_interfaces_from(base: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(base) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "lo" || !valid_interface_name(&name) {
+                continue;
+            }
+            let path = entry.path();
+            if path.join("wireless").exists() || path.join("phy80211").exists() {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+fn wireless_interfaces() -> Vec<String> {
+    wireless_interfaces_from(Path::new("/sys/class/net"))
+}
+
+/// Runs iwctl without a shell and kills it when iwd or D-Bus does not answer.
+/// The broker handles one request at a time, so a stuck scan must not block
+/// app port allocation forever.
+fn run_iwctl(arguments: &[&str], timeout: Duration) -> io::Result<String> {
+    let mut child = Command::new(IWCTL)
+        .args(arguments)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                let mut output = String::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout.read_to_string(&mut output);
+                }
+                if status.success() {
+                    return Ok(output);
+                }
+                return Err(io::Error::other(format!(
+                    "iwctl {} exited with {status}",
+                    arguments.join(" ")
+                )));
+            }
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other("iwctl timed out"));
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn split_last_token(value: &str) -> Option<(&str, &str)> {
+    let trimmed = value.trim_end();
+    let index = trimmed.rfind(char::is_whitespace)?;
+    let token = trimmed[index..].trim();
+    let rest = trimmed[..index].trim_end();
+    if token.is_empty() || rest.is_empty() {
+        return None;
+    }
+    Some((rest, token))
+}
+
+/// A valid iwd profile file name is the escaped SSID. Only printable ASCII
+/// without path, escape or separator characters is accepted, so the file name
+/// needs no escaping and can never leave `/var/lib/iwd`.
+fn valid_ssid(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SSID
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|byte| (0x20..=0x7e).contains(&byte) && !matches!(byte, b'/' | b'\\' | b'='))
+}
+
+/// WPA-PSK passphrases are 8 to 63 printable ASCII characters. The empty
+/// string selects an open network and is handled separately.
+fn valid_passphrase(value: &str) -> bool {
+    value.is_empty()
+        || (8..=MAX_PASSPHRASE).contains(&value.len())
+            && value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+}
+
+fn wifi_profile_name(ssid: &str, secure: bool) -> String {
+    format!("{ssid}.{}", if secure { "psk" } else { "open" })
+}
+
+fn wifi_profile_body(passphrase: &str) -> String {
+    if passphrase.is_empty() {
+        "[Settings]\nAutoConnect=true\n".to_owned()
+    } else {
+        format!("[Security]\nPassphrase={passphrase}\n")
+    }
+}
+
+fn write_wifi_profile(config: &Config, ssid: &str, passphrase: &str) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(&config.iwd_dir)?;
+    // An older profile for the same SSID with a different security type would
+    // make iwd pick the wrong one, so keep exactly one.
+    for other in [
+        config.iwd_dir.join(wifi_profile_name(ssid, true)),
+        config.iwd_dir.join(wifi_profile_name(ssid, false)),
+    ] {
+        let _ = std::fs::remove_file(other);
+    }
+    let path = config
+        .iwd_dir
+        .join(wifi_profile_name(ssid, !passphrase.is_empty()));
+    atomic_write(&path, wifi_profile_body(passphrase).as_bytes(), 0o600)?;
+    Ok(path)
+}
+
+fn wifi_interface_arg(value: &serde_json::Value) -> Option<String> {
+    let interface = value
+        .get("interface")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| valid_interface_name(value) && *value != "lo")?;
+    Some(interface.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WifiNetwork {
+    ssid: String,
+    security: String,
+    signal: u8,
+    connected: bool,
+}
+
+fn signal_percent(token: &str) -> Option<u8> {
+    if !token.is_empty() && token.len() <= 5 && token.bytes().all(|byte| byte == b'*') {
+        return Some(((token.len() * 100 / 5) as u8).max(5));
+    }
+    // Newer iwd versions can print RSSI in dBm.
+    token
+        .parse::<i32>()
+        .ok()
+        .filter(|value| (-100..=0).contains(value))
+        .map(|value| ((value + 100) as u8).max(1))
+}
+
+fn parse_wifi_network(line: &str) -> Option<WifiNetwork> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let (connected, body) = match trimmed.strip_prefix('>') {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, trimmed),
+    };
+    let (rest, signal) = split_last_token(body)?;
+    let signal = signal_percent(signal)?;
+    let (ssid, security) = split_last_token(rest)?;
+    let security = security.to_ascii_lowercase();
+    if !matches!(
+        security.as_str(),
+        "open" | "wep" | "psk" | "sae" | "8021x" | "owe"
+    ) {
+        return None;
+    }
+    if !valid_ssid(ssid) {
+        return None;
+    }
+    Some(WifiNetwork {
+        ssid: ssid.to_owned(),
+        security,
+        signal,
+        connected,
+    })
+}
+
+fn parse_station_show(output: &str) -> (String, Option<String>) {
+    let mut state = "unknown".to_owned();
+    let mut connected = None;
+    for line in output.lines() {
+        let Some((key, value)) = line.trim().split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "State" if !value.is_empty() => state = value.to_owned(),
+            "Connected network" if !value.is_empty() => connected = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    (state, connected)
+}
+
+fn wifi_station_state(interface: &str) -> (String, Option<String>) {
+    match run_iwctl(&["station", interface, "show"], Duration::from_secs(10)) {
+        Ok(output) => parse_station_show(&output),
+        Err(_) => ("unknown".to_owned(), None),
+    }
+}
+
+fn wifi_networks(interface: &str, connected: Option<&str>) -> Vec<WifiNetwork> {
+    let Ok(output) = run_iwctl(
+        &["station", interface, "get-networks"],
+        Duration::from_secs(10),
+    ) else {
+        return Vec::new();
+    };
+    let mut networks: Vec<WifiNetwork> = Vec::new();
+    for line in output.lines() {
+        let Some(mut network) = parse_wifi_network(line) else {
+            continue;
+        };
+        if connected.is_some_and(|ssid| ssid == network.ssid) {
+            network.connected = true;
+        }
+        match networks.iter_mut().find(|item| item.ssid == network.ssid) {
+            Some(existing) if network.signal > existing.signal => *existing = network,
+            Some(_) => {}
+            None => networks.push(network),
+        }
+    }
+    if let Some(ssid) = connected
+        && !networks.iter().any(|network| network.ssid == ssid)
+    {
+        networks.push(WifiNetwork {
+            ssid: ssid.to_owned(),
+            security: "unknown".to_owned(),
+            signal: 100,
+            connected: true,
+        });
+    }
+    networks.sort_by(|left, right| {
+        right
+            .connected
+            .cmp(&left.connected)
+            .then(right.signal.cmp(&left.signal))
+            .then(left.ssid.cmp(&right.ssid))
+    });
+    networks
+}
+
+fn wifi_state(request: &serde_json::Value) -> serde_json::Value {
+    let interfaces = wireless_interfaces();
+    if interfaces.is_empty() {
+        return serde_json::json!({
+            "ok": true,
+            "available": false,
+            "interfaces": [],
+            "interface": null,
+            "state": "unavailable",
+            "connected": null,
+            "networks": [],
+        });
+    }
+    let interface = wifi_interface_arg(request)
+        .filter(|requested| interfaces.contains(requested))
+        .unwrap_or_else(|| interfaces[0].clone());
+    let (state, connected) = wifi_station_state(&interface);
+    let networks = wifi_networks(&interface, connected.as_deref());
+    let networks: Vec<serde_json::Value> = networks
+        .iter()
+        .map(|network| {
+            serde_json::json!({
+                "ssid": network.ssid,
+                "security": network.security,
+                "signal": network.signal,
+                "connected": network.connected,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": true,
+        "available": true,
+        "interfaces": interfaces,
+        "interface": interface,
+        "state": state,
+        "connected": connected,
+        "networks": networks,
+    })
+}
+
+fn scan_wifi(interface: Option<&str>) -> Result<(), BrokerError> {
+    let interfaces = wireless_interfaces();
+    if interfaces.is_empty() {
+        return Err(BrokerError::new(
+            "wifi-unavailable",
+            "no wireless interface",
+        ));
+    }
+    let interface = interface
+        .filter(|requested| interfaces.iter().any(|item| item == requested))
+        .unwrap_or(interfaces[0].as_str());
+    match run_iwctl(&["station", interface, "scan"], Duration::from_secs(20)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.to_string().contains("in progress") => Ok(()),
+        Err(error) => Err(BrokerError::new("wifi-scan-failed", error.to_string())),
+    }
+}
+
+fn connect_wifi(config: &Config, value: &serde_json::Value) -> Result<(), BrokerError> {
+    let interfaces = wireless_interfaces();
+    if interfaces.is_empty() {
+        return Err(BrokerError::new(
+            "wifi-unavailable",
+            "no wireless interface",
+        ));
+    }
+    let interface = wifi_interface_arg(value)
+        .filter(|requested| interfaces.contains(requested))
+        .unwrap_or_else(|| interfaces[0].clone());
+    let ssid = value
+        .get("ssid")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| BrokerError::new("invalid-ssid", "missing ssid"))?;
+    if !valid_ssid(ssid) {
+        return Err(BrokerError::new("invalid-ssid", "ssid rejected"));
+    }
+    let passphrase = value
+        .get("passphrase")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if !valid_passphrase(passphrase) {
+        return Err(BrokerError::new(
+            "invalid-passphrase",
+            "passphrase rejected",
+        ));
+    }
+    let path = write_wifi_profile(config, ssid, passphrase)
+        .map_err(|error| BrokerError::new("wifi-profile-failed", error.to_string()))?;
+    if let Err(error) = run_iwctl(
+        &["station", &interface, "connect", ssid],
+        Duration::from_secs(30),
+    ) {
+        let _ = std::fs::remove_file(&path);
+        return Err(BrokerError::new("wifi-connect-failed", error.to_string()));
+    }
+    for _ in 0..40 {
+        let (state, _) = wifi_station_state(&interface);
+        if state == "connected" {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // Keep a wrong passphrase out of the autoconnect loop.
+    let _ = std::fs::remove_file(&path);
+    Err(BrokerError::new(
+        "wifi-timeout",
+        "station did not reach connected state",
+    ))
+}
+
+fn disconnect_wifi(value: &serde_json::Value) -> Result<(), BrokerError> {
+    let interfaces = wireless_interfaces();
+    if interfaces.is_empty() {
+        return Err(BrokerError::new(
+            "wifi-unavailable",
+            "no wireless interface",
+        ));
+    }
+    let interface = wifi_interface_arg(value)
+        .filter(|requested| interfaces.contains(requested))
+        .unwrap_or_else(|| interfaces[0].clone());
+    run_iwctl(
+        &["station", &interface, "disconnect"],
+        Duration::from_secs(10),
+    )
+    .map(|_| ())
+    .map_err(|error| BrokerError::new("wifi-disconnect-failed", error.to_string()))
+}
+
+/// Runs a root helper with a hard timeout and captures stdout. The broker is
+/// single-threaded, so a helper that never returns must not wedge it.
+fn run_helper_capture(
+    program: &Path,
+    arguments: &[&str],
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
+    let mut child = Command::new(program)
+        .args(arguments)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                let mut output = Vec::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout.read_to_end(&mut output);
+                }
+                if status.success() {
+                    return Ok(output);
+                }
+                return Err(io::Error::other(format!(
+                    "helper {} exited with {status}",
+                    arguments.join(" ")
+                )));
+            }
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other("helper timed out"));
+            }
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Whole disks that can hold an installation. Partitions, loop, ram, dm and
+/// md devices are never offered; the disk hosting the running root is hidden.
+fn installer_disks() -> Vec<serde_json::Value> {
+    let running = running_disk_name();
+    let mut disks = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/sys/class/block") else {
+        return disks;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            || name.starts_with("loop")
+            || name.starts_with("ram")
+            || name.starts_with("dm-")
+            || name.starts_with("md")
+            || name.starts_with("sr")
+        {
+            continue;
+        }
+        let path = entry.path();
+        if !path.join("device").exists() || path.join("partition").exists() {
+            continue;
+        }
+        if running.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        let Ok(sectors) = std::fs::read_to_string(path.join("size"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .ok_or(())
+        else {
+            continue;
+        };
+        let bytes = sectors * 512;
+        if bytes < 8 * 1024 * 1024 * 1024 {
+            continue;
+        }
+        let removable = std::fs::read_to_string(path.join("removable"))
+            .map(|value| value.trim() == "1")
+            .unwrap_or(false);
+        let model = std::fs::read_to_string(path.join("device/model"))
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default();
+        disks.push(serde_json::json!({
+            "name": name,
+            "path": format!("/dev/{name}"),
+            "bytes": bytes,
+            "removable": removable,
+            "model": model,
+        }));
+    }
+    disks.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(right["name"].as_str().unwrap_or(""))
+    });
+    disks
+}
+
+fn running_disk_name() -> Option<String> {
+    let cmdline = std::fs::read_to_string("/proc/cmdline").ok()?;
+    let uuid = cmdline
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("root=PARTUUID="))?;
+    let link = std::fs::canonicalize(format!("/dev/disk/by-partuuid/{uuid}")).ok()?;
+    let name = link.file_name()?.to_str()?;
+    let sys = std::fs::canonicalize(format!("/sys/class/block/{name}")).ok()?;
+    Some(sys.parent()?.file_name()?.to_str()?.to_owned())
+}
+
+fn installer_status(config: &Config) -> serde_json::Value {
+    let available = config.installer.is_file();
+    let job = std::fs::read(config.installer_status_dir.join("status.json"))
+        .ok()
+        .filter(|bytes| bytes.len() <= 4096)
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    serde_json::json!({
+        "ok": true,
+        "available": available,
+        "disks": if available { installer_disks() } else { Vec::new() },
+        "job": job,
+    })
+}
+
+fn installer_start(
+    config: &Config,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, BrokerError> {
+    if !config.installer.is_file() {
+        return Err(BrokerError::new(
+            "unsupported",
+            "installer is not shipped in this image",
+        ));
+    }
+    let name = value
+        .get("disk")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| BrokerError::new("invalid-disk", "missing disk"))?;
+    if name.is_empty() || name.len() > 32 || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err(BrokerError::new("invalid-disk", "unexpected disk name"));
+    }
+    // Re-derive the allowlist instead of trusting the caller.
+    let allowed = installer_disks()
+        .iter()
+        .any(|disk| disk["name"].as_str() == Some(name));
+    if !allowed {
+        return Err(BrokerError::new("invalid-disk", "disk is not installable"));
+    }
+    if config.installer_status_dir.exists() {
+        let _ = std::fs::remove_file(config.installer_status_dir.join("status.json"));
+    }
+    let device = format!("/dev/{name}");
+    let _ = Command::new("/usr/bin/systemd-run")
+        .args([
+            "--unit=rumahl-install",
+            "--collect",
+            "--quiet",
+            "--no-block",
+            "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+            &config.installer.to_string_lossy(),
+            &device,
+        ])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| BrokerError::new("installer-failed", error.to_string()))?;
+    Ok(serde_json::json!({ "ok": true, "disk": name }))
+}
+
+fn system_update_status(config: &Config) -> serde_json::Value {
+    if !config.system_update.is_file() {
+        return serde_json::json!({ "ok": false, "error": "unsupported" });
+    }
+    match run_helper_capture(&config.system_update, &["status"], Duration::from_secs(10)) {
+        Ok(output) => match serde_json::from_slice::<serde_json::Value>(&output) {
+            Ok(mut value) => {
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("ok".to_owned(), serde_json::Value::Bool(true));
+                }
+                value
+            }
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": "invalid-status",
+                "detail": error.to_string(),
+            }),
+        },
+        Err(error) => serde_json::json!({
+            "ok": false,
+            "error": "unsupported",
+            "detail": error.to_string(),
+        }),
+    }
+}
+
+/// The artifact path comes from the platform. Only a plain `.tar.zst` inside
+/// the platform's download directory is accepted; the helper never receives a
+/// caller-supplied command.
+fn system_update_apply(
+    config: &Config,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, BrokerError> {
+    if !config.system_update.is_file() {
+        return Err(BrokerError::new(
+            "unsupported",
+            "system-update helper is not installed",
+        ));
+    }
+    let artifact = value
+        .get("artifact")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| BrokerError::new("invalid-artifact", "missing artifact"))?;
+    let path = Path::new(artifact);
+    if !path.is_absolute() || !artifact.ends_with(".tar.zst") {
+        return Err(BrokerError::new("invalid-artifact", "unexpected artifact"));
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|error| BrokerError::new("invalid-artifact", error.to_string()))?;
+    let base = std::fs::canonicalize(&config.update_dir)
+        .map_err(|error| BrokerError::new("invalid-artifact", error.to_string()))?;
+    if !canonical.starts_with(&base) || canonical == base {
+        return Err(BrokerError::new(
+            "invalid-artifact",
+            "artifact is outside the download directory",
+        ));
+    }
+    let metadata = std::fs::metadata(&canonical)
+        .map_err(|error| BrokerError::new("invalid-artifact", error.to_string()))?;
+    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 * 1024 {
+        return Err(BrokerError::new("invalid-artifact", "artifact rejected"));
+    }
+    let result = run_helper_capture(
+        &config.system_update,
+        &["apply", &canonical.to_string_lossy()],
+        Duration::from_secs(900),
+    )
+    .map_err(|error| BrokerError::new("apply-failed", error.to_string()))?;
+    let text = String::from_utf8_lossy(&result);
+    Ok(text
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .unwrap_or_else(|| serde_json::json!({ "ok": true })))
+}
+
 /// Re-publish the addresses, certificate SANs and nginx host allowlist after
 /// networkd applies a change. Detached so the request returns before the
 /// connection possibly moves to a different address.
@@ -998,6 +1696,56 @@ fn write_ports_file(config: &Config, state: &State) -> io::Result<()> {
         "upstreams": upstream_ports(state),
     }))?;
     atomic_write(&config.ports_file, &body, 0o644)
+}
+
+/// The app host ports are the only dynamic part of the firewall. One nft
+/// transaction replaces the set, so the policy is never partially applied.
+fn nft_script(state: &State) -> String {
+    let mut ports: Vec<u16> = state.routes.values().map(|route| route.public).collect();
+    ports.sort_unstable();
+    ports.dedup();
+    let mut script = String::from("flush set inet rumahl app_ports\n");
+    if !ports.is_empty() {
+        let list = ports
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        script.push_str(&format!("add element inet rumahl app_ports {{ {list} }}\n"));
+    }
+    script
+}
+
+/// Publish the route table and the matching firewall set.
+///
+/// A missing or unloaded nftables table must not fail port allocation: apps
+/// keep working on an image without the firewall, and the boot unit loads the
+/// policy again. The error is logged instead.
+fn publish_ports(config: &Config, state: &State) -> io::Result<()> {
+    write_ports_file(config, state)?;
+    if let Err(error) = sync_firewall(config, state) {
+        eprintln!("host config: firewall set not updated: {error}");
+    }
+    Ok(())
+}
+
+fn sync_firewall(config: &Config, state: &State) -> io::Result<()> {
+    let script = nft_script(state);
+    let path = config.state_dir.join("app-ports.nft");
+    atomic_write(&path, script.as_bytes(), 0o600)?;
+    let status = Command::new(&config.nft)
+        .arg("-f")
+        .arg(&path)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("nft exited with {status}")))
+    }
 }
 
 fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -1247,6 +1995,12 @@ fn parse_args(
     let mut hosts_file = None;
     let mut ips_file = None;
     let mut network_dir = None;
+    let mut iwd_dir = None;
+    let mut nft = None;
+    let mut system_update = None;
+    let mut update_dir = None;
+    let mut installer = None;
+    let mut installer_status_dir = None;
     let mut platform_user = None;
     let mut socket_group = Some("rumahl-runtime-control".to_owned());
     let mut arguments = arguments.into_iter();
@@ -1264,6 +2018,12 @@ fn parse_args(
             "--hosts-file" => hosts_file = Some(PathBuf::from(value)),
             "--ips-file" => ips_file = Some(PathBuf::from(value)),
             "--network-dir" => network_dir = Some(PathBuf::from(value)),
+            "--iwd-dir" => iwd_dir = Some(PathBuf::from(value)),
+            "--nft" => nft = Some(PathBuf::from(value)),
+            "--system-update" => system_update = Some(PathBuf::from(value)),
+            "--update-dir" => update_dir = Some(PathBuf::from(value)),
+            "--installer" => installer = Some(PathBuf::from(value)),
+            "--installer-status-dir" => installer_status_dir = Some(PathBuf::from(value)),
             "--platform-user" => {
                 platform_user = Some(value.into_string().map_err(|_| "non-UTF-8 platform user")?);
             }
@@ -1292,6 +2052,12 @@ fn parse_args(
         hosts_file: hosts_file.ok_or("missing --hosts-file")?,
         ips_file: ips_file.ok_or("missing --ips-file")?,
         network_dir: network_dir.ok_or("missing --network-dir")?,
+        iwd_dir: iwd_dir.ok_or("missing --iwd-dir")?,
+        nft: nft.ok_or("missing --nft")?,
+        system_update: system_update.ok_or("missing --system-update")?,
+        update_dir: update_dir.ok_or("missing --update-dir")?,
+        installer: installer.ok_or("missing --installer")?,
+        installer_status_dir: installer_status_dir.ok_or("missing --installer-status-dir")?,
         platform_uid,
         socket_gid,
     })
@@ -1312,6 +2078,12 @@ mod tests {
             hosts_file: root.join("hosts"),
             ips_file: root.join("ips"),
             network_dir: root.join("network"),
+            iwd_dir: root.join("iwd"),
+            nft: root.join("nft"),
+            system_update: root.join("system-update"),
+            update_dir: root.join("updates"),
+            installer: root.join("installer"),
+            installer_status_dir: root.join("installer-status"),
             platform_uid: 0,
             socket_gid: None,
         }
@@ -1319,6 +2091,125 @@ mod tests {
 
     fn installation() -> &'static str {
         "01990000-0000-7000-8000-000000000001"
+    }
+
+    #[test]
+    fn iwd_network_table_is_parsed_with_spaces_in_the_ssid() {
+        let connected = parse_wifi_network(">            My Home Wifi      psk  ****").unwrap();
+        assert_eq!(connected.ssid, "My Home Wifi");
+        assert_eq!(connected.security, "psk");
+        assert_eq!(connected.signal, 80);
+        assert!(connected.connected);
+
+        let guest =
+            parse_wifi_network("                                    Guest Net      sae   *****")
+                .unwrap();
+        assert_eq!(guest.ssid, "Guest Net");
+        assert_eq!(guest.signal, 100);
+        assert!(!guest.connected);
+
+        // Non-ASCII and header rows are rejected instead of guessed.
+        assert!(parse_wifi_network("   Caf\u{e9}   open   **").is_none());
+        assert!(parse_wifi_network("Network name   Security   Signal").is_none());
+    }
+
+    #[test]
+    fn wifi_validation_rejects_paths_and_short_passphrases() {
+        assert!(valid_ssid("Home Wifi"));
+        assert!(!valid_ssid(""));
+        assert!(!valid_ssid(".hidden"));
+        assert!(!valid_ssid("a/b"));
+        assert!(!valid_ssid("a\\b"));
+        assert!(!valid_ssid("a=b"));
+        assert!(!valid_ssid(&"x".repeat(33)));
+        assert!(!valid_passphrase("short"));
+        assert!(valid_passphrase("long enough"));
+        assert!(valid_passphrase(""));
+        assert!(!valid_passphrase("with\nnewline"));
+    }
+
+    #[test]
+    fn wifi_profile_names_and_bodies_are_deterministic() {
+        assert_eq!(wifi_profile_name("Home", true), "Home.psk");
+        assert_eq!(wifi_profile_name("Home", false), "Home.open");
+        assert_eq!(
+            wifi_profile_body("secret pass"),
+            "[Security]\nPassphrase=secret pass\n"
+        );
+        assert_eq!(wifi_profile_body(""), "[Settings]\nAutoConnect=true\n");
+    }
+
+    #[test]
+    fn firewall_script_replaces_only_the_app_port_set() {
+        let mut state = State::default();
+        assert_eq!(nft_script(&state), "flush set inet rumahl app_ports\n");
+        state.routes.insert(
+            installation().to_owned(),
+            AppRoute {
+                public: 30443,
+                upstream: None,
+            },
+        );
+        state.routes.insert(
+            "01990000-0000-7000-8000-000000000002".to_owned(),
+            AppRoute {
+                public: 30001,
+                upstream: None,
+            },
+        );
+        assert_eq!(
+            nft_script(&state),
+            "flush set inet rumahl app_ports\nadd element inet rumahl app_ports { 30001, 30443 }\n"
+        );
+    }
+
+    #[test]
+    fn a_missing_firewall_binary_does_not_break_port_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        let mut state = State::default();
+        state.routes.insert(
+            installation().to_owned(),
+            AppRoute {
+                public: 30443,
+                upstream: None,
+            },
+        );
+        publish_ports(&config, &state).unwrap();
+        let body = std::fs::read_to_string(&config.ports_file).unwrap();
+        assert!(body.contains("30443"));
+        let script = std::fs::read_to_string(config.state_dir.join("app-ports.nft")).unwrap();
+        assert_eq!(script, nft_script(&state));
+    }
+
+    #[test]
+    fn station_show_reports_state_and_connected_network() {
+        let output =
+            "Station: wlan0\n\tState: connected\n\tConnected network: Home\n\tScanning: no\n";
+        let (state, connected) = parse_station_show(output);
+        assert_eq!(state, "connected");
+        assert_eq!(connected.as_deref(), Some("Home"));
+        let (state, connected) = parse_station_show("Station: wlan0\n\tState: disconnected\n");
+        assert_eq!(state, "disconnected");
+        assert!(connected.is_none());
+    }
+
+    #[test]
+    fn wifi_profile_is_written_with_owner_only_permissions() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = config(directory.path());
+        let path = write_wifi_profile(&config, "Home Wifi", "correct horse").unwrap();
+        assert_eq!(path, config.iwd_dir.join("Home Wifi.psk"));
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(body, "[Security]\nPassphrase=correct horse\n");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // The open profile replaces the secured one for the same SSID.
+        write_wifi_profile(&config, "Home Wifi", "").unwrap();
+        assert!(!config.iwd_dir.join("Home Wifi.psk").exists());
+        assert!(config.iwd_dir.join("Home Wifi.open").exists());
     }
 
     #[test]

@@ -1,9 +1,9 @@
 [Unit]
 Description=rumahl privileged host configuration broker
 Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
-After=local-fs.target rumahl-hosts.service
+After=local-fs.target rumahl-hosts.service nftables.service
 Before=nginx.service
-Wants=rumahl-hosts.service
+Wants=rumahl-hosts.service nftables.service
 StartLimitIntervalSec=60
 StartLimitBurst=10
 
@@ -19,9 +19,15 @@ ExecStart=/usr/bin/rumahl-host-config \
   --hosts-file /run/rumahl/hosts \
   --ips-file /run/rumahl/ips \
   --network-dir /run/systemd/network \
+  --iwd-dir /var/lib/iwd \
+  --nft /usr/sbin/nft \
+  --system-update /usr/lib/rumahl/system-update \
+  --update-dir /var/lib/rumahl/system-updates \
+  --installer /usr/libexec/rumahl-install \
+  --installer-status-dir /run/rumahl-install \
   --platform-user rumahl-platform \
   --socket-group rumahl-runtime-control
-RuntimeDirectory=rumahl-host-config rumahl-host
+RuntimeDirectory=rumahl-host-config rumahl-host rumahl-install
 RuntimeDirectoryMode=0750
 StateDirectory=rumahl-host
 StateDirectoryMode=0700
@@ -36,8 +42,8 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host /run/systemd/network
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host /run/systemd/network /var/lib/iwd /boot /var/lib/rumahl/system-update /run/rumahl-install
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=yes
 LockPersonality=yes
 

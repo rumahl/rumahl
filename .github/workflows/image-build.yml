@@ -111,11 +111,20 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          image="$RUMAHL_BUILDROOT_OUTPUT/images/rumahl-disk.img"
-          compressed="$RUMAHL_BUILDROOT_OUTPUT/images/rumahl-os-${version}.img.zst"
-          zstd -T0 -19 --force "$image" -o "$compressed"
-          (cd "$RUMAHL_BUILDROOT_OUTPUT/images" && sha256sum "rumahl-os-${version}.img.zst" > SHA256SUMS)
-          ls -lh "$compressed" "$RUMAHL_BUILDROOT_OUTPUT/images/SHA256SUMS"
+          images="$RUMAHL_BUILDROOT_OUTPUT/images"
+          compressed="$images/rumahl-os-${version}.img.zst"
+          zstd -T0 -19 --force "$images/rumahl-disk.img" -o "$compressed"
+          # The in-place update bundle is built but stays unsigned: the signing
+          # key must never reach CI. A maintainer signs it offline with
+          # scripts/sign-system-update.sh and attaches the signed name.
+          platform-buildroot/image/make-update.sh \
+            --rootfs "$images/rootfs.ext2" \
+            --kernel "$images/bzImage" \
+            --version "$version" \
+            --out "$images/rumahl-update-${version}.tar.zst.unsigned"
+          (cd "$images" && sha256sum "rumahl-os-${version}.img.zst" \
+            "rumahl-update-${version}.tar.zst.unsigned" > SHA256SUMS)
+          ls -lh "$compressed" "$images/rumahl-update-${version}.tar.zst.unsigned" "$images/SHA256SUMS"
 
       - name: Report image artifacts
         run: |
@@ -139,6 +148,7 @@ jobs:
           name: rumahl-os-release
           path: |
             ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/rumahl-os-*.img.zst
+            ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/rumahl-update-*.tar.zst.unsigned
             ${{ env.RUMAHL_BUILDROOT_OUTPUT }}/images/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
@@ -166,7 +176,17 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
-          notes="$(printf '%s\n' "rumahl OS ${version}" "" "Install with platform-buildroot/image/flash.sh <image> <device> --grow." "The SHA-256 checksum is attached. System updates are disabled unless the image ships the privileged updater.")"
+          notes="$(printf '%s\n' \
+            "rumahl OS ${version}" \
+            "" \
+            "Flash: platform-buildroot/image/flash.sh <image> <device> --grow" \
+            "" \
+            "In-place A/B update: the attached rumahl-update-${version}.tar.zst.unsigned" \
+            "bundle must be signed offline with scripts/sign-system-update.sh and" \
+            "attached as rumahl-update-${version}.tar.zst. Until then the device" \
+            "offers no system update and must be reflashed." \
+            "" \
+            "The SHA-256 checksums are attached.")"
           prerelease=()
           case "$tag" in *-alpha*|*-beta*|*-rc*) prerelease=(--prerelease) ;; esac
           if ! gh release view "$tag" >/dev/null 2>&1; then

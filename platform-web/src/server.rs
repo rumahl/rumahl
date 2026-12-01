@@ -346,6 +346,8 @@ pub fn router(state: GatewayState) -> Router {
         .merge(crate::system_updates::routes())
         .merge(crate::host_files::routes())
         .merge(crate::network_settings::routes())
+        .merge(crate::network_wifi::routes())
+        .merge(crate::device_security::routes())
         .merge(crate::weather_warnings::routes())
         .merge(crate::workspace::routes())
         .merge(crate::files::routes())

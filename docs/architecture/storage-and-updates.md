@@ -56,8 +56,8 @@ and snapshots each one into an owner-only (`0700`) directory.
 Updates write the inactive system slot; the shared data volumes are untouched.
 The bootloader selects the active slot. Because the data schema is versioned and
 migrated explicitly, an older slot can detect an incompatible database and refuse
-to run instead of corrupting it. Signed updates, boot verification and rollback
-policy are separate milestones.
+to run instead of corrupting it. The signed bundle, slot switch and automatic
+rollback are described in [`system-updates.md`](system-updates.md).
 
 ### Update execution boundary
 
@@ -75,12 +75,19 @@ Implemented now.
 - `checkpoint_and_sync` and `backup_state` produce a consistent, durable snapshot
   and are the supported way to preserve data before a switch.
 
-Deferred to update execution.
+Implemented in update execution.
 
-- Writing the inactive slot, computing and verifying its signature and the boot
-  artifact.
-- The bootloader slot switch and rollback policy, and marking a slot good only
-  after the platform and data migrations succeed.
+- `rumahl-system-update` verifies the Ed25519 manifest, both SHA-256 digests,
+  writes the inactive slot and its kernel, and arms the GRUB environment block.
+- GRUB boots the new slot once. `rumahl-boot-ok.service` marks the boot good
+  only after the platform and nginx started; two unsuccessful starts switch
+  back to the previous slot.
+- The running slot is never written, and a bad bundle leaves both slots usable.
+
+Still deferred.
+
+- A data migration failure does not yet veto the boot marker (the platform
+  reports the failure but `boot-ok` only checks that the services started).
 - Refusing an update whose required `SCHEMA_VERSION` is higher than the running
   binary understands, before activating the slot.
 

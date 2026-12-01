@@ -122,6 +122,54 @@ def main():
     status, _, body = request(opener, origin + "/")
     check("shell renders", status == 200 and len(body) > 1024, f"HTTP {status}, {len(body)} bytes")
 
+    # Newer privileged surfaces: the checks only assert that the API answers and
+    # reports a supported state. The hardware checklist covers the behaviour.
+    status, _, body = request(opener, origin + "/api/v1/shell/security")
+    secure_boot = {}
+    if status == 200:
+        try:
+            secure_boot = json.loads(body).get("secureBoot", {})
+        except json.JSONDecodeError:
+            secure_boot = {}
+    check(
+        "secure boot status reported",
+        status == 200 and secure_boot.get("firmware") in {"enabled", "disabled", "unavailable"},
+        f"HTTP {status}, {secure_boot or 'no payload'}",
+    )
+
+    status, _, body = request(opener, origin + "/api/v1/shell/system-updates")
+    system = {}
+    if status == 200:
+        try:
+            system = json.loads(body)
+        except json.JSONDecodeError:
+            system = {}
+    check(
+        "system update state readable",
+        status == 200 and system.get("systemUpdateVersion") == 1,
+        f"HTTP {status}",
+    )
+    if system.get("disabled") is None:
+        slots = system.get("system") or {}
+        check(
+            "A/B slot state reported",
+            slots.get("ok") is True and slots.get("activeSlot") in {"a", "b"},
+            f"{slots or 'no system payload'}",
+        )
+
+    status, _, body = request(opener, origin + "/api/v1/shell/network/wifi")
+    wifi = {}
+    if status == 200:
+        try:
+            wifi = json.loads(body)
+        except json.JSONDecodeError:
+            wifi = {}
+    check(
+        "wi-fi state readable",
+        status == 200 and isinstance(wifi.get("available"), bool),
+        f"HTTP {status}",
+    )
+
     sans = tls_sans(origin)
     if sans:
         host = urllib.parse.urlsplit(origin).hostname
