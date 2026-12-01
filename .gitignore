@@ -1,4 +1,12 @@
 /target
+
+# Per-host Buildroot checkout, output tree and built images.
+# Build products are reused on the build machine and must never be synced.
+/buildroot/
+
+# Backups written by scripts/unpack-source.py --backup and the sync TUI.
+/.source-sync-backup/
+
 .DS_Store
 *.lock
 !Cargo.lock
@@ -30,3 +38,13 @@ __pycache__/
 # Local QA screenshots and scratch certificates.
 /frontend/.shots/
 /ca.pem
+
+# Generated npm publish staging directories.
+/frontend/packages/*/publish
+
+# Local source-sync helpers; they stay on the maintainer's machine and are not
+# part of the release tree.
+/scripts/pack-source.py
+/scripts/unpack-source.py
+/scripts/source_sync.py
+/scripts/rumahl-sync-tui.py
