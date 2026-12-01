@@ -122,7 +122,7 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 ## Evidence to archive with the release
 
 - Source commit, image SHA-256 and signature, shell build ID, catalog commit,
-  store image digest.
+  store deployment commit (Vercel).
 - Real-hardware acceptance record (device, UEFI version, TPM present).
 - Store health run and app install record.
 - Backup/restore and failed-update test record.
