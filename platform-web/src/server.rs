@@ -21,7 +21,7 @@ use hyper::client::conn::http1;
 use hyper::{Request, StatusCode as UpstreamStatus};
 use hyper_util::rt::TokioIo;
 use rand::Rng;
-use rumahl_core::{BrowserProfileId, InstallationId, MAX_APP_SETTINGS, UserId};
+use rumahl_core::{BrowserProfileId, InstallationId, MAX_APP_SETTINGS, SessionId, UserId};
 use rumahl_ui_contracts::{ExtensionContribution, ShellEvent, ShellSnapshot};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
@@ -236,6 +236,8 @@ async fn audit_activity(
 
 pub fn router(state: GatewayState) -> Router {
     let state = Arc::new(state);
+    crate::store_scheduler::start(state.clone());
+    crate::system_updates::start(state.clone());
     Router::new()
         .route("/", get(shell))
         .fallback(shell_fallback)
@@ -263,8 +265,28 @@ pub fn router(state: GatewayState) -> Router {
             get(app_runtime_status).post(app_runtime_action),
         )
         .route(
+            "/api/v1/shell/apps/preview",
+            post(app_preview).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route(
             "/api/v1/shell/apps/import",
             post(app_import).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        // OS-owned install jobs: the platform owns the install, the shell only
+        // starts it, polls and confirms. Jobs survive shell reloads.
+        .route(
+            "/api/v1/shell/apps/install",
+            post(app_install_start).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/api/v1/shell/apps/installs", get(app_install_active))
+        .route("/api/v1/shell/apps/install/{job}", get(app_install_status))
+        .route(
+            "/api/v1/shell/apps/install/{job}/confirm",
+            post(app_install_confirm).layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/v1/shell/apps/install/{job}/cancel",
+            post(app_install_cancel).layer(axum::extract::DefaultBodyLimit::max(2048)),
         )
         .route(
             "/api/v1/shell/capabilities/invoke",
@@ -320,7 +342,10 @@ pub fn router(state: GatewayState) -> Router {
         .merge(crate::os_mode::routes())
         .merge(crate::theme_policy::routes())
         .merge(crate::store::routes())
+        .merge(crate::store_sources::routes())
+        .merge(crate::system_updates::routes())
         .merge(crate::host_files::routes())
+        .merge(crate::network_settings::routes())
         .merge(crate::weather_warnings::routes())
         .merge(crate::workspace::routes())
         .merge(crate::files::routes())
@@ -394,7 +419,8 @@ async fn app_catalog(State(state): State<Arc<GatewayState>>, headers: HeaderMap)
         Ok(Ok(apps)) => {
             let apps: Vec<_> = apps.into_iter().map(|app| serde_json::json!({
                 "id": app.id, "installationId": app.installation_id.to_string(), "title": app.title,
-                "version": app.version, "launchable": app.launchable, "capabilities": app.capabilities,
+                "version": app.version, "launchable": app.launchable, "revoked": app.revoked,
+                "capabilities": app.capabilities,
                 "runtime": app.runtime, "lifecycle": app.lifecycle, "connectors": app.connectors,
             })).collect();
             let mut response =
@@ -797,7 +823,7 @@ async fn app_data(
 
 /// Whether the user holds an administrator role. Policies that reserve an
 /// action for administrators check this beside the policy.
-async fn administrator(state: &Arc<GatewayState>, user: rumahl_core::UserId) -> bool {
+pub(crate) async fn administrator(state: &Arc<GatewayState>, user: rumahl_core::UserId) -> bool {
     let Some(admin) = state.admin.clone() else {
         return false;
     };
@@ -1173,113 +1199,343 @@ async fn capabilities_invoke(
     }
 }
 
-async fn app_import(
-    State(state): State<Arc<GatewayState>>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    if !state.config.accepts_origin(&headers) {
-        return error(StatusCode::FORBIDDEN);
-    }
-    if headers.get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") {
-        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    }
-    let identity = match credential(&headers) {
-        Ok(token) => match authenticate(&state, &token).await {
-            Ok(identity) => identity,
-            Err(error) => return backend_error(error),
-        },
-        Err(_) => return error(StatusCode::UNAUTHORIZED),
-    };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Some(object) = value.as_object() else {
-        return error(StatusCode::BAD_REQUEST);
-    };
+/// One authenticated package request from the shell or the Store.
+/// Store install request: the OS downloads the package itself, so only the
+/// package URL and display hints travel over the wire.
+struct InstallRequest {
+    device: BrowserProfileId,
+    store_install: bool,
+    package_url: String,
+    expected_id: Option<String>,
+    title: String,
+    version: String,
+}
+
+fn parse_install_request(value: &serde_json::Value) -> Option<InstallRequest> {
+    let object = value.as_object()?;
     if object.keys().any(|key| {
-        key != "importVersion" && key != "files" && key != "device" && key != "installOrigin"
+        !matches!(
+            key.as_str(),
+            "importVersion"
+                | "device"
+                | "installOrigin"
+                | "packageUrl"
+                | "expectedId"
+                | "title"
+                | "version"
+        )
     }) {
-        return error(StatusCode::BAD_REQUEST);
+        return None;
+    }
+    if value.get("importVersion").and_then(|value| value.as_i64()) != Some(1) {
+        return None;
     }
     let store_install = match value.get("installOrigin") {
         None => false,
         Some(origin) if origin.as_str() == Some("store") => true,
-        Some(_) => return error(StatusCode::BAD_REQUEST),
+        Some(_) => return None,
     };
-    if value.get("importVersion").and_then(|v| v.as_i64()) != Some(1) {
-        return error(StatusCode::BAD_REQUEST);
-    }
-    let Some(device) = value
+    let device = value
         .get("device")
-        .and_then(|v| v.as_str())
-        .and_then(BrowserProfileId::parse)
-    else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    // Manual package-folder imports require Advanced. Store installs are the
-    // guided-mode exception: they are explicit, first-party UI actions and the
-    // package still passes signature and payload verification.
-    let Some(mode_repository) = state.os_mode.clone() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let user = identity.user_id;
-    let mode = match tokio::task::spawn_blocking(move || mode_repository.load(user, device)).await {
-        Ok(Ok(settings)) => settings.effective_mode(),
-        Ok(Err(_)) | Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
-    };
-    if !(mode.policy().can_install_apps() || store_install && mode.policy().is_guided()) {
-        return error(StatusCode::FORBIDDEN);
+        .and_then(|value| value.as_str())
+        .and_then(BrowserProfileId::parse)?;
+    let package_url = value.get("packageUrl")?.as_str()?.to_owned();
+    if package_url.is_empty() || package_url.len() > 2048 {
+        return None;
     }
-    // A policy can reserve installs for administrators.
-    if !state
-        .policies
-        .clone()
-        .is_none_or(|policies| policies.store_install_allowed(identity.user_id))
-        && !administrator(&state, identity.user_id).await
-    {
-        return error(StatusCode::FORBIDDEN);
-    }
-    let Some(files) = value.get("files").and_then(|v| v.as_array()) else {
-        return error(StatusCode::BAD_REQUEST);
+    let expected_id = match value.get("expectedId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(id) => {
+            let id = id.as_str()?;
+            if id.is_empty() || id.len() > 255 {
+                return None;
+            }
+            Some(id.to_owned())
+        }
     };
+    let title = value
+        .get("title")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(256)
+        .collect();
+    let version = value
+        .get("version")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(128)
+        .collect();
+    Some(InstallRequest {
+        device,
+        store_install,
+        package_url,
+        expected_id,
+        title,
+        version,
+    })
+}
+
+/// Decodes a store package document (`{packageVersion, files:[{path, content}]}`).
+fn parse_store_package(body: &[u8]) -> Option<Vec<crate::PackageUploadFile>> {
+    use base64::Engine;
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let object = value.as_object()?;
+    if object.get("packageVersion")?.as_i64()? != 1 {
+        return None;
+    }
+    let files = object.get("files")?.as_array()?;
     if files.is_empty() || files.len() > 2048 {
-        return error(StatusCode::BAD_REQUEST);
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut parsed = Vec::with_capacity(files.len());
+    for item in files {
+        let file = item.as_object()?;
+        let path = file.get("path")?.as_str()?;
+        if path.is_empty()
+            || path.len() > 1024
+            || path
+                .split('/')
+                .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+            || !seen.insert(path.to_owned())
+        {
+            return None;
+        }
+        let content = file.get("content")?.as_str()?;
+        if content.len() > 44 * 1024 * 1024 {
+            return None;
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(content)
+            .ok()?;
+        parsed.push(crate::PackageUploadFile {
+            path: path.to_owned(),
+            bytes,
+        });
+    }
+    Some(parsed)
+}
+
+struct PackageRequest {
+    files: Vec<crate::PackageUploadFile>,
+    device: BrowserProfileId,
+    store_install: bool,
+    preview_token: Option<String>,
+}
+
+/// Authenticates a package request. The shell Origin and content type are
+/// mandatory, exactly like the install endpoint.
+async fn package_identity(
+    state: &Arc<GatewayState>,
+    headers: &HeaderMap,
+) -> Result<ShellIdentity, Response> {
+    if !state.config.accepts_origin(headers) {
+        return Err(error(StatusCode::FORBIDDEN));
+    }
+    if headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
+        return Err(error(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+    }
+    let token = credential(headers).map_err(|_| error(StatusCode::UNAUTHORIZED))?;
+    authenticate(state, &token).await.map_err(backend_error)
+}
+
+/// Parses the bounded package envelope shared by preview and import.
+fn parse_package_request(
+    value: &serde_json::Value,
+    allow_preview_token: bool,
+) -> Option<PackageRequest> {
+    let object = value.as_object()?;
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "importVersion" | "files" | "device" | "installOrigin" | "previewToken"
+        ) || (!allow_preview_token && key == "previewToken")
+    }) {
+        return None;
+    }
+    if value.get("importVersion").and_then(|value| value.as_i64()) != Some(1) {
+        return None;
+    }
+    let store_install = match value.get("installOrigin") {
+        None => false,
+        Some(origin) if origin.as_str() == Some("store") => true,
+        Some(_) => return None,
+    };
+    let device = value
+        .get("device")
+        .and_then(|value| value.as_str())
+        .and_then(BrowserProfileId::parse)?;
+    let preview_token = match value.get("previewToken") {
+        None => None,
+        Some(token) => {
+            let token = token.as_str()?;
+            if token.is_empty()
+                || token.len() > 128
+                || !token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+            {
+                return None;
+            }
+            Some(token.to_owned())
+        }
+    };
+    let files = value.get("files")?.as_array()?;
+    if files.is_empty() || files.len() > 2048 {
+        return None;
     }
     let mut upload = Vec::with_capacity(files.len());
     for file in files {
-        let Some(entry) = file.as_object() else {
-            return error(StatusCode::BAD_REQUEST);
-        };
+        let entry = file.as_object()?;
         if entry.keys().any(|key| key != "path" && key != "content") {
-            return error(StatusCode::BAD_REQUEST);
+            return None;
         }
-        let Some(path) = entry.get("path").and_then(|v| v.as_str()) else {
-            return error(StatusCode::BAD_REQUEST);
-        };
+        let path = entry.get("path")?.as_str()?;
         if path.is_empty()
             || path.len() > 1024
             || path
                 .split('/')
                 .any(|segment| segment.is_empty() || segment == "." || segment == "..")
         {
-            return error(StatusCode::BAD_REQUEST);
+            return None;
         }
-        let Some(content) = entry.get("content").and_then(|v| v.as_str()) else {
-            return error(StatusCode::BAD_REQUEST);
-        };
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(content) else {
-            return error(StatusCode::BAD_REQUEST);
-        };
+        let content = entry.get("content")?.as_str()?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(content)
+            .ok()?;
         upload.push(crate::PackageUploadFile {
             path: path.to_owned(),
             bytes,
         });
     }
+    Some(PackageRequest {
+        files: upload,
+        device,
+        store_install,
+        preview_token,
+    })
+}
+
+/// Applies the OS mode and store-install policy to a package request.
+async fn package_request_allowed(
+    state: &Arc<GatewayState>,
+    identity: ShellIdentity,
+    device: BrowserProfileId,
+    store_install: bool,
+) -> Result<(), Response> {
+    // Manual package-folder imports require Advanced. Store installs are the
+    // guided-mode exception: they are explicit, first-party UI actions and the
+    // package still passes signature and payload verification.
+    let Some(mode_repository) = state.os_mode.clone() else {
+        return Err(error(StatusCode::SERVICE_UNAVAILABLE));
+    };
+    let user = identity.user_id;
+    let mode = match tokio::task::spawn_blocking(move || mode_repository.load(user, device)).await {
+        Ok(Ok(settings)) => settings.effective_mode(),
+        Ok(Err(_)) | Err(_) => return Err(error(StatusCode::SERVICE_UNAVAILABLE)),
+    };
+    if !(mode.policy().can_install_apps() || store_install && mode.policy().is_guided()) {
+        return Err(error(StatusCode::FORBIDDEN));
+    }
+    // A policy can reserve installs for administrators.
+    if !state
+        .policies
+        .clone()
+        .is_none_or(|policies| policies.store_install_allowed(identity.user_id))
+        && !administrator(state, identity.user_id).await
+    {
+        return Err(error(StatusCode::FORBIDDEN));
+    }
+    Ok(())
+}
+
+async fn app_preview(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let identity = match package_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(request) = parse_package_request(&value, false) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if let Err(response) =
+        package_request_allowed(&state, identity, request.device, request.store_install).await
+    {
+        return response;
+    }
+    let user_id = identity.user_id;
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    match tokio::task::spawn_blocking(move || apps.import_package(identity, upload)).await {
+    match tokio::task::spawn_blocking(move || apps.preview_package(identity, request.files)).await {
+        Ok(Ok(preview)) => {
+            // Native packages are installable once the trust policy and the
+            // sandbox path exist. Only a rejected native preview is a denial.
+            if preview.preview.runtime == "native" && !preview.preview.installable {
+                record_audit(
+                    &state,
+                    rumahl_core::AuditActor::User(user_id),
+                    rumahl_core::AuditAction::NativeExecutionDenied,
+                    rumahl_core::AuditOutcome::Denied,
+                    Some(&format!("native:{}", preview.preview.app_id)),
+                );
+            }
+            let mut response = axum::Json(preview).into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(crate::AppAccessError::Denied)) => {
+            let mut response = axum::Json(serde_json::json!({ "error": "denied" })).into_response();
+            *response.status_mut() = StatusCode::FORBIDDEN;
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => crate::app_error(error),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn app_import(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let identity = match package_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(request) = parse_package_request(&value, true) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if let Err(response) =
+        package_request_allowed(&state, identity, request.device, request.store_install).await
+    {
+        return response;
+    }
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let consent = request.preview_token;
+    match tokio::task::spawn_blocking(move || {
+        apps.import_package(identity, request.files, consent.as_deref())
+    })
+    .await
+    {
         Ok(Ok(app)) => {
             let mut response = axum::Json(serde_json::json!({
                 "importVersion": 1,
@@ -1303,9 +1559,511 @@ async fn app_import(
             secure_headers(&mut response);
             response
         }
+        // Container/native installs need a fresh signed-manifest preview.
+        Ok(Err(crate::AppAccessError::ConsentRequired)) => {
+            let mut response = axum::Json(serde_json::json!({
+                "error": "preview-required"
+            }))
+            .into_response();
+            *response.status_mut() = StatusCode::CONFLICT;
+            secure_headers(&mut response);
+            response
+        }
         Ok(Err(error)) => crate::app_error(error),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
+}
+
+/// Maps a provider failure to the stable code the shell translates.
+fn install_error_code(error: &crate::AppAccessError) -> &'static str {
+    match error {
+        crate::AppAccessError::Denied => "denied",
+        crate::AppAccessError::Unavailable => "unavailable",
+        crate::AppAccessError::ConsentRequired => "consent-required",
+    }
+}
+
+/// Runs the platform install for one job. The job already owns the uploaded
+/// files; preview decides whether consent is needed before anything installs.
+fn run_install_job(
+    apps: Arc<crate::AppAccess>,
+    job: String,
+    identity: ShellIdentity,
+    files: Vec<crate::PackageUploadFile>,
+    runtime: String,
+    token: Option<String>,
+) {
+    use crate::install_jobs::InstallPhase;
+    let jobs = apps.install_jobs.clone();
+    let user = identity.user_id;
+    jobs.set(&job, user, |state| {
+        state.phase = InstallPhase::Installing;
+        state.install_started = Some(std::time::Instant::now());
+        state.preview = None;
+    });
+    let consent = if runtime == "web" { None } else { token };
+    let import_apps = apps.clone();
+    let import_job = job.clone();
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || {
+            import_apps.import_package(identity, files, consent.as_deref())
+        })
+        .await;
+        match result {
+            Ok(Ok(app)) => {
+                jobs.set(&import_job, user, |state| {
+                    state.phase = InstallPhase::Done;
+                    state.app_id = app.id;
+                    state.title = app.title;
+                    state.version = app.version;
+                    state.error = None;
+                    state.finished = Some(std::time::Instant::now());
+                });
+                // The installed version changed; refresh the OS update state.
+                crate::store_scheduler::trigger(user);
+            }
+            Ok(Err(error)) => jobs.set(&import_job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some(install_error_code(&error).to_owned());
+                state.finished = Some(std::time::Instant::now());
+            }),
+            Err(_) => jobs.set(&import_job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some("unavailable".to_owned());
+                state.finished = Some(std::time::Instant::now());
+            }),
+        }
+    });
+}
+
+fn run_system_install(
+    apps: Arc<crate::AppAccess>,
+    job: String,
+    user: UserId,
+    files: Vec<crate::PackageUploadFile>,
+) {
+    use crate::install_jobs::InstallPhase;
+    let jobs = apps.install_jobs.clone();
+    let Some(expected_id) = jobs.expected_id(&job, user) else {
+        jobs.set(&job, user, |state| {
+            state.phase = InstallPhase::Failed;
+            state.error = Some("denied".to_owned());
+            state.finished = Some(std::time::Instant::now());
+        });
+        return;
+    };
+    jobs.set(&job, user, |state| {
+        state.phase = InstallPhase::Installing;
+        state.install_started = Some(std::time::Instant::now());
+    });
+    let import_job = job.clone();
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || {
+            apps.system_import_update(user, files, &expected_id)
+        })
+        .await;
+        match result {
+            Ok(Ok(app)) => {
+                jobs.set(&import_job, user, |state| {
+                    state.phase = InstallPhase::Done;
+                    state.app_id = app.id;
+                    state.title = app.title;
+                    state.version = app.version;
+                    state.error = None;
+                    state.finished = Some(std::time::Instant::now());
+                });
+                crate::store_scheduler::trigger(user);
+            }
+            Ok(Err(error)) => jobs.set(&import_job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some(install_error_code(&error).to_owned());
+                state.finished = Some(std::time::Instant::now());
+            }),
+            Err(_) => jobs.set(&import_job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some("unavailable".to_owned());
+                state.finished = Some(std::time::Instant::now());
+            }),
+        }
+    });
+}
+
+fn spawn_install_preview(apps: Arc<crate::AppAccess>, job: String, identity: ShellIdentity) {
+    use crate::install_jobs::InstallPhase;
+    let jobs = apps.install_jobs.clone();
+    let user = identity.user_id;
+    jobs.set(&job, user, |state| state.phase = InstallPhase::Verifying);
+    let Some(files) = jobs.take_files(&job, user) else {
+        jobs.set(&job, user, |state| {
+            state.phase = InstallPhase::Failed;
+            state.error = Some("files-missing".to_owned());
+            state.finished = Some(std::time::Instant::now());
+        });
+        return;
+    };
+    if jobs.is_system(&job, user) {
+        // OS update: the provider installs without a session and enforces
+        // update-only + web-only itself.
+        run_system_install(apps, job, user, files);
+        return;
+    }
+    tokio::spawn(async move {
+        let preview_apps = apps.clone();
+        let preview_files = files.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            preview_apps.preview_package(identity, preview_files)
+        })
+        .await;
+        let response = match result {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                jobs.set(&job, user, |state| {
+                    state.phase = InstallPhase::Failed;
+                    state.error = Some(install_error_code(&error).to_owned());
+                    state.finished = Some(std::time::Instant::now());
+                });
+                return;
+            }
+            Err(_) => {
+                jobs.set(&job, user, |state| {
+                    state.phase = InstallPhase::Failed;
+                    state.error = Some("unavailable".to_owned());
+                    state.finished = Some(std::time::Instant::now());
+                });
+                return;
+            }
+        };
+        let preview = response.preview.clone();
+        if let Some(expected) = jobs.expected_id(&job, user)
+            && expected != preview.app_id
+        {
+            jobs.set(&job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some("mismatch".to_owned());
+                state.finished = Some(std::time::Instant::now());
+            });
+            return;
+        }
+        jobs.set(&job, user, |state| {
+            state.app_id = preview.app_id.clone();
+            state.title = preview.title.clone();
+            state.version = preview.version.clone();
+        });
+        if !preview.installable {
+            jobs.set(&job, user, |state| {
+                state.phase = InstallPhase::Failed;
+                state.error = Some("not-installable".to_owned());
+                state.finished = Some(std::time::Instant::now());
+            });
+            return;
+        }
+        if preview.runtime != "web" {
+            jobs.set(&job, user, |state| {
+                state.phase = InstallPhase::ConsentRequired;
+                state.preview = Some(response);
+                state.files = Some(files);
+            });
+            return;
+        }
+        run_install_job(apps, job, identity, files, preview.runtime, None);
+    });
+}
+
+/// Downloads a package in the OS, then hands it to the preview/install step.
+fn spawn_download_install(
+    state: Arc<GatewayState>,
+    job: String,
+    identity: ShellIdentity,
+    request: InstallRequest,
+) {
+    use crate::install_jobs::InstallPhase;
+    let Some(apps) = state.apps.clone() else {
+        return;
+    };
+    let jobs = apps.install_jobs.clone();
+    let user = identity.user_id;
+    jobs.set(&job, user, |job| {
+        job.phase = InstallPhase::Downloading;
+        job.install_started = Some(std::time::Instant::now());
+    });
+    tokio::spawn(async move {
+        let allow_http = crate::store::developer_mode(
+            &state,
+            &identity,
+            Some(request.device.to_string().as_str()),
+        )
+        .await;
+        let Some(target) = crate::store::source_url(&request.package_url, allow_http) else {
+            jobs.set(&job, user, |job| {
+                job.phase = InstallPhase::Failed;
+                job.error = Some("invalid-url".to_owned());
+                job.finished = Some(std::time::Instant::now());
+            });
+            return;
+        };
+        let progress = jobs.clone();
+        let progress_job = job.clone();
+        let body = crate::store::fetch_remote_stream(
+            &state,
+            &identity,
+            &target,
+            "application/json",
+            48 * 1024 * 1024,
+            move |downloaded, total| {
+                progress.set_download(&progress_job, user, downloaded, total);
+            },
+        )
+        .await;
+        let body = match body {
+            Ok(body) => body,
+            Err(crate::store::RemoteFailure::Certificate(info)) => {
+                jobs.set(&job, user, |job| {
+                    job.phase = InstallPhase::Failed;
+                    job.error = Some("certificate".to_owned());
+                    job.certificate = Some((info.host, info.fingerprint));
+                    job.finished = Some(std::time::Instant::now());
+                });
+                return;
+            }
+            Err(failure) => {
+                let code = match failure {
+                    crate::store::RemoteFailure::NotFound => "not-found",
+                    crate::store::RemoteFailure::TooLarge => "too-large",
+                    _ => "unavailable",
+                };
+                jobs.set(&job, user, |job| {
+                    job.phase = InstallPhase::Failed;
+                    job.error = Some(code.to_owned());
+                    job.finished = Some(std::time::Instant::now());
+                });
+                return;
+            }
+        };
+        let Some(files) = parse_store_package(&body) else {
+            jobs.set(&job, user, |job| {
+                job.phase = InstallPhase::Failed;
+                job.error = Some("invalid-package".to_owned());
+                job.finished = Some(std::time::Instant::now());
+            });
+            return;
+        };
+        jobs.attach(&job, user, files);
+        spawn_install_preview(apps, job, identity);
+    });
+}
+
+/// Starts an automatic update from the OS scheduler (no shell interaction).
+pub(crate) async fn start_scheduled_update(
+    state: &Arc<GatewayState>,
+    user: UserId,
+    device: BrowserProfileId,
+    update: &serde_json::Value,
+) {
+    // The scheduler has no browser session; the provider installs this as an
+    // OS update (existing app, web-only) after verifying the manifest.
+    let identity = ShellIdentity {
+        user_id: user,
+        session_id: SessionId::new(),
+    };
+    let (Some(app_id), Some(title), Some(version), Some(package_url)) = (
+        update.get("appId").and_then(serde_json::Value::as_str),
+        update.get("title").and_then(serde_json::Value::as_str),
+        update.get("version").and_then(serde_json::Value::as_str),
+        update.get("packageUrl").and_then(serde_json::Value::as_str),
+    ) else {
+        return;
+    };
+    if package_request_allowed(state, identity, device, true)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let Some(apps) = state.apps.clone() else {
+        return;
+    };
+    if apps.install_jobs.active_for_app(user, app_id) {
+        return;
+    }
+    let job = apps
+        .install_jobs
+        .create(user, Some("store".to_owned()), true);
+    apps.install_jobs.set(&job, user, |state| {
+        state.title = title.to_owned();
+        state.version = version.to_owned();
+        state.app_id = app_id.to_owned();
+        state.expected_id = Some(app_id.to_owned());
+    });
+    spawn_download_install(
+        state.clone(),
+        job,
+        identity,
+        InstallRequest {
+            device,
+            store_install: true,
+            package_url: package_url.to_owned(),
+            expected_id: Some(app_id.to_owned()),
+            title: title.to_owned(),
+            version: version.to_owned(),
+        },
+    );
+}
+
+/// `POST /api/v1/shell/apps/install` — starts an OS-owned install job. The OS
+/// downloads the package itself; the shell only passes the URL and hints.
+async fn app_install_start(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let identity = match package_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(request) = parse_install_request(&value) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if let Err(response) =
+        package_request_allowed(&state, identity, request.device, request.store_install).await
+    {
+        return response;
+    }
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let job = apps.install_jobs.create(
+        identity.user_id,
+        request.store_install.then(|| "store".to_owned()),
+        false,
+    );
+    apps.install_jobs.set(&job, identity.user_id, |job| {
+        job.title = request.title.clone();
+        job.version = request.version.clone();
+        job.app_id = request.expected_id.clone().unwrap_or_default();
+        job.expected_id = request.expected_id.clone();
+    });
+    spawn_download_install(state.clone(), job.clone(), identity, request);
+    let mut response = axum::Json(apps.install_jobs.view(&job, identity.user_id)).into_response();
+    *response.status_mut() = StatusCode::ACCEPTED;
+    secure_headers(&mut response);
+    response
+}
+
+/// `GET /api/v1/shell/apps/install/{job}` — job progress and consent preview.
+async fn app_install_status(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(job): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    // GET polls carry no Origin/content type; credential + session is enough,
+    // exactly like the app catalog.
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(error) => return backend_error(error),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Some(view) = apps.install_jobs.view(&job, identity.user_id) else {
+        return error(StatusCode::NOT_FOUND);
+    };
+    let mut response = axum::Json(view).into_response();
+    secure_headers(&mut response);
+    response
+}
+
+/// `GET /api/v1/shell/apps/installs` — every active job (reconnect after reload).
+async fn app_install_active(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(error) => return backend_error(error),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let mut response = axum::Json(apps.install_jobs.active(identity.user_id)).into_response();
+    secure_headers(&mut response);
+    response
+}
+
+/// `POST /api/v1/shell/apps/install/{job}/confirm` — continues a parked job.
+async fn app_install_confirm(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(job): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::install_jobs::InstallPhase;
+    let identity = match package_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let jobs = apps.install_jobs.clone();
+    if jobs.phase(&job, identity.user_id) != Some(InstallPhase::ConsentRequired) {
+        return error(StatusCode::CONFLICT);
+    }
+    let Some(preview) = jobs.preview(&job, identity.user_id) else {
+        return error(StatusCode::CONFLICT);
+    };
+    let Some(files) = jobs.take_files(&job, identity.user_id) else {
+        return error(StatusCode::CONFLICT);
+    };
+    run_install_job(
+        apps.clone(),
+        job.clone(),
+        identity,
+        files,
+        preview.preview.runtime,
+        Some(preview.token),
+    );
+    let mut response = axum::Json(jobs.view(&job, identity.user_id)).into_response();
+    *response.status_mut() = StatusCode::ACCEPTED;
+    secure_headers(&mut response);
+    response
+}
+
+/// `POST /api/v1/shell/apps/install/{job}/cancel` — drops a queued/parked job.
+async fn app_install_cancel(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(job): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::install_jobs::InstallPhase;
+    let identity = match package_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let jobs = apps.install_jobs.clone();
+    // A running install cannot be cancelled safely; only queued/consent jobs.
+    if matches!(
+        jobs.phase(&job, identity.user_id),
+        Some(InstallPhase::Queued)
+            | Some(InstallPhase::Verifying)
+            | Some(InstallPhase::ConsentRequired)
+    ) {
+        jobs.remove(&job, identity.user_id);
+    }
+    let mut response =
+        axum::Json(serde_json::json!({ "installVersion": 1, "removed": true })).into_response();
+    secure_headers(&mut response);
+    response
 }
 
 async fn shell_fallback(
@@ -2664,6 +3422,18 @@ async fn recovery_host_action(
         .and_then(|value| value.as_str())
         .unwrap_or_default()
         .to_owned();
+    // Host maintenance can restart, wipe or power off the device. It is an
+    // administrator action, not something an ordinary session may request.
+    if !administrator(&state, identity.user_id).await {
+        record_audit(
+            &state,
+            rumahl_core::AuditActor::User(identity.user_id),
+            rumahl_core::AuditAction::Maintenance,
+            rumahl_core::AuditOutcome::Denied,
+            Some(&format!("host request: {action}")),
+        );
+        return error(StatusCode::FORBIDDEN);
+    }
     object.insert(
         "userId".into(),
         serde_json::json!(identity.user_id.to_string()),
@@ -3389,6 +4159,7 @@ mod tests {
                 title: "Weather".into(),
                 version: "1.0.0".into(),
                 launchable: true,
+                revoked: false,
                 capabilities: vec![],
                 runtime: "web".into(),
                 lifecycle: "on-demand".into(),
@@ -3989,6 +4760,13 @@ mod tests {
                 r#"{"action":"reboot","safeMode":"yes"}"#,
                 StatusCode::BAD_REQUEST,
             ),
+            // A valid maintenance action still needs an administrator role.
+            (
+                true,
+                "https://rumahl.dev",
+                r#"{"action":"backup"}"#,
+                StatusCode::FORBIDDEN,
+            ),
         ] {
             let mut request = Request::builder()
                 .method("POST")
@@ -4004,6 +4782,100 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), expected);
+        }
+    }
+
+    struct TestSessions;
+
+    impl crate::browser_auth::BrowserSessions for TestSessions {
+        fn login(
+            &self,
+            _username: &str,
+            _password: String,
+        ) -> Result<zeroize::Zeroizing<String>, crate::ShellBackendError> {
+            Ok(zeroize::Zeroizing::new("session-token".to_owned()))
+        }
+        fn reauthenticate(
+            &self,
+            _user_id: UserId,
+            password: String,
+        ) -> Result<(), crate::ShellBackendError> {
+            if password == "correct horse" {
+                Ok(())
+            } else {
+                Err(crate::ShellBackendError::Unauthorized)
+            }
+        }
+        fn logout(&self, _credential: &str) -> Result<(), crate::ShellBackendError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn lock_screen_unlock_requires_origin_session_and_the_password() {
+        let mut state = state(true, "https://weather.apps.rumahl.dev/widget");
+        state.browser_sessions = Some(Arc::new(TestSessions));
+        let app = router(state);
+        for (origin, cookie, content_type, body, expected) in [
+            (
+                None,
+                true,
+                "application/json",
+                r#"{"password":"correct horse"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Some("https://rumahl.dev"),
+                false,
+                "application/json",
+                r#"{"password":"correct horse"}"#,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                Some("https://rumahl.dev"),
+                true,
+                "text/plain",
+                r#"{"password":"correct horse"}"#,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ),
+            (
+                Some("https://rumahl.dev"),
+                true,
+                "application/json",
+                r#"{"password":""}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                Some("https://rumahl.dev"),
+                true,
+                "application/json",
+                r#"{"password":"wrong"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Some("https://rumahl.dev"),
+                true,
+                "application/json",
+                r#"{"password":"correct horse"}"#,
+                StatusCode::OK,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/shell/reauthenticate")
+                .header(CONTENT_TYPE, content_type);
+            if let Some(origin) = origin {
+                request = request.header(ORIGIN, origin);
+            }
+            if cookie {
+                request = request.header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"));
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{body}");
         }
     }
 

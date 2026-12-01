@@ -53,6 +53,33 @@ fn private_directory(path: &std::path::Path) -> Result<(), ServiceError> {
     Ok(())
 }
 
+/// The Host header may carry an explicit port when the appliance is reached
+/// through a forwarded non-default port (for example QEMU's 8443). The shell
+/// allowlist stores bare host names, so compare without the port while keeping
+/// IPv6 brackets intact.
+fn authority_without_port(authority: &str) -> &str {
+    if authority.starts_with('[')
+        && let Some(end) = authority.find(']')
+    {
+        return &authority[..=end];
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
+        _ => authority,
+    }
+}
+
+/// The host part of a public origin, without a forwarded port. The request's
+/// `Host` header is compared the same way, so a device reached through QEMU's
+/// `:8443` forward and a device on the default port both match.
+fn allowed_shell_authority(origin: &str) -> &str {
+    let authority = origin
+        .split_once("://")
+        .map(|(_, authority)| authority)
+        .unwrap_or(origin);
+    authority_without_port(authority.trim_end_matches('/'))
+}
+
 /// Device addresses published by rumahl-hosts.service. The platform sandbox
 /// blocks netlink, so interface enumeration is only a fallback for hosts that
 /// do not run that service.
@@ -305,7 +332,7 @@ async fn run() -> Result<(), ServiceError> {
     let allowed_authorities: Vec<String> = config
         .allowed_origins
         .iter()
-        .map(|origin| origin.as_str()[8..].trim_end_matches('/').to_owned())
+        .map(|origin| allowed_shell_authority(origin.as_str()).to_owned())
         .collect();
     // App hosts use per-host suffixes. RUMAHL_APP_HOST_SUFFIX keeps a single
     // explicit suffix for the primary host for backwards compatibility.
@@ -352,9 +379,32 @@ async fn run() -> Result<(), ServiceError> {
     // Administrative policies resolve from the identity store on every check.
     let policies: Arc<dyn rumahl_platform_web::PolicyEngine> =
         Arc::new(rumahl_platform_service::policy_engine::LocalPolicyEngine::open(&accounts)?);
+    // Revoked publishers are part of the trusted package store. A malformed
+    // configured store fails startup instead of silently dropping revocations.
+    let revoked_publishers = match std::env::var_os("RUMAHL_PACKAGE_TRUST_STORE") {
+        Some(path) if !path.is_empty() => match std::fs::read(&path) {
+            Ok(bytes) => {
+                let store =
+                    rumahl_app_packages::TrustStore::from_bytes(&bytes).map_err(|error| {
+                        std::io::Error::other(format!("trust store invalid: {error}"))
+                    })?;
+                store
+                    .revoked_publishers()
+                    .map(|publisher| publisher.as_str().to_owned())
+                    .collect::<Vec<_>>()
+            }
+            // A development image may intentionally ship no trust store. It
+            // has no publisher keys, so there is no revocation list either;
+            // installs still fail closed at verification.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        },
+        _ => Vec::new(),
+    };
     let apps_provider = apps::PersistentApps::open(&accounts, &platform, app_root)?
         .with_account_roles(&accounts)?
         .with_personal_files(personal_files.clone())
+        .with_revoked_publishers(revoked_publishers)
         // The displayed budget follows the same precedence as the enforced
         // one: an explicit deployment override, then the device policy.
         .with_storage_quota(match apps::storage_quota_override() {
@@ -559,17 +609,69 @@ async fn run() -> Result<(), ServiceError> {
                     );
                 }
                 let path = request.uri().path().to_owned();
+                if path == "/_rumahl/authorize" {
+                    let cookie = request
+                        .headers()
+                        .get("cookie")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned);
+                    let authorizer = apps.clone();
+                    let authorize_host = host.clone();
+                    return match tokio::task::spawn_blocking(move || {
+                        authorizer.authorize_container(&authorize_host, cookie.as_deref())
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::NO_CONTENT;
+                            response
+                        }
+                        // auth_request only forwards 401/403; a 404 would make
+                        // nginx turn a missing app cookie into a 500.
+                        Ok(Err(
+                            rumahl_platform_web::AppAccessError::Denied
+                            | rumahl_platform_web::AppAccessError::ConsentRequired,
+                        )) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::FORBIDDEN;
+                            response
+                        }
+                        Ok(Err(rumahl_platform_web::AppAccessError::Unavailable)) | Err(_) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                            response
+                        }
+                    };
+                }
                 let head = request.method() == axum::http::Method::HEAD;
                 let loader = apps.clone();
                 let load_host = host.clone();
                 return match tokio::task::spawn_blocking(move || loader.resource(&load_host, &path))
                     .await
                 {
-                    Ok(Ok(asset)) => {
+                    Ok(Ok(rumahl_platform_web::AppHostResponse::Asset(asset))) => {
                         let mut response = apps.asset_response(&host, asset);
                         if head {
                             *response.body_mut() = Body::empty();
                         }
+                        response
+                    }
+                    Ok(Ok(rumahl_platform_web::AppHostResponse::ContainerLaunch {
+                        location,
+                        cookie,
+                    })) => {
+                        let mut response = Response::new(Body::empty());
+                        *response.status_mut() = StatusCode::SEE_OTHER;
+                        let headers = response.headers_mut();
+                        if let Ok(value) = HeaderValue::from_str(&location) {
+                            headers.insert("location", value);
+                        }
+                        if let Ok(value) = HeaderValue::from_str(&cookie) {
+                            headers.insert("set-cookie", value);
+                        }
+                        headers.insert("cache-control", HeaderValue::from_static("no-store"));
+                        headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
                         response
                     }
                     Ok(Err(error)) => rumahl_platform_web::app_error(error),
@@ -578,7 +680,11 @@ async fn run() -> Result<(), ServiceError> {
                     ),
                 };
             }
-            if !allowed_authorities.iter().any(|allowed| allowed == &host) {
+            let shell_host = authority_without_port(&host);
+            if !allowed_authorities
+                .iter()
+                .any(|allowed| allowed == shell_host)
+            {
                 let mut response = Response::new(Body::empty());
                 *response.status_mut() = StatusCode::MISDIRECTED_REQUEST;
                 return response;
@@ -639,7 +745,7 @@ async fn run() -> Result<(), ServiceError> {
     };
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        result = serve_router(&socket, app, group) => result.map_err(|_| std::io::Error::other("gateway listener failed"))?,
+        result = serve_router(&socket, app, group) => result.map_err(|error| std::io::Error::other(format!("gateway listener failed: {error:?}")))?,
         _ = terminate.recv() => {},
         _ = tokio::signal::ctrl_c() => {},
     }
@@ -780,4 +886,48 @@ fn stylesheet_response(css: String) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{allowed_shell_authority, authority_without_port};
+
+    #[test]
+    fn authority_without_port_keeps_bare_hosts() {
+        assert_eq!(authority_without_port("rumahl.local"), "rumahl.local");
+        assert_eq!(authority_without_port("10.0.2.15"), "10.0.2.15");
+    }
+
+    #[test]
+    fn authority_without_port_strips_forwarded_ports() {
+        assert_eq!(authority_without_port("rumahl.local:8443"), "rumahl.local");
+        assert_eq!(authority_without_port("10.0.2.15:8443"), "10.0.2.15");
+        assert_eq!(authority_without_port("[fe80::1]:8443"), "[fe80::1]");
+    }
+
+    #[test]
+    fn forwarded_ports_do_not_block_the_shell_host() {
+        assert_eq!(
+            allowed_shell_authority("https://rumahl.local"),
+            "rumahl.local"
+        );
+        assert_eq!(
+            allowed_shell_authority("https://rumahl.local:8443"),
+            "rumahl.local"
+        );
+        assert_eq!(
+            allowed_shell_authority("https://localhost:8443/"),
+            "localhost"
+        );
+        assert_eq!(
+            allowed_shell_authority("https://[fe80::1]:8443"),
+            "[fe80::1]"
+        );
+    }
+
+    #[test]
+    fn authority_without_port_leaves_unbracketed_ipv6_alone() {
+        assert_eq!(authority_without_port("fe80::1"), "fe80::1");
+        assert_eq!(authority_without_port("[fe80::1]"), "[fe80::1]");
+    }
 }
