@@ -94,28 +94,46 @@ pub(crate) fn start(state: Arc<GatewayState>) {
         return;
     };
     handle.spawn(async move {
+        let mut failures = 0_u32;
         tokio::time::sleep(FIRST_REFRESH).await;
         loop {
             match refresh().await {
-                Ok(result) => eprintln!(
-                    "store trust: version {} ({} publisher keys, {} catalog keys, expires {})",
-                    result.get("version").and_then(Value::as_u64).unwrap_or(0),
-                    result
-                        .get("publisherKeys")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    result
-                        .get("catalogKeys")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0),
-                    result
-                        .get("expires")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown"),
-                ),
-                Err(_) => eprintln!("store trust: refresh failed, keeping the last verified store"),
+                Ok(result) => {
+                    failures = 0;
+                    eprintln!(
+                        "store trust: version {} ({} publisher keys, {} catalog keys, expires {})",
+                        result.get("version").and_then(Value::as_u64).unwrap_or(0),
+                        result
+                            .get("publisherKeys")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        result
+                            .get("catalogKeys")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        result
+                            .get("expires")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown"),
+                    );
+                }
+                Err(_) => {
+                    failures = failures.saturating_add(1);
+                    eprintln!(
+                        "store trust: refresh failed ({failures}), keeping the last verified store"
+                    );
+                }
             }
-            tokio::time::sleep(REFRESH_INTERVAL).await;
+            // A transient cache mismatch recovers quickly; a persistent outage
+            // backs off to the normal interval.
+            let delay = if failures == 0 {
+                REFRESH_INTERVAL
+            } else if failures < 6 {
+                Duration::from_secs(5 * 60)
+            } else {
+                REFRESH_INTERVAL
+            };
+            tokio::time::sleep(delay).await;
         }
     });
 }
