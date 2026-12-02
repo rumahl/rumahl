@@ -51,6 +51,7 @@ struct Config {
     store_root_keys: PathBuf,
     store_trust_dir: PathBuf,
     package_trust_store: PathBuf,
+    store_catalog_keys: PathBuf,
     installer: PathBuf,
     installer_status_dir: PathBuf,
     platform_uid: u32,
@@ -254,6 +255,7 @@ fn serve(
             }),
         },
         "store-trust-install" => store_trust_install(config, &value),
+        "store-catalog-verify" => store_catalog_verify(config, &value),
         "installer-status" => installer_status(config),
         "installer-start" => match installer_start(config, &value) {
             Ok(value) => value,
@@ -1515,6 +1517,91 @@ fn installer_start(
     Ok(serde_json::json!({ "ok": true, "disk": name }))
 }
 
+/// Verifies the official catalog signature against the catalog keys authorized
+/// by the root-signed trust metadata, with a built-in bootstrap key.
+fn store_catalog_verify(config: &Config, value: &serde_json::Value) -> serde_json::Value {
+    let document = value
+        .get("document")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let signature = value
+        .get("signature")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if document.is_empty()
+        || signature.is_empty()
+        || document.len() > 2 * 1024 * 1024
+        || signature.len() > 16 * 1024
+    {
+        return serde_json::json!({ "ok": false, "error": "invalid-request" });
+    }
+    let state_path = config.store_trust_dir.join("state.json");
+    let catalog_state_path = config.store_trust_dir.join("catalog-state.json");
+    let keys = match std::fs::read(&state_path)
+        .ok()
+        .and_then(|bytes| rumahl_app_packages::store_trust::catalog_keys(&bytes).ok())
+        .filter(|keys| !keys.is_empty())
+    {
+        Some(keys) => keys,
+        None => match std::fs::read(&config.store_catalog_keys)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<CatalogKeysFile>(&bytes).ok())
+        {
+            Some(file) => file.catalog_keys,
+            None => {
+                return serde_json::json!({ "ok": false, "error": "untrusted", "detail": "no catalog keys" });
+            }
+        },
+    };
+    let stored = std::fs::read(&catalog_state_path).ok();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    match rumahl_app_packages::store_trust::verify_catalog(
+        document.as_bytes(),
+        signature.as_bytes(),
+        &keys,
+        stored.as_deref(),
+        now,
+    ) {
+        Ok(verified) => {
+            let state = match rumahl_app_packages::store_trust::catalog_state(&verified, now) {
+                Ok(state) => state,
+                Err(error) => {
+                    return serde_json::json!({ "ok": false, "error": "invalid", "detail": error.to_string() });
+                }
+            };
+            match atomic_write(&catalog_state_path, &state, 0o644) {
+                Ok(()) => serde_json::json!({
+                    "ok": true,
+                    "version": verified.version,
+                    "expires": verified.expires,
+                }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "error": "io", "detail": error.to_string() })
+                }
+            }
+        }
+        Err(error) => {
+            let code = match &error {
+                rumahl_app_packages::store_trust::StoreTrustError::Rollback { .. } => "rollback",
+                rumahl_app_packages::store_trust::StoreTrustError::VersionReuse => "version-reuse",
+                rumahl_app_packages::store_trust::StoreTrustError::Expired => "expired",
+                _ => "invalid",
+            };
+            serde_json::json!({ "ok": false, "error": code, "detail": error.to_string() })
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogKeysFile {
+    #[serde(default)]
+    catalog_keys: Vec<rumahl_app_packages::store_trust::CatalogKey>,
+}
+
 /// Verifies the root-signed store metadata and replaces the runtime trust
 /// store. The platform only supplies bytes; the trust decision stays with root.
 fn store_trust_install(config: &Config, value: &serde_json::Value) -> serde_json::Value {
@@ -2081,6 +2168,7 @@ fn parse_args(
     let mut store_root_keys = None;
     let mut store_trust_dir = None;
     let mut package_trust_store = None;
+    let mut store_catalog_keys = None;
     let mut platform_user = None;
     let mut socket_group = Some("rumahl-runtime-control".to_owned());
     let mut arguments = arguments.into_iter();
@@ -2107,6 +2195,7 @@ fn parse_args(
             "--store-root-keys" => store_root_keys = Some(PathBuf::from(value)),
             "--store-trust-dir" => store_trust_dir = Some(PathBuf::from(value)),
             "--package-trust-store" => package_trust_store = Some(PathBuf::from(value)),
+            "--store-catalog-keys" => store_catalog_keys = Some(PathBuf::from(value)),
             "--platform-user" => {
                 platform_user = Some(value.into_string().map_err(|_| "non-UTF-8 platform user")?);
             }
@@ -2144,6 +2233,7 @@ fn parse_args(
         store_root_keys: store_root_keys.ok_or("missing --store-root-keys")?,
         store_trust_dir: store_trust_dir.ok_or("missing --store-trust-dir")?,
         package_trust_store: package_trust_store.ok_or("missing --package-trust-store")?,
+        store_catalog_keys: store_catalog_keys.ok_or("missing --store-catalog-keys")?,
         platform_uid,
         socket_gid,
     })
@@ -2173,6 +2263,7 @@ mod tests {
             store_root_keys: root.join("store-root-keys.json"),
             store_trust_dir: root.join("store-trust"),
             package_trust_store: root.join("package-trust-store.json"),
+            store_catalog_keys: root.join("store-catalog-keys.json"),
             platform_uid: 0,
             socket_gid: None,
         }

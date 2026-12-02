@@ -53,6 +53,11 @@ const TRUST_FORMAT_VERSION: u32 = 1;
 const MAX_TRUST_ENTRIES: usize = 512;
 const MAX_TRUST_FILE_BYTES: u64 = 256 * 1024;
 const TLS_TIMEOUT: Duration = Duration::from_secs(10);
+/// The only source whose catalog signature is mandatory. Community stores are
+/// user-chosen and stay unverified.
+const OFFICIAL_CATALOG: &str = crate::store_sources::OFFICIAL_STORE_URL;
+const OFFICIAL_CATALOG_SIGNATURE: &str = "https://store.rumahl.com/api/catalog-signature";
+const MAX_SIGNATURE_BYTES: usize = 64 * 1024;
 /// Serializes trust-file writes in this process.
 static TRUST_WRITE: Mutex<()> = Mutex::new(());
 
@@ -556,6 +561,7 @@ pub(crate) enum RemoteFailure {
     Unavailable,
     BadGateway,
     TooLarge,
+    Untrusted,
 }
 
 fn remote_error(failure: RemoteFailure) -> Response {
@@ -565,6 +571,7 @@ fn remote_error(failure: RemoteFailure) -> Response {
         RemoteFailure::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE),
         RemoteFailure::BadGateway => error(StatusCode::BAD_GATEWAY),
         RemoteFailure::TooLarge => error(StatusCode::PAYLOAD_TOO_LARGE),
+        RemoteFailure::Untrusted => error(StatusCode::BAD_GATEWAY),
     }
 }
 
@@ -655,6 +662,49 @@ async fn open_remote(
     })
 }
 
+/// Fetches the detached signature and asks the root broker to verify the
+/// catalog version, expiry and signature. Only the official store is checked;
+/// community sources are user-chosen and unverified by design.
+async fn verify_official_catalog(
+    state: &Arc<GatewayState>,
+    identity: &ShellIdentity,
+    document: &[u8],
+) -> Result<(), RemoteFailure> {
+    let target = Url::parse(OFFICIAL_CATALOG_SIGNATURE).map_err(|_| RemoteFailure::Unavailable)?;
+    let OpenRemote { response, .. } = open_remote(
+        state,
+        identity,
+        &target,
+        "application/json",
+        MAX_SIGNATURE_BYTES,
+    )
+    .await?;
+    let signature = response
+        .bytes()
+        .await
+        .map_err(|_| RemoteFailure::Unavailable)?;
+    if signature.len() > MAX_SIGNATURE_BYTES {
+        return Err(RemoteFailure::TooLarge);
+    }
+    let document = String::from_utf8(document.to_vec()).map_err(|_| RemoteFailure::Untrusted)?;
+    let signature = String::from_utf8(signature.to_vec()).map_err(|_| RemoteFailure::Untrusted)?;
+    let response = tokio::task::spawn_blocking(move || {
+        crate::host_config::request(&serde_json::json!({
+            "op": "store-catalog-verify",
+            "document": document,
+            "signature": signature,
+        }))
+    })
+    .await
+    .map_err(|_| RemoteFailure::Unavailable)?
+    .map_err(|_| RemoteFailure::Unavailable)?;
+    if response.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(RemoteFailure::Untrusted)
+    }
+}
+
 pub(crate) async fn fetch_remote(
     state: &Arc<GatewayState>,
     identity: &ShellIdentity,
@@ -673,6 +723,9 @@ pub(crate) async fn fetch_remote(
         Ok(_) => return Err(RemoteFailure::TooLarge),
         Err(_) => return Err(RemoteFailure::Unavailable),
     };
+    if target.as_str() == OFFICIAL_CATALOG {
+        verify_official_catalog(state, identity, &bytes).await?;
+    }
     Ok(RemoteResponse {
         bytes,
         content_type,

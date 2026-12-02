@@ -77,10 +77,16 @@ install already trusted packages.
 
 ## Catalog signing
 
-`catalogKeys` in the trust metadata authorizes the keys that will sign
-`store.json` (`store.sig.json`). The catalog signature and its anti-rollback
-(`catalogVersion`, `expires`) are the next increment; the root-signed metadata
-already authorizes the key, so rotating it does not need an OS update.
+`catalogKeys` in the trust metadata authorizes the keys that sign `store.json`
+(`store.sig.json`). The signature covers the exact bytes; the catalog carries a
+monotonic `catalogVersion` and a 30-day `expires`.
+
+The device verifies the official catalog in the fetch bridge (`fetch_remote`)
+and in the scheduler: it fetches `/api/catalog-signature`, asks the root broker
+to verify the signature, version and expiry, and rejects a rollback or an
+expired catalog. The broker keeps the accepted `catalog-state.json` under
+`/var/lib/rumahl/store-trust/`. Community sources are user-chosen and are not
+verified.
 
 ## Operations
 

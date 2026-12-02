@@ -35,12 +35,11 @@ struct TrustDocument {
     revoked_publishers: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-#[allow(dead_code)] // consumed by catalog signature verification in the next increment
-struct CatalogKey {
-    key_id: String,
-    public_key: String,
+pub struct CatalogKey {
+    pub key_id: String,
+    pub public_key: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -79,6 +78,8 @@ struct StoredState {
     sha256: String,
     checked_at: u64,
     expires: String,
+    #[serde(default)]
+    catalog_keys: Vec<CatalogKey>,
 }
 
 /// Result of a verified install: serialized runtime store and anti-rollback state.
@@ -296,6 +297,7 @@ fn evaluate(
         sha256,
         checked_at: now,
         expires: document.expires.clone(),
+        catalog_keys: document.catalog_keys.clone(),
     };
     Ok((store, state, document))
 }
@@ -342,6 +344,123 @@ pub fn install(
         publisher_keys,
         catalog_keys: document.catalog_keys.len(),
     })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogState {
+    pub format_version: u32,
+    pub version: u64,
+    pub sha256: String,
+    pub checked_at: u64,
+    pub expires: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogHeader {
+    catalog_version: u64,
+    expires: String,
+}
+
+#[derive(Debug)]
+pub struct CatalogVerified {
+    pub version: u64,
+    pub expires: String,
+    pub sha256: String,
+}
+
+/// Verifies the signed catalog for the official store and returns the new
+/// anti-rollback state. `catalog_keys` come from the root-signed trust state.
+pub fn verify_catalog(
+    document: &[u8],
+    signature: &[u8],
+    catalog_keys: &[CatalogKey],
+    stored: Option<&[u8]>,
+    now: u64,
+) -> Result<CatalogVerified, StoreTrustError> {
+    let envelope: SignatureEnvelope = serde_json::from_slice(signature)
+        .map_err(|_| StoreTrustError::Invalid("catalog signature is malformed"))?;
+    if envelope.format_version != 1 {
+        return Err(StoreTrustError::Invalid(
+            "unsupported catalog signature format",
+        ));
+    }
+    let key = catalog_keys
+        .iter()
+        .find(|key| key.key_id == envelope.key_id)
+        .ok_or(StoreTrustError::Invalid(
+            "catalog signing key is not authorized",
+        ))?;
+    let public = URL_SAFE_NO_PAD
+        .decode(&key.public_key)
+        .map_err(|_| StoreTrustError::Invalid("catalog signing key is malformed"))?;
+    let public: [u8; 32] = public
+        .try_into()
+        .map_err(|_| StoreTrustError::Invalid("catalog signing key is malformed"))?;
+    let verifying = VerifyingKey::from_bytes(&public)
+        .map_err(|_| StoreTrustError::Invalid("catalog signing key is invalid"))?;
+    let signature_bytes = URL_SAFE_NO_PAD
+        .decode(&envelope.signature)
+        .map_err(|_| StoreTrustError::Invalid("catalog signature is malformed"))?;
+    let signature_bytes: [u8; 64] = signature_bytes
+        .try_into()
+        .map_err(|_| StoreTrustError::Invalid("catalog signature is malformed"))?;
+    verifying
+        .verify(document, &Signature::from_bytes(&signature_bytes))
+        .map_err(|_| StoreTrustError::Invalid("invalid catalog signature"))?;
+
+    let header: CatalogHeader = serde_json::from_slice(document)
+        .map_err(|_| StoreTrustError::Invalid("catalog header is malformed"))?;
+    if header.catalog_version < 1 {
+        return Err(StoreTrustError::Invalid("catalog version is missing"));
+    }
+    let expires = parse_timestamp(&header.expires)
+        .ok_or(StoreTrustError::Invalid("catalog expiry is malformed"))?;
+    if expires <= now {
+        return Err(StoreTrustError::Expired);
+    }
+    let sha256 = Sha256::digest(document)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    if let Some(bytes) = stored {
+        let stored: CatalogState = serde_json::from_slice(bytes)
+            .map_err(|_| StoreTrustError::Invalid("stored catalog state is corrupt"))?;
+        if header.catalog_version < stored.version {
+            return Err(StoreTrustError::Rollback {
+                stored: stored.version,
+                offered: header.catalog_version,
+            });
+        }
+        if header.catalog_version == stored.version && sha256 != stored.sha256 {
+            return Err(StoreTrustError::VersionReuse);
+        }
+    }
+    Ok(CatalogVerified {
+        version: header.catalog_version,
+        expires: header.expires,
+        sha256,
+    })
+}
+
+/// Reads the catalog keys authorized by the last verified trust document.
+pub fn catalog_keys(state: &[u8]) -> Result<Vec<CatalogKey>, StoreTrustError> {
+    let state: StoredState = serde_json::from_slice(state)
+        .map_err(|_| StoreTrustError::Invalid("stored state is corrupt"))?;
+    Ok(state.catalog_keys)
+}
+
+/// Serializes the accepted catalog state for the broker to write.
+pub fn catalog_state(verified: &CatalogVerified, now: u64) -> Result<Vec<u8>, StoreTrustError> {
+    serde_json::to_vec_pretty(&CatalogState {
+        format_version: 1,
+        version: verified.version,
+        sha256: verified.sha256.clone(),
+        checked_at: now,
+        expires: verified.expires.clone(),
+    })
+    .map_err(|_| StoreTrustError::Invalid("cannot serialize catalog state"))
 }
 
 #[cfg(test)]
@@ -541,5 +660,103 @@ mod tests {
         assert_eq!(state["version"], 5);
         let store: serde_json::Value = serde_json::from_slice(&installed.store).unwrap();
         assert!(store["keys"].as_array().is_some_and(|keys| keys.len() == 2));
+    }
+
+    fn catalog_signing() -> SigningKey {
+        SigningKey::from_bytes(&[7_u8; 32])
+    }
+
+    fn catalog_keys(signing: &SigningKey) -> Vec<CatalogKey> {
+        vec![CatalogKey {
+            key_id: "catalog-1".to_owned(),
+            public_key: URL_SAFE_NO_PAD.encode(signing.verifying_key().as_bytes()),
+        }]
+    }
+
+    fn catalog_document(version: u64, expires: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "storeVersion": 1,
+            "catalogVersion": version,
+            "expires": expires,
+            "apps": []
+        }))
+        .unwrap()
+    }
+
+    fn catalog_envelope(signing: &SigningKey, bytes: &[u8]) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "formatVersion": 1,
+            "keyId": "catalog-1",
+            "signature": URL_SAFE_NO_PAD.encode(signing.sign(bytes).to_bytes()),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_signed_catalog_verifies_and_carries_anti_rollback_state() {
+        let signing = catalog_signing();
+        let bytes = catalog_document(7, "2027-01-01T00:00:00Z");
+        let verified = verify_catalog(
+            &bytes,
+            &catalog_envelope(&signing, &bytes),
+            &catalog_keys(&signing),
+            None,
+            1_700_000_000,
+        )
+        .unwrap();
+        assert_eq!(verified.version, 7);
+        let state = catalog_state(&verified, 1_700_000_000).unwrap();
+        let state: CatalogState = serde_json::from_slice(&state).unwrap();
+        assert_eq!(state.version, 7);
+
+        let older = catalog_document(6, "2027-01-01T00:00:00Z");
+        assert!(matches!(
+            verify_catalog(
+                &older,
+                &catalog_envelope(&signing, &older),
+                &catalog_keys(&signing),
+                Some(&serde_json::to_vec(&state).unwrap()),
+                1_700_000_000
+            ),
+            Err(StoreTrustError::Rollback { .. })
+        ));
+        let reused = catalog_document(7, "2027-01-02T00:00:00Z");
+        assert!(matches!(
+            verify_catalog(
+                &reused,
+                &catalog_envelope(&signing, &reused),
+                &catalog_keys(&signing),
+                Some(&serde_json::to_vec(&state).unwrap()),
+                1_700_000_000
+            ),
+            Err(StoreTrustError::VersionReuse)
+        ));
+    }
+
+    #[test]
+    fn catalog_signatures_must_come_from_an_authorized_key() {
+        let signing = catalog_signing();
+        let bytes = catalog_document(1, "2027-01-01T00:00:00Z");
+        assert!(
+            verify_catalog(
+                &bytes,
+                &catalog_envelope(&SigningKey::from_bytes(&[6_u8; 32]), &bytes),
+                &catalog_keys(&signing),
+                None,
+                1_700_000_000,
+            )
+            .is_err()
+        );
+        let expired = catalog_document(1, "2020-01-01T00:00:00Z");
+        assert!(matches!(
+            verify_catalog(
+                &expired,
+                &catalog_envelope(&signing, &expired),
+                &catalog_keys(&signing),
+                None,
+                1_700_000_000
+            ),
+            Err(StoreTrustError::Expired)
+        ));
     }
 }
