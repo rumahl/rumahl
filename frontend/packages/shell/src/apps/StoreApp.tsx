@@ -1510,6 +1510,11 @@ export function StoreApp() {
     confirmStoreInstall(consentJob.key, !installConsent.response.preview.signed);
   };
 
+  const permissionLabel = (value: string): string => {
+    const tail = value.replace(/^com\.rumahl\.(os\.)?/, "").replace(/[._-]+/g, " ").trim();
+    return tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : value;
+  };
+
   const previewWarning = (code: string): string => {
     switch (code) {
       case "container-network-egress": return t("store.installPreviewWarningEgress");
@@ -1812,7 +1817,7 @@ export function StoreApp() {
           <div className="store-install-preview__section">
             <strong>{t("store.installPreviewPermissions")}</strong>
             {installConsent.response.preview.permissions.length
-              ? <ul>{installConsent.response.preview.permissions.map((permission) => <li key={permission.permission}><code>{permission.permission}</code> · {permission.scope}{permission.required ? ` · ${t("store.installPreviewRequired")}` : ""}{permission.reason ? ` — ${permission.reason}` : ""}</li>)}</ul>
+              ? <ul>{installConsent.response.preview.permissions.map((permission) => <li key={permission.permission}><span title={permission.permission}>{permissionLabel(permission.permission)}</span> · {permission.scope}{permission.required ? ` · ${t("store.installPreviewRequired")}` : ""}{permission.reason ? ` — ${permission.reason}` : ""}</li>)}</ul>
               : <p>{t("store.installPreviewNoPermissions")}</p>}
           </div>
           {installConsent.response.preview.settings.length ? <div className="store-install-preview__section">
