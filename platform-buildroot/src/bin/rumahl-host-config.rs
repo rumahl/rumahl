@@ -46,6 +46,7 @@ struct Config {
     network_dir: PathBuf,
     iwd_dir: PathBuf,
     nft: PathBuf,
+    docker: PathBuf,
     system_update: PathBuf,
     update_dir: PathBuf,
     store_root_keys: PathBuf,
@@ -97,6 +98,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.lock().map_err(|_| "state lock poisoned")?;
         write_all_app_confs(&config, &state)?;
         publish_ports(&config, &state)?;
+    }
+    if let Err(error) = sync_egress(&config) {
+        eprintln!("host config: app egress rules not updated: {error}");
     }
     if let Err(error) = refresh_tls(&config) {
         eprintln!("host config: TLS refresh skipped: {error}");
@@ -198,6 +202,10 @@ fn serve(
                 Ok(()) => serde_json::json!({ "ok": true }),
                 Err(error) => serde_json::json!({ "ok": false, "error": error.to_string() }),
             }
+        }
+        "sync-egress" => {
+            let synced = sync_egress(config).is_ok();
+            serde_json::json!({ "ok": synced })
         }
         "network" => {
             let interfaces = physical_interfaces();
@@ -1880,6 +1888,161 @@ fn nft_script(state: &State) -> String {
     script
 }
 
+/// One container reach as reported by Docker: the network name and the
+/// outbound mode written by the runtime supervisor.
+struct AppEgress {
+    mode: String,
+    network: String,
+}
+
+/// Collects the reach of every managed container. Stopped containers are
+/// included so their rules exist before the container is started.
+fn app_egress(config: &Config) -> io::Result<Vec<AppEgress>> {
+    let output = docker_output(
+        config,
+        [
+            "ps",
+            "-a",
+            "--filter",
+            "label=com.rumahl.managed=true",
+            "--format",
+            "{{.Label \"com.rumahl.network.mode\"}}|{{.Label \"com.rumahl.network\"}}",
+        ],
+    )?;
+    let mut egress = Vec::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((mode, network)) = line.split_once('|') else {
+            return Err(io::Error::other("unexpected docker ps output"));
+        };
+        // Containers created before scoped permissions existed have no label
+        // and keep the historical broad reach.
+        let mode = if mode.is_empty() { "full" } else { mode };
+        match mode {
+            "none" | "full" | "internet" | "local" => {}
+            _ => return Err(io::Error::other("unknown app network mode")),
+        }
+        if network.is_empty() && mode != "none" {
+            return Err(io::Error::other("app container has no network"));
+        }
+        egress.push(AppEgress {
+            mode: mode.to_owned(),
+            network: network.to_owned(),
+        });
+    }
+    Ok(egress)
+}
+
+fn docker_output<I, S>(config: &Config, arguments: I) -> io::Result<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let output = Command::new(&config.docker)
+        .args(arguments)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "docker exited with {}",
+            output.status
+        )));
+    }
+    if output.stdout.len() > 64 * 1024 {
+        return Err(io::Error::other("docker output too large"));
+    }
+    String::from_utf8(output.stdout).map_err(|_| io::Error::other("docker output is not UTF-8"))
+}
+
+/// IPv4 subnets of one managed app network. IPv6 is skipped: the app bridges
+/// are IPv4-only unless an administrator enabled Docker IPv6.
+fn network_subnets(config: &Config, network: &str) -> io::Result<Vec<String>> {
+    if network.is_empty() || network.len() > 63 {
+        return Err(io::Error::other("invalid app network"));
+    }
+    let format = "{{range .IPAM.Config}}{{.Subnet}} {{end}}";
+    let output = docker_output(config, ["network", "inspect", "--format", format, network])?;
+    let mut subnets = Vec::new();
+    for value in output.split_whitespace() {
+        let Some((address, prefix)) = value.split_once('/') else {
+            continue;
+        };
+        let Ok(address) = address.parse::<Ipv4Addr>() else {
+            // Docker reports IPv6 subnets here as well; they are not enforced.
+            continue;
+        };
+        let prefix = prefix
+            .parse::<u8>()
+            .map_err(|_| io::Error::other("invalid docker subnet"))?;
+        if prefix > 32 {
+            return Err(io::Error::other("invalid docker subnet"));
+        }
+        subnets.push(format!("{address}/{prefix}"));
+    }
+    if subnets.is_empty() {
+        return Err(io::Error::other("app network has no IPv4 subnet"));
+    }
+    Ok(subnets)
+}
+
+/// Builds the nft transaction for scoped app reach. `internet` apps may not
+/// reach private, link-local or multicast destinations; `local` apps may not
+/// reach public ones. Both sets are replaced atomically.
+fn egress_script(internet: &[String], local: &[String]) -> String {
+    let mut script = String::from("flush set inet rumahl egress_internet\n");
+    script.push_str("flush set inet rumahl egress_local\n");
+    for (set, subnets) in [("egress_internet", internet), ("egress_local", local)] {
+        if subnets.is_empty() {
+            continue;
+        }
+        let list = subnets.join(", ");
+        script.push_str(&format!("add element inet rumahl {set} {{ {list} }}\n"));
+    }
+    script
+}
+
+/// Reconciles the host firewall with the reach of every managed container.
+fn sync_egress(config: &Config) -> io::Result<()> {
+    let egress = app_egress(config)?;
+    let mut internet = Vec::new();
+    let mut local = Vec::new();
+    for app in &egress {
+        let target = match app.mode.as_str() {
+            "internet" => &mut internet,
+            "local" => &mut local,
+            _ => continue,
+        };
+        for subnet in network_subnets(config, &app.network)? {
+            if !target.contains(&subnet) {
+                target.push(subnet);
+            }
+        }
+    }
+    internet.sort_unstable();
+    local.sort_unstable();
+    let script = egress_script(&internet, &local);
+    let path = config.state_dir.join("app-egress.nft");
+    atomic_write(&path, script.as_bytes(), 0o600)?;
+    let status = Command::new(&config.nft)
+        .arg("-f")
+        .arg(&path)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("nft exited with {status}")))
+    }
+}
+
 /// Publish the route table and the matching firewall set.
 ///
 /// A missing or unloaded nftables table must not fail port allocation: apps
@@ -2161,6 +2324,7 @@ fn parse_args(
     let mut network_dir = None;
     let mut iwd_dir = None;
     let mut nft = None;
+    let mut docker = None;
     let mut system_update = None;
     let mut update_dir = None;
     let mut installer = None;
@@ -2188,6 +2352,7 @@ fn parse_args(
             "--network-dir" => network_dir = Some(PathBuf::from(value)),
             "--iwd-dir" => iwd_dir = Some(PathBuf::from(value)),
             "--nft" => nft = Some(PathBuf::from(value)),
+            "--docker" => docker = Some(PathBuf::from(value)),
             "--system-update" => system_update = Some(PathBuf::from(value)),
             "--update-dir" => update_dir = Some(PathBuf::from(value)),
             "--installer" => installer = Some(PathBuf::from(value)),
@@ -2226,6 +2391,7 @@ fn parse_args(
         network_dir: network_dir.ok_or("missing --network-dir")?,
         iwd_dir: iwd_dir.ok_or("missing --iwd-dir")?,
         nft: nft.ok_or("missing --nft")?,
+        docker: docker.ok_or("missing --docker")?,
         system_update: system_update.ok_or("missing --system-update")?,
         update_dir: update_dir.ok_or("missing --update-dir")?,
         installer: installer.ok_or("missing --installer")?,
@@ -2256,6 +2422,7 @@ mod tests {
             network_dir: root.join("network"),
             iwd_dir: root.join("iwd"),
             nft: root.join("nft"),
+            docker: root.join("docker"),
             system_update: root.join("system-update"),
             update_dir: root.join("updates"),
             installer: root.join("installer"),
@@ -2341,6 +2508,86 @@ mod tests {
             nft_script(&state),
             "flush set inet rumahl app_ports\nadd element inet rumahl app_ports { 30001, 30443 }\n"
         );
+    }
+
+    #[test]
+    fn egress_script_replaces_both_scoped_sets() {
+        assert_eq!(
+            egress_script(&[], &[]),
+            "flush set inet rumahl egress_internet\nflush set inet rumahl egress_local\n"
+        );
+        assert_eq!(
+            egress_script(
+                &["172.20.0.0/16".to_owned()],
+                &["172.21.0.0/16".to_owned(), "172.22.0.0/16".to_owned()]
+            ),
+            "flush set inet rumahl egress_internet\nflush set inet rumahl egress_local\n\
+             add element inet rumahl egress_internet { 172.20.0.0/16 }\n\
+             add element inet rumahl egress_local { 172.21.0.0/16, 172.22.0.0/16 }\n"
+        );
+    }
+
+    #[test]
+    fn sync_egress_reads_container_labels_and_applies_the_matching_sets() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut config = config(root);
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let docker = root.join("docker");
+        let nft = root.join("nft");
+        let log = root.join("nft.log");
+        std::fs::write(
+            &docker,
+            "#!/bin/sh\n\
+             case \"$1 $2\" in\n\
+               'ps -a') printf '%s\\n' 'internet|rumahl-apps-a' 'local|rumahl-apps-b' 'full|rumahl-apps-c' 'none|rumahl-apps-d' ;;\n\
+               'network inspect') case \"$5\" in\n\
+                 rumahl-apps-a) echo '172.20.0.0/16 fd00::/64 ' ;;\n\
+                 rumahl-apps-b) echo '172.21.0.0/16 ' ;;\n\
+                 *) exit 1 ;;\n\
+               esac ;;\n\
+               *) exit 1 ;;\n\
+             esac\n",
+        )
+        .unwrap();
+        std::fs::write(&nft, format!("#!/bin/sh\ncp \"$2\" {}\n", log.display())).unwrap();
+        for path in [&docker, &nft] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        config.docker = docker;
+        config.nft = nft;
+        sync_egress(&config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "flush set inet rumahl egress_internet\n\
+             flush set inet rumahl egress_local\n\
+             add element inet rumahl egress_internet { 172.20.0.0/16 }\n\
+             add element inet rumahl egress_local { 172.21.0.0/16 }\n"
+        );
+    }
+
+    #[test]
+    fn sync_egress_fails_closed_on_an_unknown_mode_or_container() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut config = config(root);
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let docker = root.join("docker");
+        std::fs::write(
+            &docker,
+            "#!/bin/sh\ncase \"$1 $2\" in 'ps -a') echo 'turbo|rumahl-apps-a' ;; *) exit 1 ;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        config.docker = docker;
+        assert!(sync_egress(&config).is_err());
+
+        std::fs::write(
+            &config.docker,
+            "#!/bin/sh\ncase \"$1 $2\" in 'ps -a') echo 'internet|' ;; *) exit 1 ;; esac\n",
+        )
+        .unwrap();
+        assert!(sync_egress(&config).is_err());
     }
 
     #[test]

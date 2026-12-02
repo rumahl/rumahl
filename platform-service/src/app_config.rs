@@ -11,9 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use rumahl_core::network::{blocked, private};
-use rumahl_core::{
-    APP_NETWORK_PERMISSION, AppSettingKind, InstallationId, SessionId, UnixTimestamp,
-};
+use rumahl_core::{AppSettingKind, InstallationId, NetworkEgress, SessionId, UnixTimestamp};
 use rumahl_persistence_sqlite::AppSettingWrite;
 use rumahl_platform_web::{
     AppAccessError, AppNetworkError, AppNetworkOrigin, AppNetworkRequest, GrantValidityChoice,
@@ -81,14 +79,10 @@ fn consent_origin(value: &str) -> Option<String> {
     request_origin(&url)
 }
 
-fn has_network_permission(app: &rumahl_core::InstalledAppSnapshot) -> bool {
-    app.manifest().permission_requests().iter().any(|request| {
-        request.permission().as_str() == APP_NETWORK_PERMISSION
-            && matches!(
-                request.requested_scope(),
-                rumahl_core::PermissionScope::UserSelected | rumahl_core::PermissionScope::Explicit
-            )
-    })
+/// Network reach the live manifest grants. `AppManifest::network_egress`
+/// already ignores permissions in a scope the platform does not honor.
+fn network_egress(app: &rumahl_core::InstalledAppSnapshot) -> NetworkEgress {
+    app.manifest().network_egress()
 }
 
 fn store_error<T>(value: Result<T, impl std::fmt::Debug>) -> Result<T, AppAccessError> {
@@ -326,7 +320,7 @@ impl PersistentApps {
         installation: InstallationId,
     ) -> Result<Vec<AppNetworkOrigin>, AppAccessError> {
         let app = self.app(identity, installation)?;
-        if !has_network_permission(&app) {
+        if network_egress(&app) == NetworkEgress::None {
             return Ok(Vec::new());
         }
         let store = self.network_store()?;
@@ -368,7 +362,7 @@ impl PersistentApps {
         allow_private: bool,
     ) -> Result<AppNetworkOrigin, AppAccessError> {
         let app = self.app(identity, installation)?;
-        if !has_network_permission(&app) {
+        if network_egress(&app) == NetworkEgress::None {
             return Err(AppAccessError::Denied);
         }
         let origin = consent_origin(origin).ok_or(AppAccessError::Denied)?;
@@ -434,7 +428,7 @@ impl PersistentApps {
         origin: &str,
     ) -> Result<(), AppAccessError> {
         let app = self.app(identity, installation)?;
-        if !has_network_permission(&app) {
+        if network_egress(&app) == NetworkEgress::None {
             return Err(AppAccessError::Denied);
         }
         let origin = consent_origin(origin).ok_or(AppAccessError::Denied)?;
@@ -464,7 +458,8 @@ impl PersistentApps {
         let app = self
             .app(identity, installation)
             .map_err(|_| AppNetworkError::Denied)?;
-        if !has_network_permission(&app) {
+        let network = network_egress(&app);
+        if network == NetworkEgress::None {
             return Err(AppNetworkError::Denied);
         }
         let url = Url::parse(&request.url).map_err(|_| AppNetworkError::Blocked)?;
@@ -498,8 +493,16 @@ impl PersistentApps {
             if blocked(ip) {
                 return Err(AppNetworkError::Blocked);
             }
-            if private(ip) && !allow_private {
-                return Err(AppNetworkError::PrivateConsentRequired { origin });
+            // The permission itself bounds the reach: scoped apps never get
+            // the private-network consent prompt, and a literal address is
+            // checked exactly like a resolved one.
+            match network {
+                NetworkEgress::Internet if private(ip) => return Err(AppNetworkError::Blocked),
+                NetworkEgress::Local if !private(ip) => return Err(AppNetworkError::Blocked),
+                NetworkEgress::Full if private(ip) && !allow_private => {
+                    return Err(AppNetworkError::PrivateConsentRequired { origin });
+                }
+                _ => {}
             }
         }
         let method = request.method.trim().to_ascii_uppercase();
@@ -567,7 +570,8 @@ impl PersistentApps {
             headers,
             body,
             max_bytes,
-            allow_private,
+            allow_private: allow_private && network.allows_private(),
+            network,
         })
     }
 

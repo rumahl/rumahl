@@ -1,7 +1,7 @@
 [Unit]
 Description=rumahl privileged host configuration broker
 Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
-After=local-fs.target rumahl-hosts.service nftables.service
+After=local-fs.target rumahl-hosts.service nftables.service docker.service
 Before=nginx.service
 Wants=rumahl-hosts.service nftables.service
 StartLimitIntervalSec=60
@@ -21,6 +21,7 @@ ExecStart=/usr/bin/rumahl-host-config \
   --network-dir /run/systemd/network \
   --iwd-dir /var/lib/iwd \
   --nft /usr/sbin/nft \
+  --docker /usr/bin/docker \
   --system-update /usr/lib/rumahl/system-update \
   --update-dir /var/lib/rumahl/system-updates \
   --installer /usr/libexec/rumahl-install \

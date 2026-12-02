@@ -1230,6 +1230,45 @@ mod tests {
     }
 
     #[test]
+    fn scoped_network_permissions_are_validated_per_runtime() {
+        use rumahl_core::{
+            AppManifestValidationError, AppManifestValidator, NetworkEgress, RuntimeKind,
+        };
+
+        let web = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.notes","version":"1.0.0","displayName":"Notes","runtime":{"kind":"web","entrypoints":[{"id":"main","kind":"web-asset","path":"index.html"}]},"permissions":[{"id":"com.rumahl.os.network.internet","scope":"user-selected","required":true}]},"files":[]}"#;
+        let app = PackageManifest::from_bytes(web.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        assert_eq!(app.network_egress(), NetworkEgress::Internet);
+        assert!(AppManifestValidator::new().validate(&app).is_ok());
+
+        // Native apps share the host network; a scoped permission would be a
+        // promise the platform cannot keep, so it is rejected.
+        let native = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.native","version":"1.0.0","displayName":"Native","runtime":{"kind":"native","entrypoints":[{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"x86_64-unknown-linux-gnu"}]},"permissions":[{"id":"com.rumahl.os.network.local","scope":"user-selected","required":true}]},"files":[]}"#;
+        let app = PackageManifest::from_bytes(native.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        assert_eq!(
+            AppManifestValidator::new().validate(&app),
+            Err(AppManifestValidationError::NetworkScopeUnsupportedForRuntime(RuntimeKind::Native))
+        );
+
+        // A host-network service bypasses the app bridge, so the scoped
+        // permission cannot be enforced either.
+        let container = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.box","version":"1.0.0","displayName":"Box","runtime":{"kind":"container","services":[{"id":"main","image":"docker.io/library/nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network":"host"},{"id":"web","image":"docker.io/library/nginx@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network":"bridge"}],"entrypoints":[{"id":"main","kind":"endpoint","service":"web","endpoint":"web","protocol":"http","port":8080,"path":"/"}]},"permissions":[{"id":"com.rumahl.os.network.local","scope":"user-selected","required":true}]},"files":[]}"#;
+        let app = PackageManifest::from_bytes(container.as_bytes())
+            .unwrap()
+            .to_app_manifest()
+            .unwrap();
+        assert_eq!(
+            AppManifestValidator::new().validate(&app),
+            Err(AppManifestValidationError::NetworkScopeRequiresBridgeRuntime)
+        );
+    }
+
+    #[test]
     fn parses_a_native_artifact_and_requires_a_target_abi() {
         let bytes = r#"{"formatVersion":1,"publisherId":"com.example","app":{"appId":"com.example.native","version":"1.0.0","displayName":"Native","runtime":{"kind":"native","entrypoints":[{"id":"main","kind":"native-artifact","path":"runtime/app","abi":"x86_64-unknown-linux-gnu"}]}},"files":[]}"#;
         let app = PackageManifest::from_bytes(bytes.as_bytes())

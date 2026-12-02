@@ -129,8 +129,11 @@ endpoint.
 
 Every installation gets its **own** Docker network,
 `<network-prefix>-<installation-uuid>`. A container app that declares the
-signed `com.rumahl.os.network` permission gets a normal bridge with outbound
-egress; an app without it gets an `--internal` network with no default route.
+signed `com.rumahl.os.network` permission gets a normal bridge with LAN and
+internet egress; `com.rumahl.os.network.internet` or
+`com.rumahl.os.network.local` get a bridge whose destinations the host
+firewall narrows; an app without a network permission gets an `--internal`
+network with no default route.
 Either way, containers on different installations are on different bridges and
 cannot reach each other's internal ports. The network is labelled as managed by
 the supervisor and belongs to exactly one installation; the target refuses to
@@ -180,9 +183,10 @@ origins but not complete cookie isolation from sibling apps; use a dedicated
 suffix/registrable domain if that matters for a deployment. OS cookies remain
 host-only and `__Host-`-scoped.
 
-The `com.rumahl.os.network` manifest permission is the egress decision for a
-container: without it the network is internal, and the install preview warns
-accordingly. An internal bridge still lets the app reach host services on the
+The network manifest permissions are the egress decision for a container:
+without one the network is internal, and the install preview names the declared
+reach. Scoped reach is reconciled by the broker into nftables sets; see
+`app-network.md`. An internal bridge still lets the app reach host services on the
 bridge gateway; it blocks the LAN/internet, not the Docker host itself. The brokered-network consent still applies only to static web
 apps. Embedded image archives are imported from the package; registry services
 are pulled by digest at install time. Registry images carry no independent

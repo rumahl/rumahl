@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rumahl_core::{
-    AppRuntimeInstallationState, InstallationId, PackagePath, RuntimeEntrypointTarget, RuntimeKind,
+    AppRuntimeInstallationState, InstallationId, NetworkEgress, PackagePath,
+    RuntimeEntrypointTarget, RuntimeKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -37,6 +38,9 @@ const SPEC_LABEL: &str = "com.rumahl.runtime-spec";
 const IMAGE_LABEL: &str = "com.rumahl.image-id";
 const SERVICE_LABEL: &str = "com.rumahl.service";
 const NETWORK_LABEL: &str = "com.rumahl.network";
+/// Outbound reach of the installation. The host-config broker reads this label
+/// from running containers and installs the matching firewall rule.
+const NETWORK_MODE_LABEL: &str = "com.rumahl.network.mode";
 const ENDPOINT_PORT_LABEL: &str = "com.rumahl.endpoint-port";
 const MAX_NETWORK_PREFIX_LENGTH: usize = 24;
 const SECRET_MOUNT_PATH: &str = "/run/rumahl/secrets";
@@ -775,12 +779,13 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
         Ok(Some(host))
     }
 
-    /// Creates the installation's own bridge network. Apps without the
-    /// network permission get an internal network with no default route.
+    /// Creates the installation's own bridge network. Apps without a network
+    /// permission get an internal network with no default route. Scoped reach
+    /// is enforced by the host firewall, not by the bridge flags.
     fn ensure_network(
         &self,
         installation_id: &InstallationId,
-        egress: bool,
+        mode: NetworkEgress,
     ) -> Result<(String, bool), DockerRuntimeTargetError<R::Error>> {
         let name = self.config.network_name(installation_id);
         let filter = format!("name=^{name}$");
@@ -807,8 +812,10 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
                     format!("{INSTALLATION_LABEL}={installation_id}"),
                     "--opt".to_owned(),
                     "com.docker.network.bridge.enable_icc=false".to_owned(),
+                    "--label".to_owned(),
+                    format!("{NETWORK_MODE_LABEL}={}", mode.as_str()),
                 ];
-                if !egress {
+                if !mode.allows_egress() {
                     arguments.push("--internal".to_owned());
                 }
                 arguments.push(name.clone());
@@ -835,7 +842,12 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
                 let internal = fields.next().unwrap_or("");
                 let managed = fields.next().unwrap_or("");
                 let owner = fields.next().unwrap_or("");
-                if internal != if egress { "false" } else { "true" }
+                if internal
+                    != if mode.allows_egress() {
+                        "false"
+                    } else {
+                        "true"
+                    }
                     || managed != "true"
                     || owner != installation_id.to_string()
                 {
@@ -925,8 +937,7 @@ where
         )?;
         validate_image_id(&image_id)?;
 
-        let (network, network_created) =
-            self.ensure_network(installation_id, spec.network_egress())?;
+        let (network, network_created) = self.ensure_network(installation_id, spec.network())?;
         let (namespace, namespace_created) = self.ensure_namespace(installation_id)?;
         let name = container_name(installation_id);
         let endpoint_port = spec
@@ -939,6 +950,7 @@ where
         let spec_label = format!("{SPEC_LABEL}={fingerprint}");
         let image_label = format!("{IMAGE_LABEL}={image_id}");
         let network_label = format!("{NETWORK_LABEL}={network}");
+        let network_mode_label = format!("{NETWORK_MODE_LABEL}={}", spec.network().as_str());
         let mount = format!(
             "type=bind,src={},dst={SECRET_MOUNT_PATH},readonly,bind-propagation=rprivate",
             namespace.join(SECRET_DIRECTORY).display()
@@ -962,6 +974,8 @@ where
             image_label,
             "--label".to_owned(),
             network_label,
+            "--label".to_owned(),
+            network_mode_label,
             "--read-only".to_owned(),
             "--network".to_owned(),
             network.clone(),
@@ -1235,7 +1249,7 @@ fn spec_fingerprint_and_sources<'a, E>(
     hash_field(&mut hasher, spec.version().to_string());
     hash_field(&mut hasher, "container");
     hash_field(&mut hasher, "network-egress");
-    hash_field(&mut hasher, if spec.network_egress() { "1" } else { "0" });
+    hash_field(&mut hasher, spec.network().as_str());
     hash_field(&mut hasher, "always-on");
     hash_field(&mut hasher, if spec.always_on() { "1" } else { "0" });
 
@@ -1878,7 +1892,9 @@ mod tests {
             DockerRuntimeTargetConfig::new(&executable, &root, "rumahl-apps", "system").unwrap();
         let target = DockerRuntimeTarget::new(config, UnusedImageResolver);
         assert_eq!(
-            target.ensure_network(&installation, true).unwrap(),
+            target
+                .ensure_network(&installation, NetworkEgress::Full)
+                .unwrap(),
             (name.clone(), false)
         );
 
@@ -1889,7 +1905,7 @@ mod tests {
         );
         fs::write(&executable, script).unwrap();
         assert!(matches!(
-            target.ensure_network(&installation, true),
+            target.ensure_network(&installation, NetworkEgress::Full),
             Err(DockerRuntimeTargetError::InvalidOutput(
                 "network inspection"
             ))
@@ -1902,13 +1918,29 @@ mod tests {
         );
         fs::write(&executable, script).unwrap();
         assert_eq!(
-            target.ensure_network(&installation, false).unwrap(),
+            target
+                .ensure_network(&installation, NetworkEgress::None)
+                .unwrap(),
             (name.clone(), true)
         );
         let arguments = fs::read_to_string(&log).unwrap();
         assert!(arguments.contains("network create"));
         assert!(arguments.contains("--internal"));
         assert!(arguments.contains("--opt com.docker.network.bridge.enable_icc=false"));
+        assert!(arguments.contains("--label com.rumahl.network.mode=none"));
+
+        // A scoped reach gets a normal bridge with the mode label; the host
+        // firewall, not the bridge flag, bounds the destinations.
+        fs::write(&log, "").unwrap();
+        assert_eq!(
+            target
+                .ensure_network(&installation, NetworkEgress::Internet)
+                .unwrap(),
+            (name.clone(), true)
+        );
+        let arguments = fs::read_to_string(&log).unwrap();
+        assert!(arguments.contains("--label com.rumahl.network.mode=internet"));
+        assert!(!arguments.contains("--internal"));
         fs::remove_dir_all(root).unwrap();
     }
 

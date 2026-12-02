@@ -77,6 +77,9 @@ pub enum PlatformRuntimeError {
     AppData(std::io::Error),
     /// A container endpoint could not be discovered or published to nginx.
     EndpointUnavailable,
+    /// A scoped network reach could not be enforced. The app is not started,
+    /// so it never runs with broader reach than it declared.
+    NetworkScopeUnavailable,
 }
 
 impl fmt::Display for PlatformRuntimeError {
@@ -88,6 +91,9 @@ impl fmt::Display for PlatformRuntimeError {
             Self::EndpointUnavailable => {
                 write!(f, "the container HTTP endpoint is not reachable")
             }
+            Self::NetworkScopeUnavailable => {
+                write!(f, "the app's scoped network reach could not be enforced")
+            }
         }
     }
 }
@@ -98,7 +104,7 @@ impl Error for PlatformRuntimeError {
             Self::Supervisor(error) => Some(error),
             Self::QuotaExceeded => None,
             Self::AppData(error) => Some(error),
-            Self::EndpointUnavailable => None,
+            Self::EndpointUnavailable | Self::NetworkScopeUnavailable => None,
         }
     }
 }
@@ -149,11 +155,7 @@ impl PlatformRuntimeProvider {
 
     fn runtime_flags(app: &InstalledApp) -> RuntimeSpecFlags {
         RuntimeSpecFlags {
-            network_egress: app
-                .manifest()
-                .permission_requests()
-                .iter()
-                .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION),
+            network: app.manifest().network_egress(),
             always_on: app.manifest().lifecycle() == RuntimeLifecycle::AlwaysOn,
         }
     }
@@ -231,6 +233,28 @@ impl PlatformRuntimeProvider {
         app.manifest().runtime().kind() == RuntimeKind::Web
     }
 
+    /// Applies the scoped egress rules before the container is started. The
+    /// supervisor creates the container stopped during prepare, so the broker
+    /// can install the rules while nothing is listening yet. A scoped app
+    /// without a reachable broker never starts.
+    fn enforce_network_scope(&self, app: &InstalledApp) -> Result<(), PlatformRuntimeError> {
+        if !matches!(
+            app.manifest().network_egress(),
+            rumahl_core::NetworkEgress::Internet | rumahl_core::NetworkEgress::Local
+        ) {
+            return Ok(());
+        }
+        let ports = self
+            .endpoint_ports
+            .as_ref()
+            .ok_or(PlatformRuntimeError::NetworkScopeUnavailable)?;
+        if ports.sync_egress() {
+            Ok(())
+        } else {
+            Err(PlatformRuntimeError::NetworkScopeUnavailable)
+        }
+    }
+
     fn within_quota(&self, app: &InstalledApp) -> Result<(), PlatformRuntimeError> {
         let Some((root, quota)) = self.storage.as_ref() else {
             return Ok(());
@@ -255,7 +279,8 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         self.prepare_app_storage(app)?;
         self.supervisor
             .prepare_installation_with_flags(app, Self::runtime_flags(app))
-            .map_err(PlatformRuntimeError::Supervisor)
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        self.enforce_network_scope(app)
     }
 
     fn activate_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
@@ -287,9 +312,16 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         &self,
         installation_id: &rumahl_core::InstallationId,
     ) -> Result<bool, Self::Error> {
-        self.supervisor
+        let stopped = self
+            .supervisor
             .deactivate_installation(installation_id)
-            .map_err(PlatformRuntimeError::Supervisor)
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        // Best effort: a stopped container cannot send packets, and the next
+        // sync removes its subnet from the scoped sets.
+        if let Some(ports) = self.endpoint_ports.as_ref() {
+            ports.sync_egress();
+        }
+        Ok(stopped)
     }
 
     fn remove_installation(
@@ -305,6 +337,7 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         }
         if let Some(ports) = self.endpoint_ports.as_ref() {
             ports.release(&installation_id.to_string());
+            ports.sync_egress();
         }
         Ok(removed)
     }
@@ -740,15 +773,7 @@ fn preview_package_with_trust_store(
 
     let mut warnings = Vec::new();
     if runtime.kind() == RuntimeKind::Container {
-        if app_manifest
-            .permission_requests()
-            .iter()
-            .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION)
-        {
-            warnings.push("container-network-egress".to_owned());
-        } else {
-            warnings.push("container-network-isolated".to_owned());
-        }
+        warnings.push(container_network_warning(app_manifest.network_egress()).to_owned());
         warnings.push("container-local-reachable".to_owned());
         warnings.push("container-image-unsigned".to_owned());
         if runtime
@@ -788,11 +813,7 @@ fn preview_package_with_trust_store(
     if runtime.kind() == RuntimeKind::Native {
         warnings.push("native-sandboxed".to_owned());
         warnings.push("native-headless".to_owned());
-        if app_manifest
-            .permission_requests()
-            .iter()
-            .any(|request| request.permission().as_str() == APP_NETWORK_PERMISSION)
-        {
+        if app_manifest.network_egress().allows_egress() {
             warnings.push("native-network-egress".to_owned());
         } else {
             warnings.push("native-network-isolated".to_owned());
@@ -841,6 +862,17 @@ fn preview_package_with_trust_store(
         total_bytes,
         warnings,
     })
+}
+
+/// Preview warning shown for a container's declared reach. The shell maps it
+/// to a sentence that names the blocked destinations.
+fn container_network_warning(network: rumahl_core::NetworkEgress) -> &'static str {
+    match network {
+        rumahl_core::NetworkEgress::None => "container-network-isolated",
+        rumahl_core::NetworkEgress::Internet => "container-network-internet",
+        rumahl_core::NetworkEgress::Local => "container-network-local",
+        rumahl_core::NetworkEgress::Full => "container-network-egress",
+    }
 }
 
 fn preview_text(value: &str, maximum: usize) -> String {
@@ -1575,6 +1607,27 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|warning| warning == "always-on")
+        );
+    }
+
+    #[test]
+    fn container_preview_names_the_declared_reach() {
+        use rumahl_core::NetworkEgress;
+        assert_eq!(
+            container_network_warning(NetworkEgress::None),
+            "container-network-isolated"
+        );
+        assert_eq!(
+            container_network_warning(NetworkEgress::Internet),
+            "container-network-internet"
+        );
+        assert_eq!(
+            container_network_warning(NetworkEgress::Local),
+            "container-network-local"
+        );
+        assert_eq!(
+            container_network_warning(NetworkEgress::Full),
+            "container-network-egress"
         );
     }
 

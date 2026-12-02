@@ -31,8 +31,8 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::StreamExt;
-use rumahl_core::network::{allowed, private};
-use rumahl_core::{AuditAction, AuditActor, AuditOutcome, InstallationId};
+use rumahl_core::network::{blocked, private};
+use rumahl_core::{AuditAction, AuditActor, AuditOutcome, InstallationId, NetworkEgress};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -547,6 +547,19 @@ enum ExecuteError {
     Unavailable,
 }
 
+/// Whether a resolved destination is inside the granted reach.
+fn address_matches_scope(request: &crate::PreparedNetworkRequest, ip: IpAddr) -> bool {
+    if blocked(ip) {
+        return false;
+    }
+    match request.network {
+        NetworkEgress::Internet => !private(ip),
+        NetworkEgress::Local => private(ip),
+        NetworkEgress::Full => request.allow_private || !private(ip),
+        NetworkEgress::None => false,
+    }
+}
+
 /// Performs the prepared request with a pinned destination and a bounded body.
 async fn execute(
     request: crate::PreparedNetworkRequest,
@@ -564,14 +577,26 @@ async fn execute(
             .map_err(|_| ExecuteError::Unavailable)?
             .collect()
     };
-    if !request.allow_private && addresses.iter().any(|address| private(address.ip())) {
+    if request.network == NetworkEgress::Full
+        && !request.allow_private
+        && addresses.iter().any(|address| private(address.ip()))
+    {
         return Err(ExecuteError::PrivateConsent {
             origin: url.origin().ascii_serialization(),
         });
     }
+    // A scoped permission is checked against every resolved address: an
+    // internet-only origin must not reach a private address through DNS, and
+    // a local-only origin must not escape to the internet.
+    if addresses
+        .iter()
+        .any(|address| !address_matches_scope(&request, address.ip()))
+    {
+        return Err(ExecuteError::Blocked);
+    }
     let address = addresses
         .into_iter()
-        .find(|address| allowed(address.ip(), request.allow_private))
+        .find(|address| address_matches_scope(&request, address.ip()))
         .ok_or(ExecuteError::Blocked)?;
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -619,4 +644,52 @@ async fn execute(
         body.extend_from_slice(&chunk);
     }
     Ok((status, content_type, body, truncated))
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::PreparedNetworkRequest;
+
+    fn request(network: NetworkEgress, allow_private: bool) -> PreparedNetworkRequest {
+        PreparedNetworkRequest {
+            url: "https://example.invalid/".to_owned(),
+            method: "GET".to_owned(),
+            headers: Vec::new(),
+            body: None,
+            max_bytes: 1024,
+            allow_private,
+            network,
+        }
+    }
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn scoped_network_reach_filters_resolved_addresses() {
+        let internet = request(NetworkEgress::Internet, false);
+        assert!(address_matches_scope(&internet, ip("93.184.216.34")));
+        assert!(!address_matches_scope(&internet, ip("192.168.1.10")));
+        assert!(!address_matches_scope(&internet, ip("127.0.0.1")));
+        assert!(!address_matches_scope(&internet, ip("169.254.169.254")));
+
+        let local = request(NetworkEgress::Local, false);
+        assert!(address_matches_scope(&local, ip("192.168.1.10")));
+        assert!(address_matches_scope(&local, ip("10.0.0.5")));
+        assert!(!address_matches_scope(&local, ip("93.184.216.34")));
+        assert!(!address_matches_scope(&local, ip("169.254.169.254")));
+
+        // The broad permission keeps the historical private-consent model.
+        let broad = request(NetworkEgress::Full, false);
+        assert!(address_matches_scope(&broad, ip("93.184.216.34")));
+        assert!(!address_matches_scope(&broad, ip("192.168.1.10")));
+        let consented = request(NetworkEgress::Full, true);
+        assert!(address_matches_scope(&consented, ip("192.168.1.10")));
+
+        let none = request(NetworkEgress::None, true);
+        assert!(!address_matches_scope(&none, ip("93.184.216.34")));
+        assert!(!address_matches_scope(&none, ip("192.168.1.10")));
+    }
 }

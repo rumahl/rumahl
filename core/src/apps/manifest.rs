@@ -2,14 +2,14 @@ use std::error::Error;
 use std::fmt;
 
 use crate::{
-    AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PublisherId,
-    RuntimeDescriptor, RuntimeDescriptorError,
+    AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PermissionScope,
+    PublisherId, RuntimeDescriptor, RuntimeDescriptorError,
 };
 
 use super::settings::{self, AppSettingDeclaration};
 use super::{
-    AppVersion, ConnectorDeclaration, ContributionDeclaration, OidcClientDeclaration,
-    StreamPresentation, SurfaceDeclaration,
+    AppVersion, ConnectorDeclaration, ContributionDeclaration, NetworkEgress,
+    OidcClientDeclaration, StreamPresentation, SurfaceDeclaration,
 };
 
 /// When an app's runtime runs. Orthogonal to `RuntimeKind`.
@@ -180,6 +180,23 @@ impl AppManifest {
 
     pub fn permission_requests(&self) -> &[PermissionRequest] {
         &self.permission_requests
+    }
+
+    /// Network reach implied by the declared permissions. Without a network
+    /// permission in a scope the platform honors, an app gets no outbound
+    /// connectivity.
+    pub fn network_egress(&self) -> NetworkEgress {
+        NetworkEgress::from_permission_ids(
+            self.permission_requests
+                .iter()
+                .filter(|request| {
+                    matches!(
+                        request.requested_scope(),
+                        PermissionScope::UserSelected | PermissionScope::Explicit
+                    )
+                })
+                .map(|request| request.permission().as_str()),
+        )
     }
 
     pub fn add_provided_capability(

@@ -2,8 +2,9 @@ use std::error::Error;
 use std::fmt;
 
 use crate::{
-    CapabilityId, ContributionId, OidcClientType, OsPermissionCatalogError, PermissionScope,
-    RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind, os_permission_catalog_validate,
+    CapabilityId, ContainerNetwork, ContributionId, NetworkEgress, OidcClientType,
+    OsPermissionCatalogError, PermissionScope, RuntimeEntrypointId, RuntimeEntrypointKind,
+    RuntimeKind, os_permission_catalog_validate,
 };
 
 use super::{AppManifest, ContributionDeclaration, RuntimeLifecycle};
@@ -62,6 +63,13 @@ pub enum AppManifestValidationError {
         entrypoint: RuntimeEntrypointId,
         kind: RuntimeEntrypointKind,
     },
+    /// A scoped network permission needs a bridge container network so the
+    /// host firewall can enforce it. A host-network service bypasses that
+    /// boundary, so the combination is rejected.
+    NetworkScopeRequiresBridgeRuntime,
+    /// Native apps share the host network and have no enforcing boundary, so
+    /// they cannot request a scoped network permission.
+    NetworkScopeUnsupportedForRuntime(RuntimeKind),
     InvalidRuntime(crate::RuntimeDescriptorError),
 }
 
@@ -85,12 +93,42 @@ impl AppManifestValidator {
         self.validate_oidc(manifest)?;
         self.validate_surfaces(manifest)?;
         self.validate_permission_requests(manifest)?;
+        self.validate_network_scope(manifest)?;
 
         for contribution in manifest.contributions() {
             self.validate_contribution(manifest, contribution)?;
         }
 
         Ok(())
+    }
+
+    /// A scoped network reach is only meaningful where the platform can
+    /// enforce it: brokered web apps and bridge containers.
+    fn validate_network_scope(
+        &self,
+        manifest: &AppManifest,
+    ) -> Result<(), AppManifestValidationError> {
+        let egress = manifest.network_egress();
+        if !matches!(egress, NetworkEgress::Internet | NetworkEgress::Local) {
+            return Ok(());
+        }
+        match manifest.runtime().kind() {
+            RuntimeKind::Web => Ok(()),
+            RuntimeKind::Container => {
+                if manifest
+                    .runtime()
+                    .services()
+                    .iter()
+                    .any(|service| service.network() == ContainerNetwork::Host)
+                {
+                    return Err(AppManifestValidationError::NetworkScopeRequiresBridgeRuntime);
+                }
+                Ok(())
+            }
+            RuntimeKind::Native => Err(
+                AppManifestValidationError::NetworkScopeUnsupportedForRuntime(RuntimeKind::Native),
+            ),
+        }
     }
 
     /// OS-owned permission ids are a contract: an app can only request what the
@@ -460,6 +498,14 @@ impl fmt::Display for AppManifestValidationError {
                 f,
                 "surface '{contribution}' entrypoint '{entrypoint}' of kind '{kind:?}' is incompatible with runtime '{runtime:?}'"
             ),
+            Self::NetworkScopeRequiresBridgeRuntime => write!(
+                f,
+                "a scoped network permission requires a bridge container network; host-network services cannot be scoped"
+            ),
+            Self::NetworkScopeUnsupportedForRuntime(runtime) => write!(
+                f,
+                "runtime '{runtime:?}' cannot enforce a scoped network permission"
+            ),
             Self::InvalidRuntime(error) => {
                 write!(f, "runtime descriptor is invalid: {error}")
             }
@@ -523,6 +569,22 @@ mod tests {
         let validator = AppManifestValidator::new();
 
         assert!(validator.validate(&manifest).is_ok());
+    }
+
+    #[test]
+    fn network_scope_requires_an_honored_permission_scope() {
+        let mut manifest = manifest();
+        manifest
+            .add_permission_request(PermissionRequest::new(
+                PermissionId::parse("com.rumahl.os.network").unwrap(),
+                PermissionScope::AppPrivate,
+                false,
+                None,
+            ))
+            .unwrap();
+        // A permission in a scope the platform does not honor cannot grant
+        // network reach.
+        assert_eq!(manifest.network_egress(), crate::NetworkEgress::None);
     }
 
     #[test]

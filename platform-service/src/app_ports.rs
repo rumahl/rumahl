@@ -76,6 +76,15 @@ impl BrokerAppPorts {
         released
     }
 
+    /// Reconciles the host firewall with the scoped network labels of every
+    /// managed container. Returns false when the broker or its firewall
+    /// update failed; callers for scoped apps must then fail closed.
+    pub fn sync_egress(&self) -> bool {
+        self.request(&serde_json::json!({ "op": "sync-egress" }))
+            .and_then(|response| response.get("ok").and_then(|value| value.as_bool()))
+            == Some(true)
+    }
+
     fn load(&self) -> HashMap<String, u16> {
         let mut cache = self
             .cache

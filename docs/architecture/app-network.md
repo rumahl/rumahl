@@ -13,6 +13,21 @@ Both are generic platform resources, not Home-Assistant features:
 - `com.rumahl.os.network` lets an app ask the OS to perform an HTTP(S)
   request to an origin the user explicitly approved for that installation.
   The app never receives a socket, a cookie jar or the secret plaintext.
+  For a **web app** the reach is brokered public plus private origins. For a
+  **container** the reach is its own bridge network with LAN and internet.
+- `com.rumahl.os.network.internet` narrows that reach to public destinations.
+  Web requests may not resolve to a private, loopback, link-local or multicast
+  address; containers get a bridge network with those destinations dropped by
+  the host firewall.
+- `com.rumahl.os.network.local` narrows it to the local network. Web requests
+  may only resolve to private addresses; containers may not reach public
+  destinations.
+
+A scoped permission wins over the broad one when both are declared; declaring
+both scopes is contradictory and grants nothing. Native apps cannot request a
+scoped permission: they share the host network and have no enforcing boundary,
+so the manifest is rejected. A container app with a `host`-network service is
+rejected for the same reason.
 
 Neither resource is granted by installation alone. The signed manifest
 declares the capability; the platform re-checks the live installation,
@@ -150,3 +165,31 @@ permission the bridge is `--internal` and has no default route. The same
 signed declaration is shown in the install preview; there is no separate
 per-origin brokered consent for container traffic yet. See
 [app hosting](app-hosting.md#container-apps-and-the-app-host-proxy).
+
+## Scoped container reach
+
+Docker cannot filter egress per destination, so the OS enforces the scope in
+the host firewall:
+
+1. The runtime supervisor labels each managed container with
+   `com.rumahl.network.mode` (`none`, `internet`, `local` or `full`) and gives
+   it a per-installation bridge network. `none` uses `--internal` with no
+   default route.
+2. After the supervisor creates the (stopped) container, the platform asks the
+   privileged host-config broker to reconcile egress. If that fails, a scoped
+   app does not start: it never runs with broader reach than it declared.
+3. The broker reads the labels of every managed container, resolves the IPv4
+   subnet of each scoped network and replaces two named nftables sets:
+   `egress_internet` and `egress_local`. The forward chain drops LAN
+   destinations for `egress_internet` and non-LAN destinations for
+   `egress_local`.
+4. The broker re-runs the same reconciliation on start-up and after stop or
+   uninstall, so a reboot or a removed app cannot leave stale rules behind.
+
+The firewall table is IPv4-only because the per-app Docker bridges are. A
+container that uses `network: host` bypasses the bridge and is therefore not
+accepted together with a scoped permission.
+
+`full` and absent labels (containers created before scoped permissions) keep
+the historical bridge reach. `none` needs no rule because the network has no
+default route.

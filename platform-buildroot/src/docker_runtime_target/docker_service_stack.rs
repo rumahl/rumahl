@@ -56,7 +56,7 @@ where
             .iter()
             .any(|service| service.network() == ContainerNetwork::Bridge);
         let (network, network_created) = if any_bridge {
-            self.ensure_network(installation_id, spec.network_egress())?
+            self.ensure_network(installation_id, spec.network())?
         } else {
             (String::new(), false)
         };
@@ -553,6 +553,8 @@ where
         }
         arguments.push("--label".to_owned());
         arguments.push(format!("{NETWORK_LABEL}={network}"));
+        arguments.push("--label".to_owned());
+        arguments.push(format!("{NETWORK_MODE_LABEL}={}", spec.network().as_str()));
 
         if spec.always_on() {
             arguments.push("--restart".to_owned());

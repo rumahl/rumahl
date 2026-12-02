@@ -13,9 +13,9 @@ use rumahl_core::{
     ContainerCapability, ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
     ContainerEnvironmentValue, ContainerHttpEndpoint, ContainerImageReference, ContainerNetwork,
     ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerSysctl,
-    ContainerUser, ContainerVolume, InstallationId, InstalledApp, NativeArtifact, PackagePath,
-    PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
-    RuntimeEntrypointTarget, RuntimeKind,
+    ContainerUser, ContainerVolume, InstallationId, InstalledApp, NativeArtifact, NetworkEgress,
+    PackagePath, PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
+    RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind,
 };
 
 use crate::runtime_secrets::peer_uid;
@@ -158,9 +158,10 @@ pub struct RuntimeInstallationSpec {
     /// The app's private data directory, mounted into its container. The
     /// supervisor validates the path before mounting it.
     data_dir: Option<PathBuf>,
-    /// Whether the app may initiate outbound network connections. A denied
-    /// app gets a per-app internal Docker network with no default route.
-    network_egress: bool,
+    /// Outbound network reach. `None` gives the app a per-app internal Docker
+    /// network with no default route; `Internet` and `Local` are enforced by
+    /// the host firewall; `Full` is LAN plus internet.
+    network: NetworkEgress,
     /// Whether the app is an always-on service. Docker restarts it after a
     /// crash; on-demand apps stay stopped when they exit.
     always_on: bool,
@@ -413,7 +414,7 @@ impl UnixAppRuntimeProvider {
             &encode_spec(
                 app,
                 self.config.data_root.as_deref(),
-                flags.network_egress,
+                flags.network,
                 flags.always_on,
             )?,
         )
@@ -591,7 +592,7 @@ impl RuntimeInstallationSpec {
             version,
             runtime,
             data_dir: None,
-            network_egress: false,
+            network: NetworkEgress::None,
             always_on: false,
         }
     }
@@ -602,8 +603,18 @@ impl RuntimeInstallationSpec {
         self
     }
 
-    pub fn with_network_egress(mut self, allowed: bool) -> Self {
-        self.network_egress = allowed;
+    /// Historical boolean setter: `true` grants the broad reach, `false`
+    /// denies all outbound traffic.
+    pub fn with_network_egress(self, allowed: bool) -> Self {
+        self.with_network(if allowed {
+            NetworkEgress::Full
+        } else {
+            NetworkEgress::None
+        })
+    }
+
+    pub fn with_network(mut self, network: NetworkEgress) -> Self {
+        self.network = network;
         self
     }
 
@@ -616,8 +627,13 @@ impl RuntimeInstallationSpec {
         self.data_dir.as_deref()
     }
 
+    /// Whether the runtime may send any outbound traffic.
     pub fn network_egress(&self) -> bool {
-        self.network_egress
+        self.network.allows_egress()
+    }
+
+    pub fn network(&self) -> NetworkEgress {
+        self.network
     }
 
     pub fn always_on(&self) -> bool {
@@ -822,14 +838,14 @@ impl ParsedRequest {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RuntimeSpecFlags {
-    pub network_egress: bool,
+    pub network: NetworkEgress,
     pub always_on: bool,
 }
 
 fn encode_spec(
     app: &InstalledApp,
     data_root: Option<&Path>,
-    network_egress: bool,
+    network: NetworkEgress,
     always_on: bool,
 ) -> Result<Vec<Vec<u8>>, UnixAppRuntimeProviderError> {
     let runtime = app.manifest().runtime();
@@ -854,11 +870,7 @@ fn encode_spec(
         ),
         None => fields.push(NO_DATA_DIR.as_bytes().to_vec()),
     }
-    fields.push(if network_egress {
-        b"1".to_vec()
-    } else {
-        b"0".to_vec()
-    });
+    fields.push(network.as_str().as_bytes().to_vec());
     fields.push(if always_on {
         b"1".to_vec()
     } else {
@@ -1105,11 +1117,8 @@ fn parse_spec(
         path if path.starts_with('/') => Some(PathBuf::from(path)),
         _ => return Err(UnixRuntimeControlServerError::InvalidRequest),
     };
-    let network_egress = match field_as_str(&fields[6])? {
-        "1" => true,
-        "0" => false,
-        _ => return Err(UnixRuntimeControlServerError::InvalidRequest),
-    };
+    let network = NetworkEgress::parse(field_as_str(&fields[6])?)
+        .ok_or(UnixRuntimeControlServerError::InvalidRequest)?;
     let always_on = match field_as_str(&fields[7])? {
         "1" => true,
         "0" => false,
@@ -1224,9 +1233,7 @@ fn parse_spec(
     if let Some(data_dir) = data_dir {
         spec = spec.with_data_dir(data_dir);
     }
-    spec = spec
-        .with_network_egress(network_egress)
-        .with_always_on(always_on);
+    spec = spec.with_network(network).with_always_on(always_on);
     Ok(spec)
 }
 
@@ -1860,7 +1867,7 @@ mod tests {
     #[test]
     fn endpoint_http_metadata_survives_the_supervisor_protocol() {
         let app = installed_app(AppVersion::new(1, 0, 0));
-        let fields = encode_spec(&app, None, false, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
         let spec = parse_spec(&fields).unwrap();
         let (id, http) = spec.runtime().container_http_endpoint().unwrap();
         assert_eq!(id.as_str(), "main");
@@ -1891,7 +1898,7 @@ mod tests {
         )
         .unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, false, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
         let spec = parse_spec(&fields).unwrap();
         assert_eq!(spec.runtime().kind(), RuntimeKind::Native);
         assert_eq!(spec.runtime().entrypoints().len(), 1);
@@ -1920,7 +1927,7 @@ mod tests {
         .unwrap();
         let manifest = package.to_app_manifest().unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, false, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
         let spec = parse_spec(&fields).unwrap();
         assert_eq!(spec.runtime().kind(), RuntimeKind::Native);
     }
@@ -1970,7 +1977,7 @@ mod tests {
         )
         .unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, true, true).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::Full, true).unwrap();
         let spec = parse_spec(&fields).unwrap();
         assert_eq!(spec.runtime().services().len(), 1);
         let service = &spec.runtime().services()[0];
@@ -2161,7 +2168,7 @@ mod tests {
         let app = installed_app(AppVersion::new(1, 0, 0));
         provider.prepare_installation(&app).unwrap();
 
-        let mut conflicting_fields = encode_spec(&app, None, false, false).unwrap();
+        let mut conflicting_fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
         conflicting_fields[3] = AppVersion::new(2, 0, 0).to_string().into_bytes();
         let error = provider
             .exchange(OP_PREPARE, &conflicting_fields)

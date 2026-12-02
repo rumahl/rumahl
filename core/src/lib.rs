@@ -39,13 +39,14 @@ pub use app_operations::{
 };
 
 pub use apps::{
-    APP_NETWORK_PERMISSION, AppLifecycle, AppLifecycleError, AppManifest, AppManifestError,
-    AppManifestValidationError, AppManifestValidator, AppSettingDeclaration, AppSettingError,
-    AppSettingKey, AppSettingKind, AppSettingOption, AppUninstallResult, AppVersion,
-    AppVersionError, CommandContributionDeclaration, CommandContributionDeclarationError,
-    ConnectorDeclaration, ConnectorTarget, ConnectorTargetError, ContributionDeclaration,
-    InstalledApp, InstalledAppError, InstalledAppRegistry, InstalledAppRegistryError,
-    MAX_APP_SETTINGS, OidcCallbackPath, OidcCallbackPathError, OidcClientDeclaration,
+    APP_NETWORK_INTERNET_PERMISSION, APP_NETWORK_LOCAL_PERMISSION, APP_NETWORK_PERMISSION,
+    AppLifecycle, AppLifecycleError, AppManifest, AppManifestError, AppManifestValidationError,
+    AppManifestValidator, AppSettingDeclaration, AppSettingError, AppSettingKey, AppSettingKind,
+    AppSettingOption, AppUninstallResult, AppVersion, AppVersionError,
+    CommandContributionDeclaration, CommandContributionDeclarationError, ConnectorDeclaration,
+    ConnectorTarget, ConnectorTargetError, ContributionDeclaration, InstalledApp,
+    InstalledAppError, InstalledAppRegistry, InstalledAppRegistryError, MAX_APP_SETTINGS,
+    NetworkEgress, OidcCallbackPath, OidcCallbackPathError, OidcClientDeclaration,
     OidcClientDeclarationError, OidcClientType, OidcScope, PlatformDeregistrationReport,
     PlatformRegistrar, PlatformRegistrarError, PlatformRegistration, PlatformRegistrationError,
     PreferredStreamSize, RuntimeLifecycle, STREAMING_ENGINE_CAPABILITY,

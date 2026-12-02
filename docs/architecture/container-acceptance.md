@@ -63,9 +63,23 @@ in `examples/container-app/`.
 
 3. Add the signed permission `com.rumahl.os.network` to the manifest, reinstall
    or update, and verify the network is no longer `Internal`. The preview must
-   show the egress warning. Outbound traffic should now work.
-4. Confirm that an app without the permission cannot reach the LAN even though
+   show the full-reach warning. Outbound LAN and internet traffic works.
+4. Reinstall with `com.rumahl.os.network.internet` instead. The preview must
+   show the internet-only warning. `wget -qO- https://example.com` succeeds;
+   reaching the router or another LAN host fails. Check the rule:
+
+   ```sh
+   nft list set inet rumahl egress_internet
+   nft list set inet rumahl egress_local
+   ```
+
+5. Reinstall with `com.rumahl.os.network.local`. Public internet fails; LAN
+   services and mDNS still work. The connection appears in `egress_local`.
+6. Confirm that an app without the permission cannot reach the LAN even though
    the host can reach the container.
+7. Stop the scoped app and confirm its subnet disappears from the set after
+   the broker's next reconciliation. Reboot and confirm the running app is
+   still scoped (start-up reconciliation).
 
 ## Lifecycle and cleanup
 

@@ -609,11 +609,7 @@ fn native_fingerprint(spec: &RuntimeInstallationSpec) -> Result<String, NativeRu
     hash_field(spec.identity().publisher_id().as_str());
     hash_field(&spec.version().to_string());
     hash_field("native");
-    hash_field(if spec.network_egress() {
-        "network"
-    } else {
-        "isolated"
-    });
+    hash_field(spec.network().as_str());
     hash_field(artifact.path().as_str());
     hash_field(artifact.abi());
     if total > MAX_FINGERPRINT_INPUT {

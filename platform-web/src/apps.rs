@@ -10,7 +10,7 @@ use axum::{
     response::Response,
 };
 use rand::Rng;
-use rumahl_core::{AppId, InstallationId, PackagePath, SessionId};
+use rumahl_core::{AppId, InstallationId, NetworkEgress, PackagePath, SessionId};
 use serde::Serialize;
 use url::Url;
 
@@ -275,6 +275,9 @@ pub struct PreparedNetworkRequest {
     pub max_bytes: usize,
     /// The origin grant explicitly allows private and loopback destinations.
     pub allow_private: bool,
+    /// Reach granted by the app's manifest permission. The transport enforces
+    /// it again after DNS resolution.
+    pub network: NetworkEgress,
 }
 
 /// One origin the user approved for an app installation.

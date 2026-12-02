@@ -1511,6 +1511,10 @@ export function StoreApp() {
   };
 
   const permissionLabel = (value: string): string => {
+    if (value === "com.rumahl.os.network") return t("store.permissionNetwork");
+    if (value === "com.rumahl.os.network.internet") return t("store.permissionNetworkInternet");
+    if (value === "com.rumahl.os.network.local") return t("store.permissionNetworkLocal");
+    if (value === "com.rumahl.os.settings") return t("store.permissionSettings");
     const tail = value.replace(/^com\.rumahl\.(os\.)?/, "").replace(/[._-]+/g, " ").trim();
     return tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : value;
   };
@@ -1518,6 +1522,8 @@ export function StoreApp() {
   const previewWarning = (code: string): string => {
     switch (code) {
       case "container-network-egress": return t("store.installPreviewWarningEgress");
+      case "container-network-internet": return t("store.installPreviewWarningInternet");
+      case "container-network-local": return t("store.installPreviewWarningLocalNetwork");
       case "container-network-isolated": return t("store.installPreviewWarningIsolated");
       case "container-local-reachable": return t("store.installPreviewWarningLocal");
       case "container-image-unsigned": return t("store.installPreviewWarningImage");
