@@ -215,7 +215,7 @@ function StoreListCard({ entry, app, installing, busy, onDetails, onInstall, onO
     <button type="button" className="store-list-card__main" onClick={() => onDetails(entry)}>
       <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
       <span className="store-list-card__copy">
-        <strong>{entry.title}</strong>
+        <span className="store-list-card__title"><strong>{entry.title}</strong>{entry.signed ? <span className="store-signed-mark" title={t("store.signedAndVerified")}><ShieldIcon aria-hidden="true" /></span> : null}</span>
         <span className="store-list-card__summary">{entry.summary || t("store.noDescription")}</span>
         <span className="store-list-card__meta">{entry.categories[0] ?? entry.sourceName} <span>·</span> v{entry.version}</span>
       </span>
@@ -605,7 +605,7 @@ function StoreWebListCard({ entry, onDetails }: { entry: StoreAppEntry; onDetail
   return <button type="button" className="store-web-list-card" data-app-accent onClick={() => onDetails(entry)}>
     <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
     <span className="store-web-list-card__copy">
-      <strong>{entry.title}</strong>
+      <span className="store-web-list-card__title"><strong>{entry.title}</strong>{entry.signed ? <span className="store-signed-mark" title={t("store.signedAndVerified")}><ShieldIcon aria-hidden="true" /></span> : null}</span>
       <span>{entry.summary || t("store.noDescription")}</span>
     </span>
     <span className="store-web-pill">{t("store.view")}</span>

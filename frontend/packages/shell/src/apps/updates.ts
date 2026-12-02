@@ -104,6 +104,8 @@ function updateEntry(update: ServerUpdate): StoreAppEntry {
     version: update.version,
     summary: "",
     publisher: "",
+    developer: "",
+    signed: false,
     packageUrl: update.packageUrl,
     sourceUrl: null,
     categories: [],

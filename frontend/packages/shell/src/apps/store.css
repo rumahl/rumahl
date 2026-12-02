@@ -3677,3 +3677,9 @@
   background: color-mix(in srgb, var(--store-accent-ink) 10%, var(--surface-fill));
   color: var(--store-accent-ink);
 }
+
+
+/* Signature mark for a package whose signature the OS verifies. */
+.store-list-card__title, .store-web-list-card__title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.store-signed-mark { display: inline-flex; flex: none; color: var(--accent); }
+.store-signed-mark svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }

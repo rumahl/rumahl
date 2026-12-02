@@ -46,6 +46,8 @@ const entry: StoreAppEntry = {
   version: "1.1.0",
   summary: "",
   publisher: "Example",
+  developer: "Example",
+  signed: true,
   packageUrl: "https://store.example/notes.json",
   sourceUrl: null,
   categories: [],

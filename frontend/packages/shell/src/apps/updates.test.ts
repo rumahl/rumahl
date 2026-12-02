@@ -13,6 +13,8 @@ function entry(id: string, version: string, sourceId = "https://store.example/in
     version,
     summary: "",
     publisher: "Example",
+    developer: "Example",
+    signed: true,
     packageUrl: `https://store.example/${id}-${version}.json`,
     sourceUrl: null,
     categories: [],

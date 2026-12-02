@@ -339,6 +339,9 @@ export interface StoreAppEntry {
   description?: string;
   releaseNotes?: string;
   publisher: string;
+  developer: string;
+  /** The source declares a signed package; the OS still verifies the signature. */
+  signed: boolean;
   packageUrl: string;
   sourceUrl: string | null;
   categories: readonly string[];
@@ -638,6 +641,8 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       description: typeof app.description === "string" ? app.description.slice(0, 12000).trim() : "",
       releaseNotes: typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "",
       publisher: typeof app.publisher === "string" ? app.publisher.slice(0, 256) : "",
+      developer: typeof app.developer === "string" ? app.developer.slice(0, 256) : "",
+      signed: app.signed === true,
       packageUrl: packageUrl.href,
       sourceUrl: externalUrl(app.sourceUrl),
       categories: categories(app),
@@ -794,6 +799,8 @@ async function fetchSingleAppIndex(request: ShellRequest, source: StoreSource, s
       version: version.trim(),
       summary: "",
       publisher: typeof manifest.publisherId === "string" ? manifest.publisherId.slice(0, 256) : "",
+      developer: "",
+      signed: true,
       packageUrl: `${directory}store-package.json`,
       sourceUrl: null,
       categories: [],
