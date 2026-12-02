@@ -228,6 +228,7 @@ export interface PackagePreview {
   version: string;
   publisherId: string;
   signingKeyId: string;
+  signed: boolean;
   manifestSha256: string;
   runtime: "web" | "container" | "native";
   lifecycle: "on-demand" | "always-on";
@@ -251,12 +252,13 @@ function parsePackagePreview(value: unknown): PackagePreview {
   const title = text(preview.title, 256);
   const version = text(preview.version, 128);
   const publisherId = text(preview.publisherId, 255);
-  const signingKeyId = text(preview.signingKeyId, 128);
+  const signingKeyId = text(preview.signingKeyId, 128) ?? "";
+  const signed = preview.signed === true;
   const manifestSha256 = text(preview.manifestSha256, 64);
   const runtime = preview.runtime;
   const lifecycle = preview.lifecycle;
   if (object.previewVersion !== 1 || !appId || !APP_ID.test(appId) || !title?.trim() || !version ||
-      !publisherId || !signingKeyId || !manifestSha256 || !SHA256.test(manifestSha256) ||
+      !publisherId || !manifestSha256 || !SHA256.test(manifestSha256) ||
       (runtime !== "web" && runtime !== "container" && runtime !== "native") ||
       (lifecycle !== "on-demand" && lifecycle !== "always-on") ||
       typeof preview.installable !== "boolean" ||
@@ -337,7 +339,7 @@ function parsePackagePreview(value: unknown): PackagePreview {
   if (runtime !== "web" && preview.installable && !token) throw new Error("missing preview consent token");
   if (runtime === "web" && token !== "") throw new Error("unexpected preview consent token");
   return {
-    appId, title, version, publisherId, signingKeyId, manifestSha256,
+    appId, title, version, publisherId, signingKeyId, signed, manifestSha256,
     runtime, lifecycle, installable: preview.installable,
     validationError: preview.validationError as string | null,
     permissions, settings, container, native, fileCount: preview.fileCount as number,
@@ -474,11 +476,11 @@ export async function fetchActiveInstalls(request: ShellRequest, signal: AbortSi
   return value.map(parseInstallJob);
 }
 
-export async function confirmPackageInstall(request: ShellRequest, id: string, signal: AbortSignal): Promise<InstallJobView> {
+export async function confirmPackageInstall(request: ShellRequest, id: string, allowUnsigned: boolean, signal: AbortSignal): Promise<InstallJobView> {
   const response = await request(`/api/v1/shell/apps/install/${encodeURIComponent(id)}/confirm`, {
     method: "POST", cache: "no-store", credentials: "same-origin", signal,
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({})
+    body: JSON.stringify({ allowUnsigned })
   });
   if (!response.ok) throw new Error("install confirmation failed");
   return parseInstallJob(await payload(response, 512 * 1024));

@@ -515,7 +515,7 @@ pub fn runtime_adapters_from_env(
 
 /// Verifies and installs a package, recovering interrupted container installs.
 pub fn install_package(state_dir: &Path, package_dir: &Path) -> Result<(), InstallError> {
-    install_with(&InstallConfig::from_env()?, state_dir, package_dir).map(|_| ())
+    install_with(&InstallConfig::from_env()?, state_dir, package_dir, false).map(|_| ())
 }
 
 /// Installs a package from a staged directory and returns its public metadata.
@@ -524,7 +524,23 @@ pub fn install_package_dir(
     state_dir: &Path,
     package_dir: &Path,
 ) -> Result<InstalledPackageInfo, InstallError> {
-    install_with(&InstallConfig::from_env()?, state_dir, package_dir)
+    install_package_dir_consented(state_dir, package_dir, false)
+}
+
+/// Installs a package with an explicit unsigned consent. A signed package is
+/// verified exactly as before; the flag only lets a missing signature through
+/// after the user approved it.
+pub fn install_package_dir_consented(
+    state_dir: &Path,
+    package_dir: &Path,
+    allow_unsigned: bool,
+) -> Result<InstalledPackageInfo, InstallError> {
+    install_with(
+        &InstallConfig::from_env()?,
+        state_dir,
+        package_dir,
+        allow_unsigned,
+    )
 }
 
 /// Public metadata of an installed package, read from the trusted snapshot.
@@ -544,17 +560,19 @@ pub struct InstalledPackageInfo {
 pub fn preview_package_dir(package_dir: &Path) -> Result<PackagePreview, InstallError> {
     let trust_store =
         effective_trust_store().ok_or(InstallError::MissingEnv("RUMAHL_PACKAGE_TRUST_STORE"))?;
-    preview_package_with_trust_store(package_dir, &trust_store)
+    preview_package_with_trust_store(package_dir, &trust_store, true)
 }
 
 fn preview_package_with_trust_store(
     package_dir: &Path,
     trust_store: &Path,
+    allow_unsigned: bool,
 ) -> Result<PackagePreview, InstallError> {
     let trust_bytes = std::fs::read(trust_store).map_err(InstallError::Io)?;
     let trust = TrustStore::from_bytes(&trust_bytes)
         .map_err(|error| InstallError::Importer(PackageImporterConfigError::TrustStore(error)))?;
     let verified = PackageVerifier::new(trust)
+        .with_allow_unsigned(allow_unsigned)
         .verify(package_dir)
         .map_err(|error| InstallError::Import(PackageImportError::Verification(error)))?;
     let manifest_bytes =
@@ -809,6 +827,7 @@ fn preview_package_with_trust_store(
         version: package_app.version().to_string(),
         publisher_id: verified.publisher_id().as_str().to_owned(),
         signing_key_id: verified.signing_key_id().to_owned(),
+        signed: !verified.signing_key_id().is_empty(),
         manifest_sha256,
         runtime: runtime_name,
         lifecycle: package_app.lifecycle().as_str().to_owned(),
@@ -922,6 +941,7 @@ fn install_with(
     config: &InstallConfig,
     state_dir: &Path,
     package_dir: &Path,
+    allow_unsigned: bool,
 ) -> Result<InstalledPackageInfo, InstallError> {
     let platform = state_dir.join("platform.sqlite");
 
@@ -972,7 +992,8 @@ fn install_with(
 
     let importer = PackageImporter::new(
         PackageImporterConfig::new(&config.trust_store, state_dir.join("app-assets"))
-            .map_err(InstallError::Importer)?,
+            .map_err(InstallError::Importer)?
+            .with_allow_unsigned(allow_unsigned),
         image_importer,
     )
     .map_err(InstallError::Importer)?
@@ -1531,7 +1552,8 @@ mod tests {
             .sign(package.path(), &manifest)
             .unwrap();
 
-        let preview = preview_package_with_trust_store(package.path(), &trust_store_path).unwrap();
+        let preview =
+            preview_package_with_trust_store(package.path(), &trust_store_path, true).unwrap();
         assert!(preview.installable, "{:?}", preview.validation_error);
         assert!(preview.validation_error.is_none());
         assert_eq!(preview.runtime, "container");
@@ -1601,7 +1623,8 @@ mod tests {
             .sign(package.path(), &manifest)
             .unwrap();
 
-        let preview = preview_package_with_trust_store(package.path(), &trust_store_path).unwrap();
+        let preview =
+            preview_package_with_trust_store(package.path(), &trust_store_path, true).unwrap();
         assert_eq!(preview.runtime, "container");
         assert!(preview.installable);
         assert_eq!(preview.permissions.len(), 1);
@@ -1671,7 +1694,7 @@ mod tests {
             .sign(native_package.path(), &native)
             .unwrap();
         let preview =
-            preview_package_with_trust_store(native_package.path(), &native_store).unwrap();
+            preview_package_with_trust_store(native_package.path(), &native_store, true).unwrap();
         assert!(preview.installable, "{:?}", preview.validation_error);
         assert!(preview.validation_error.is_none());
         assert!(
@@ -1751,7 +1774,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         // The snapshot records the app and its assets are published.
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
@@ -1846,7 +1869,7 @@ mod tests {
             secret_key_policy_session: None,
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2107,7 +2130,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2157,7 +2180,7 @@ mod tests {
             .sign(upgrade.path(), &manifest)
             .unwrap();
 
-        install_with(&config, state.path(), upgrade.path()).unwrap();
+        install_with(&config, state.path(), upgrade.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2292,7 +2315,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()

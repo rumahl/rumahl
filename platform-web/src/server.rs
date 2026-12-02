@@ -1535,7 +1535,7 @@ async fn app_import(
     };
     let consent = request.preview_token;
     match tokio::task::spawn_blocking(move || {
-        apps.import_package(identity, request.files, consent.as_deref())
+        apps.import_package(identity, request.files, consent.as_deref(), false)
     })
     .await
     {
@@ -1595,6 +1595,7 @@ fn run_install_job(
     files: Vec<crate::PackageUploadFile>,
     runtime: String,
     token: Option<String>,
+    allow_unsigned: bool,
 ) {
     use crate::install_jobs::InstallPhase;
     let jobs = apps.install_jobs.clone();
@@ -1609,7 +1610,7 @@ fn run_install_job(
     let import_job = job.clone();
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            import_apps.import_package(identity, files, consent.as_deref())
+            import_apps.import_package(identity, files, consent.as_deref(), allow_unsigned)
         })
         .await;
         match result {
@@ -1760,7 +1761,7 @@ fn spawn_install_preview(apps: Arc<crate::AppAccess>, job: String, identity: She
             });
             return;
         }
-        if preview.runtime != "web" {
+        if preview.runtime != "web" || !preview.signed {
             jobs.set(&job, user, |state| {
                 state.phase = InstallPhase::ConsentRequired;
                 state.preview = Some(response);
@@ -1768,7 +1769,7 @@ fn spawn_install_preview(apps: Arc<crate::AppAccess>, job: String, identity: She
             });
             return;
         }
-        run_install_job(apps, job, identity, files, preview.runtime, None);
+        run_install_job(apps, job, identity, files, preview.runtime, None, false);
     });
 }
 
@@ -2006,6 +2007,7 @@ async fn app_install_confirm(
     State(state): State<Arc<GatewayState>>,
     UrlPath(job): UrlPath<String>,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> Response {
     use crate::install_jobs::InstallPhase;
     let identity = match package_identity(&state, &headers).await {
@@ -2019,9 +2021,20 @@ async fn app_install_confirm(
     if jobs.phase(&job, identity.user_id) != Some(InstallPhase::ConsentRequired) {
         return error(StatusCode::CONFLICT);
     }
+    let allow_unsigned = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("allowUnsigned")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false);
     let Some(preview) = jobs.preview(&job, identity.user_id) else {
         return error(StatusCode::CONFLICT);
     };
+    if !preview.preview.signed && !allow_unsigned {
+        return error(StatusCode::BAD_REQUEST);
+    }
     let Some(files) = jobs.take_files(&job, identity.user_id) else {
         return error(StatusCode::CONFLICT);
     };
@@ -2032,6 +2045,7 @@ async fn app_install_confirm(
         files,
         preview.preview.runtime,
         Some(preview.token),
+        allow_unsigned,
     );
     let mut response = axum::Json(jobs.view(&job, identity.user_id)).into_response();
     *response.status_mut() = StatusCode::ACCEPTED;

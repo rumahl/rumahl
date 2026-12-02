@@ -27,6 +27,7 @@ use crate::{
 pub struct PackageImporterConfig {
     trust_store: PathBuf,
     assets: WebAssetPublisherConfig,
+    allow_unsigned: bool,
 }
 
 #[derive(Debug)]
@@ -123,7 +124,15 @@ impl PackageImporterConfig {
         Ok(Self {
             trust_store: trust_store.into(),
             assets,
+            allow_unsigned: false,
         })
+    }
+
+    /// Installation of unsigned packages requires an explicit consent; preview
+    /// uses the same flag to describe the package before consent.
+    pub fn with_allow_unsigned(mut self, allow: bool) -> Self {
+        self.allow_unsigned = allow;
+        self
     }
 }
 
@@ -138,7 +147,7 @@ impl<I> PackageImporter<I, UnavailableNativeArtifactImporter> {
             TrustStore::from_bytes(&bytes).map_err(PackageImporterConfigError::TrustStore)?;
 
         Ok(Self {
-            verifier: PackageVerifier::new(trust_store),
+            verifier: PackageVerifier::new(trust_store).with_allow_unsigned(config.allow_unsigned),
             assets: WebAssetPublisher::new(config.assets),
             image_importer,
             native_importer: UnavailableNativeArtifactImporter,

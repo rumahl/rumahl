@@ -74,6 +74,7 @@ pub enum PackageVerificationError {
 /// Verifies packages against a fixed trust store.
 pub struct PackageVerifier {
     trust_store: TrustStore,
+    allow_unsigned: bool,
 }
 
 pub(crate) struct FoundFile {
@@ -84,7 +85,17 @@ pub(crate) struct FoundFile {
 
 impl PackageVerifier {
     pub fn new(trust_store: TrustStore) -> Self {
-        Self { trust_store }
+        Self {
+            trust_store,
+            allow_unsigned: false,
+        }
+    }
+
+    /// Preview-only mode: a package without `package.sig.json` is described,
+    /// but installation still requires an explicit unsigned consent.
+    pub fn with_allow_unsigned(mut self, allow: bool) -> Self {
+        self.allow_unsigned = allow;
+        self
     }
 
     /// Verifies authenticity, completeness and integrity of a package root.
@@ -108,39 +119,50 @@ impl PackageVerifier {
         let manifest = PackageManifest::from_bytes(&manifest_bytes)
             .map_err(PackageVerificationError::Manifest)?;
 
-        let signature_bytes = read_document(
-            &root.join(SIGNATURE_FILE),
-            SIGNATURE_FILE,
-            MAX_SIGNATURE_BYTES,
-        )?;
-        let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
-            .map_err(PackageVerificationError::Signature)?;
-
-        if self
-            .trust_store
-            .is_publisher_revoked(manifest.publisher_id())
-        {
-            return Err(PackageVerificationError::RevokedPublisher);
-        }
-        if self.trust_store.is_key_revoked(envelope.key_id()) {
-            return Err(PackageVerificationError::RevokedSigningKey);
-        }
-        let verifying_key = self
-            .trust_store
-            .verifying_key(manifest.publisher_id(), envelope.key_id())
-            .ok_or(PackageVerificationError::UnknownSigningKey)?;
-        verifying_key
-            .verify(
-                &manifest_bytes,
-                &Signature::from_bytes(envelope.signature()),
-            )
-            .map_err(|_| PackageVerificationError::InvalidSignature)?;
+        let signature_path = root.join(SIGNATURE_FILE);
+        let signing_key_id = match fs::symlink_metadata(&signature_path) {
+            Ok(_) => {
+                let signature_bytes =
+                    read_document(&signature_path, SIGNATURE_FILE, MAX_SIGNATURE_BYTES)?;
+                let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
+                    .map_err(PackageVerificationError::Signature)?;
+                if self
+                    .trust_store
+                    .is_publisher_revoked(manifest.publisher_id())
+                {
+                    return Err(PackageVerificationError::RevokedPublisher);
+                }
+                if self.trust_store.is_key_revoked(envelope.key_id()) {
+                    return Err(PackageVerificationError::RevokedSigningKey);
+                }
+                let verifying_key = self
+                    .trust_store
+                    .verifying_key(manifest.publisher_id(), envelope.key_id())
+                    .ok_or(PackageVerificationError::UnknownSigningKey)?;
+                verifying_key
+                    .verify(
+                        &manifest_bytes,
+                        &Signature::from_bytes(envelope.signature()),
+                    )
+                    .map_err(|_| PackageVerificationError::InvalidSignature)?;
+                envelope.key_id().to_owned()
+            }
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound && self.allow_unsigned => {
+                String::new()
+            }
+            Err(source) => {
+                return Err(PackageVerificationError::DocumentRead {
+                    file: SIGNATURE_FILE,
+                    source,
+                });
+            }
+        };
 
         let files = self.verify_payload(root, &manifest)?;
 
         Ok(VerifiedPackage {
             manifest,
-            signing_key_id: envelope.key_id().to_owned(),
+            signing_key_id,
             files,
         })
     }

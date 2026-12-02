@@ -1069,6 +1069,7 @@ export function StoreApp() {
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [reload, setReload] = useState(0);
   const [fullAccess, setFullAccess] = useState<StoreAppEntry | null>(null);
+  const [unsignedAccepted, setUnsignedAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const installJobs = useInstallJobs();
   const updateSettings = useStoreUpdateSettings();
@@ -1215,6 +1216,9 @@ export function StoreApp() {
   const updateFor = (appId: string): StoreUpdate | null =>
     updateState.updates.find((update) => update.appId === appId) ?? null;
   const consentJob = installJobs.find((job) => job.phase === "needs-consent" && job.consent);
+  useEffect(() => {
+    setUnsignedAccepted(false);
+  }, [consentJob?.key]);
   const consentEntry = consentJob ? rawEntries.find((entry) => entry.id === consentJob.appId) : undefined;
   const installConsent = consentJob?.consent && consentEntry
     ? { entry: consentEntry, files: consentJob.consent.files, response: consentJob.consent.preview }
@@ -1500,8 +1504,10 @@ export function StoreApp() {
 
   const confirmInstallConsent = () => {
     if (!consentJob) return;
+    if (!installConsent) return;
+    if (!installConsent.response.preview.signed && !unsignedAccepted) return;
     setError(null);
-    confirmStoreInstall(consentJob.key);
+    confirmStoreInstall(consentJob.key, !installConsent.response.preview.signed);
   };
 
   const previewWarning = (code: string): string => {
@@ -1787,7 +1793,9 @@ export function StoreApp() {
           <dl className="store-certificate__facts">
             <div><dt>{t("store.installPreviewRuntime")}</dt><dd>{installConsent.response.preview.runtime === "container" ? t("store.installPreviewRuntimeContainer") : installConsent.response.preview.runtime === "native" ? t("store.installPreviewRuntimeNative") : t("store.installPreviewRuntimeWeb")}</dd></div>
             <div><dt>{t("store.installPreviewPublisher")}</dt><dd>{installConsent.response.preview.publisherId}</dd></div>
-            <div><dt>{t("store.installPreviewSigningKey")}</dt><dd><code>{installConsent.response.preview.signingKeyId}</code></dd></div>
+            <div><dt>{t("store.installPreviewSigningKey")}</dt><dd>{installConsent.response.preview.signed
+              ? <code>{installConsent.response.preview.signingKeyId}</code>
+              : <strong className="store-unsigned">{t("store.installPreviewUnsigned")}</strong>}</dd></div>
             <div><dt>{t("store.installPreviewManifest")}</dt><dd><code>{installConsent.response.preview.manifestSha256}</code></dd></div>
             <div><dt>{t("store.installPreviewFiles")}</dt><dd>{t("store.installPreviewFileCount", { count: installConsent.response.preview.fileCount, size: formatBytes(installConsent.response.preview.totalBytes) })}</dd></div>
             <div><dt>{t("store.installPreviewLifecycle")}</dt><dd>{installConsent.response.preview.lifecycle === "always-on" ? t("store.installPreviewLifecycleAlwaysOn") : t("store.installPreviewLifecycleOnDemand")}</dd></div>
@@ -1815,11 +1823,19 @@ export function StoreApp() {
             <strong>{t("store.installPreviewWarnings")}</strong>
             <ul>{installConsent.response.preview.warnings.map((warning) => <li key={warning}>{previewWarning(warning)}</li>)}</ul>
           </div> : null}
+          {installConsent.response.preview.signed ? null : <div className="store-install-preview__section store-install-preview__warnings">
+            <strong>{t("store.installPreviewUnsigned")}</strong>
+            <p>{t("store.installPreviewUnsignedHelp")}</p>
+            <label className="store-unsigned-consent">
+              <input type="checkbox" checked={unsignedAccepted} onChange={(event) => setUnsignedAccepted(event.target.checked)} />
+              <span>{t("store.installPreviewUnsignedAccept")}</span>
+            </label>
+          </div>}
           {installConsent.response.preview.runtime === "container" ? <p className="store-full-access__liability">{t("store.installPreviewLiability")}</p> : null}
           {installConsent.response.preview.runtime === "native" ? <p className="store-full-access__liability">{t("store.installPreviewNativeLiability")}</p> : null}
           <div className="store-certificate__actions">
             <Button variant="secondary" onClick={() => { if (consentJob) dismissStoreInstall(consentJob.key); }}>{t("store.installPreviewCancel")}</Button>
-            <Button variant="primary" disabled={!installConsent.response.preview.installable} onClick={confirmInstallConsent}>{t("store.installPreviewConfirm")}</Button>
+            <Button variant="primary" disabled={!installConsent.response.preview.installable || (!installConsent.response.preview.signed && !unsignedAccepted)} onClick={confirmInstallConsent}>{t("store.installPreviewConfirm")}</Button>
           </div>
         </div>
       </RumahlModal> : null}

@@ -293,7 +293,7 @@ export function startStoreInstall({ request, entry, update = false, messages: te
 }
 
 /** Confirms the preview of a parked OS job (native/container packages). */
-export function confirmStoreInstall(key: string): void {
+export function confirmStoreInstall(key: string, allowUnsigned = false): void {
   const job = jobs.get(key);
   const request = requests.get(key);
   if (!job || !request || job.phase !== "needs-consent" || !job.jobId) return;
@@ -302,7 +302,7 @@ export function confirmStoreInstall(key: string): void {
   publish();
   void (async () => {
     try {
-      const view = await confirmPackageInstall(request, current.jobId, new AbortController().signal);
+      const view = await confirmPackageInstall(request, current.jobId, allowUnsigned, new AbortController().signal);
       apply(view, key);
       if (view.state !== "done" && view.state !== "failed") schedule(request, key, current.jobId);
     } catch {

@@ -71,6 +71,7 @@ function preview(runtime: "web" | "container") {
       version: entry.version,
       publisherId: "com.example",
       signingKeyId: "key",
+      signed: true,
       manifestSha256: "a".repeat(64),
       runtime,
       lifecycle: "on-demand" as const,

@@ -191,3 +191,26 @@ fn rejects_unsupported_format_version() {
         rumahl_app_packages::PackageManifestError::UnsupportedFormatVersion(2)
     ));
 }
+
+#[test]
+fn allows_an_unsigned_package_only_after_explicit_consent() {
+    let package = build_package(&[("frontend/index.html", b"<html>notes</html>")]);
+    fs::remove_file(package.root().join("package.sig.json")).unwrap();
+
+    assert!(matches!(
+        PackageVerifier::new(package.trust_store())
+            .verify(package.root())
+            .unwrap_err(),
+        PackageVerificationError::DocumentRead {
+            file: "package.sig.json",
+            ..
+        }
+    ));
+
+    let verified = PackageVerifier::new(package.trust_store())
+        .with_allow_unsigned(true)
+        .verify(package.root())
+        .unwrap();
+    assert_eq!(verified.signing_key_id(), "");
+    assert_eq!(verified.files().len(), 1);
+}

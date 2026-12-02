@@ -337,6 +337,7 @@ mod tests {
                 version: "1.0.0".to_owned(),
                 publisher_id: "com.example".to_owned(),
                 signing_key_id: "key".to_owned(),
+                signed: true,
                 manifest_sha256: "a".repeat(64),
                 runtime: runtime.to_owned(),
                 lifecycle: "on-demand".to_owned(),

@@ -38,6 +38,8 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 - [x] Signed store trust metadata: root of trust in the image, root-signed
       publisher keys/revocations, runtime merge and anti-rollback on the device.
       A new publisher key no longer needs an OS image.
+- [x] Unsigned packages: allowed with an explicit install consent and marked
+      in the catalog; OS updates remain signature-only.
 - [x] Catalog signing: `store.sig.json` over the exact bytes, monotonic
       `catalogVersion`, 30-day expiry, weekly renewal, verification in the
       fetch bridge and scheduler. Community sources stay unverified.

@@ -642,6 +642,7 @@ impl PersistentApps {
         identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
         consent: Option<&str>,
+        allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
         let staging = state_dir.join("import-staging").join(format!(
@@ -660,6 +661,9 @@ impl PersistentApps {
             if !preview.installable {
                 return Err(AppAccessError::Denied);
             }
+            if !preview.signed && !allow_unsigned {
+                return Err(AppAccessError::ConsentRequired);
+            }
             if preview.runtime != "web" {
                 let token = consent.ok_or(AppAccessError::ConsentRequired)?;
                 let mut previews = self
@@ -673,7 +677,7 @@ impl PersistentApps {
                     return Err(AppAccessError::ConsentRequired);
                 }
             }
-            crate::install::install_package_dir(state_dir, &staging)
+            crate::install::install_package_dir_consented(state_dir, &staging, allow_unsigned)
                 .map_err(|error| install_error_access(state_dir, error))
         })();
         let _ = std::fs::remove_dir_all(&staging);
@@ -774,7 +778,7 @@ impl AppProvider for PersistentApps {
         if !preview.installable || preview.runtime != "web" || preview.app_id != expected_id {
             return Err(AppAccessError::ConsentRequired);
         }
-        self.import_owned(identity, files, None)
+        self.import_owned(identity, files, None, false)
     }
     fn entrypoint(
         &self,
@@ -1060,9 +1064,10 @@ impl AppProvider for PersistentApps {
         identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
         consent: Option<&str>,
+        allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         self.authenticate(identity)?;
-        self.import_owned(identity, files, consent)
+        self.import_owned(identity, files, consent, allow_unsigned)
     }
     fn import_package(
         &self,
@@ -1071,7 +1076,7 @@ impl AppProvider for PersistentApps {
     ) -> Result<ImportedApp, AppAccessError> {
         // The unchecked entry point must not be able to bypass the preview
         // consent for container/native packages. Web installs still work.
-        self.import_package_consented(identity, files, None)
+        self.import_package_consented(identity, files, None, false)
     }
     fn invoke_capability(
         &self,

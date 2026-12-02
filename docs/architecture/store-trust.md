@@ -75,6 +75,19 @@ install already trusted packages.
   are rotated with an image build.
 - Devices that predate this mechanism.
 
+## Unsigned packages
+
+Apps do not have to be signed. The catalog marks a release as `signed: false`
+when `package.sig.json` is absent. The store install preview then reports the
+package as unsigned, shows a warning, and requires an explicit checkbox before
+confirm; the confirm request carries `allowUnsigned: true`. The root broker does
+not need to be involved because the package is not trusted as a publisher — the
+user accepts the risk for this installation.
+
+Signed packages keep the normal verification. OS-initiated updates stay
+signature-only, so an unsigned package cannot be installed silently by the
+update scheduler.
+
 ## Catalog signing
 
 `catalogKeys` in the trust metadata authorizes the keys that sign `store.json`

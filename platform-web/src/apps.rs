@@ -179,6 +179,8 @@ pub struct PackagePreview {
     pub version: String,
     pub publisher_id: String,
     pub signing_key_id: String,
+    /// False for an unsigned package accepted after explicit consent.
+    pub signed: bool,
     /// SHA-256 of the exact signed `package.json` bytes.
     pub manifest_sha256: String,
     /// `web`, `container` or `native`.
@@ -597,6 +599,7 @@ pub trait AppProvider: Send + Sync + 'static {
         identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
         _consent: Option<&str>,
+        _allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         self.import_package(identity, files)
     }
@@ -1234,9 +1237,10 @@ impl AppAccess {
         identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
         consent: Option<&str>,
+        allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         self.provider
-            .import_package_consented(identity, files, consent)
+            .import_package_consented(identity, files, consent, allow_unsigned)
     }
     /// OS-initiated update install (no session); providers enforce update-only.
     pub fn system_import_update(
@@ -1987,6 +1991,7 @@ mod tests {
                     bytes: b"{}".to_vec(),
                 }],
                 None,
+                false,
             )
             .unwrap();
         assert_eq!(imported.installation_id, installation);
