@@ -15,7 +15,9 @@ The platform is designed around a few core ideas:
 - Built-in OAuth 2.0 / OpenID Connect identity provider
 - Privileged system operations remain isolated from applications
 
-> rumahl OS is under active development and is not yet intended for production use.
+> rumahl OS is under active development and is not yet intended for production
+> use. It is bootable: [STATUS.md](STATUS.md) lists what works today and what
+> is still missing for a public release.
 
 ## Architecture
 
@@ -28,16 +30,24 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the system overview,
 and [`docs/release-checklist.md`](docs/release-checklist.md) for the release
 blockers.
 
-## Current development milestone
+## Project status
 
-The current implementation connects the real platform service and SQLite-backed
-local accounts to the React-based rumahl OS shell over HTTPS.
+**Bootable, not production-ready.** The image reaches setup and the shell;
+accounts, the app runtimes, store trust, updates and the capability bridge are
+implemented. Hardware acceptance, data-disk encryption, signed update bundles,
+themes, independent publishers and the legal/content work are still open.
 
-See:
-
+- [STATUS.md](STATUS.md) — what works today and the remaining gaps.
+- [Release checklist](docs/release-checklist.md) — every P0/P1 item.
 - [Platform service](platform-service/README.md)
 - [Buildroot/QEMU image](platform-buildroot/image/README.md)
 - [HTTPS acceptance tests](tests/e2e/shell/README.md)
+
+## Security
+
+Report vulnerabilities privately through
+[rumahl.com/security](https://www.rumahl.com/security) and follow
+[SECURITY.md](SECURITY.md). Do not open a public issue for a vulnerability.
 
 ## Development
 

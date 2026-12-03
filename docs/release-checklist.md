@@ -7,23 +7,28 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 
 ### Repository and storefront
 
-- [ ] `rumahl/rumahl` (OS) is public and the release repository is reachable
+- [x] `rumahl/rumahl` (OS) is public and the release repository is reachable
       anonymously; system updates fetch it without credentials.
-- [ ] `rumahl/apps` and `rumahl/store.rumahl.com` are pushed to the `rumahl`
+- [x] `rumahl/apps` and `rumahl/store.rumahl.com` are pushed to the `rumahl`
       organization.
-- [ ] The storefront is deployed behind `store.rumahl.com` and
+- [x] The storefront is deployed behind `store.rumahl.com` and
       `GET /api/health` reports `catalogConfigured: true`.
-- [ ] `GET /api/catalog` serves the generated catalog and at least one signed
+- [x] `GET /api/catalog` serves the generated catalog and at least one signed
       app; the OS Store shows it without a local source.
-- [ ] The GitHub App (`rumahlos[bot]`), deploy keys, organization secrets and
-      branch rulesets are configured; no personal PAT owns releases.
+- [x] The GitHub App (`rumahl-catalog[bot]`), organization secrets and the
+      catalog/curated signing keys are configured; no personal PAT owns
+      releases. `RELEASE_BOT_*` remains a fallback for the older App name.
 - [x] The storefront and apps workflows exist (validation, updater, catalog
       bot, health, lint, stale, merge command).
-- [ ] The `rumahlos` GitHub App is created and installed; the app repositories
-      use the release template in `apps/docs/app-release-workflow.yml`.
+- [ ] The app repositories use the release template in
+      `apps/docs/app-release-workflow.yml` and the App is installed on them;
+      branch rulesets are verified.
 
 ### OS image and updates
 
+- [x] The image boots to the web setup and the shell. This is the bootability
+      claim; the acceptance items below still cover install, update, rollback
+      and recovery.
 - [x] The official publisher keys are the default package trust store.
 - [x] `RUMAHL_OS_VERSION` is written into the image from the build/tag.
 - [x] A tag build produces `rumahl-os-<version>.img.zst`, `SHA256SUMS` and a
@@ -101,7 +106,8 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
 - [ ] User guide: flash/install, setup, network, store, updates (reflash-only
       note), lock/power, recovery, backup.
 - [ ] Admin guide: users, roles, policies, audit, network changes, updates.
-- [ ] Release notes and support/security contact for the release.
+- [x] Private security contact: `SECURITY.md` and the disclosure path.
+- [ ] Release notes and a support contact for the release.
 - [x] Stale real-hardware and system-update docs updated for web setup,
       official trust store, NTP and the unsupported updater state.
 
@@ -118,7 +124,8 @@ Status of the rumahl OS + store release. `[x]` is done in the repository,
       unsigned. TPM PCR policy is still open.
 - [ ] Per-app update E2E: signed newer version, store update, rollback on
       failure.
-- [ ] Storage/usage page for `/var`, `/home`, `/apps` and container images.
+- [x] Storage/usage page for `/var`, `/home`, `/apps` and container images
+      (Settings → System; root-owned image/state sizes come from the broker).
 - [ ] Language/timezone selection (the shell follows the account locale; the
       system timezone is UTC).
 - [ ] Store catalog rollback/restore procedure (previous `store.json`).
