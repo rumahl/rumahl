@@ -467,7 +467,7 @@
 
 .store-art { display: grid; place-items: center; flex: none; width: 46px; height: 46px; overflow: hidden; border-radius: 25.198%; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, var(--rumahl-ui-color-accent), #488887)); color: var(--rumahl-ui-color-on-accent); font-size: 18px; font-weight: 700; }
 .store-art img { width: 100%; height: 100%; object-fit: cover; }
-.store-art img[data-fit="contain"] { object-fit: contain; padding: 10%; }
+.store-art img[data-fit="contain"] { object-fit: contain; padding: 14%; box-sizing: border-box; }
 .store-art--large { width: 108px; height: 108px; border-radius: 25.198%; font-size: 42px; }
 .store-art__glyph { line-height: 1; }
 .store-preview { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border: 1px solid var(--surface-edge); border-radius: var(--group-radius, 15px); background: var(--control-fill); }

@@ -66,6 +66,25 @@ function formatBytes(bytes: number): string {
 
 const hueCache = new Map<string, number | null>();
 
+function iconCoverage(image: HTMLImageElement): number {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 32;
+    const context = canvas.getContext("2d", {willReadFrequently: true});
+    if (!context) return 1;
+    context.drawImage(image, 0, 0, 32, 32);
+    const {data} = context.getImageData(0, 0, 32, 32);
+    let opaque = 0;
+    for (let index = 3; index < data.length; index += 4) {
+      if ((data[index] ?? 0) > 220) opaque += 1;
+    }
+    return opaque / (32 * 32);
+  } catch {
+    return 1;
+  }
+}
+
 function iconHue(image: HTMLImageElement): number | null {
   const canvas = document.createElement("canvas");
   canvas.width = 28;
@@ -115,9 +134,17 @@ function AppArtwork({ id, title, iconUrl, large = false, onHue }: { id: string; 
     scope.style.setProperty("--app-hue", String(hue));
     scope.style.setProperty("--app-saturation", "66%");
   };
+  const attach = (image: HTMLImageElement | null) => {
+    if (!image || !image.complete || !image.naturalWidth) return;
+    applyHue(image);
+    const ratio = image.naturalWidth / image.naturalHeight;
+    const square = Number.isFinite(ratio) && Math.abs(ratio - 1) <= 0.03;
+    setFit(square && iconCoverage(image) >= 0.82 ? "cover" : "contain");
+  };
   return <span className={`store-art${large ? " store-art--large" : ""}`} data-app={id} aria-hidden="true">
     {iconUrl && !failed
       ? <img
+          ref={attach}
           src={storeImageUrl(iconUrl)}
           alt=""
           loading="lazy"
@@ -126,7 +153,8 @@ function AppArtwork({ id, title, iconUrl, large = false, onHue }: { id: string; 
             applyHue(event.currentTarget);
             const image = event.currentTarget;
             const ratio = image.naturalWidth / image.naturalHeight;
-            setFit(Number.isFinite(ratio) && Math.abs(ratio - 1) <= 0.03 ? "cover" : "contain");
+            const square = Number.isFinite(ratio) && Math.abs(ratio - 1) <= 0.03;
+            setFit(square && iconCoverage(image) >= 0.82 ? "cover" : "contain");
           }}
           onError={() => setFailed(true)}
         />

@@ -2026,7 +2026,8 @@ body.light .files-menu {
 .files-tile__app > img.icon[data-fit="contain"],
 .dock-item img.icon[data-fit="contain"] {
   object-fit: contain;
-  padding: 10%;
+  padding: 14%;
+  box-sizing: border-box;
 }
 .dock-item:has(img.icon) > span {
   position: absolute;
