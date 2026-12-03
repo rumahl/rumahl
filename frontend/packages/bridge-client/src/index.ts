@@ -23,7 +23,9 @@ import {
   RUMAHL_BRIDGE,
   parseBridgeMessage,
   type BridgeAppInfo,
+  type BridgeAppList,
   type BridgeCapabilityResource,
+  type BridgeClipboard,
   type BridgeCapabilityResult,
   type BridgeNetworkRequest,
   type BridgeNetworkResponse,
@@ -31,6 +33,7 @@ import {
   type BridgeProviderInvocation,
   type BridgeSettings,
   type BridgeSettingsWrite,
+  type BridgeStorageUsage,
   type BridgeRequest,
   type BridgeResponse,
   type BridgeTheme
@@ -38,7 +41,9 @@ import {
 
 export type {
   BridgeAppInfo,
+  BridgeAppList,
   BridgeCapabilityResource,
+  BridgeClipboard,
   BridgeCapabilityResult,
   BridgeNetworkRequest,
   BridgeNetworkResponse,
@@ -46,6 +51,7 @@ export type {
   BridgeProviderInvocation,
   BridgeSettings,
   BridgeSettingsWrite,
+  BridgeStorageUsage,
   BridgeTheme
 } from "@rumahl/contracts/bridge";
 
@@ -81,6 +87,15 @@ export interface RumahlBridge {
   setSettings(input: BridgeSettingsWrite): Promise<BridgeSettings>;
   /** Performs one HTTP(S) request through the OS to a user-approved origin. */
   requestNetwork(input: BridgeNetworkRequest): Promise<BridgeNetworkResponse>;
+  /** Lists the apps the current user may launch. Never returns their data. */
+  apps(): Promise<BridgeAppList>;
+  /** Reads the calling installation's own data usage and quota. */
+  storage(): Promise<BridgeStorageUsage>;
+  /** Reads and writes plain-text clipboard content while the app is in front. */
+  readonly clipboard: {
+    read(): Promise<BridgeClipboard>;
+    write(text: string): Promise<void>;
+  };
   /** Applies the current OS theme and every change to `handler`. Returns an unsubscribe. */
   watchTheme(handler: (theme: BridgeTheme) => void): () => void;
   /** Registers a handler for a capability this app provides. Returns an unregister. */
@@ -282,6 +297,12 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     settings: () => request<BridgeSettings>("os.settings.get"),
     setSettings: (input) => request<BridgeSettings>("os.settings.set", input),
     requestNetwork: (input) => request<BridgeNetworkResponse>("os.net.request", input),
+    apps: () => request<BridgeAppList>("os.apps.list"),
+    storage: () => request<BridgeStorageUsage>("os.storage.usage"),
+    clipboard: {
+      read: () => request<BridgeClipboard>("os.clipboard.read"),
+      write: async (text: string) => { await request("os.clipboard.write", { text }); }
+    },
     watchTheme: (handler) => {
       const set = listeners.get("os.theme.changed") ?? new Set<BridgeEventHandler>();
       const listener: BridgeEventHandler = (payload) => { if (isBridgeTheme(payload)) handler(payload); };

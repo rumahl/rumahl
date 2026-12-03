@@ -1319,3 +1319,10 @@ body.light .about-identity__mark {
 .theme-card__params .theme-parameter > span { min-width: 0; }
 .theme-card__params .theme-parameter .range { grid-column: 1 / -1; }
 .theme-card__params .theme-parameter output { font-variant-numeric: tabular-nums; color: var(--rumahl-ui-color-text-muted); }
+
+/* System storage rows: a compact usage line plus a bounded progress bar. */
+.settings-storage { display: grid; gap: 5px; justify-items: end; min-width: 180px; }
+.settings-storage span { white-space: nowrap; }
+.settings-storage progress { width: min(220px, 42vw); height: 6px; accent-color: var(--rumahl-ui-color-accent); }
+.settings-storage progress[data-level="warning"] { accent-color: #c77d00; }
+.settings-storage progress[data-level="error"] { accent-color: #c0392b; }

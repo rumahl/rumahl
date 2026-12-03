@@ -2810,7 +2810,12 @@ async fn recovery_storage(State(state): State<Arc<GatewayState>>, headers: Heade
     if let Err(response) = recovery_identity(&state, &headers).await {
         return response;
     }
-    let mut response = axum::Json(crate::sensors::read_storage()).into_response();
+    // `df`/`du` and the broker round-trip are blocking; keep them off the
+    // async worker threads.
+    let Ok(storage) = tokio::task::spawn_blocking(crate::sensors::read_storage).await else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let mut response = axum::Json(storage).into_response();
     secure_headers(&mut response);
     response
 }

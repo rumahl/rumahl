@@ -1,5 +1,7 @@
 import {
+  BRIDGE_APP_LIST_MAX,
   BRIDGE_CAPABILITIES,
+  BRIDGE_CLIPBOARD_MAX_LENGTH,
   BRIDGE_METHODS,
   BRIDGE_PET_ACTIONS,
   BRIDGE_WARNING_LEVELS,
@@ -8,8 +10,10 @@ import {
   RUMAHL_BRIDGE_VERSION,
   capabilityForMethod,
   parseBridgeMessage,
+  type BridgeAppListEntry,
   type BridgeCapabilityResource,
   type BridgeCapabilityResult,
+  type BridgeClipboard,
   type BridgeEvent,
   type BridgeFilesAccess,
   type BridgeFilesReadResult,
@@ -27,6 +31,7 @@ import {
   type BridgePetState,
   type BridgeRequest,
   type BridgeResponse,
+  type BridgeStorageUsage,
   type BridgeTheme,
   type BridgeWarningClearResult,
   type BridgeWarningLevel,
@@ -75,6 +80,14 @@ export interface AppBridgeHandlers {
   setSettings?: (input: BridgeSettingsWrite) => Promise<BridgeSettings>;
   /** Performs a brokered HTTP(S) request to a user-approved origin. */
   netRequest?: (input: BridgeNetworkRequest) => Promise<BridgeNetworkResponse>;
+  /** Reads plain-text clipboard content while the app is in front. */
+  clipboardRead?: () => Promise<BridgeClipboard>;
+  /** Writes plain-text clipboard content. */
+  clipboardWrite?: (text: string) => Promise<void>;
+  /** Lists the apps this user may launch; never their data or secrets. */
+  listApps?: () => readonly BridgeAppListEntry[];
+  /** Reads the calling installation's own data usage and quota. */
+  storageUsage?: () => Promise<BridgeStorageUsage>;
   /** Registers this installed app as an OS weather-warning source. */
   warningRegister?: () => Promise<BridgeWarningRegistration>;
   /** Publishes or updates warnings; the server re-checks the app capability. */
@@ -129,6 +142,18 @@ export function handleBridgeRequest(message: BridgeRequest, handlers: AppBridgeH
       case "os.window.focus":
         handlers.windowControl("focus");
         return respond(true, { result: null });
+      case "os.apps.list": {
+        if (!handlers.listApps) return respond(false, { error: { code: "denied", message: "app list unavailable" } });
+        const apps = handlers.listApps().slice(0, BRIDGE_APP_LIST_MAX).map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          version: entry.version,
+          installationId: entry.installationId,
+          runtime: entry.runtime,
+          launchable: entry.launchable
+        }));
+        return respond(true, { result: { apps } });
+      }
       case "pets.state":
         return respond(true, { result: { active: handlers.petState?.() ?? null } });
       case "pets.interact": {
@@ -242,6 +267,15 @@ function normalizePetActionRegistration(value: unknown): BridgePetActionRegistra
   };
 }
 
+function normalizeClipboardWrite(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "text")) return null;
+  return typeof record.text === "string" && record.text.length <= BRIDGE_CLIPBOARD_MAX_LENGTH
+    ? record.text
+    : null;
+}
+
 function normalizeSettingsWrite(value: unknown): BridgeSettingsWrite | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -322,7 +356,10 @@ const ASYNC_METHODS: ReadonlySet<string> = new Set([
   "os.warnings.clear",
   "os.files.request",
   "os.files.read",
-  "os.files.write"
+  "os.files.write",
+  "os.clipboard.read",
+  "os.clipboard.write",
+  "os.storage.usage"
 ]);
 
 export async function handleBridgeRequestAsync(message: BridgeRequest, handlers: AppBridgeHandlers): Promise<BridgeResponse> {
@@ -409,6 +446,30 @@ export async function handleBridgeRequestAsync(message: BridgeRequest, handlers:
         if (!clear) return respond(false, { error: { code: "invalid-params", message: "invalid warning ids" } });
         if (!handlers.warningClear) return respond(false, { error: { code: "denied", message: "weather warnings unavailable" } });
         return respond(true, { result: await handlers.warningClear(clear.ids) });
+      }
+      case "os.clipboard.read": {
+        if (!handlers.clipboardRead) return respond(false, { error: { code: "denied", message: "clipboard unavailable" } });
+        const clipboard = await handlers.clipboardRead();
+        if (typeof clipboard?.text !== "string" || clipboard.text.length > BRIDGE_CLIPBOARD_MAX_LENGTH) {
+          return respond(false, { error: { code: "failed", message: "clipboard content is unavailable" } });
+        }
+        return respond(true, { result: { text: clipboard.text } });
+      }
+      case "os.clipboard.write": {
+        const text = normalizeClipboardWrite(message.params);
+        if (text === null) return respond(false, { error: { code: "invalid-params", message: "clipboard text is required" } });
+        if (!handlers.clipboardWrite) return respond(false, { error: { code: "denied", message: "clipboard unavailable" } });
+        await handlers.clipboardWrite(text);
+        return respond(true, { result: { written: true } });
+      }
+      case "os.storage.usage": {
+        if (!handlers.storageUsage) return respond(false, { error: { code: "denied", message: "storage usage unavailable" } });
+        const usage = await handlers.storageUsage();
+        if (!Number.isSafeInteger(usage.usedBytes) || usage.usedBytes < 0
+          || !Number.isSafeInteger(usage.quotaBytes) || usage.quotaBytes <= 0) {
+          return respond(false, { error: { code: "failed", message: "storage usage is unavailable" } });
+        }
+        return respond(true, { result: { usedBytes: usage.usedBytes, quotaBytes: usage.quotaBytes } });
       }
       default:
         return respond(false, { error: { code: "unknown-method", message: `unknown method: ${message.method}` } });

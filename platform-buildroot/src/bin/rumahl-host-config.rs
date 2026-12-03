@@ -207,6 +207,10 @@ fn serve(
             let synced = sync_egress(config).is_ok();
             serde_json::json!({ "ok": synced })
         }
+        "storage-usage" => serde_json::json!({
+            "ok": true,
+            "directories": storage_usage(),
+        }),
         "network" => {
             let interfaces = physical_interfaces();
             let network = load_network(config, &interfaces);
@@ -517,6 +521,11 @@ fn container_location(upstream: &Upstream) -> String {
     }}
     location / {{
         auth_request /_rumahl/authorize;
+        # The OS bridge is the only clipboard path for app code. A container
+        # app keeps a real origin, so it must not call navigator.clipboard
+        # directly behind the permission check.
+        proxy_hide_header Permissions-Policy;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()" always;
         # Keep app cookies host-only; sibling app hosts share the parent
         # domain and must not receive a cookie another app set.
         proxy_cookie_domain ~.* $host;
@@ -2075,6 +2084,39 @@ fn sync_firewall(config: &Config, state: &State) -> io::Result<()> {
     }
 }
 
+/// Fixed paths the unprivileged platform cannot size itself. The broker runs
+/// as root and returns bytes only, never file names.
+fn storage_usage() -> Vec<serde_json::Value> {
+    const PATHS: &[(&str, &str)] = &[
+        ("images", "/var/lib/rumahl-runtime-images"),
+        ("state", "/var/lib/rumahl"),
+        ("updates", "/var/lib/rumahl/system-updates"),
+    ];
+    let du = if Path::new("/usr/bin/du").is_file() {
+        "/usr/bin/du"
+    } else {
+        "/bin/du"
+    };
+    PATHS
+        .iter()
+        .filter_map(|(id, path)| {
+            let output = Command::new(du)
+                .args(["-sk", path])
+                .env_clear()
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = String::from_utf8(output.stdout).ok()?;
+            let kb: u64 = text.split_whitespace().next()?.parse().ok()?;
+            Some(serde_json::json!({ "id": id, "bytes": kb * 1024 }))
+        })
+        .collect()
+}
+
 fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let Some(parent) = path.parent() else {
         return Err(io::Error::other("path has no parent"));
@@ -2667,6 +2709,7 @@ mod tests {
         assert!(body.contains("proxy_pass http://172.30.0.2:30001;"));
         assert!(body.contains("auth_request /_rumahl/authorize;"));
         assert!(body.contains("add_header Origin-Agent-Cluster \"?1\" always;"));
+        assert!(body.contains("clipboard-read=(), clipboard-write=()"));
         assert!(body.contains("proxy_cookie_domain ~.* $host;"));
         assert!(body.contains("proxy_pass http://rumahl_platform;"));
         assert!(body.contains("listen 30443 ssl;"));

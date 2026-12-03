@@ -1551,7 +1551,7 @@ impl AppAccess {
         headers.insert(
             "permissions-policy",
             HeaderValue::from_static(
-                "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()",
             ),
         );
         response

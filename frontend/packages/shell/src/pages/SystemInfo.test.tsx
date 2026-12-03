@@ -4,11 +4,15 @@ import { beforeEach, expect, test, vi } from "vitest";
 const state = vi.hoisted(() => ({
   policy: { viewPlatformConfig: false },
   sensors: vi.fn(),
+  storage: vi.fn(),
   config: vi.fn()
 }));
 vi.mock("@rumahl/ui", () => ({ useTheme: () => ({ theme: { name: "Iris" } }) }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key, locale: "en" }) }));
-vi.mock("../apps/recovery-client", () => ({ fetchSensors: (...args: unknown[]) => state.sensors(...args) }));
+vi.mock("../apps/recovery-client", () => ({
+  fetchSensors: (...args: unknown[]) => state.sensors(...args),
+  fetchStorage: (...args: unknown[]) => state.storage(...args)
+}));
 vi.mock("../preferences/client", () => ({ requestPlatformConfig: (...args: unknown[]) => state.config(...args) }));
 vi.mock("../preferences/storage", () => ({ browserProfile: () => ({ id: "test-device" }) }));
 vi.mock("../preferences/OsMode", () => ({ useOsModePolicy: () => state.policy }));
@@ -31,7 +35,27 @@ import { SystemInfo } from "./SystemInfo";
 beforeEach(() => {
   state.policy = { viewPlatformConfig: false };
   state.sensors.mockReset().mockResolvedValue(null);
+  state.storage.mockReset().mockResolvedValue({
+    recoveryVersion: 1, mount: null, total: null, used: null, available: null, percent: null,
+    level: "information", mounts: [], directories: []
+  });
   state.config.mockReset().mockResolvedValue({ entries: [] });
+});
+
+test("shows filesystem usage and directory sizes", async () => {
+  state.storage.mockResolvedValue({
+    recoveryVersion: 1, mount: "/", total: 1_000, used: 250, available: 750, percent: 25,
+    level: "information",
+    mounts: [{
+      id: "root", label: "System", path: "/", mount: "/",
+      total: 1_000, used: 250, available: 750, percent: 25, level: "information"
+    }],
+    directories: [{ id: "images", label: "Container images", path: "/var/lib/rumahl-runtime-images", bytes: 1024 }]
+  });
+  render(<SystemInfo />);
+  expect(await screen.findByText("settings.system.storage")).toBeInTheDocument();
+  expect(screen.getByText("settings.system.storage.root")).toBeInTheDocument();
+  expect(screen.getByText("1 KB")).toBeInTheDocument();
 });
 
 test("the platform configuration stays hidden below advanced mode", async () => {

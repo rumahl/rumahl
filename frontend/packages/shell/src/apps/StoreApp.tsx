@@ -1515,6 +1515,10 @@ export function StoreApp() {
     if (value === "com.rumahl.os.network.internet") return t("store.permissionNetworkInternet");
     if (value === "com.rumahl.os.network.local") return t("store.permissionNetworkLocal");
     if (value === "com.rumahl.os.settings") return t("store.permissionSettings");
+    if (value === "com.rumahl.pets.interact") return t("store.permissionPets");
+    if (value === "com.rumahl.os.clipboard") return t("store.permissionClipboard");
+    if (value === "com.rumahl.os.apps") return t("store.permissionApps");
+    if (value === "com.rumahl.os.storage") return t("store.permissionStorage");
     const tail = value.replace(/^com\.rumahl\.(os\.)?/, "").replace(/[._-]+/g, " ").trim();
     return tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : value;
   };

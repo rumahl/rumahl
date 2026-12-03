@@ -49,6 +49,27 @@ describe("connectRumahlBridge", () => {
     await expect(promise).rejects.toBeInstanceOf(RumahlBridgeError);
   });
 
+  test("exposes clipboard, app list and storage helpers", async () => {
+    const { target, posted } = fakeParent();
+    const bridge = active = connectRumahlBridge({ target, timeoutMs: 100 });
+
+    const appsPromise = bridge.apps();
+    const appsRequest = posted.find((message) => message.method === "os.apps.list")!;
+    deliver(target, response(appsRequest.id as string, { apps: [] }));
+    await expect(appsPromise).resolves.toEqual({ apps: [] });
+
+    const storagePromise = bridge.storage();
+    const storageRequest = posted.find((message) => message.method === "os.storage.usage")!;
+    deliver(target, response(storageRequest.id as string, { usedBytes: 1, quotaBytes: 2 }));
+    await expect(storagePromise).resolves.toEqual({ usedBytes: 1, quotaBytes: 2 });
+
+    const writePromise = bridge.clipboard.write("copied");
+    const writeRequest = posted.find((message) => message.method === "os.clipboard.write")!;
+    expect(writeRequest.params).toEqual({ text: "copied" });
+    deliver(target, response(writeRequest.id as string, { written: true }));
+    await expect(writePromise).resolves.toBeUndefined();
+  });
+
   test("invokes a capability and carries the resource", async () => {
     const { target, posted } = fakeParent();
     const bridge = active = connectRumahlBridge({ target, timeoutMs: 100 });

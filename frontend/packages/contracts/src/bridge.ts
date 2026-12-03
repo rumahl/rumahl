@@ -43,6 +43,10 @@ export type BridgeMethod =
   | "os.settings.get"
   | "os.settings.set"
   | "os.net.request"
+  | "os.clipboard.read"
+  | "os.clipboard.write"
+  | "os.apps.list"
+  | "os.storage.usage"
   | "pets.state"
   | "pets.interact"
   | "pets.action.register"
@@ -66,6 +70,10 @@ export const BRIDGE_METHODS: readonly BridgeMethod[] = [
   "os.settings.get",
   "os.settings.set",
   "os.net.request",
+  "os.clipboard.read",
+  "os.clipboard.write",
+  "os.apps.list",
+  "os.storage.usage",
   "pets.state",
   "pets.interact",
   "pets.action.register",
@@ -107,7 +115,13 @@ export const BRIDGE_CAPABILITIES = {
    * approved for this installation. Requests are brokered server-side; the
    * app itself never gains a socket to the target.
    */
-  network: "com.rumahl.os.network"
+  network: "com.rumahl.os.network",
+  /** Read and write plain-text clipboard content while the app is open. */
+  clipboard: "com.rumahl.os.clipboard",
+  /** List the apps this user is allowed to launch. */
+  apps: "com.rumahl.os.apps",
+  /** Read this installation's own data usage and quota. */
+  storage: "com.rumahl.os.storage"
 } as const;
 
 /**
@@ -135,6 +149,9 @@ export function capabilityForMethod(method: string): string | null {
   if (method === "os.files.write") return BRIDGE_CAPABILITIES.filesWrite;
   if (method.startsWith("os.settings.")) return BRIDGE_CAPABILITIES.settings;
   if (method === "os.net.request") return BRIDGE_CAPABILITIES.network;
+  if (method.startsWith("os.clipboard.")) return BRIDGE_CAPABILITIES.clipboard;
+  if (method === "os.apps.list") return BRIDGE_CAPABILITIES.apps;
+  if (method === "os.storage.usage") return BRIDGE_CAPABILITIES.storage;
   // The picker is not tied to one permission: it is available to apps that
   // declared either filesystem permission. The shell gates it itself.
   if (method === "os.files.request") return BRIDGE_CAPABILITIES.filesRead;
@@ -204,6 +221,38 @@ export interface BridgeNetworkResponse {
   headers: Record<string, string>;
   body: string;
   truncated?: boolean;
+}
+
+/** Plain text returned by `os.clipboard.read`. */
+export interface BridgeClipboard {
+  text: string;
+}
+
+/** Largest clipboard payload the bridge accepts, in UTF-16 code units. */
+export const BRIDGE_CLIPBOARD_MAX_LENGTH = 64 * 1024;
+
+/** One authorized app returned by `os.apps.list`. */
+export interface BridgeAppListEntry {
+  id: string;
+  title: string;
+  version: string;
+  installationId: string;
+  runtime: "web" | "native" | "container";
+  launchable: boolean;
+}
+
+/** The apps the current user may launch. Secrets and data stay out. */
+export interface BridgeAppList {
+  apps: BridgeAppListEntry[];
+}
+
+/** Upper bound for one `os.apps.list` response. */
+export const BRIDGE_APP_LIST_MAX = 256;
+
+/** The calling installation's own private data usage. */
+export interface BridgeStorageUsage {
+  usedBytes: number;
+  quotaBytes: number;
 }
 
 export interface BridgeNotificationButton {

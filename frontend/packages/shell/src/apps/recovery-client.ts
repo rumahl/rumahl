@@ -52,6 +52,35 @@ export interface Sensors {
   metrics: SensorMetric[];
 }
 
+export interface StorageMount {
+  id: string;
+  label: string;
+  path: string;
+  mount: string | null;
+  total: number | null;
+  used: number | null;
+  available: number | null;
+  percent: number | null;
+  level: "information" | "warning" | "error";
+}
+export interface StorageDirectory {
+  id: string;
+  label: string;
+  path: string;
+  bytes: number | null;
+}
+export interface Storage {
+  recoveryVersion: number;
+  mount: string | null;
+  total: number | null;
+  used: number | null;
+  available: number | null;
+  percent: number | null;
+  level: "information" | "warning" | "error";
+  mounts: StorageMount[];
+  directories: StorageDirectory[];
+}
+
 async function getJson<T>(request: ShellRequest, path: string): Promise<T> {
   const response = await request(path, { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) throw new Error(`recovery ${response.status}`);
@@ -80,6 +109,10 @@ export function fetchComponents(request: ShellRequest): Promise<{ components: Re
 
 export function fetchSensors(request: ShellRequest): Promise<Sensors> {
   return getJson(request, "/api/v1/recovery/sensors");
+}
+
+export function fetchStorage(request: ShellRequest): Promise<Storage> {
+  return getJson(request, "/api/v1/recovery/storage");
 }
 
 export function runSelfHeal(request: ShellRequest): Promise<Response> {

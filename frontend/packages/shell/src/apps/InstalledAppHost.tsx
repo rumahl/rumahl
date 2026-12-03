@@ -19,10 +19,11 @@ import {
   type BridgeWeatherWarning
 } from "@rumahl/contracts/bridge";
 import {
-  fetchAppSettings, invokeCapability as requestCapabilityInvocation, launchApp,
+  fetchAppSettings, fetchAppStorage, invokeCapability as requestCapabilityInvocation, launchApp,
   readAppFileContent, requestAppNetwork, updateAppSettings, writeAppFileContent,
   NetworkConsentRequiredError, NetworkPrivateConsentRequiredError, SafeModeError, type InstalledApp
 } from "./client";
+import { browserProfile } from "../preferences/storage";
 import { AppFilePickerDialog, type FilePickerRequest } from "./FilePickerDialog";
 import { NetworkConsentDialog, type NetworkConsentRequest } from "./NetworkConsentDialog";
 import { decodeBridgeBase64, encodeBridgeBase64 } from "./bridge";
@@ -68,6 +69,7 @@ export function InstalledAppHost() {
 }
 function AppFrame({ app }: { app: InstalledApp }) {
   const { live, snapshot, mode, dispatch, open } = useShell();
+  const catalog = useAppCatalog();
   const { tokens } = useTheme();
   const { t } = useI18n();
   const params = useParams();
@@ -197,6 +199,24 @@ function AppFrame({ app }: { app: InstalledApp }) {
       }
       return { capability: result.capability, outcome: result.outcome, ...(result.result === undefined ? {} : { result: result.result }) };
     },
+    clipboardRead: async () => {
+      if (!navigator.clipboard?.readText) throw new Error("clipboard unavailable");
+      const text = await navigator.clipboard.readText();
+      if (text.length > 64 * 1024) throw new Error("clipboard content too large");
+      return { text };
+    },
+    clipboardWrite: async (text) => {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+    },
+    listApps: () => catalog.apps.map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      version: entry.version,
+      installationId: entry.installationId,
+      runtime: entry.runtime ?? "web",
+      launchable: entry.launchable
+    })),
     petState: () => getPetPublicState(),
     petInteract: (action) => getPetPublicState() !== null && dispatchPetCommand(action, `app:${app.id}`),
     petRegisterAction: (action: BridgePetActionRegistration) => {
@@ -253,6 +273,10 @@ function AppFrame({ app }: { app: InstalledApp }) {
       setSettings: async (input) => {
         const settings = await updateAppSettings(live.request, app, input.values, new AbortController().signal);
         return { values: settings.values, secrets: [...settings.secrets] };
+      },
+      storageUsage: async () => {
+        const usage = await fetchAppStorage(live.request, app, browserProfile().id, new AbortController().signal);
+        return { usedBytes: usage.usedBytes, quotaBytes: usage.quotaBytes };
       },
       netRequest: async (input) => {
         const askConsent = (origin: string, requiresPrivate: boolean) => new Promise<boolean>((resolve) => {

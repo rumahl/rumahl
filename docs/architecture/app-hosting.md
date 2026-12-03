@@ -211,6 +211,16 @@ gated methods (`os.info`, `os.theme.get`, `os.notification`,
 `os.window.{close,minimize,focus}`, `os.capabilities.invoke`). The app's declared
 manifest permissions are projected into the catalog and a method is refused
 unless its capability is declared; the app side uses `@rumahl/bridge-client`.
+The optional pets surface (`pets.state`, `pets.interact`,
+`pets.action.register`/`unregister`) requires `com.rumahl.pets.interact` and is
+never part of a legacy capability list. `os.apps.list`, `os.storage.usage` and
+`os.clipboard.read`/`write` require `com.rumahl.os.apps`,
+`com.rumahl.os.storage` and `com.rumahl.os.clipboard`: the app list contains
+only launch metadata for apps the user may already launch, storage is the
+caller's own usage, and clipboard is plain text with the browser's own prompt.
+Files, settings, weather warnings, notifications and brokered network requests
+have their own permissions in `app-network.md` and the store permission
+catalog.
 `os.capabilities.invoke` calls another installed app's capability on the user's
 behalf through the authenticated `POST /api/v1/shell/capabilities/invoke` route;
 the capability registries are derived from the installed apps and every existing

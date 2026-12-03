@@ -343,6 +343,59 @@ describe("app settings and network bridge", () => {
     });
     expect(setSettings).toHaveBeenCalledWith({ values: { interval: 5, remember: true } });
   });
+  test("clipboard, apps and storage require their own capabilities", async () => {
+    expect(handleBridgeRequest(request("x1", "os.apps.list"), handlers())).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await handleBridgeRequestAsync(request("x2", "os.clipboard.read"), handlers())).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await handleBridgeRequestAsync(request("x3", "os.clipboard.write", { text: "x" }), handlers())).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await handleBridgeRequestAsync(request("x4", "os.storage.usage"), handlers())).toMatchObject({ ok: false, error: { code: "denied" } });
+  });
+
+  test("os.apps.list returns only the public launch metadata", () => {
+    const listApps = vi.fn(() => [{
+      id: "com.example.notes", title: "Notes", version: "1.2.3",
+      installationId: "01990000-0000-7000-8000-000000000001",
+      runtime: "web" as const, launchable: true, secret: "hidden"
+    }]);
+    const scoped = handlers({ capabilities: [...capabilities, BRIDGE_CAPABILITIES.apps] as const, listApps });
+    const response = handleBridgeRequest(request("a1", "os.apps.list"), scoped);
+    expect(response).toMatchObject({
+      ok: true,
+      result: { apps: [{
+        id: "com.example.notes", title: "Notes", version: "1.2.3",
+        installationId: "01990000-0000-7000-8000-000000000001",
+        runtime: "web", launchable: true
+      }] }
+    });
+    const entry = (response.result as { apps: { secret?: string }[] }).apps[0];
+    expect(entry).not.toHaveProperty("secret");
+  });
+
+  test("clipboard round-trips text and storage reports the own usage", async () => {
+    const clipboardRead = vi.fn(async () => ({ text: "copied" }));
+    const clipboardWrite = vi.fn(async () => undefined);
+    const storageUsage = vi.fn(async () => ({ usedBytes: 1024, quotaBytes: 4096 }));
+    const scoped = handlers({
+      capabilities: [
+        ...capabilities,
+        BRIDGE_CAPABILITIES.clipboard,
+        BRIDGE_CAPABILITIES.storage
+      ] as const,
+      clipboardRead, clipboardWrite, storageUsage
+    });
+    expect(await handleBridgeRequestAsync(request("c1", "os.clipboard.read"), scoped))
+      .toMatchObject({ ok: true, result: { text: "copied" } });
+    expect(await handleBridgeRequestAsync(request("c2", "os.clipboard.write", { text: "paste me" }), scoped))
+      .toMatchObject({ ok: true, result: { written: true } });
+    expect(clipboardWrite).toHaveBeenCalledWith("paste me");
+    expect(await handleBridgeRequestAsync(request("c3", "os.storage.usage"), scoped))
+      .toMatchObject({ ok: true, result: { usedBytes: 1024, quotaBytes: 4096 } });
+
+    for (const invalid of [{}, { text: 7 }, { text: "x".repeat(65 * 1024) }, { text: "ok", extra: true }]) {
+      expect(await handleBridgeRequestAsync(request("c4", "os.clipboard.write", invalid), scoped))
+        .toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+  });
+
   test("only forwards a well-formed network request", async () => {
     const netRequest = vi.fn(async () => ({ status: 200, headers: {}, body: "{}", truncated: false }));
     const withNetwork = handlers({ capabilities, netRequest });

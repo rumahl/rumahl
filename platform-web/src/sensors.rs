@@ -104,45 +104,190 @@ pub struct Storage {
     pub available: Option<u64>,
     pub percent: Option<f64>,
     pub level: &'static str,
+    /// One entry per fixed path the OS exposes in Settings. Duplicate mounts
+    /// (for example `/home` and `/apps`) are intentional: the page names the
+    /// path, not the device.
+    pub mounts: Vec<StorageMount>,
+    /// Bounded directory sizes for state that is not a mount of its own.
+    pub directories: Vec<StorageDirectory>,
 }
 
-/// Disk usage of the root filesystem (best-effort, via `df` on Linux).
-pub fn read_storage() -> Storage {
-    let mut storage = Storage {
-        version: 1,
-        mount: None,
-        total: None,
-        used: None,
-        available: None,
-        percent: None,
-        level: "information",
-    };
-    if let Ok(output) = std::process::Command::new("df")
-        .arg("-Pk")
-        .arg("/")
-        .output()
-        && let Ok(text) = String::from_utf8(output.stdout)
-        && let Some(line) = text.lines().nth(1)
-    {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() >= 6 {
-            let total_kb: u64 = fields[1].parse().unwrap_or(0);
-            let used_kb: u64 = fields[2].parse().unwrap_or(0);
-            let available_kb: u64 = fields[3].parse().unwrap_or(0);
-            let percent = if total_kb > 0 {
-                used_kb as f64 / total_kb as f64 * 100.0
-            } else {
-                0.0
-            };
-            storage.mount = Some(fields[5].to_owned());
-            storage.total = Some(total_kb * 1024);
-            storage.used = Some(used_kb * 1024);
-            storage.available = Some(available_kb * 1024);
-            storage.percent = Some((percent * 10.0).round() / 10.0);
-            storage.level = level_for(percent, 75.0, 90.0);
-        }
+#[derive(Serialize)]
+pub struct StorageMount {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub path: &'static str,
+    pub mount: Option<String>,
+    pub total: Option<u64>,
+    pub used: Option<u64>,
+    pub available: Option<u64>,
+    pub percent: Option<f64>,
+    pub level: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct StorageDirectory {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub path: &'static str,
+    pub bytes: Option<u64>,
+}
+
+const STORAGE_PATHS: &[(&str, &str, &str)] = &[
+    ("root", "System", "/"),
+    ("accounts", "Account data", "/home"),
+    ("apps", "App data", "/apps"),
+];
+
+const STORAGE_DIRECTORIES: &[(&str, &str, &str)] = &[
+    (
+        "images",
+        "Container images",
+        "/var/lib/rumahl-runtime-images",
+    ),
+    ("state", "Platform state", "/var/lib/rumahl"),
+    (
+        "updates",
+        "System updates",
+        "/var/lib/rumahl/system-updates",
+    ),
+];
+
+fn parse_df(
+    text: &str,
+    id: &'static str,
+    label: &'static str,
+    path: &'static str,
+) -> Option<StorageMount> {
+    let fields: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
+    if fields.len() < 6 {
+        return None;
     }
-    storage
+    let total_kb: u64 = fields[1].parse().unwrap_or(0);
+    let used_kb: u64 = fields[2].parse().unwrap_or(0);
+    let available_kb: u64 = fields[3].parse().unwrap_or(0);
+    let percent = if total_kb > 0 {
+        used_kb as f64 / total_kb as f64 * 100.0
+    } else {
+        0.0
+    };
+    Some(StorageMount {
+        id,
+        label,
+        path,
+        mount: Some(fields[5].to_owned()),
+        total: Some(total_kb * 1024),
+        used: Some(used_kb * 1024),
+        available: Some(available_kb * 1024),
+        percent: Some((percent * 10.0).round() / 10.0),
+        level: level_for(percent, 75.0, 90.0),
+    })
+}
+
+fn df_mount(id: &'static str, label: &'static str, path: &'static str) -> Option<StorageMount> {
+    let output = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(path)
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    parse_df(&text, id, label, path)
+}
+
+fn parse_du(text: &str) -> Option<u64> {
+    let kb: u64 = text.split_whitespace().next()?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+/// Root-owned directories the unprivileged platform cannot size itself. The
+/// broker returns bytes only; an unavailable broker falls back to `du`.
+fn broker_directories() -> Vec<StorageDirectory> {
+    let Ok(value) = crate::host_config::request(&serde_json::json!({"op": "storage-usage"})) else {
+        return Vec::new();
+    };
+    let Some(items) = value.get("directories").and_then(|items| items.as_array()) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let (id, label, path) = match item.get("id")?.as_str()? {
+                "images" => (
+                    "images",
+                    "Container images",
+                    "/var/lib/rumahl-runtime-images",
+                ),
+                "state" => ("state", "Platform state", "/var/lib/rumahl"),
+                "updates" => (
+                    "updates",
+                    "System updates",
+                    "/var/lib/rumahl/system-updates",
+                ),
+                _ => return None,
+            };
+            Some(StorageDirectory {
+                id,
+                label,
+                path,
+                bytes: item.get("bytes")?.as_u64(),
+            })
+        })
+        .collect()
+}
+
+fn directory_size(
+    id: &'static str,
+    label: &'static str,
+    path: &'static str,
+) -> Option<StorageDirectory> {
+    let output = std::process::Command::new("du")
+        .arg("-sk")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    Some(StorageDirectory {
+        id,
+        label,
+        path,
+        bytes: parse_du(&text),
+    })
+}
+
+/// Disk usage of the root filesystem plus the fixed paths shown in Settings
+/// (best-effort, via `df` and `du` on Linux).
+pub fn read_storage() -> Storage {
+    let mounts: Vec<StorageMount> = STORAGE_PATHS
+        .iter()
+        .filter_map(|(id, label, path)| df_mount(id, label, path))
+        .collect();
+    let root = mounts.first();
+    let level = if mounts.is_empty() {
+        "information"
+    } else {
+        worst(mounts.iter().map(|mount| mount.level))
+    };
+    let mut directories = broker_directories();
+    if directories.is_empty() {
+        directories = STORAGE_DIRECTORIES
+            .iter()
+            .filter_map(|(id, label, path)| directory_size(id, label, path))
+            .collect();
+    }
+    Storage {
+        version: 1,
+        mount: root.and_then(|mount| mount.mount.clone()),
+        total: root.and_then(|mount| mount.total),
+        used: root.and_then(|mount| mount.used),
+        available: root.and_then(|mount| mount.available),
+        percent: root.and_then(|mount| mount.percent),
+        level,
+        mounts,
+        directories,
+    }
 }
 
 pub fn read_sensors() -> Sensors {
@@ -275,4 +420,45 @@ pub fn run_disk_test(name: &str, test: &str) -> bool {
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_df_rows_into_byte_values() {
+        let text = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 100000 25000 75000 25% /\n";
+        let mount = parse_df(text, "root", "System", "/").unwrap();
+        assert_eq!(mount.mount.as_deref(), Some("/"));
+        assert_eq!(mount.total, Some(100_000 * 1024));
+        assert_eq!(mount.used, Some(25_000 * 1024));
+        assert_eq!(mount.available, Some(75_000 * 1024));
+        assert_eq!(mount.percent, Some(25.0));
+        assert_eq!(mount.level, "information");
+    }
+
+    #[test]
+    fn df_warns_and_errors_at_the_expected_thresholds() {
+        let warn = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 100 80 20 80% /data\n";
+        assert_eq!(
+            parse_df(warn, "apps", "App data", "/apps").unwrap().level,
+            "warning"
+        );
+        let error = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 100 95 5 95% /data\n";
+        assert_eq!(
+            parse_df(error, "apps", "App data", "/apps").unwrap().level,
+            "error"
+        );
+    }
+
+    #[test]
+    fn parses_du_output_into_bytes() {
+        assert_eq!(
+            parse_du("42\t/var/lib/rumahl-runtime-images\n"),
+            Some(42 * 1024)
+        );
+        assert_eq!(parse_du(""), None);
+        assert_eq!(parse_du("not-a-size path"), None);
+    }
 }
