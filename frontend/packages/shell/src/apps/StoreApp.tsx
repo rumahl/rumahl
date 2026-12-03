@@ -101,7 +101,8 @@ function iconHue(image: HTMLImageElement): number | null {
 
 function AppArtwork({ id, title, iconUrl, large = false, onHue }: { id: string; title: string; iconUrl?: string | null | undefined; large?: boolean; onHue?: (hue: number | null) => void }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [iconUrl]);
+  const [fit, setFit] = useState<"cover" | "contain">("cover");
+  useEffect(() => { setFailed(false); setFit("cover"); }, [iconUrl]);
   const initial = title.trim().slice(0, 1).toLocaleUpperCase() || "·";
   const applyHue = (image: HTMLImageElement) => {
     if (!image.complete || !image.naturalWidth) return;
@@ -116,7 +117,19 @@ function AppArtwork({ id, title, iconUrl, large = false, onHue }: { id: string; 
   };
   return <span className={`store-art${large ? " store-art--large" : ""}`} data-app={id} aria-hidden="true">
     {iconUrl && !failed
-      ? <img src={storeImageUrl(iconUrl)} alt="" loading="lazy" onLoad={(event) => applyHue(event.currentTarget)} onError={() => setFailed(true)} />
+      ? <img
+          src={storeImageUrl(iconUrl)}
+          alt=""
+          loading="lazy"
+          data-fit={fit}
+          onLoad={(event) => {
+            applyHue(event.currentTarget);
+            const image = event.currentTarget;
+            const ratio = image.naturalWidth / image.naturalHeight;
+            setFit(Number.isFinite(ratio) && Math.abs(ratio - 1) <= 0.03 ? "cover" : "contain");
+          }}
+          onError={() => setFailed(true)}
+        />
       : <span className="store-art__glyph">{initial}</span>}
   </span>;
 }

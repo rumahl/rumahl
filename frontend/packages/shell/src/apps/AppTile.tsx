@@ -13,8 +13,20 @@ import type { ShellApp } from "./useShellApps";
 
 export function AppIcon({ app }: { app: ShellApp }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [app.icon]);
-  if (app.icon && !failed) return <img className="icon" src={app.icon} alt="" onError={() => setFailed(true)} />;
+  const [fit, setFit] = useState<"cover" | "contain">("cover");
+  useEffect(() => { setFailed(false); setFit("cover"); }, [app.icon]);
+  if (app.icon && !failed) return <img
+    className="icon"
+    src={app.icon}
+    alt=""
+    data-fit={fit}
+    onLoad={(event) => {
+      const image = event.currentTarget;
+      const ratio = image.naturalWidth / image.naturalHeight;
+      setFit(Number.isFinite(ratio) && Math.abs(ratio - 1) <= 0.03 ? "cover" : "contain");
+    }}
+    onError={() => setFailed(true)}
+  />;
   if (app.id === "files") return <span className="app-icon-folder" aria-hidden="true"><img className="app-icon-folder__art" src={filesAppIcon} alt="" draggable={false} /></span>;
   if (app.id === "pets") return <img className="app-icon-pets" src={petsAppIcon} alt="" draggable={false} />;
   if (app.id === "editor") return <img className="app-icon-default" src={editorAppIcon} alt="" draggable={false} />;

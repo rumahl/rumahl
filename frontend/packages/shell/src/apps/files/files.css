@@ -2003,21 +2003,30 @@ body.light .files-menu {
   object-fit: contain;
 }
 
-/* App-provided artwork is the icon: no shell frame or fill behind it. */
+/* App artwork uses the same OS tile: a 25.198% radius and a background so a
+   transparent or off-square source still becomes a readable icon. */
 .app-tile__icon:has(> img.icon),
 .desktop-icon__art:has(> img.icon),
 .dock-item:has(img.icon) {
   border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  border-radius: 25.198% !important;
+  background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, var(--rumahl-ui-color-accent), #488887)) !important;
+  box-shadow: 0 6px 18px #0002;
+  overflow: hidden;
 }
 .app-tile__icon > img.icon,
 .desktop-icon__art > img.icon,
 .files-tile__app > img.icon {
   width: 100%;
   height: 100%;
+  object-fit: cover;
+}
+.app-tile__icon > img.icon[data-fit="contain"],
+.desktop-icon__art > img.icon[data-fit="contain"],
+.files-tile__app > img.icon[data-fit="contain"],
+.dock-item img.icon[data-fit="contain"] {
   object-fit: contain;
+  padding: 10%;
 }
 .dock-item:has(img.icon) > span {
   position: absolute;
