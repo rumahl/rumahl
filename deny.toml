@@ -6,6 +6,8 @@ all-features = true
 [advisories]
 # No blanket exemptions for security advisories.
 ignore = []
+# A yanked release must be replaced, not silently accepted by a lockfile update.
+yanked = "deny"
 
 [licenses]
 allow = [
