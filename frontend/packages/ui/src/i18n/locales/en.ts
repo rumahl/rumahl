@@ -1114,6 +1114,7 @@ export const english = {
   "store.labelDownloads": "Downloads",
   "store.versionHistory": "Version history",
   "store.versionCount": "{count} versions",
+  "store.versionShowAll": "Show all {count} versions",
   "store.versionCurrent": "Current",
   "store.versionInstall": "Install v{version}",
   "store.versionDownload": "Download package",

@@ -561,6 +561,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   const sectionId = (name: string) => `${sectionPrefix}-${name}`;
   const jump = (name: string) => document.getElementById(sectionId(name))?.scrollIntoView({ block: "start" });
   const [shotIndex, setShotIndex] = useState<number | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const shotOpener = useRef<HTMLButtonElement | null>(null);
   useEffect(() => setShotIndex(null), [entry]);
   const closeShot = () => {
@@ -570,6 +571,18 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   const sourceHost = source ? new URL(source.url).hostname : null;
   const developerApps = entry.publisher.trim() ? more.filter((item) => item.publisher.trim() === entry.publisher.trim()) : [];
   const permissionFact = entry.permissions.length ? t("store.permissionsDeclared", { count: entry.permissions.length }) : t("store.noneDeclared");
+  const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
+    <div className="store-version-list__head">
+      <strong>v{release.version}</strong>
+      {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
+      {release.publishedAt ? <time dateTime={release.publishedAt}>{release.publishedAt}</time> : null}
+    </div>
+    <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
+    <div className="store-version-list__actions">
+      {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
+      <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{t("store.versionInstall", { version: release.version })}</Button>
+    </div>
+  </li>;
   return <div className="store-detail-page">
     <div className="store-detail-bar">
       <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
@@ -650,20 +663,12 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
         <section className="store-panel" id={sectionId("versions")}>
           <div className="store-panel__head"><h3>{t("store.versionHistory")}</h3><span className="store-empty-note">{t("store.versionCount", { count: entry.versionHistory.length })}</span></div>
           <p>{t("store.versionHistoryHelp")}</p>
-          <ol className="store-version-list">
-            {entry.versionHistory.map((release) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
-              <div className="store-version-list__head">
-                <strong>v{release.version}</strong>
-                {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
-                {release.publishedAt ? <time dateTime={release.publishedAt}>{release.publishedAt}</time> : null}
-              </div>
-              <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
-              <div className="store-version-list__actions">
-                {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
-                <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{t("store.versionInstall", { version: release.version })}</Button>
-              </div>
-            </li>)}
-          </ol>
+          <ol className="store-version-list">{entry.versionHistory.slice(0, 2).map(versionRow)}</ol>
+          {entry.versionHistory.length > 2 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
+          <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
+            actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
+            <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
+          </RumahlModal>
         </section>
         <section className="store-panel" id={sectionId("permissions")}>
           <div className="store-panel__head"><h3>{t("store.permissions")}</h3><span className="store-empty-note">{entry.permissions.length ? t("store.declared") : t("store.nothingRequested")}</span></div>

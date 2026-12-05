@@ -1109,6 +1109,7 @@ export const german = {
   "store.labelDownloads": "Downloads",
   "store.versionHistory": "Versionsverlauf",
   "store.versionCount": "{count} Versionen",
+  "store.versionShowAll": "Alle {count} Versionen anzeigen",
   "store.versionCurrent": "Aktuell",
   "store.versionInstall": "v{version} installieren",
   "store.versionDownload": "Paket herunterladen",
