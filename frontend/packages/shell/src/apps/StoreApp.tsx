@@ -75,9 +75,12 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, compact 
   compact?: boolean;
 }) {
   const { t } = useI18n();
+  const { live } = useShell();
+  const demo = Boolean(live?.demo);
   const size = compact ? "sm" : "md";
   const variant = compact ? "secondary" : "primary";
   if (app) return <Button variant={variant} size={size} rightIcon={<ArrowIcon />} onClick={() => onOpen(app)}>{t("store.open")}</Button>;
+  if (demo) return <Button variant={variant} size={size} disabled>{t("store.demoOnly")}</Button>;
   return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{installing ? t("store.installing") : t("store.install")}</Button>;
 }
 
@@ -381,6 +384,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   onOpen: (app: InstalledApp) => void;
 }) {
   const { t, locale } = useI18n();
+  const { live } = useShell();
+  const demo = Boolean(live?.demo);
   const sectionPrefix = useId();
   const sectionId = (name: string) => `${sectionPrefix}-${name}`;
   const jump = (name: string) => document.getElementById(sectionId(name))?.scrollIntoView({ block: "start" });
@@ -405,8 +410,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     </div>
     <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
     <div className="store-version-list__actions">
-      {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
-      <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{t("store.versionInstall", { version: release.version })}</Button>
+      {demo ? <span>{t("store.demoOnly")}</span> : release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
+      <Button variant="secondary" size="sm" disabled={demo || !release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{demo ? t("store.demoOnly") : t("store.versionInstall", { version: release.version })}</Button>
     </div>
   </li>;
   return <div className="store-detail-page">
@@ -1054,6 +1059,10 @@ export function StoreApp() {
 
   const install = async (entry: StoreAppEntry, release?: StoreAppRelease) => {
     if (!live || installing || installFeature.state !== "ready") return;
+    if (live.demo) {
+      setError(t("store.demoOnly"));
+      return;
+    }
     if (release && !release.packageUrl) {
       setError(t("store.versionUnavailable"));
       return;

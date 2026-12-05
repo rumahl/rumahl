@@ -97,11 +97,53 @@ export class DemoBackend {
     });
   }
 
+  private async storeFetch(requestUrl: URL): Promise<Response> {
+    const raw = requestUrl.searchParams.get("url") ?? "";
+    let target: URL;
+    try { target = new URL(raw); } catch { return json({ error: "invalid store URL" }, 400); }
+    if (target.protocol !== "https:" || target.hostname !== "store.rumahl.com" ||
+        target.pathname !== "/store.json" || target.username || target.password || target.hash) {
+      return json({ error: "store source is not available in the demo" }, 403);
+    }
+    try {
+      const response = await fetch(target, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (!response.ok) return json({ error: "store source unavailable" }, 503);
+      const body = await response.text();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      });
+    } catch {
+      return json({ error: "store source unavailable" }, 503);
+    }
+  }
+
+  private storeImage(requestUrl: URL): Response {
+    const raw = requestUrl.searchParams.get("url") ?? "";
+    let target: URL;
+    try { target = new URL(raw); } catch { return json({ error: "invalid image URL" }, 400); }
+    // Redirect rather than proxy: store.rumahl.com images are public but do not
+    // send CORS headers. The browser can still load them in an <img>.
+    if (target.protocol !== "https:" || target.hostname !== "store.rumahl.com" ||
+        target.pathname !== "/media" || target.username || target.password || target.hash) {
+      return json({ error: "image source is not available in the demo" }, 403);
+    }
+    return Response.redirect(target.href, 302);
+  }
+
   readonly request: ShellRequest = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString(), location.href);
     const method = init?.method ?? "GET";
     const path = url.pathname;
 
+    if (path === "/api/v1/shell/store/fetch" && method === "GET") return this.storeFetch(url);
+    if (path === "/api/v1/shell/store/image" && method === "GET") return this.storeImage(url);
     if (path === SHELL_SNAPSHOT_ENDPOINT && method === "GET") return json(this.snapshot);
     if (path === "/api/v1/shell/apps" && method === "GET") return json({ catalogVersion: 1, apps: demoApps });
     if (path === "/api/v1/shell/streams" && method === "GET") return json({ sessions: [] });

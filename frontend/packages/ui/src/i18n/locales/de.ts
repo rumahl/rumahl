@@ -970,6 +970,7 @@ export const german = {
   "store.communityStore": "Community-Store",
   "store.communitySourceNotice": "Dies ist ein Community-Store. rumahl OS prüft vor der Installation weiterhin jede Paketsignatur.",
   "store.installUnavailable": "App-Installation ist in diesem OS-Modus deaktiviert.",
+  "store.demoOnly": "Nur Demo",
   "store.empty": "Keine Apps gefunden",
   "store.emptyHelp": "Versuche eine andere Suche oder füge in den Einstellungen eine Quelle hinzu.",
   "store.noSources": "Keine Store-Quellen",

@@ -350,8 +350,15 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
   return releases;
 }
 
+let directStoreImages = false;
+
+/** Demo-only: the static build has no store image bridge, so use the source URL directly. */
+export function setStoreImageDemoMode(enabled: boolean): void {
+  directStoreImages = enabled;
+}
+
 export function storeImageUrl(url: string): string {
-  return `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
+  return directStoreImages ? url : `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
 }
 
 export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStoreIndex {

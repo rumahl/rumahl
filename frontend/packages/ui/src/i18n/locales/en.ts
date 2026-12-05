@@ -975,6 +975,7 @@ export const english = {
   "store.communityStore": "Community store",
   "store.communitySourceNotice": "This is a community store. rumahl OS still verifies every package signature before installing.",
   "store.installUnavailable": "App installation is disabled by this OS mode.",
+  "store.demoOnly": "Demo only",
   "store.empty": "No apps found",
   "store.emptyHelp": "Try another search, or add another source in Settings.",
   "store.noSources": "No store sources",
