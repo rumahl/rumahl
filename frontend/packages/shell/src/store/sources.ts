@@ -124,7 +124,15 @@ export interface StoreAppEntry {
   description?: string;
   releaseNotes?: string;
   publisher: string;
+  developer?: string;
+  developerVerified?: boolean;
+  submittedBy?: string;
   packageUrl: string;
+  sourceUrl?: string;
+  runtime?: string;
+  lifecycle?: string;
+  screenshotAspect?: "portrait" | "landscape" | undefined;
+  signed?: boolean;
   versionHistory: readonly StoreAppRelease[];
   categories: readonly string[];
   iconUrl: string | null;
@@ -205,6 +213,18 @@ function mediaUrl(value: unknown, base: string): string | null {
 
 function optionalText(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+/** An external project link. Only HTTPS, without credentials or fragments. */
+function optionalLink(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 2048) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
 }
 
 function optionalNames(value: unknown, limit: number, max: number): string[] {
@@ -414,7 +434,15 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       description: typeof app.description === "string" ? app.description.slice(0, 12000).trim() : "",
       releaseNotes,
       publisher: typeof app.publisher === "string" ? app.publisher.slice(0, 256) : "",
+      developer: optionalText(app.developer, 256),
+      developerVerified: app.developerVerified === true,
+      submittedBy: optionalText(app.submittedBy, 64),
       packageUrl: packageUrl.href,
+      sourceUrl: optionalLink(app.sourceUrl),
+      runtime: optionalText(app.runtime, 32),
+      lifecycle: optionalText(app.lifecycle, 32),
+      screenshotAspect: app.screenshotAspect === "portrait" ? "portrait" : app.screenshotAspect === "landscape" ? "landscape" : undefined,
+      signed,
       versionHistory: history,
       categories: categories(app),
       iconUrl: mediaUrl(app.iconUrl, source.url),

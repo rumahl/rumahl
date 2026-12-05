@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppNavLayout, Button, GroupContainer, GroupRow, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
+import { AppNavLayout, Button, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { MobileNavBar } from "../components/MobileNavBar";
 import { ArrowIcon, ArrowLeftIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
@@ -285,7 +285,7 @@ function StoreDeveloper({ developer, entries, backLabel, installing, busy, insta
   </div>;
 }
 
-function StoreDetail({ entry, app, source, more, installing, busy, backLabel, initialVersion, onSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
+function StoreDetail({ entry, app, source, more, installing, busy, backLabel, initialVersion, onSource, onBack, onBrowseAll, onCategory, onDetails, onDeveloper, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
   source: StoreSource | undefined;
@@ -296,6 +296,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   initialVersion?: string | null;
   onSource: () => void;
   onBack: () => void;
+  onBrowseAll: () => void;
+  onCategory: (category: string) => void;
   onDetails: (entry: StoreAppEntry) => void;
   onDeveloper: (entry: StoreAppEntry) => void;
   onInstall: (entry: StoreAppEntry, release?: StoreAppRelease) => void;
@@ -304,10 +306,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   const { t } = useI18n();
   const { live } = useShell();
   const demo = Boolean(live?.demo);
-  const sourceHost = source ? new URL(source.url).hostname : null;
   const sourceKind = storeSourceKind(source);
   const sourceKindLabel = sourceKind === "official" ? t("store.officialStore") : t("store.communityStore");
-  const developerApps = entry.publisher.trim() ? more.filter((item) => item.publisher.trim() === entry.publisher.trim()) : [];
   const [shotIndex, setShotIndex] = useState<number | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const shotOpener = useRef<HTMLButtonElement | null>(null);
@@ -318,6 +318,25 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   };
   const wash = entry.screenshots[0] ? storeImageUrl(entry.screenshots[0]) : entry.iconUrl ? storeImageUrl(entry.iconUrl) : null;
   const versionId = useId();
+  const runtimeLabel = entry.runtime === "container"
+    ? t("store.runtimeContainer")
+    : entry.runtime === "native"
+      ? t("store.runtimeNative")
+      : entry.runtime === "web"
+        ? t("store.runtimeWeb")
+        : t("store.runsLocally");
+  const lifecycleLabel = entry.lifecycle === "always-on"
+    ? t("store.alwaysOn")
+    : entry.lifecycle === "on-demand"
+      ? t("store.onDemand")
+      : "—";
+  const related = [...more]
+    .filter((item) => entryKey(item) !== entryKey(entry))
+    .sort((left, right) =>
+      Number(right.categories.some((category) => entry.categories.includes(category))) -
+      Number(left.categories.some((category) => entry.categories.includes(category))) ||
+      left.title.localeCompare(right.title))
+    .slice(0, 3);
   const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
@@ -354,31 +373,36 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             <div className="store-app-head__eyebrow">
               <span>{entry.categories[0] ?? t("store.category")}</span>
               <span>·</span>
-              <span>{sourceKindLabel}</span>
-              {app ? <><span>·</span><span>{t("store.installedShort")}</span></> : null}
+              <span>{entry.signed ? t("store.signed") : sourceKindLabel}</span>
+              {entry.developerVerified ? <><span>·</span><span>{t("store.verified")}</span></> : null}
             </div>
             <h1>{entry.title}</h1>
             <p className="store-app-head__tagline">{entry.summary || t("store.noDescription")}</p>
           </div>
           <div className="store-app-head__actions">
             <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} />
-            <Button variant="secondary" size="sm" onClick={() => onDeveloper(entry)}>{publisherLabel(entry)}<ArrowIcon aria-hidden="true" /></Button>
+            <Button variant="secondary" size="md" onClick={() => onDeveloper(entry)}>{publisherLabel(entry)}<ArrowIcon aria-hidden="true" /></Button>
           </div>
         </div>
       </header>
 
-      <dl className="store-app-metadata" aria-label={t("store.title")}>
+      <dl className="store-app-metadata" aria-label={t("store.appDetails")}>
         <div><dt>{t("store.labelVersion")}</dt><dd>v{entry.version}</dd></div>
-        <div><dt>{t("store.category")}</dt><dd>{entry.categories.join(", ") || "—"}</dd></div>
-        <div><dt>{t("store.labelSource")}</dt><dd>{entry.sourceName}</dd></div>
-        <div><dt>{t("store.labelPublisher")}</dt><dd>{publisherLabel(entry)}</dd></div>
-        <div><dt>{t("store.permissions")}</dt><dd>{entry.permissions.length ? t("store.permissionsDeclared", { count: entry.permissions.length }) : t("store.noneDeclared")}</dd></div>
-        <div><dt>{t("store.labelAppId")}</dt><dd>{entry.id}</dd></div>
+        <div><dt>{t("store.category")}</dt><dd>{entry.categories[0]
+          ? <button type="button" className="store-link-button" onClick={() => onCategory(entry.categories[0]!)}>{entry.categories[0]}</button>
+          : "—"}</dd></div>
+        <div><dt>{t("store.runtime")}</dt><dd>{runtimeLabel}</dd></div>
+        <div><dt>{t("store.developer")}</dt><dd>{entry.developer
+          ? <button type="button" className="store-link-button" onClick={() => onDeveloper(entry)}>{entry.developer}</button>
+          : publisherLabel(entry)}</dd></div>
+        <div><dt>{t("store.signed")}</dt><dd>{entry.signed ? t("store.signedBy", { name: entry.publisher || entry.sourceName }) : t("store.unsigned")}</dd></div>
+        <div><dt>{t("store.maintainedBy")}</dt><dd>{entry.submittedBy ? `@${entry.submittedBy}` : "—"}</dd></div>
+        <div><dt>{t("store.compatibility")}</dt><dd>{t("store.rumahlOs")}</dd></div>
       </dl>
 
       {entry.screenshots.length ? <>
         <h2 className="store-shots__title">{t("store.screenshots")}</h2>
-        <div className="store-shots" data-count={entry.screenshots.length}>
+        <div className="store-shots" data-count={entry.screenshots.length} data-aspect={entry.screenshotAspect}>
           <div className="store-shots__track">
             {entry.screenshots.map((shot, index) => <div className="store-shots__slide" key={shot}>
               <button
@@ -401,36 +425,12 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             <p>{entry.description || entry.summary || t("store.noDescription")}</p>
           </section>
 
-          {entry.releaseNotes ? <section className="store-app-section">
-            <span className="store-kicker">{t("store.whatsNew")}</span>
-            <h2>{t("store.whatsNew")}</h2>
-            <p>{entry.releaseNotes}</p>
-          </section> : null}
-
           <section className="store-app-section">
             <span className="store-kicker">{t("store.permissions")}</span>
             <h2>{t("store.permissions")}</h2>
             <p>{t("store.permissionsHelp")}</p>
             {entry.permissions.length ? <div className="store-tags">{entry.permissions.map((permission) => <span key={permission}>{permission}</span>)}</div> : <p>{t("store.nothingRequested")}</p>}
           </section>
-
-          <section className="store-app-section">
-            <span className="store-kicker">{t("store.sourcePackage")}</span>
-            <h2>{t("store.packageDetails")}</h2>
-            <GroupContainer>
-              <GroupRow title={t("store.labelSource")} value={entry.sourceName} description={[sourceKindLabel, sourceHost].filter(Boolean).join(" · ")} />
-              <GroupRow title={t("store.labelPublisher")} value={publisherLabel(entry)} />
-              <GroupRow title={t("store.labelVersion")} value={`v${entry.version}`} />
-              <GroupRow title={t("store.labelAppId")} description={entry.id} />
-            </GroupContainer>
-            <p className="store-requirements__note">{t("store.requirementsNote")}</p>
-          </section>
-
-          {developerApps.length ? <section className="store-app-section">
-            <span className="store-kicker">{t("store.developer")}</span>
-            <h2>{t("store.moreByDeveloper")}</h2>
-            <div className="store-app-list-grid">{developerApps.slice(0, 3).map((item) => <StoreAppListCard key={entryKey(item)} entry={item} app={undefined} onDetails={onDetails} onOpen={onOpen} />)}</div>
-          </section> : null}
         </div>
 
         <aside className="store-app-body__aside">
@@ -446,9 +446,26 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             </RumahlModal>
           </section>
 
+          <section className="store-app-details">
+            <span className="store-kicker">{t("store.appDetails")}</span>
+            <dl>
+              <div><dt>{t("store.lifecycle")}</dt><dd>{lifecycleLabel}</dd></div>
+              <div><dt>{t("store.sourceCode")}</dt><dd>{entry.sourceUrl
+                ? <a href={entry.sourceUrl} target="_blank" rel="noreferrer">{t("store.openProject")} ↗</a>
+                : "—"}</dd></div>
+              <div><dt>{t("store.package")}</dt><dd><a href={entry.packageUrl} target="_blank" rel="noreferrer">{t("store.openPackage")} ↗</a></dd></div>
+              <div><dt>{t("store.labelAppId")}</dt><dd><code>{entry.id}</code></dd></div>
+            </dl>
+          </section>
+
           <div className="store-trust"><ShieldIcon aria-hidden="true" /><div><strong>{t("store.trustedPackages")}</strong><p>{t("store.trustedPackagesHelp")}</p></div></div>
         </aside>
       </div>
+
+      {related.length ? <section className="store-related">
+        <StoreSectionHead kicker={t("store.more")} title={t("store.relatedApps")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.allApps")}</Button>} />
+        <div className="store-app-list-grid">{related.map((item) => <StoreAppListCard key={entryKey(item)} entry={item} app={undefined} onDetails={onDetails} onOpen={onOpen} />)}</div>
+      </section> : null}
     </article>
   </div>;
 }
@@ -1151,7 +1168,7 @@ export function StoreApp() {
         }}
       >
           {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"} initialVersion={focusVersion}
-            backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
+            backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onBrowseAll={browseAll} onCategory={selectCategory} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
             {home || view === "all" ? null : <header className="store-page-head">
               <div>
                 <p className="store-kicker">{headerKicker}</p>
