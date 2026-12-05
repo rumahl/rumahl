@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="de" data-type="story">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Die Figuren — Winterhain</title>
+  <meta name="description" content="Wer in Winterhain wohnt: Nika, Nikolaus, Tilda, Pelle, Donner, Hulda und der Graue Gast. Porträts und Geschichten aus dem Dorf hinter dem Nordlicht.">
+  <meta name="page-type" content="story">
+  <meta name="site-kind" content="story">
+  <meta name="theme-color" content="#04110e">
+  <meta property="og:title" content="Die Figuren von Winterhain">
+  <meta property="og:description" content="Sieben Bewohner, ein Dorf hinter dem Nordlicht und ein Gast, den niemand eingeladen hat.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="characters">
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
+
+  <header class="site-head">
+    <div class="site-head__inner wrap">
+      <a class="brand" href="index.html" aria-label="Winterhain – Startseite">
+        <span class="brand__star" aria-hidden="true">✦</span>
+        <span class="brand__word">Winterhain</span>
+      </a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="menu-toggle__lines" aria-hidden="true"></span>
+        <span class="sr-only">Menü öffnen</span>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Hauptnavigation">
+        <a href="index.html#geschichte">Geschichte</a>
+        <a href="index.html#kalender">Adventskalender</a>
+        <a href="characters.html" aria-current="page">Figuren</a>
+        <a href="index.html#ort">Der Ort</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero page-hero--characters" aria-labelledby="characters-title">
+      <div class="wrap page-hero__inner">
+        <p class="kicker">Die Bewohner von Winterhain</p>
+        <h1 id="characters-title">Wer bleibt, wenn die Nacht länger wird.</h1>
+        <p class="page-hero__lede">Sieben Figuren, ein Dorf und ein Stern, der nicht mehr brennt. Manche von ihnen wissen, was zu tun ist. Die meisten lernen es erst unterwegs.</p>
+        <a class="text-link" href="index.html#kalender">Die Geschichte öffnen <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="page-hero__ornament" aria-hidden="true">
+        <span>✦</span><i></i><span>✧</span><i></i><span>✦</span>
+      </div>
+    </section>
+
+    <section class="character-gallery wrap" aria-labelledby="gallery-title">
+      <header class="section-head section-head--split">
+        <div>
+          <p class="kicker">Porträts</p>
+          <h2 id="gallery-title">Die Reisenden, die Hüter und der Gast</h2>
+        </div>
+        <p class="section-lede">Einige Geheimnisse werden erst im Dezember erzählt. Die Porträts verraten nur, was man am ersten Abend sehen kann.</p>
+      </header>
+      <div class="character-grid" data-character-list></div>
+    </section>
+
+    <section class="characters-note">
+      <div class="wrap characters-note__inner">
+        <span class="characters-note__star" aria-hidden="true">✦</span>
+        <p>„Geschichten sind der kürzeste Weg zwischen zwei Herzen.“</p>
+        <small>Hulda, Hüterin des Schnee-Archivs</small>
+      </div>
+    </section>
+
+    <section class="closing closing--small" aria-labelledby="characters-closing">
+      <div class="closing__star" aria-hidden="true">✦</div>
+      <div class="wrap closing__inner">
+        <p class="kicker">Zurück nach Winterhain</p>
+        <h2 id="characters-closing">Das Dorf wartet auf seine 24 Nächte.</h2>
+        <p>Die Geschichte beginnt am 1. Dezember. Bis dahin kannst du den Ort schon einmal betreten.</p>
+        <a class="button" href="index.html#kalender">Zum Adventskalender</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap site-foot__inner">
+      <div class="site-foot__brand">
+        <span aria-hidden="true">✦</span>
+        <strong>Winterhain</strong>
+        <span>Das Licht der 24 Nächte</span>
+      </div>
+      <nav class="site-foot__nav" aria-label="Fußnavigation">
+        <a href="index.html#geschichte">Geschichte</a>
+        <a href="index.html#kalender">Adventskalender</a>
+        <a href="characters.html">Figuren</a>
+      </nav>
+      <p class="site-foot__note">Eine Weihnachtsgeschichte in 24 Kapiteln. Keine Cookies, kein Tracking, keine Eile.</p>
+    </div>
+  </footer>
+
+  <script src="story.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
