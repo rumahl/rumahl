@@ -207,6 +207,7 @@ function StoreLightbox({ title, images, index, onIndexChange, onClose, returnFoc
   }, [index, images.length, onClose]);
   if (!current || !host) return null;
   return createPortal(<div className="store-lightbox" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="store-lightbox__backdrop" aria-hidden="true"><img key={`backdrop:${current.src}`} src={current.src} alt="" /></div>
     <div className="store-lightbox__surface" ref={panel}>
       <header className="store-lightbox__head">
         <div className="store-lightbox__identity">
@@ -229,7 +230,7 @@ function StoreLightbox({ title, images, index, onIndexChange, onClose, returnFoc
         </> : null}
       </div>
       <footer className="store-lightbox__footer">
-        <p className="store-lightbox__caption">{current.alt}</p>
+        <p className="store-lightbox__caption" aria-live="polite">{current.alt}</p>
         {images.length > 1 ? <div className="store-lightbox__thumbnails">{images.map((image, thumbIndex) => <button type="button" key={`${image.src}:${thumbIndex}`} aria-label={image.alt} aria-pressed={thumbIndex === index} onClick={() => move(thumbIndex)}><img src={image.src} alt="" loading="lazy" /></button>)}</div> : null}
       </footer>
     </div>
@@ -335,6 +336,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   </li>;
 
   return <div className="store-detail-page">
+    {wash ? <div className="store-detail-wash" aria-hidden="true"><img src={wash} alt="" /></div> : null}
     <div className="store-detail-bar">
       <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
       <nav className="store-breadcrumb" aria-label={t("store.title")}>
