@@ -1,66 +1,74 @@
 import { useEffect, useState } from "react";
-import { Button, RumahlInput, RumahlSelect, RumahlSwitch } from "@rumahl/ui/components";
+import { Button, RumahlInput, RumahlSwitch } from "@rumahl/ui/components";
 import { MobileNavBar } from "../../components/MobileNavBar";
 import { useI18n } from "../../i18n";
 import type { MessageKey } from "../../i18n/locales/en";
 import { useOptionalShell } from "../../shell/ShellContext";
 import { useShellPreferences } from "../../preferences/ShellPreferences";
+import { resetPetPosition } from "./pet-position";
 import { showToast } from "../../shell/toasts";
 import {
   DEFAULT_PET,
-  PET_ACCESSORIES,
   PET_ACCENT_COLORS,
-  PET_BODIES,
+  PET_ACCESSORIES,
   PET_BODY_COLORS,
-  PET_3D_DEPTHS,
-  PET_ENERGIES,
-  PET_EYES,
-  PET_FUR_COLORS,
-  PET_FUR_LENGTHS,
-  PET_HAIRS,
-  PET_MATERIALS,
-  PET_MOTIONS,
+  PET_BODY_HEX,
+  PET_FACES,
+  PET_FINISHES,
+  PET_FUR_DENSITIES,
+  PET_GLOWS,
   PET_PLACEMENTS,
-  PET_RENDERS,
+  PET_SHAPES,
   PET_SIZES,
-  PET_TAILS,
   randomPet,
   sanitizePetName,
-  type PetConfig
+  type PetConfig,
+  type PetFace,
+  type PetShape
 } from "./pet-model";
-import { MAX_PETS, createPet } from "./pet-zoo";
-import {
-  addPet,
-  duplicatePet,
-  removePet,
-  savePet,
-  setActivePet,
-  updatePet,
-  useZoo
-} from "./pet-store";
-import { PetAvatar } from "./PetAvatar";
-import { Pet3D } from "./Pet3D";
-import { PetVitals } from "./PetVitals";
-import { deleteLife, usePetLife } from "./pet-life";
+import { PET_ACCENT_PREVIEWS, PET_ACCESSORY_PREVIEWS, PET_BODY_PREVIEWS } from "./pet-previews";
+import { supportsWebGL } from "./pet-webgl";
+import { deletePet, savePet, usePet } from "./pet-store";
+import { saturatedHex } from "./pet-colors";
+import { PetCanvas } from "./PetCanvas";
 import "./pets.css";
 
-type OptionLabel = (key: string) => string;
-
-function options(prefix: string, values: readonly string[], label: OptionLabel) {
-  return values.map((value) => ({ value, label: label(`${prefix}.${value}`) }));
+function ShapeIcon({ shape }: { shape: PetShape }) {
+  if (shape === "heart") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21S3 14.8 3 8.9A4.9 4.9 0 0 1 12 6a4.9 4.9 0 0 1 9 2.9C21 14.8 12 21 12 21Z" fill="currentColor" /></svg>;
+  if (shape === "cloud") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a4.6 4.6 0 0 1-.7-9.1A6.4 6.4 0 0 1 18.5 9a4.8 4.8 0 0 1 0 10Z" fill="currentColor" /></svg>;
+  if (shape === "flower") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c2 0 3.4 1.4 3.6 3.2A3.7 3.7 0 0 1 20 9a3.6 3.6 0 0 1-1.9 3.2A3.7 3.7 0 0 1 15 19a3.6 3.6 0 0 1-3-1.5A3.6 3.6 0 0 1 9 19a3.7 3.7 0 0 1-3.1-6.8A3.6 3.6 0 0 1 4 9a3.7 3.7 0 0 1 4.4-3.8A3.7 3.7 0 0 1 12 2Z" fill="currentColor" /></svg>;
+  if (shape === "frog") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="3.2" fill="currentColor" /><circle cx="17" cy="6" r="3.2" fill="currentColor" /><path d="M4 18a8 8 0 0 1 16 0Z" fill="currentColor" /></svg>;
+  if (shape === "triangle") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2Z" fill="currentColor" strokeLinejoin="round" /></svg>;
+  if (shape === "capsule") return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="10" rx="5" fill="currentColor" /></svg>;
+  if (shape === "butterfly") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor" /><circle cx="16" cy="8" r="4.5" fill="currentColor" /><circle cx="8" cy="16" r="4.5" fill="currentColor" /><circle cx="16" cy="16" r="4.5" fill="currentColor" /></svg>;
+  if (shape === "scalloped") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c2 0 3.3 1.4 3.6 3.2 1.6-.4 3.2.4 3.8 1.9.7 1.5.2 3.2-1 4.2 1.2 1 1.7 2.7 1 4.2-.6 1.5-2.2 2.3-3.8 1.9-.3 1.8-1.6 3.2-3.6 3.2s-3.3-1.4-3.6-3.2c-1.6.4-3.2-.4-3.8-1.9-.7-1.5-.2-3.2 1-4.2-1.2-1-1.7-2.7-1-4.2.6-1.5 2.2-2.3 3.8-1.9C8.7 2.9 10 1.5 12 1.5Z" fill="currentColor" /></svg>;
+  if (shape === "diamond") return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" transform="rotate(45 12 12)" fill="currentColor" /></svg>;
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" /></svg>;
 }
 
-function timeValue(minutes: number): string {
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+function FaceIcon({ face }: { face: PetFace }) {
+  if (face === "happy") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13q4-6 8 0M12 13q4-6 8 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+  if (face === "sleepy") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h6M14 12h6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+  if (face === "wink") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="2.2" fill="currentColor" /><path d="M14 13q3-4 6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+  if (face === "surprised") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="10" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" /><circle cx="16" cy="10" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" /><circle cx="8" cy="10" r="1.2" fill="currentColor" /><circle cx="16" cy="10" r="1.2" fill="currentColor" /><ellipse cx="12" cy="18" rx="2" ry="2.6" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>;
+  if (face === "love") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5c1.4-1.7 3.6-.6 3.6 1S8 12 8 12 5 8.8 5 7.2s1.6-2.4 3-.7Z" fill="currentColor" /><path d="M16 6.5c1.4-1.7 3.6-.6 3.6 1S16 12 16 12s-3-3.2-3-4.8 1.6-2.4 3-.7Z" fill="currentColor" /></svg>;
+  if (face === "silly") return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="10" r="2.2" fill="currentColor" /><path d="M14 11q3-4 6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><path d="M10 15q2 3 4 0 1 4-2 4t-2-4Z" fill="currentColor" /></svg>;
+  if (face === "grumpy") return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l7 2M20 8l-7 2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><circle cx="8" cy="14" r="2.2" fill="currentColor" /><circle cx="16" cy="14" r="2.2" fill="currentColor" /></svg>;
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="2.4" fill="currentColor" /><circle cx="16" cy="12" r="2.4" fill="currentColor" /></svg>;
 }
 
-function parseTime(value: string): number | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(value);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) return null;
-  return hours * 60 + minutes;
+function PlacementIcon({ placement }: { placement: PetConfig["placement"] }) {
+  if (placement === "launcher") return <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1.5" /><rect x="9.5" y="3" width="5" height="5" rx="1.5" /><rect x="16" y="3" width="5" height="5" rx="1.5" /><rect x="3" y="9.5" width="5" height="5" rx="1.5" /><rect x="9.5" y="9.5" width="5" height="5" rx="1.5" /><rect x="16" y="9.5" width="5" height="5" rx="1.5" /><rect x="3" y="16" width="5" height="5" rx="1.5" /><rect x="9.5" y="16" width="5" height="5" rx="1.5" /><rect x="16" y="16" width="5" height="5" rx="1.5" /></g></svg>;
+  if (placement === "both") return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="9" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="M6.5 16.5h5M9 13v3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /><g fill="currentColor"><rect x="16" y="12" width="2.6" height="2.6" rx=".8" /><rect x="19.2" y="12" width="2.6" height="2.6" rx=".8" /><rect x="16" y="15.2" width="2.6" height="2.6" rx=".8" /><rect x="19.2" y="15.2" width="2.6" height="2.6" rx=".8" /></g></svg>;
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M9 20h6M12 16.5V20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
+}
+
+function ChoiceButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" className="pets-option" aria-pressed={active} onClick={onClick}>
+      {children}
+    </button>
+  );
 }
 
 export function PetsApp() {
@@ -68,90 +76,60 @@ export function PetsApp() {
   const mobile = useOptionalShell()?.mode === "mobile";
   const { preferences } = useShellPreferences();
   const owner = preferences?.ownerId ?? null;
-  const zoo = useZoo(owner);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [dirtyDraft, setDirtyDraft] = useState<PetConfig | null>(null);
-
-  const selected = zoo?.pets.find((pet) => pet.id === selectedId) ?? null;
-  const draft = dirtyDraft ?? selected?.config ?? DEFAULT_PET;
-  const dirty = dirtyDraft !== null;
-  const active = zoo?.activeId === selected?.id;
-  const { life } = usePetLife(owner, selected?.id ?? null, selected?.config ?? null);
+  const saved = usePet(owner);
+  const [draft, setDraft] = useState<PetConfig>(saved ?? DEFAULT_PET);
+  const [dirty, setDirty] = useState(false);
+  const [canUse3D, setCanUse3D] = useState(false);
 
   useEffect(() => {
-    if (!zoo) {
-      setSelectedId(null);
-      return;
-    }
-    if (!selectedId || !zoo.pets.some((pet) => pet.id === selectedId)) {
-      setSelectedId(zoo.activeId);
-      setDirtyDraft(null);
-    }
-  }, [zoo, selectedId]);
+    setCanUse3D(supportsWebGL());
+  }, []);
+
+  useEffect(() => {
+    // Never discard edits the user has not saved just because another part of
+    // the shell updated the stored companion (e.g. the quiet toggle).
+    if (dirty) return;
+    setDraft(saved ?? DEFAULT_PET);
+  }, [saved, dirty]);
 
   const label = (key: string) => t(key as MessageKey);
-  const update = (patch: Partial<PetConfig>) => setDirtyDraft({ ...draft, ...patch });
-  const canSave = owner !== null && sanitizePetName(draft.name).length > 0;
+  const update = (patch: Partial<PetConfig>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setDirty(true);
+  };
+  const cleanName = sanitizePetName(draft.name);
+  const canSave = owner !== null && cleanName.length > 0;
 
   const fail = () => showToast({ title: t("pets.saveFailed"), message: t("pets.saveFailedHelp"), variant: "error" });
 
   const save = () => {
-    if (!owner) return;
-    const config = { ...draft, name: sanitizePetName(draft.name) };
-    if (selected) {
-      if (!updatePet(owner, selected.id, config)) return fail();
-    } else if (!savePet(owner, config)) {
-      return fail();
-    }
-    setDirtyDraft(null);
-    showToast({ title: t("pets.saved"), message: config.name });
-  };
-
-  const add = () => {
-    if (!owner) return;
-    if (zoo && zoo.pets.length >= MAX_PETS) {
-      showToast({ title: t("pets.maxPets"), message: t("pets.zooCount", { count: zoo.pets.length, max: MAX_PETS }), variant: "warning" });
-      return;
-    }
-    const pet = createPet({ takenNames: zoo?.pets.map((entry) => entry.config.name) ?? [] });
-    const next = addPet(owner, pet);
-    if (!next) return fail();
-    setSelectedId(next.activeId);
-    setDirtyDraft(null);
-    showToast({ title: t("pets.petAdded"), message: next.pets.find((entry) => entry.id === next.activeId)?.config.name ?? pet.config.name });
-  };
-
-  const duplicate = () => {
-    if (!owner || !selected) return;
-    const next = duplicatePet(owner, selected.id);
-    if (!next) {
-      showToast({ title: t("pets.maxPets"), message: t("pets.zooCount", { count: zoo?.pets.length ?? MAX_PETS, max: MAX_PETS }), variant: "warning" });
-      return;
-    }
-    setSelectedId(next.activeId);
-    setDirtyDraft(null);
-    showToast({ title: t("pets.petAdded"), message: next.pets.find((entry) => entry.id === next.activeId)?.config.name ?? selected.config.name });
+    if (!owner || !canSave) return;
+    const next = { ...draft, name: cleanName };
+    if (!savePet(owner, next)) return fail();
+    setDraft(next);
+    setDirty(false);
+    showToast({ title: t("pets.saved"), message: next.name });
   };
 
   const remove = () => {
-    if (!owner || !selected) return;
-    const next = removePet(owner, selected.id);
-    deleteLife(owner, selected.id);
-    setSelectedId(next?.activeId ?? null);
-    setDirtyDraft(null);
-    showToast({ title: t("pets.petDeleted"), message: t("pets.petDeletedHelp") });
+    if (!owner) return;
+    deletePet(owner);
+    resetPetPosition(owner);
+    setDraft(DEFAULT_PET);
+    setDirty(false);
+    showToast({ title: t("pets.removed"), message: t("pets.removedHelp") });
   };
 
-  const activate = () => {
-    if (!owner || !selected) return;
-    if (!setActivePet(owner, selected.id)) return fail();
-    showToast({ title: t("pets.activated"), message: selected.config.name });
-  };
-
-  const shuffle = () => update(randomPet());
-  const select = (id: string) => {
-    setSelectedId(id);
-    setDirtyDraft(null);
+  const shuffle = () => {
+    setDraft((current) => ({
+      ...randomPet(),
+      name: current.name,
+      size: current.size,
+      placement: current.placement,
+      renderer: current.renderer,
+      quiet: current.quiet
+    }));
+    setDirty(true);
   };
 
   return (
@@ -164,79 +142,41 @@ export function PetsApp() {
           <p className="pets-lead">{t("pets.help")}</p>
         </div>
         <div className="pets-actions">
-          <Button size="sm" onClick={add} disabled={!owner || (zoo !== null && zoo.pets.length >= MAX_PETS)}>{t("pets.addPet")}</Button>
-          {selected ? <Button size="sm" variant="ghost" onClick={duplicate} disabled={zoo !== null && zoo.pets.length >= MAX_PETS}>{t("pets.duplicatePet")}</Button> : null}
-          {selected ? <Button size="sm" variant="ghost" onClick={remove}>{t("pets.deletePet")}</Button> : null}
-          <Button size="sm" onClick={shuffle}>{t("pets.shuffle")}</Button>
-          <Button variant="primary" onClick={save} disabled={!canSave}>
-            {selected ? t("pets.save") : t("pets.create")}
+          <Button size="sm" variant="ghost" onClick={shuffle}>{t("pets.shuffle")}</Button>
+          {saved ? <Button size="sm" variant="ghost" onClick={remove}>{t("pets.deletePet")}</Button> : null}
+          <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
+            {saved ? t("pets.save") : t("pets.create")}
           </Button>
         </div>
       </header>
 
-      <section className="pets-zoo" aria-label={t("pets.zoo")}>
-        <div className="pets-zoo__head">
-          <h2>{t("pets.zooHeading")}</h2>
-          <span>{t("pets.zooCount", { count: zoo?.pets.length ?? 0, max: MAX_PETS })}</span>
-        </div>
-        <div className="pets-zoo__grid">
-          {zoo?.pets.map((pet) => (
-            <button
-              key={pet.id}
-              type="button"
-              className={`pets-zoo-card${pet.id === selected?.id ? " is-selected" : ""}${pet.id === zoo.activeId ? " is-active" : ""}`}
-              aria-label={t("pets.switchPet", { name: pet.config.name })}
-              aria-pressed={pet.id === selected?.id}
-              onClick={() => select(pet.id)}
-            >
-              <PetAvatar pet={pet.config} size="xs" />
-              <span className="pets-zoo-card__copy">
-                <strong>{pet.config.name}</strong>
-                <small>{label(`pets.render.${pet.config.render}`)} · {label(`pets.energy.${pet.config.energy}`)}</small>
-              </span>
-              {pet.id === zoo.activeId ? <span className="pets-zoo-card__badge">{t("pets.activePet")}</span> : null}
-            </button>
-          ))}
-          {(!zoo || zoo.pets.length < MAX_PETS) && owner ? (
-            <button type="button" className="pets-zoo-add" onClick={add}>
-              <span aria-hidden="true">＋</span>
-              <span>{t("pets.addPet")}</span>
-            </button>
-          ) : null}
-        </div>
-      </section>
-
       <div className="pets-layout">
         <section className="pets-preview" aria-label={t("pets.preview")}>
           <div
-            className={`pets-stage pet-body-color-${draft.bodyColor} pet-accent-color-${draft.accentColor} pet-material-${draft.material}`}
+            className={`pets-stage pet-body-color-${draft.bodyColor} pet-accent-color-${draft.accentColor}`}
+            data-shape={draft.shape}
+            style={{
+              "--pet-body": draft.vivid ? saturatedHex(PET_BODY_HEX[draft.bodyColor]) : PET_BODY_HEX[draft.bodyColor]
+            } as React.CSSProperties}
           >
-            {draft.render === "3d"
-              ? <Pet3D pet={draft} size="preview" />
-              : <PetAvatar pet={draft} size="preview" />}
+            <PetCanvas pet={draft} size="preview" rotateOnDrag />
           </div>
-          <PetVitals life={life} />
           <div className="pets-preview__caption">
             <strong>{draft.name || t("pets.namePlaceholder")}</strong>
             <span>
-              {label(`pets.body.${draft.body}`)} · {label(`pets.motion.${draft.motion}`)} · {label(`pets.render.${draft.render}`)}
+              {label(`pets.shape.${draft.shape}`)} · {label(`pets.finish.${draft.finish}`)} · {label(`pets.face.${draft.face}`)}
             </span>
           </div>
-          <div className="pets-preview__status">
-            <p className="pets-status" role="status" aria-live="polite">
-              {!owner
-                ? t("pets.noOwner")
-                : dirty
-                  ? t("pets.unsaved")
-                  : selected
-                    ? active ? t("pets.active") : t("pets.inZoo")
-                    : t("pets.none")}
-            </p>
-            {selected && !active ? <Button size="sm" onClick={activate}>{t("pets.makeActive")}</Button> : null}
-          </div>
+          <p className="pets-preview__hint">{t("pets.dragToRotate")}</p>
+          <p className="pets-preview__status" role="status" aria-live="polite">
+            {!owner ? t("pets.noOwner") : dirty ? t("pets.unsaved") : saved ? t("pets.active") : t("pets.none")}
+          </p>
         </section>
 
-        <section className="pets-controls" aria-label={t("pets.customise")}>
+        <section
+          className={`pets-controls pet-body-color-${draft.bodyColor} pet-accent-color-${draft.accentColor}`}
+          aria-label={t("pets.customise")}
+        >
           <label className="pets-field pets-field--wide">
             <span>{t("pets.name")}</span>
             <RumahlInput
@@ -248,170 +188,162 @@ export function PetsApp() {
             />
           </label>
 
-          <div className="pets-field">
-            <span>{t("pets.body")}</span>
-            <RumahlSelect
-              label={t("pets.body")}
-              value={draft.body}
-              options={options("pets.body", PET_BODIES, label)}
-              onChange={(value) => update({ body: value as PetConfig["body"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.eyes")}</span>
-            <RumahlSelect
-              label={t("pets.eyes")}
-              value={draft.eyes}
-              options={options("pets.eyes", PET_EYES, label)}
-              onChange={(value) => update({ eyes: value as PetConfig["eyes"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.accessory")}</span>
-            <RumahlSelect
-              label={t("pets.accessory")}
-              value={draft.accessory}
-              options={options("pets.accessory", PET_ACCESSORIES, label)}
-              onChange={(value) => update({ accessory: value as PetConfig["accessory"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.hair")}</span>
-            <RumahlSelect
-              label={t("pets.hair")}
-              value={draft.hair}
-              options={options("pets.hair", PET_HAIRS, label)}
-              onChange={(value) => update({ hair: value as PetConfig["hair"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.tail")}</span>
-            <RumahlSelect
-              label={t("pets.tail")}
-              value={draft.tail}
-              options={options("pets.tail", PET_TAILS, label)}
-              onChange={(value) => update({ tail: value as PetConfig["tail"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.motion")}</span>
-            <RumahlSelect
-              label={t("pets.motion")}
-              value={draft.motion}
-              options={options("pets.motion", PET_MOTIONS, label)}
-              onChange={(value) => update({ motion: value as PetConfig["motion"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.placement")}</span>
-            <RumahlSelect
-              label={t("pets.placement")}
-              value={draft.placement}
-              options={options("pets.placement", PET_PLACEMENTS, label)}
-              onChange={(value) => update({ placement: value as PetConfig["placement"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.size")}</span>
-            <RumahlSelect
-              label={t("pets.size")}
-              value={draft.size}
-              options={options("pets.size", PET_SIZES, label)}
-              onChange={(value) => update({ size: value as PetConfig["size"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.material")}</span>
-            <RumahlSelect
-              label={t("pets.material")}
-              value={draft.material}
-              options={options("pets.material", PET_MATERIALS, label)}
-              onChange={(value) => update({ material: value as PetConfig["material"] })}
-            />
-          </div>
-          <div className="pets-field">
-            <span>{t("pets.render")}</span>
-            <RumahlSelect
-              label={t("pets.render")}
-              value={draft.render}
-              options={options("pets.render", PET_RENDERS, label)}
-              onChange={(value) => update({ render: value as PetConfig["render"] })}
-            />
-          </div>
-          {draft.render === "3d" ? (
-            <div className="pets-field">
-              <span>{t("pets.depth")}</span>
-              <RumahlSelect
-                label={t("pets.depth")}
-                value={draft.depth}
-                options={options("pets.depth", PET_3D_DEPTHS, label)}
-                onChange={(value) => update({ depth: value as PetConfig["depth"] })}
-              />
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.shape")}</legend>
+            <div className="pets-options pets-options--shape">
+              {PET_SHAPES.map((shape) => (
+                <ChoiceButton key={shape} active={draft.shape === shape} onClick={() => update({ shape })}>
+                  <ShapeIcon shape={shape} />
+                  <span>{label(`pets.shape.${shape}`)}</span>
+                </ChoiceButton>
+              ))}
             </div>
-          ) : null}
-          {draft.material === "fur" ? (
-            <>
-              <div className="pets-field">
-                <span>{t("pets.furLength")}</span>
-                <RumahlSelect
-                  label={t("pets.furLength")}
-                  value={draft.furLength}
-                  options={options("pets.furLength", PET_FUR_LENGTHS, label)}
-                  onChange={(value) => update({ furLength: value as PetConfig["furLength"] })}
-                />
-              </div>
-              <div className="pets-field">
-                <span>{t("pets.furColor")}</span>
-                <RumahlSelect
-                  label={t("pets.furColor")}
-                  value={draft.furColor}
-                  options={options("pets.furColor", PET_FUR_COLORS, label)}
-                  onChange={(value) => update({ furColor: value as PetConfig["furColor"] })}
-                />
-              </div>
-            </>
-          ) : null}
-          <div className="pets-field">
-            <span>{t("pets.energy")}</span>
-            <RumahlSelect
-              label={t("pets.energy")}
-              value={draft.energy}
-              options={options("pets.energy", PET_ENERGIES, label)}
-              onChange={(value) => update({ energy: value as PetConfig["energy"] })}
-            />
-          </div>
+          </fieldset>
 
-          <div className="pets-field pets-field--wide pets-field--routine">
-            <span>
-              {t("pets.routine")}
-              <small>{t("pets.routineHelp")}</small>
-            </span>
-            <div className="pets-routine">
-              <label>
-                <span>{t("pets.sleepStart")}</span>
-                <RumahlInput
-                  type="time"
-                  aria-label={t("pets.sleepStart")}
-                  value={timeValue(draft.sleepStart)}
-                  onChange={(event) => {
-                    const next = parseTime(event.target.value);
-                    if (next !== null) update({ sleepStart: next });
-                  }}
-                />
-              </label>
-              <label>
-                <span>{t("pets.sleepEnd")}</span>
-                <RumahlInput
-                  type="time"
-                  aria-label={t("pets.sleepEnd")}
-                  value={timeValue(draft.sleepEnd)}
-                  onChange={(event) => {
-                    const next = parseTime(event.target.value);
-                    if (next !== null) update({ sleepEnd: next });
-                  }}
-                />
-              </label>
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.face")}</legend>
+            <div className="pets-options pets-options--face">
+              {PET_FACES.map((face) => (
+                <ChoiceButton key={face} active={draft.face === face} onClick={() => update({ face })}>
+                  <FaceIcon face={face} />
+                  <span>{label(`pets.face.${face}`)}</span>
+                </ChoiceButton>
+              ))}
             </div>
+          </fieldset>
+
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.bodyColor")}</legend>
+            <div className="pets-image-choices" role="group" aria-label={t("pets.bodyColor")}>
+              {PET_BODY_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className="pets-image-choice"
+                  aria-label={label(`pets.color.${color}`)}
+                  aria-pressed={draft.bodyColor === color}
+                  title={label(`pets.color.${color}`)}
+                  onClick={() => update({ bodyColor: color })}
+                >
+                  <img src={PET_BODY_PREVIEWS[color]} alt="" width={124} height={124} decoding="async" draggable={false} />
+                  <span>{label(`pets.color.${color}`)}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.accentColor")}</legend>
+            <div className="pets-image-choices" role="group" aria-label={t("pets.accentColor")}>
+              {PET_ACCENT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className="pets-image-choice"
+                  aria-label={label(`pets.color.${color}`)}
+                  aria-pressed={draft.accentColor === color}
+                  title={label(`pets.color.${color}`)}
+                  onClick={() => update({ accentColor: color })}
+                >
+                  <img src={PET_ACCENT_PREVIEWS[color]} alt="" width={124} height={124} decoding="async" draggable={false} />
+                  <span>{label(`pets.color.${color}`)}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="pets-field">
+            <legend>{t("pets.finish")}</legend>
+            <div className="pets-options pets-options--three">
+              {PET_FINISHES.map((finish) => (
+                <ChoiceButton key={finish} active={draft.finish === finish} onClick={() => update({ finish })}>
+                  <span className="pets-viz pets-viz--finish" data-value={finish} aria-hidden="true" />
+                  <span>{label(`pets.finish.${finish}`)}</span>
+                </ChoiceButton>
+              ))}
+            </div>
+          </fieldset>
+
+          {draft.finish !== "glossy" ? (
+            <fieldset className="pets-field">
+              <legend>{t("pets.furDensity")}</legend>
+              <div className="pets-options pets-options--three">
+                {PET_FUR_DENSITIES.map((density) => (
+                  <ChoiceButton key={density} active={draft.furDensity === density} onClick={() => update({ furDensity: density })}>
+                    <span className="pets-viz pets-viz--fur" data-value={density} aria-hidden="true" />
+                    <span>{label(`pets.furDensity.${density}`)}</span>
+                  </ChoiceButton>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+
+          <fieldset className="pets-field">
+            <legend>{t("pets.glow")}</legend>
+            <div className="pets-options pets-options--three">
+              {PET_GLOWS.map((glow) => (
+                <ChoiceButton key={glow} active={draft.glow === glow} onClick={() => update({ glow })}>
+                  <span className="pets-viz pets-viz--glow" data-value={glow} aria-hidden="true" />
+                  <span>{label(`pets.glow.${glow}`)}</span>
+                </ChoiceButton>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="pets-field">
+            <legend>{t("pets.size")}</legend>
+            <div className="pets-options pets-options--three">
+              {PET_SIZES.map((size) => (
+                <ChoiceButton key={size} active={draft.size === size} onClick={() => update({ size })}>
+                  <span className="pets-viz pets-viz--size" data-value={size} aria-hidden="true" />
+                  <span>{label(`pets.size.${size}`)}</span>
+                </ChoiceButton>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.accessory")}</legend>
+            <div className="pets-image-choices" role="group" aria-label={t("pets.accessory")}>
+              {PET_ACCESSORIES.map((accessory) => (
+                <button
+                  key={accessory}
+                  type="button"
+                  className="pets-image-choice"
+                  aria-label={label(`pets.accessory.${accessory}`)}
+                  aria-pressed={draft.accessory === accessory}
+                  title={label(`pets.accessory.${accessory}`)}
+                  onClick={() => update({ accessory })}
+                >
+                  <img src={PET_ACCESSORY_PREVIEWS[accessory]} alt="" width={124} height={124} decoding="async" draggable={false} />
+                  <span>{label(`pets.accessory.${accessory}`)}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="pets-field pets-field--wide">
+            <legend>{t("pets.placement")}</legend>
+            <div className="pets-options pets-options--three">
+              {PET_PLACEMENTS.map((placement) => (
+                <ChoiceButton key={placement} active={draft.placement === placement} onClick={() => update({ placement })}>
+                  <span className="pets-viz" aria-hidden="true"><PlacementIcon placement={placement} /></span>
+                  <span>{label(`pets.placement.${placement}`)}</span>
+                </ChoiceButton>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="pets-field pets-field--wide pets-field--switch">
+            <span>
+              {t("pets.vivid")}
+              <small>{t("pets.vividHelp")}</small>
+            </span>
+            <RumahlSwitch
+              label={t("pets.vivid")}
+              checked={draft.vivid}
+              onChange={(event) => update({ vivid: event.target.checked })}
+            />
           </div>
 
           <div className="pets-field pets-field--wide pets-field--switch">
@@ -426,37 +358,19 @@ export function PetsApp() {
             />
           </div>
 
-          <div className="pets-field pets-field--wide">
-            <span>{t("pets.bodyColor")}</span>
-            <div className="pets-swatches" role="group" aria-label={t("pets.bodyColor")}>
-              {PET_BODY_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  className={`pets-swatch pets-swatch--body pet-body-color-${color}`}
-                  aria-label={label(`pets.color.${color}`)}
-                  aria-pressed={draft.bodyColor === color}
-                  onClick={() => update({ bodyColor: color })}
-                />
-              ))}
+          {canUse3D ? (
+            <div className="pets-field pets-field--wide pets-field--switch">
+              <span>
+                {t("pets.flatMode")}
+                <small>{t("pets.flatModeHelp")}</small>
+              </span>
+              <RumahlSwitch
+                label={t("pets.flatMode")}
+                checked={draft.renderer === "2d"}
+                onChange={(event) => update({ renderer: event.target.checked ? "2d" : "3d" })}
+              />
             </div>
-          </div>
-
-          <div className="pets-field pets-field--wide">
-            <span>{t("pets.accentColor")}</span>
-            <div className="pets-swatches" role="group" aria-label={t("pets.accentColor")}>
-              {PET_ACCENT_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  className={`pets-swatch pets-swatch--accent pet-accent-color-${color}`}
-                  aria-label={label(`pets.color.${color}`)}
-                  aria-pressed={draft.accentColor === color}
-                  onClick={() => update({ accentColor: color })}
-                />
-              ))}
-            </div>
-          </div>
+          ) : null}
         </section>
       </div>
     </section>
