@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { fetchStoreDocument, formatCertificateFingerprint, parseStoreIndex, parseStorePackage, storeImageUrl, UntrustedCertificateError } from "./sources";
+import { fetchStoreDocument, formatCertificateFingerprint, OFFICIAL_STORE_INDEX_URL, parseStoreIndex, parseStorePackage, storeImageUrl, storeSourceKind, UntrustedCertificateError } from "./sources";
 
 const source = { id: "https://store.example/index.json", name: "Example", url: "https://store.example/index.json", enabled: true };
 
@@ -48,6 +48,53 @@ describe("store source protocol", () => {
     expect(parseStorePackage({ packageVersion: 1, files: [{ path: "package.json", content: "e30=" }] })).toHaveLength(1);
     expect(() => parseStorePackage({ packageVersion: 1, files: [{ path: "../package.json", content: "e30=" }] })).toThrow();
     expect(() => parseStorePackage({ packageVersion: 1, files: [{ path: "package.json", content: "not base64!" }] })).toThrow();
+  });
+});
+
+describe("store source kind", () => {
+  test("marks the canonical store host as official", () => {
+    expect(storeSourceKind("https://store.rumahl.com/api/catalog")).toBe("official");
+    expect(storeSourceKind("https://STORE.RUMAHL.COM/index.json")).toBe("official");
+    expect(storeSourceKind("https://store.rumahl.com./index.json")).toBe("official");
+    expect(storeSourceKind(OFFICIAL_STORE_INDEX_URL)).toBe("official");
+  });
+
+  test("treats every other source as a community store", () => {
+    expect(storeSourceKind("https://community.example/index.json")).toBe("community");
+    expect(storeSourceKind("https://store.rumahl.com.evil.example/index.json")).toBe("community");
+    expect(storeSourceKind("https://www.store.rumahl.com/index.json")).toBe("community");
+    expect(storeSourceKind("https://store.rumahl.com:8443/index.json")).toBe("community");
+    expect(storeSourceKind("https://user@store.rumahl.com/index.json")).toBe("community");
+    expect(storeSourceKind(undefined)).toBe("community");
+  });
+});
+
+describe("store discovery metadata", () => {
+  test("parses optional themes and editorial content", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{ id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/notes.package.json" }],
+      themes: [{
+        id: "com.example.paper", title: "Paper", summary: "Warm paper", modes: ["light", "dark"], categories: ["Warm"],
+        iconUrl: "https://store.example/paper.png", screenshots: ["https://store.example/paper-shot.png"], featured: true
+      }],
+      editorial: {
+        featured: ["com.example.notes", "missing.app"],
+        popular: ["com.example.notes"],
+        recent: ["com.example.notes"],
+        feature: { eyebrow: "Your cloud", title: "Make it yours", summary: "Tools for home", cta: "Browse apps", target: "All Apps", appIds: ["com.example.notes"] },
+        collections: [{ id: "home", title: "A better home", summary: "Core apps", category: "Productivity", image: "https://store.example/cover.png" }]
+      }
+    }, source);
+    expect(index.themes[0]).toMatchObject({ sourceId: source.id, sourceName: "Example", title: "Paper", modes: ["light", "dark"], featured: true });
+    expect(index.editorial).toMatchObject({
+      featured: ["com.example.notes"],
+      popular: ["com.example.notes"],
+      recent: ["com.example.notes"]
+    });
+    expect(index.editorial?.feature?.appIds).toEqual(["com.example.notes"]);
+    expect(index.editorial?.collections[0]).toMatchObject({ id: "home", title: "A better home", category: "Productivity", image: "https://store.example/cover.png" });
   });
 });
 
