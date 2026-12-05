@@ -2925,7 +2925,7 @@
 .store-detail-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .store-breadcrumb { display: flex; flex-wrap: wrap; gap: 7px; color: var(--store-muted); font-size: 12px; line-height: 1.4; }
 .store-breadcrumb > span:last-child { color: var(--store-ink); }
-.store-detail--app { margin: 0; padding: 0; }
+.store-detail--app { padding: 0; }
 .store-app-head {
   margin-top: 18px; padding: clamp(18px, 3cqi, 36px); border-radius: 28px;
   background: radial-gradient(ellipse at 95% 0, var(--store-highlight), transparent 65%), var(--store-surface);
