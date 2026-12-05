@@ -7,14 +7,14 @@ import { ArrowIcon, ArrowLeftIcon, DesktopIcon, GridIcon, InfoIcon, RefreshIcon,
 import { useAppTopbarHost } from "../components/ProtectedWindow";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
-import { appPath } from "../routing/paths";
+import { APP_ID, appPath } from "../routing/paths";
 import { useWindowLocation } from "../routing/window-location";
 import { useAppCatalog, CATALOG_REFRESH_EVENT } from "./AppCatalog";
 import { browserProfile } from "../preferences/storage";
 import { useThemeTuning } from "../preferences/theme-tuning";
 import { importPackage, type InstalledApp } from "./client";
 import { useFeature } from "../features/ShellFeatures";
-import { fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreSource } from "../store/sources";
+import { fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreSource } from "../store/sources";
 import { showToast } from "../shell/toasts";
 
 interface SourceState {
@@ -540,7 +540,7 @@ function StoreDeveloper({ developer, entries, backLabel, installing, busy, insta
   </div>;
 }
 
-function StoreDetail({ entry, app, source, more, installing, busy, backLabel, onSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
+function StoreDetail({ entry, app, source, more, installing, busy, backLabel, initialVersion, onSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
   source: StoreSource | undefined;
@@ -548,11 +548,12 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
   installing: boolean;
   busy: boolean;
   backLabel: string;
+  initialVersion?: string | null;
   onSource: () => void;
   onBack: () => void;
   onDetails: (entry: StoreAppEntry) => void;
   onDeveloper: (entry: StoreAppEntry) => void;
-  onInstall: (entry: StoreAppEntry) => void;
+  onInstall: (entry: StoreAppEntry, release?: StoreAppRelease) => void;
   onOpen: (app: InstalledApp) => void;
 }) {
   const { t, locale } = useI18n();
@@ -560,6 +561,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
   const sectionId = (name: string) => `${sectionPrefix}-${name}`;
   const jump = (name: string) => document.getElementById(sectionId(name))?.scrollIntoView({ block: "start" });
   const [shotIndex, setShotIndex] = useState<number | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const shotOpener = useRef<HTMLButtonElement | null>(null);
   useEffect(() => setShotIndex(null), [entry]);
   const closeShot = () => {
@@ -569,6 +571,18 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
   const sourceHost = source ? new URL(source.url).hostname : null;
   const developerApps = entry.publisher.trim() ? more.filter((item) => item.publisher.trim() === entry.publisher.trim()) : [];
   const permissionFact = entry.permissions.length ? t("store.permissionsDeclared", { count: entry.permissions.length }) : t("store.noneDeclared");
+  const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
+    <div className="store-version-list__head">
+      <strong>v{release.version}</strong>
+      {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
+      {release.publishedAt ? <time dateTime={release.publishedAt}>{release.publishedAt}</time> : null}
+    </div>
+    <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
+    <div className="store-version-list__actions">
+      {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
+      <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{t("store.versionInstall", { version: release.version })}</Button>
+    </div>
+  </li>;
   return <div className="store-detail-page">
     <div className="store-detail-bar">
       <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
@@ -606,7 +620,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
     </div>
 
     <nav className="store-detail-jumps" aria-label={t("store.onThisPage")}>
-      {[["overview", t("store.overview")], ["preview", t("store.screenshots")], ["about", t("store.about")], ["permissions", t("store.permissions")], ["package", t("store.packageDetails")]].filter(([name]) => name !== "preview" || entry.screenshots.length).map(([name, label]) => <Button key={name} variant="ghost" size="sm" onClick={() => jump(name!)}>{label}</Button>)}
+      {[["overview", t("store.overview")], ["preview", t("store.screenshots")], ["about", t("store.about")], ["versions", t("store.versionHistory")], ["permissions", t("store.permissions")], ["package", t("store.packageDetails")]].filter(([name]) => name !== "preview" || entry.screenshots.length).map(([name, label]) => <Button key={name} variant="ghost" size="sm" onClick={() => jump(name!)}>{label}</Button>)}
     </nav>
 
     <section className="store-requirements" aria-labelledby="store-requirements-title">
@@ -646,6 +660,16 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
       <div className="store-detail-main">
         <section className="store-panel" id={sectionId("about")}><p className="store-panel__kicker">{t("store.about")}</p><h3>{entry.title}</h3><p className="store-description">{entry.description || entry.summary || t("store.noDescription")}</p></section>
         {entry.releaseNotes ? <section className="store-panel"><div className="store-panel__head"><h3>{t("store.whatsNew")}</h3><span className="store-tag">v{entry.version}</span></div><p className="store-description">{entry.releaseNotes}</p></section> : null}
+        <section className="store-panel" id={sectionId("versions")}>
+          <div className="store-panel__head"><h3>{t("store.versionHistory")}</h3><span className="store-empty-note">{t("store.versionCount", { count: entry.versionHistory.length })}</span></div>
+          <p>{t("store.versionHistoryHelp")}</p>
+          <ol className="store-version-list">{entry.versionHistory.slice(0, 1).map(versionRow)}</ol>
+          {entry.versionHistory.length > 1 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
+          <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
+            actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
+            <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
+          </RumahlModal>
+        </section>
         <section className="store-panel" id={sectionId("permissions")}>
           <div className="store-panel__head"><h3>{t("store.permissions")}</h3><span className="store-empty-note">{entry.permissions.length ? t("store.declared") : t("store.nothingRequested")}</span></div>
           <p>{t("store.permissionsHelp")}</p>
@@ -712,6 +736,7 @@ export function StoreApp() {
   const [installing, setInstalling] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [focusVersion, setFocusVersion] = useState<string | null>(null);
   const [developerKey, setDeveloperKey] = useState<string | null>(null);
   const [developerOriginKey, setDeveloperOriginKey] = useState<string | null>(null);
   const [coverIndex, setCoverIndex] = useState(0);
@@ -721,7 +746,17 @@ export function StoreApp() {
   const contentRef = useRef<HTMLDivElement>(null);
   const searchFieldRef = useRef<HTMLDivElement>(null);
   const returnScroll = useRef<number | null>(null);
+  const launchHandled = useRef<string>("");
   const fullscreen = windowLocation !== null && state.windows.some((window) => window.location === windowLocation && window.fullscreen === true);
+  const launchRequest = useMemo(() => {
+    if (!windowLocation) return null;
+    const query = windowLocation.split("?")[1]?.split("#")[0] ?? "";
+    const params = new URLSearchParams(query);
+    const appId = params.get("app") ?? "";
+    if (!APP_ID.test(appId)) return null;
+    const version = params.get("version")?.slice(0, 128) ?? "";
+    return { appId, version };
+  }, [windowLocation]);
 
   useEffect(() => {
     if (!live) {
@@ -769,9 +804,10 @@ export function StoreApp() {
     setDeveloperKey(null);
     setDeveloperOriginKey(null);
   };
-  const openDetails = (entry: StoreAppEntry) => {
+  const openDetails = (entry: StoreAppEntry, version: string | null = null) => {
     if (!selectedKey) returnScroll.current = scrollSurface()?.scrollTop ?? 0;
     setSelectedKey(entryKey(entry));
+    setFocusVersion(version);
     scrollToTop(scrollSurface());
   };
   const openDeveloper = (entry: StoreAppEntry) => {
@@ -792,6 +828,7 @@ export function StoreApp() {
   const closeDetails = () => {
     returnScroll.current = returnScroll.current ?? 0;
     setSelectedKey(null);
+    setFocusVersion(null);
   };
   useEffect(() => {
     if (selectedKey) return;
@@ -817,6 +854,16 @@ export function StoreApp() {
   const loading = Boolean(live) && enabledSources.some((source) => !states[source.id] || states[source.id]?.status === "loading");
   const failing = enabledSources.filter((source) => states[source.id]?.status === "error");
   const installed = (entry: StoreAppEntry) => catalog.apps.find((app) => app.id === entry.id);
+
+  useEffect(() => {
+    if (!launchRequest || loading || selectedKey) return;
+    const key = windowLocation ?? "";
+    if (launchHandled.current === key) return;
+    const entry = allEntries.find((item) => item.id === launchRequest.appId);
+    if (!entry) return;
+    launchHandled.current = key;
+    openDetails(entry, launchRequest.version || null);
+  }, [launchRequest, allEntries, loading, selectedKey, windowLocation]);
   const selected = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
   const selectedApp = selected ? installed(selected) : undefined;
   const selectedSource = selected ? enabledSources.find((source) => source.id === selected.sourceId) : undefined;
@@ -1013,13 +1060,20 @@ export function StoreApp() {
     open(appPath(app.id));
   };
 
-  const install = async (entry: StoreAppEntry) => {
+  const install = async (entry: StoreAppEntry, release?: StoreAppRelease) => {
     if (!live || installing || installFeature.state !== "ready") return;
+    if (release && !release.packageUrl) {
+      setError(t("store.versionUnavailable"));
+      return;
+    }
+    const target = release
+      ? { ...entry, version: release.version, packageUrl: release.packageUrl! }
+      : entry;
     setInstalling(entryKey(entry));
     setError(null);
     const controller = new AbortController();
     try {
-      const files = await fetchStorePackage(live.request, entry, controller.signal);
+      const files = await fetchStorePackage(live.request, target, controller.signal);
       await importPackage(live.request, files, browserProfile().id, controller.signal, "store");
       window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
       showToast({ title: entry.title, message: t("store.installed"), variant: "success" });
@@ -1027,7 +1081,10 @@ export function StoreApp() {
       if (failure instanceof UntrustedCertificateError) {
         setCertificate({ host: failure.host, fingerprint: failure.fingerprint, sourceName: entry.sourceName });
       } else {
-        setError(t("store.installFailed", { title: entry.title }));
+        const existing = catalog.apps.find((app) => app.id === entry.id);
+        setError(release && existing && release.version !== existing.version
+          ? t("store.versionInstallFailed", { title: entry.title, version: release.version })
+          : t("store.installFailed", { title: entry.title }));
       }
     } finally {
       setInstalling(null);
@@ -1127,7 +1184,7 @@ export function StoreApp() {
           onChange: navigateFromIsland
         }}
       >
-          {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"}
+          {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"} initialVersion={focusVersion}
             backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
             <header className="store-page-head">
               <div>
