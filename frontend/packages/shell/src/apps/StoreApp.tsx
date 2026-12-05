@@ -663,8 +663,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
         <section className="store-panel" id={sectionId("versions")}>
           <div className="store-panel__head"><h3>{t("store.versionHistory")}</h3><span className="store-empty-note">{t("store.versionCount", { count: entry.versionHistory.length })}</span></div>
           <p>{t("store.versionHistoryHelp")}</p>
-          <ol className="store-version-list">{entry.versionHistory.slice(0, 2).map(versionRow)}</ol>
-          {entry.versionHistory.length > 2 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
+          <ol className="store-version-list">{entry.versionHistory.slice(0, 1).map(versionRow)}</ol>
+          {entry.versionHistory.length > 1 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
           <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
             actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
             <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
