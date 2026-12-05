@@ -138,12 +138,17 @@ impl AppLifecycle {
         Ok(app)
     }
 
-    /// Replaces the manifest of an existing installation with a newer version.
+    /// Replaces the manifest of an existing installation with another version.
     ///
     /// The installation keeps its identity, so grants, databases, OIDC
     /// registration and the private data directory survive an update. Only the
     /// derived platform registration is rebuilt from the new manifest, and it
     /// happens atomically: a conflict leaves the previous installation intact.
+    ///
+    /// Explicit package imports may move backwards as well as forwards. The
+    /// store's automatic update scheduler still only proposes newer versions;
+    /// choosing an archived release is a user action, and the signed manifest
+    /// plus the install preview are the consent surface for that action.
     pub fn update(
         &self,
         installation_id: &InstallationId,
@@ -155,9 +160,6 @@ impl AppLifecycle {
             .get_by_installation_id(installation_id)
             .cloned()
             .ok_or(AppLifecycleError::InstallationNotFound)?;
-        if manifest.version() <= previous.manifest().version() {
-            return Err(AppLifecycleError::VersionNotNewer);
-        }
         let app = InstalledApp::restore(previous.identity().clone(), manifest, &self.validator)
             .map_err(AppLifecycleError::InvalidApp)?;
         let registration = PlatformRegistration::prepare(&app)
@@ -434,28 +436,39 @@ mod tests {
     }
 
     #[test]
-    fn updates_require_a_newer_version_and_the_same_publisher() {
+    fn updates_accept_same_and_older_versions_but_not_another_publisher() {
         let lifecycle = AppLifecycle::new();
         let mut state = PlatformState::new();
         let app = lifecycle.install(manifest(), &mut state).unwrap();
         let installation_id = *app.installation_id();
 
-        // Same version.
+        // Re-selecting the current version is a valid explicit install.
+        let same = lifecycle
+            .update(&installation_id, manifest(), &mut state)
+            .unwrap();
+        assert_eq!(same.app().installation_id(), &installation_id);
         assert_eq!(
-            lifecycle
-                .update(&installation_id, manifest(), &mut state)
-                .unwrap_err(),
-            AppLifecycleError::VersionNotNewer
+            *state.installed_apps().apps()[0].manifest().version(),
+            AppVersion::new(1, 0, 0)
         );
-        // Older version.
+
+        // Selecting an archived release moves the installation backwards while
+        // keeping its identity and data bindings.
         let mut older = manifest();
         older.set_version(AppVersion::new(0, 9, 0));
+        let downgrade = lifecycle
+            .update(&installation_id, older, &mut state)
+            .unwrap();
+        assert_eq!(downgrade.app().installation_id(), &installation_id);
         assert_eq!(
-            lifecycle
-                .update(&installation_id, older, &mut state)
-                .unwrap_err(),
-            AppLifecycleError::VersionNotNewer
+            *downgrade.previous().manifest().version(),
+            AppVersion::new(1, 0, 0)
         );
+        assert_eq!(
+            *state.installed_apps().apps()[0].manifest().version(),
+            AppVersion::new(0, 9, 0)
+        );
+
         // Different publisher.
         let mut foreign = AppManifest::new(
             AppId::parse("com.rumahl.notes").unwrap(),
@@ -479,11 +492,11 @@ mod tests {
                 .unwrap_err(),
             AppLifecycleError::InstallationNotFound
         );
-        // Nothing changed on any failed attempt.
+        // Nothing changed on the failed attempts.
         assert_eq!(state.installed_apps().len(), 1);
         assert_eq!(
             *state.installed_apps().apps()[0].manifest().version(),
-            AppVersion::new(1, 0, 0)
+            AppVersion::new(0, 9, 0)
         );
     }
 
