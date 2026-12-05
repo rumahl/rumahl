@@ -1,0 +1,47 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Design System/Introduction" />
+
+# rumahl UI Design System
+
+rumahl UI is the design system behind rumahl OS and its apps. It is **OS-near**:
+the components and surfaces are exactly the ones the desktop shell uses, extracted
+into a reusable, themeable library. This Storybook is the living reference — every
+rule below is rendered by the same code that ships in the OS.
+
+Everything is driven by `--rumahl-ui-*` design tokens, applied by `ThemeProvider`.
+A palette engine derives a full palette (surfaces, text, accent scale) from a
+single **accent seed** and a **mode** (light/dark), so a custom theme restyles the
+whole UI by overriding tokens — no component code changes.
+
+## Principles
+
+1. **Content lives on the work surface.** Material (glass) is reserved for
+   navigation and controls — never for the content itself. A settings pane is a
+   plain surface; the sidebar, toolbars and the window frame carry the material.
+2. **Floating is an element state.** Anything that sits *over* a picture or another
+   surface sets `floating` — a specular, translucent glass. It is not a separate
+   "mode"; the same component just becomes floating.
+3. **One floating control is its own island.** A single control floats on its own
+   round island; a bar or island is used only when several controls sit adjacent.
+4. **Floating glass flies.** Floating controls use the same shell material as the
+   dock / menu bar (`Glass → Transparenz → Solid`), so they read as part of the OS
+   rather than a foreign opaque chip.
+5. **Apps bring their own window.** A whole app either supplies its own window
+   surface (`Window`, `AppLayout`) or fills the view with the app background.
+   Component demos sit on the app background; apps that ship a window sit on the
+   desktop picture.
+6. **Focus rings are inset** (`outline-offset: -2px`) so they never break layout.
+
+## How the docs are organised
+
+- **Foundations** — colour, typography, shape, spacing, elevation, motion,
+  materials, accessibility, icons.
+- **Components** — every control, with native DOM props forwarded and documented.
+- **System** — the OS chrome (window, menu bar, tray, toolbar…).
+- **Layout** — app and mobile templates composed from the components.
+- **Hooks** — the shared React hooks.
+- **Guides** — getting started, theming, architecture, quality.
+
+Start with **Design System / Surfaces** for the material and window rules, then
+explore the Foundations and Components.
