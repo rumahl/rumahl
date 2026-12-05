@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppNavLayout, Button, Chip, GroupContainer, GroupRow, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
+import { AppNavLayout, Button, GroupContainer, GroupRow, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { MobileNavBar } from "../components/MobileNavBar";
-import { ArrowIcon, ArrowLeftIcon, DesktopIcon, GridIcon, InfoIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
+import { ArrowIcon, ArrowLeftIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
 import { useAppTopbarHost } from "../components/ProtectedWindow";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
@@ -17,6 +17,7 @@ import { useFeature } from "../features/ShellFeatures";
 import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
 import { SourceKindTag } from "../store/SourceKindTag";
 import { showToast } from "../shell/toasts";
+import { CategoryGlyph, StoreIconImage, categoryTone } from "./store-art";
 
 interface SourceState {
   status: "loading" | "ready" | "error";
@@ -35,18 +36,9 @@ function AppArtwork({ id, title, iconUrl, large = false }: { id: string; title: 
   const initial = title.trim().slice(0, 1).toLocaleUpperCase() || "·";
   return <span className={`store-art${large ? " store-art--large" : ""}`} data-app={id} aria-hidden="true">
     {iconUrl && !failed
-      ? <img src={storeImageUrl(iconUrl)} alt="" loading="lazy" onError={() => setFailed(true)} />
+      ? <StoreIconImage src={storeImageUrl(iconUrl)} onError={() => setFailed(true)} />
       : <span className="store-art__glyph">{initial}</span>}
   </span>;
-}
-
-function StorePreview({ entry }: { entry: StoreAppEntry }) {
-  const [failed, setFailed] = useState(false);
-  const screenshot = entry.screenshots[0];
-  useEffect(() => setFailed(false), [screenshot]);
-  return screenshot && !failed
-    ? <img className="store-preview" src={storeImageUrl(screenshot)} alt="" loading="lazy" onError={() => setFailed(true)} />
-    : <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />;
 }
 
 function ratingLabel(value: number): string {
@@ -80,7 +72,7 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, compact 
   const size = compact ? "sm" : "md";
   const variant = compact ? "secondary" : "primary";
   if (app) return <Button variant={variant} size={size} rightIcon={<ArrowIcon />} onClick={() => onOpen(app)}>{t("store.open")}</Button>;
-  if (demo) return <Button variant={variant} size={size} disabled>{t("store.demoOnly")}</Button>;
+  if (demo) return <span className="store-demo-action">{t("store.demoOnly")}</span>;
   return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{installing ? t("store.installing") : t("store.install")}</Button>;
 }
 
@@ -119,57 +111,6 @@ function StoreCategoryCard({ category, apps, lead, index, onSelect }: {
   </button>;
 }
 
-function StoreRailSection({ kicker, title, action, children, className = "" }: {
-  kicker?: string | undefined;
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  const { t } = useI18n();
-  const railRef = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ previous: false, next: false });
-  const measure = () => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const previous = rail.scrollLeft > 2;
-    const next = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 2;
-    setEdges((current) => current.previous === previous && current.next === next ? current : { previous, next });
-  };
-  const scroll = (direction: -1 | 1) => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.querySelector('.shell')?.getAttribute("data-animations") === "off";
-    rail.scrollBy({ left: direction * rail.clientWidth * 0.82, behavior: reduced ? "auto" : "smooth" });
-  };
-  useEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
-    measure();
-    rail.addEventListener("scroll", measure, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(rail);
-    window.addEventListener("resize", measure);
-    return () => {
-      rail.removeEventListener("scroll", measure);
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-  useEffect(measure, [children]);
-  const controls = edges.previous || edges.next;
-  return <section className={`store-section store-rail-section ${className}`.trim()}>
-    <StoreSectionHead kicker={kicker} title={title} action={<div className="store-rail-actions">
-      {action}
-      {controls ? <div className="store-rail-buttons">
-        <IconButton label={t("store.railPrevious")} size="xs" shape="circle" variant="ghost" disabled={!edges.previous} onClick={() => scroll(-1)}><ArrowLeftIcon /></IconButton>
-        <IconButton label={t("store.railNext")} size="xs" shape="circle" variant="ghost" disabled={!edges.next} onClick={() => scroll(1)}><ArrowIcon /></IconButton>
-      </div> : null}
-    </div>} />
-    <div className="store-rail" ref={railRef}>{children}</div>
-  </section>;
-}
-
 function StoreGridCard({ entry, app, installing, busy, onDetails, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
@@ -199,30 +140,6 @@ function StoreGridCard({ entry, app, installing, busy, onDetails, onInstall, onO
         {entry.categories[0] ? <span className="store-tag">{entry.categories[0]}</span> : null}
         {app ? <span className="store-pill">{t("store.installedShort")}</span> : null}
       </div>
-    </div>
-  </article>;
-}
-
-function StoreResultRow({ entry, app, installing, busy, onDetails, onInstall, onOpen }: {
-  entry: StoreAppEntry;
-  app: InstalledApp | undefined;
-  installing: boolean;
-  busy: boolean;
-  onDetails: (entry: StoreAppEntry) => void;
-  onInstall: (entry: StoreAppEntry) => void;
-  onOpen: (app: InstalledApp) => void;
-}) {
-  const { t } = useI18n();
-  return <article className="store-row">
-    <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
-    <div className="store-row__copy">
-      <div className="store-row__title"><h3>{entry.title}</h3>{app ? <span className="store-pill">{t("store.installedShort")}</span> : null}{entry.categories[0] ? <span className="store-tag">{entry.categories[0]}</span> : null}</div>
-      <p>{entry.summary || t("store.noDescription")}</p>
-      <small>{entry.sourceName} · v{entry.version}{entry.rating !== null ? ` · ${ratingLabel(entry.rating)}` : ""}</small>
-    </div>
-    <div className="store-row__actions">
-      <Button variant="secondary" size="sm" onClick={() => onDetails(entry)}>{t("store.details")}</Button>
-      <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} compact />
     </div>
   </article>;
 }
@@ -383,12 +300,13 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   onInstall: (entry: StoreAppEntry, release?: StoreAppRelease) => void;
   onOpen: (app: InstalledApp) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { live } = useShell();
   const demo = Boolean(live?.demo);
-  const sectionPrefix = useId();
-  const sectionId = (name: string) => `${sectionPrefix}-${name}`;
-  const jump = (name: string) => document.getElementById(sectionId(name))?.scrollIntoView({ block: "start" });
+  const sourceHost = source ? new URL(source.url).hostname : null;
+  const sourceKind = storeSourceKind(source);
+  const sourceKindLabel = sourceKind === "official" ? t("store.officialStore") : t("store.communityStore");
+  const developerApps = entry.publisher.trim() ? more.filter((item) => item.publisher.trim() === entry.publisher.trim()) : [];
   const [shotIndex, setShotIndex] = useState<number | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const shotOpener = useRef<HTMLButtonElement | null>(null);
@@ -397,11 +315,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     setShotIndex(null);
     requestAnimationFrame(() => shotOpener.current?.focus());
   };
-  const sourceHost = source ? new URL(source.url).hostname : null;
-  const sourceKind = storeSourceKind(source);
-  const sourceKindLabel = sourceKind === "official" ? t("store.officialStore") : t("store.communityStore");
-  const developerApps = entry.publisher.trim() ? more.filter((item) => item.publisher.trim() === entry.publisher.trim()) : [];
-  const permissionFact = entry.permissions.length ? t("store.permissionsDeclared", { count: entry.permissions.length }) : t("store.noneDeclared");
+  const wash = entry.screenshots[0] ? storeImageUrl(entry.screenshots[0]) : entry.iconUrl ? storeImageUrl(entry.iconUrl) : null;
+  const versionId = useId();
   const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
@@ -410,188 +325,215 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     </div>
     <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
     <div className="store-version-list__actions">
-      {demo ? <span>{t("store.demoOnly")}</span> : release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
-      <Button variant="secondary" size="sm" disabled={demo || !release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{demo ? t("store.demoOnly") : t("store.versionInstall", { version: release.version })}</Button>
+      {demo
+        ? <span>{t("store.demoOnly")}</span>
+        : <>
+          {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : <span>{t("store.versionUnavailable")}</span>}
+          <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => onInstall(entry, release)}>{t("store.versionInstall", { version: release.version })}</Button>
+        </>}
     </div>
   </li>;
+
   return <div className="store-detail-page">
     <div className="store-detail-bar">
       <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
+      <nav className="store-breadcrumb" aria-label={t("store.title")}>
+        <span>{t("store.title")}</span><span>/</span><span>{t("store.allApps")}</span><span>/</span><span>{entry.title}</span>
+      </nav>
       <Button variant="ghost" size="sm" onClick={onSource}>{entry.sourceName}<ArrowIcon aria-hidden="true" /></Button>
     </div>
 
-    <section className="store-product-hero" id={sectionId("overview")}>
-      <div className="store-product-hero__backdrop" aria-hidden="true"><StoreShot entry={entry} className="store-product-hero__bg" /></div>
-      <span className="store-product-hero__scrim" aria-hidden="true" />
-      <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />
-      <div className="store-product-hero__identity">
-        <h1>{entry.title}{app ? <span className="store-pill">{t("store.installedShort")}</span> : null}</h1>
-        <button type="button" className="store-developer-link" onClick={() => onDeveloper(entry)}>{publisherLabel(entry)}</button>
-        <p className="store-product-hero__category">{entry.categories.join(" · ") || t("store.category")} <span>·</span> {entry.sourceName}</p>
-      </div>
-      <div className="store-product-hero__action">
-        <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} />
-      </div>
-    </section>
-
-    <div className="store-product-glance">
-      <p className="store-product-glance__summary">{entry.summary || t("store.noDescription")}</p>
-      <div className="store-product-glance__meta">
-        <div className="store-product-stats">
-          {entry.rating !== null ? <div><strong>{ratingLabel(entry.rating)}</strong><span>{t("store.labelRating")}</span></div> : null}
-          {entry.downloads !== null ? <div><strong>{downloadsLabel(locale, entry.downloads)}</strong><span>{t("store.labelDownloads")}</span></div> : null}
-          <div><strong>v{entry.version}</strong><span>{t("store.labelVersion")}</span></div>
+    <article className="store-detail store-detail--app" data-app-accent data-tone={categoryTone(entry.categories[0])}>
+      <header className="store-app-head store-app-head--artwork">
+        {wash ? <img className="store-app-head__wash" src={wash} alt="" /> : null}
+        <div className="store-app-head__identity">
+          <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />
+          <div className="store-app-head__copy">
+            <div className="store-app-head__eyebrow">
+              <span>{entry.categories[0] ?? t("store.category")}</span>
+              <span>·</span>
+              <span>{sourceKindLabel}</span>
+              {app ? <><span>·</span><span>{t("store.installedShort")}</span></> : null}
+            </div>
+            <h1>{entry.title}</h1>
+            <p className="store-app-head__tagline">{entry.summary || t("store.noDescription")}</p>
+          </div>
+          <div className="store-app-head__actions">
+            <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} />
+            <Button variant="secondary" size="sm" onClick={() => onDeveloper(entry)}>{publisherLabel(entry)}<ArrowIcon aria-hidden="true" /></Button>
+          </div>
         </div>
-        <div className="store-trust-row">
-          <span><DesktopIcon aria-hidden="true" />{t("store.runsLocally")}</span>
-          <span><ShieldIcon aria-hidden="true" />{t("store.signed")}</span>
+      </header>
+
+      <dl className="store-app-metadata" aria-label={t("store.title")}>
+        <div><dt>{t("store.labelVersion")}</dt><dd>v{entry.version}</dd></div>
+        <div><dt>{t("store.category")}</dt><dd>{entry.categories.join(", ") || "—"}</dd></div>
+        <div><dt>{t("store.labelSource")}</dt><dd>{entry.sourceName}</dd></div>
+        <div><dt>{t("store.labelPublisher")}</dt><dd>{publisherLabel(entry)}</dd></div>
+        <div><dt>{t("store.permissions")}</dt><dd>{entry.permissions.length ? t("store.permissionsDeclared", { count: entry.permissions.length }) : t("store.noneDeclared")}</dd></div>
+        <div><dt>{t("store.labelAppId")}</dt><dd>{entry.id}</dd></div>
+      </dl>
+
+      {entry.screenshots.length ? <>
+        <h2 className="store-shots__title">{t("store.screenshots")}</h2>
+        <div className="store-shots" data-count={entry.screenshots.length}>
+          <div className="store-shots__track">
+            {entry.screenshots.map((shot, index) => <div className="store-shots__slide" key={shot}>
+              <button
+                type="button"
+                className="store-shots__visual"
+                onClick={(event) => { shotOpener.current = event.currentTarget; setShotIndex(index); }}
+                aria-label={t("store.screenshotAlt", { title: entry.title, index: index + 1 })}
+              ><img src={storeImageUrl(shot)} alt="" loading="lazy" /></button>
+            </div>)}
+          </div>
         </div>
-        <a className="store-package-link" href={`#${sectionId("package")}`} onClick={(event) => { event.preventDefault(); jump("package"); }}>{t("store.packageDetails")}</a>
-      </div>
-    </div>
+      </> : null}
+      {shotIndex !== null ? <StoreLightbox images={entry.screenshots.map((shot, index) => ({ src: storeImageUrl(shot), alt: t("store.screenshotAlt", { title: entry.title, index: index + 1 }) }))} index={shotIndex} onIndexChange={setShotIndex} onClose={closeShot} title={entry.title} returnFocus={shotOpener.current} /> : null}
 
-    <nav className="store-detail-jumps" aria-label={t("store.onThisPage")}>
-      {[["overview", t("store.overview")], ["preview", t("store.screenshots")], ["about", t("store.about")], ["versions", t("store.versionHistory")], ["permissions", t("store.permissions")], ["package", t("store.packageDetails")]].filter(([name]) => name !== "preview" || entry.screenshots.length).map(([name, label]) => <Button key={name} variant="ghost" size="sm" onClick={() => jump(name!)}>{label}</Button>)}
-    </nav>
+      <div className="store-app-body">
+        <div className="store-app-body__main">
+          <section className="store-app-section" id={`${versionId}-about`}>
+            <span className="store-kicker">{t("store.about")}</span>
+            <h2>{t("store.about")} {entry.title}</h2>
+            <p>{entry.description || entry.summary || t("store.noDescription")}</p>
+          </section>
 
-    <section className="store-requirements" aria-labelledby="store-requirements-title">
-      <div className="store-requirements__head">
-        <div><p className="store-kicker">{t("store.beforeInstall")}</p><h2 id="store-requirements-title">{t("store.requirementsTitle")}</h2></div>
-        <p>{t("store.requirementsHelp")}</p>
-      </div>
-      <div className="store-facts">
-        <div className="store-fact"><span className="store-fact__icon"><DesktopIcon aria-hidden="true" /></span><div><span>{t("store.runtime")}</span><strong>{t("store.runsLocally")}</strong><p>{t("store.installedOnDevice")}</p></div></div>
-        <div className="store-fact"><span className="store-fact__icon"><InfoIcon aria-hidden="true" /></span><div><span>{t("store.permissions")}</span><strong>{permissionFact}</strong><p>{entry.permissions.length ? t("store.declared") : t("store.noSpecialPermissions")}</p><a href={`#${sectionId("permissions")}`} onClick={(event) => { event.preventDefault(); jump("permissions"); }}>{t("store.seePermissions")}</a></div></div>
-        <div className="store-fact"><span className="store-fact__icon"><StoreIcon aria-hidden="true" /></span><div><span>{t("store.source")}</span><strong>{entry.sourceName}</strong><p>{[sourceKindLabel, sourceHost].filter(Boolean).join(" · ")}</p><a href={`#${sectionId("package")}`} onClick={(event) => { event.preventDefault(); jump("package"); }}>{t("store.packageDetails")}</a></div></div>
-      </div>
-      <p className="store-requirements__note">{t("store.requirementsNote")}</p>
-    </section>
+          {entry.releaseNotes ? <section className="store-app-section">
+            <span className="store-kicker">{t("store.whatsNew")}</span>
+            <h2>{t("store.whatsNew")}</h2>
+            <p>{entry.releaseNotes}</p>
+          </section> : null}
 
-    <section className="store-detail-section" id={sectionId("preview")}>
-      <div className="store-detail-section-head"><div><p className="store-kicker">{t("store.preview")}</p><h2>{t("store.seeInAction", { title: entry.title })}</h2></div><p>{t("store.previewHelp")}</p></div>
-      <div className="store-preview-grid">
-        <div className="store-preview-frame">{entry.screenshots.length ? <button type="button" className="store-shot-open" onClick={(event) => { shotOpener.current = event.currentTarget; setShotIndex(0); }} aria-label={t("store.enlargeScreenshot")}><StorePreview entry={entry} /><span>{t("store.enlargeScreenshot")}</span></button> : <StorePreview entry={entry} />}</div>
-        <div className="store-preview-note">
-          <span className="store-preview-note__icon"><DesktopIcon aria-hidden="true" /></span>
-          <p className="store-kicker">{t("store.localByDesign")}</p>
-          <strong>{t("store.localByDesignTitle")}</strong>
-          <p>{t("store.localByDesignHelp")}</p>
-          <a href={`#${sectionId("permissions")}`} onClick={(event) => { event.preventDefault(); jump("permissions"); }}>{t("store.seePermissions")}<ArrowIcon aria-hidden="true" /></a>
+          <section className="store-app-section">
+            <span className="store-kicker">{t("store.permissions")}</span>
+            <h2>{t("store.permissions")}</h2>
+            <p>{t("store.permissionsHelp")}</p>
+            {entry.permissions.length ? <div className="store-tags">{entry.permissions.map((permission) => <span key={permission}>{permission}</span>)}</div> : <p>{t("store.nothingRequested")}</p>}
+          </section>
+
+          <section className="store-app-section">
+            <span className="store-kicker">{t("store.sourcePackage")}</span>
+            <h2>{t("store.packageDetails")}</h2>
+            <GroupContainer>
+              <GroupRow title={t("store.labelSource")} value={entry.sourceName} description={[sourceKindLabel, sourceHost].filter(Boolean).join(" · ")} />
+              <GroupRow title={t("store.labelPublisher")} value={publisherLabel(entry)} />
+              <GroupRow title={t("store.labelVersion")} value={`v${entry.version}`} />
+              <GroupRow title={t("store.labelAppId")} description={entry.id} />
+            </GroupContainer>
+            <p className="store-requirements__note">{t("store.requirementsNote")}</p>
+          </section>
+
+          {developerApps.length ? <section className="store-app-section">
+            <span className="store-kicker">{t("store.developer")}</span>
+            <h2>{t("store.moreByDeveloper")}</h2>
+            <div className="store-app-list-grid">{developerApps.slice(0, 3).map((item) => <StoreAppListCard key={entryKey(item)} entry={item} app={undefined} onDetails={onDetails} onOpen={onOpen} />)}</div>
+          </section> : null}
         </div>
-      </div>
-    </section>
 
-    {entry.screenshots.length > 1 ? <section className="store-detail-section">
-      <h2>{t("store.screenshots")}</h2>
-      <div className="store-shots">{entry.screenshots.map((shot, index) => <button type="button" key={shot} onClick={(event) => { shotOpener.current = event.currentTarget; setShotIndex(index); }} aria-label={t("store.screenshotAlt", { title: entry.title, index: index + 1 })}><img src={storeImageUrl(shot)} alt="" loading="lazy" /></button>)}</div>
-    </section> : null}
-    {shotIndex !== null ? <StoreLightbox images={entry.screenshots.map((shot, index) => ({ src: storeImageUrl(shot), alt: t("store.screenshotAlt", { title: entry.title, index: index + 1 }) }))} index={shotIndex} onIndexChange={setShotIndex} onClose={closeShot} title={entry.title} returnFocus={shotOpener.current} /> : null}
+        <aside className="store-app-body__aside">
+          <section className="store-app-section" id={`${versionId}-versions`}>
+            <span className="store-kicker">{t("store.versionHistory")}</span>
+            <h2>{t("store.versionHistory")}</h2>
+            <p>{t("store.versionHistoryHelp")}</p>
+            <ol className="store-version-list">{entry.versionHistory.slice(0, 1).map(versionRow)}</ol>
+            {entry.versionHistory.length > 1 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
+            <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
+              actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
+              <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
+            </RumahlModal>
+          </section>
 
-    <div className="store-detail-grid">
-      <div className="store-detail-main">
-        <section className="store-panel" id={sectionId("about")}><p className="store-panel__kicker">{t("store.about")}</p><h3>{entry.title}</h3><p className="store-description">{entry.description || entry.summary || t("store.noDescription")}</p></section>
-        {entry.releaseNotes ? <section className="store-panel"><div className="store-panel__head"><h3>{t("store.whatsNew")}</h3><span className="store-tag">v{entry.version}</span></div><p className="store-description">{entry.releaseNotes}</p></section> : null}
-        <section className="store-panel" id={sectionId("versions")}>
-          <div className="store-panel__head"><h3>{t("store.versionHistory")}</h3><span className="store-empty-note">{t("store.versionCount", { count: entry.versionHistory.length })}</span></div>
-          <p>{t("store.versionHistoryHelp")}</p>
-          <ol className="store-version-list">{entry.versionHistory.slice(0, 1).map(versionRow)}</ol>
-          {entry.versionHistory.length > 1 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
-          <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
-            actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
-            <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
-          </RumahlModal>
-        </section>
-        <section className="store-panel" id={sectionId("permissions")}>
-          <div className="store-panel__head"><h3>{t("store.permissions")}</h3><span className="store-empty-note">{entry.permissions.length ? t("store.declared") : t("store.nothingRequested")}</span></div>
-          <p>{t("store.permissionsHelp")}</p>
-          {entry.permissions.length ? <div className="store-tags">{entry.permissions.map((permission) => <span key={permission}>{permission}</span>)}</div> : null}
-        </section>
-        {developerApps.length ? <section className="store-panel">
-          <button type="button" className="store-developer-panel-link" onClick={() => onDeveloper(entry)}><span><span className="store-panel__kicker">{t("store.developer")}</span><strong>{publisherLabel(entry)}</strong></span><ArrowIcon aria-hidden="true" /></button>
-          <p>{t("store.moreByDeveloper")}</p>
-          <div className="store-more-grid">{developerApps.slice(0, 3).map((item) => <button type="button" className="store-more-card" key={entryKey(item)} onClick={() => onDetails(item)}><AppArtwork id={item.id} title={item.title} iconUrl={item.iconUrl} /><span><strong>{item.title}</strong><small>{item.categories[0] ?? item.sourceName}</small></span></button>)}</div>
-        </section> : null}
-        {more.filter((item) => !developerApps.includes(item)).length ? <section className="store-panel">
-          <div className="store-panel__head"><h3>{t("store.moreFrom", { source: entry.sourceName })}</h3></div>
-          <div className="store-more-grid">{more.filter((item) => !developerApps.includes(item)).slice(0, 3).map((item) => <button type="button" className="store-more-card" key={entryKey(item)} onClick={() => onDetails(item)}>
-            <AppArtwork id={item.id} title={item.title} iconUrl={item.iconUrl} />
-            <span><strong>{item.title}</strong><small>{item.categories[0] ?? item.sourceName}</small></span>
-          </button>)}</div>
-        </section> : null}
+          <div className="store-trust"><ShieldIcon aria-hidden="true" /><div><strong>{t("store.trustedPackages")}</strong><p>{t("store.trustedPackagesHelp")}</p></div></div>
+        </aside>
       </div>
-      <aside className="store-detail-aside">
-        <div className="store-install-panel">
-          <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} />
-          <p className="store-install-note"><ShieldIcon aria-hidden="true" />{t("store.signedAndVerified")}</p>
-        </div>
-        <div className="store-package-panel" id={sectionId("package")}>
-          <div className="store-package-panel__head"><span><InfoIcon aria-hidden="true" /></span><strong>{t("store.sourcePackage")}</strong></div>
-          <GroupContainer>
-            <GroupRow title={t("store.labelSource")} value={entry.sourceName} description={[sourceKindLabel, sourceHost].filter(Boolean).join(" · ")} />
-            <GroupRow title={t("store.labelPublisher")} value={entry.publisher || "—"} />
-            <GroupRow title={t("store.labelVersion")} value={`v${entry.version}`} />
-            {entry.categories.length ? <GroupRow title={t("store.category")} value={entry.categories.join(", ")} /> : null}
-            {entry.rating !== null ? <GroupRow title={t("store.labelRating")} value={ratingLabel(entry.rating)} /> : null}
-            {entry.downloads !== null ? <GroupRow title={t("store.labelDownloads")} value={downloadsLabel(locale, entry.downloads)} /> : null}
-            <GroupRow title={t("store.labelAppId")} description={entry.id} />
-          </GroupContainer>
-        </div>
-        <div className="store-trust"><ShieldIcon aria-hidden="true" /><div><strong>{t("store.trustedPackages")}</strong><p>{t("store.trustedPackagesHelp")}</p></div></div>
-      </aside>
-    </div>
+    </article>
   </div>;
 }
 
-function StoreWebListCard({ entry, onDetails }: { entry: StoreAppEntry; onDetails: (entry: StoreAppEntry) => void }) {
+function StoreAppListCard({ entry, app, onDetails, onOpen }: {
+  entry: StoreAppEntry;
+  app: InstalledApp | undefined;
+  onDetails: (entry: StoreAppEntry) => void;
+  onOpen: (app: InstalledApp) => void;
+}) {
   const { t } = useI18n();
-  return <button type="button" className="store-web-list-card" onClick={() => onDetails(entry)}>
+  const tone = categoryTone(entry.categories[0]);
+  return <button type="button" className="store-app-list-card" data-app-accent data-tone={tone} onClick={() => app ? onOpen(app) : onDetails(entry)}>
     <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
-    <span className="store-web-list-card__copy">
-      <strong>{entry.title}</strong>
-      <span>{entry.summary || t("store.noDescription")}</span>
+    <span className="store-app-list-card__body">
+      <span className="store-app-list-card__title">
+        <strong>{entry.title}</strong>
+        {app ? <span className="store-pill">{t("store.installedShort")}</span> : null}
+      </span>
+      <span className="store-app-list-card__summary">{entry.summary || t("store.noDescription")}</span>
     </span>
-    <span className="store-web-pill">{t("store.view")}</span>
+    <span className="store-app-list-card__action" aria-hidden="true">{app ? t("store.open") : t("store.view")}</span>
   </button>;
 }
 
-function StoreWebRailCard({ entry, onDetails }: { entry: StoreAppEntry; onDetails: (entry: StoreAppEntry) => void }) {
-  return <button type="button" className="store-web-rail-card" onClick={() => onDetails(entry)} aria-label={entry.title}>
-    <StoreShot entry={entry} className="store-web-rail-card__art" />
-    <span className="store-web-rail-card__scrim" aria-hidden="true" />
-    <span className="store-web-rail-card__copy">
-      <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
-      <strong>{entry.title}</strong>
-      <small>{entry.categories[0] ?? entry.sourceName}</small>
+function StorePromoCard({ entry, onDetails, showCategory = true }: {
+  entry: StoreAppEntry;
+  onDetails: (entry: StoreAppEntry) => void;
+  showCategory?: boolean;
+}) {
+  const shot = entry.screenshots[0];
+  const artwork = shot ? storeImageUrl(shot) : entry.iconUrl ? storeImageUrl(entry.iconUrl) : undefined;
+  return <button
+    type="button"
+    className="store-promo-card"
+    data-app-accent
+    data-tone={categoryTone(entry.categories[0])}
+    data-preview={shot ? "true" : "false"}
+    onClick={() => onDetails(entry)}
+    aria-label={entry.title}
+  >
+    {artwork ? <img className="store-promo-card__wash" src={artwork} alt="" loading="lazy" draggable={false} /> : null}
+    {shot ? <span className="store-promo-card__media"><img src={storeImageUrl(shot)} alt="" loading="lazy" draggable={false} /></span> : null}
+    <span className="store-promo-card__copy">
+      <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />
+      {showCategory ? <span className="store-promo-card__category">{entry.categories[0] ?? entry.sourceName}</span> : null}
+      <span className="store-promo-card__title">{entry.title}</span>
+      <span className="store-promo-card__summary">{entry.summary || entry.categories.join(" · ") || entry.sourceName}</span>
     </span>
+    <span className="store-promo-card__arrow" aria-hidden="true"><ArrowIcon /></span>
   </button>;
 }
 
-function StoreWebCollectionCard({ title, summary, apps, index, onSelect }: {
+function StoreCollectionCard({ title, summary, apps, index, onSelect }: {
   title: string;
   summary: string;
   apps: readonly StoreAppEntry[];
   index: number;
   onSelect: () => void;
 }) {
-  return <button type="button" className={`store-web-collection store-web-collection--${index % 3}`} onClick={onSelect}>
-    <span className="store-web-collection__icons" aria-hidden="true">
-      {apps.slice(0, 4).map((entry) => <AppArtwork key={entryKey(entry)} id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />)}
+  const lead = apps[index % Math.max(apps.length, 1)] ?? apps[0];
+  return <button
+    type="button"
+    className="store-collection"
+    data-tone={categoryTone(lead?.categories[0])}
+    onClick={onSelect}
+  >
+    <span className="store-collection__top">
+      <span className="store-collection__icons" aria-hidden="true">
+        {apps.slice(0, 4).map((entry) => <AppArtwork key={entryKey(entry)} id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />)}
+      </span>
+      <span className="store-collection__arrow" aria-hidden="true"><ArrowIcon /></span>
     </span>
-    <span className="store-web-collection__arrow" aria-hidden="true"><ArrowIcon /></span>
-    <span className="store-web-collection__body">
+    <span className="store-collection__body">
       <strong>{title}</strong>
       <span>{summary}</span>
     </span>
   </button>;
 }
 
-function StoreWebThemeCard({ theme }: { theme: StoreThemeEntry }) {
+function StoreThemeCard({ theme }: { theme: StoreThemeEntry }) {
   const { t } = useI18n();
-  return <article className="store-web-theme">
-    <span className="store-web-theme__preview">
+  return <article className="store-theme-card">
+    <span className="store-theme-card__preview">
       {theme.iconUrl ? <img src={storeImageUrl(theme.iconUrl)} alt="" loading="lazy" /> : <span aria-hidden="true">Aa</span>}
     </span>
-    <span className="store-web-theme__body">
+    <span className="store-theme-card__body">
       <strong>{theme.title}</strong>
       <span>{theme.summary || t("store.noDescription")}</span>
       <small>{theme.modes.join(" · ") || t("store.themeModes")}</small>
@@ -599,7 +541,7 @@ function StoreWebThemeCard({ theme }: { theme: StoreThemeEntry }) {
   </article>;
 }
 
-function StoreDiscoverHome({ entries, featured, popular, recent, categories, collections, themes, feature, featureApps, installing, busy, installed, onDetails, onInstall, onOpen, onCategory, onBrowseAll, onCollections, onManageThemes, onFeatureTarget }: {
+function StoreDiscoverHome({ entries, featured, popular, recent, categories, collections, themes, feature, featureApps, demo, installed, onDetails, onOpen, onCategory, onBrowseAll, onCollections, onManageThemes, onFeatureTarget }: {
   entries: readonly StoreAppEntry[];
   featured: readonly StoreAppEntry[];
   popular: readonly StoreAppEntry[];
@@ -609,11 +551,9 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
   themes: readonly StoreThemeEntry[];
   feature: StoreEditorialFeature | null;
   featureApps: readonly StoreAppEntry[];
-  installing: string | null;
-  busy: boolean;
+  demo: boolean;
   installed: (entry: StoreAppEntry) => InstalledApp | undefined;
   onDetails: (entry: StoreAppEntry) => void;
-  onInstall: (entry: StoreAppEntry) => void;
   onOpen: (app: InstalledApp) => void;
   onCategory: (category: string) => void;
   onBrowseAll: () => void;
@@ -639,67 +579,72 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
     ? entries.filter((entry) => entry.categories.includes(category))
     : entries;
 
-  return <div className="store-web">
-    <header className="store-web-head">
-      <h1>{t("store.discover")}<span>.</span></h1>
-      <p>{t("store.discoverSubtitle")}</p>
-      <div className="store-web-chips">
-        <Chip onClick={onBrowseAll}>{t("store.allApps")}</Chip>
-        {categories.map((category) => <Chip key={category} onClick={() => onCategory(category)}>{category}</Chip>)}
-      </div>
-    </header>
+  const stageArt = current?.screenshots[0] ? storeImageUrl(current.screenshots[0]) : current?.iconUrl ? storeImageUrl(current.iconUrl) : null;
 
-    {current ? <section className="store-web-section store-web-spotlight" aria-roledescription="carousel" aria-label={t("store.spotlight")}>
-      <StoreSectionHead title={t("store.spotlight")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.browseFeatured")}</Button>} />
-      <div className="store-web-spotlight__card">
-        {current.screenshots[0] ? <img className="store-web-spotlight__art" src={storeImageUrl(current.screenshots[0])} alt="" /> : null}
-        <span className="store-web-spotlight__scrim" aria-hidden="true" />
-        <div className="store-web-spotlight__copy">
-          <AppArtwork id={current.id} title={current.title} iconUrl={current.iconUrl} large />
-          <span className="store-web-kicker">{current.categories[0] ?? current.sourceName}</span>
-          <h2>{current.title}</h2>
-          <p>{current.summary || t("store.noDescription")}</p>
-          <div className="store-web-spotlight__actions">
-            <StoreAction entry={current} app={installed(current)} installing={installing === entryKey(current)} busy={busy} onInstall={onInstall} onOpen={onOpen} />
-            <Button variant="secondary" size="sm" onClick={() => onDetails(current)}>{t("store.details")}</Button>
+  return <div className="store-web">
+    <div className="store-discover-stage" data-tone={categoryTone(current?.categories[0])}>
+      {stageArt ? <div className="store-stage-wash" aria-hidden="true"><img key={stageArt} src={stageArt} alt="" /></div> : null}
+      <header className="store-discover-head">
+        <h1>{t("store.discover")}<span>.</span></h1>
+        <p>{t("store.discoverSubtitle")}</p>
+        {demo ? <p className="store-demo-note">{t("store.demoNotice")}</p> : null}
+        <nav className="store-category-strip" aria-label={t("store.categories")}>
+          <button type="button" className="store-category-chip" onClick={onBrowseAll}><CategoryGlyph category="All apps" /> {t("store.allApps")}</button>
+          {categories.map((category) => <button
+            key={category}
+            type="button"
+            className="store-category-chip"
+            data-tone={categoryTone(category)}
+            onClick={() => onCategory(category)}
+          ><CategoryGlyph category={category} /> {category}</button>)}
+        </nav>
+      </header>
+
+      {current ? <section className="store-section store-spotlight-section" aria-roledescription="carousel" aria-label={t("store.spotlight")}>
+        <StoreSectionHead title={t("store.spotlight")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.browseFeatured")}</Button>} />
+        <div className="store-carousel-viewport">
+          <div className="store-spotlight-group" data-count="1">
+            <StorePromoCard entry={current} onDetails={onDetails} />
           </div>
         </div>
-        <button type="button" className="store-web-spotlight__open" aria-label={current.title} onClick={() => onDetails(current)}><ArrowIcon /></button>
-      </div>
-      {slides.length > 1 ? <div className="store-web-controls">
-        <span className="store-web-count">{index + 1} / {slides.length}</span>
-        <div className="store-web-dots" aria-label={t("store.spotlight")}>
-          {slides.map((entry, dotIndex) => <button
-            key={entryKey(entry)}
-            type="button"
-            className={dotIndex === index ? "is-active" : undefined}
-            aria-current={dotIndex === index ? "true" : undefined}
-            aria-label={t("store.coverSlide", { index: dotIndex + 1, count: slides.length })}
-            onClick={() => setSlide(dotIndex)}
-          />)}
-        </div>
-        <div className="store-web-arrows">
-          <IconButton label={t("store.previousFeatured")} size="xs" shape="circle" variant="ghost" onClick={() => move(index - 1)}><ArrowLeftIcon /></IconButton>
-          <IconButton label={t("store.nextFeatured")} size="xs" shape="circle" variant="ghost" onClick={() => move(index + 1)}><ArrowIcon /></IconButton>
-        </div>
-      </div> : null}
-    </section> : null}
+        {slides.length > 1 ? <div className="store-carousel-controls">
+          <div className="store-carousel-dots" aria-label={t("store.spotlight")}>
+            {slides.map((entry, dotIndex) => <button
+              key={entryKey(entry)}
+              type="button"
+              aria-current={dotIndex === index ? "true" : undefined}
+              aria-label={t("store.coverSlide", { index: dotIndex + 1, count: slides.length })}
+              onClick={() => setSlide(dotIndex)}
+            ><span className="store-carousel-dot" /></button>)}
+          </div>
+          <div className="store-carousel-arrows">
+            <button type="button" aria-label={t("store.previousFeatured")} disabled={index === 0} onClick={() => move(index - 1)}><ArrowLeftIcon /></button>
+            <button type="button" aria-label={t("store.nextFeatured")} disabled={index === slides.length - 1} onClick={() => move(index + 1)}><ArrowIcon /></button>
+          </div>
+        </div> : null}
+      </section> : null}
+    </div>
 
-    {ready.length ? <section className="store-web-section">
+    {ready.length ? <section className="store-section">
       <StoreSectionHead title={t("store.readyToInstall")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.allInstallable")}</Button>} />
-      <div className="store-web-list-grid">
-        {ready.map((entry) => <StoreWebListCard key={entryKey(entry)} entry={entry} onDetails={onDetails} />)}
+      <div className="store-app-list-grid">
+        {ready.map((entry) => <StoreAppListCard key={entryKey(entry)} entry={entry} app={installed(entry)} onDetails={onDetails} onOpen={onOpen} />)}
       </div>
     </section> : null}
 
-    {rail.length ? <StoreRailSection title={t("store.exploreMore")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.allApps")}</Button>}>
-      {rail.map((entry) => <StoreWebRailCard key={entryKey(entry)} entry={entry} onDetails={onDetails} />)}
-    </StoreRailSection> : null}
+    {rail.length ? <section className="store-section">
+      <StoreSectionHead title={t("store.exploreMore")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.allApps")}</Button>} />
+      <div className="store-promo-rail">
+        <div className="store-promo-rail__track">
+          {rail.map((entry) => <div className="store-promo-rail__slide" key={entryKey(entry)}><StorePromoCard entry={entry} onDetails={onDetails} showCategory={false} /></div>)}
+        </div>
+      </div>
+    </section> : null}
 
-    {cards.length ? <section className="store-web-section">
+    {cards.length ? <section className="store-section">
       <StoreSectionHead title={t("store.collections")} action={<Button variant="ghost" size="sm" onClick={onCollections} rightIcon={<ArrowIcon />}>{t("store.allCollections")}</Button>} />
-      <div className="store-web-collections">
-        {cards.map((card, cardIndex) => <StoreWebCollectionCard
+      <div className="store-collections">
+        {cards.map((card, cardIndex) => <StoreCollectionCard
           key={card.id}
           title={card.title}
           summary={card.summary}
@@ -710,32 +655,32 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
       </div>
     </section> : null}
 
-    {(popular.length || recent.length) ? <div className="store-web-columns">
+    {(popular.length || recent.length) ? <div className="store-columns">
       {popular.length ? <section>
         <StoreSectionHead title={t("store.popularPicks")} />
-        <div className="store-web-list-grid">{popular.slice(0, 4).map((entry) => <StoreWebListCard key={entryKey(entry)} entry={entry} onDetails={onDetails} />)}</div>
+        <div className="store-app-list-grid">{popular.slice(0, 4).map((entry) => <StoreAppListCard key={entryKey(entry)} entry={entry} app={installed(entry)} onDetails={onDetails} onOpen={onOpen} />)}</div>
       </section> : null}
       {recent.length ? <section>
         <StoreSectionHead title={t("store.newArrivals")} />
-        <div className="store-web-list-grid">{recent.slice(0, 4).map((entry) => <StoreWebListCard key={entryKey(entry)} entry={entry} onDetails={onDetails} />)}</div>
+        <div className="store-app-list-grid">{recent.slice(0, 4).map((entry) => <StoreAppListCard key={entryKey(entry)} entry={entry} app={installed(entry)} onDetails={onDetails} onOpen={onOpen} />)}</div>
       </section> : null}
     </div> : null}
 
-    {themes.length ? <section className="store-web-section">
+    {themes.length ? <section className="store-section">
       <StoreSectionHead title={t("store.themesForShell")} action={<Button variant="ghost" size="sm" onClick={onManageThemes} rightIcon={<ArrowIcon />}>{t("store.manageThemes")}</Button>} />
-      <div className="store-web-themes">
-        {themes.slice(0, 3).map((theme) => <StoreWebThemeCard key={`${theme.sourceId}:${theme.id}`} theme={theme} />)}
+      <div className="store-theme-row">
+        {themes.slice(0, 3).map((theme) => <StoreThemeCard key={`${theme.sourceId}:${theme.id}`} theme={theme} />)}
       </div>
     </section> : null}
 
-    {feature ? <section className="store-web-feature">
-      <div className="store-web-feature__copy">
+    {feature ? <section className="store-feature-band">
+      <div className="store-feature-band__copy">
         <p className="store-kicker">{feature.eyebrow}</p>
         <h2>{feature.title}</h2>
         <p>{feature.summary}</p>
         <Button variant="primary" onClick={onFeatureTarget}>{feature.cta}</Button>
       </div>
-      {featureApps[0]?.screenshots[0] ? <div className="store-web-feature__media"><img src={storeImageUrl(featureApps[0].screenshots[0])} alt="" loading="lazy" /></div> : null}
+      {featureApps[0]?.screenshots[0] ? <div className="store-feature-band__media"><img src={storeImageUrl(featureApps[0].screenshots[0])} alt="" loading="lazy" /></div> : null}
     </section> : null}
   </div>;
 }
@@ -760,6 +705,8 @@ export function StoreApp() {
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [view, setView] = useState<StoreView>("discover");
   const [query, setQuery] = useState("");
+  const [catalogSort, setCatalogSort] = useState<"az" | "featured">("az");
+  const [catalogAvailability, setCatalogAvailability] = useState<"all" | "installable">("all");
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [reload, setReload] = useState(0);
   const [installing, setInstalling] = useState<string | null>(null);
@@ -942,7 +889,6 @@ export function StoreApp() {
     }).sort((left, right) => right.apps.length - left.apps.length || left.category.localeCompare(right.category));
   }, [allEntries]);
   const sourceEntries = useMemo(() => sourceFilter === "all" ? allEntries : allEntries.filter((entry) => entry.sourceId === sourceFilter), [allEntries, sourceFilter]);
-  const categories = useMemo(() => Array.from(new Set(sourceEntries.flatMap((entry) => entry.categories))).sort((left, right) => left.localeCompare(right)), [sourceEntries]);
   const entries = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return sourceEntries
@@ -950,6 +896,23 @@ export function StoreApp() {
       .filter((entry) => !normalized || `${entry.title} ${entry.id} ${entry.publisher} ${entry.sourceName} ${entry.categories.join(" ")}`.toLocaleLowerCase().includes(normalized))
       .sort((left, right) => left.title.localeCompare(right.title));
   }, [sourceEntries, categoryFilter, query]);
+  const catalogEntries = useMemo(() => entries
+    .filter((entry) => catalogAvailability === "all" || !catalog.apps.some((app) => app.id === entry.id))
+    .sort((left, right) => catalogSort === "featured"
+      ? Number(right.featured) - Number(left.featured) || left.title.localeCompare(right.title)
+      : left.title.localeCompare(right.title)), [entries, catalogAvailability, catalogSort, catalog.apps]);
+  const catalogGroups = useMemo(() => {
+    if (categoryFilter) return [{ name: categoryFilter, entries: catalogEntries }];
+    const grouped = new Map<string, StoreAppEntry[]>();
+    for (const entry of catalogEntries) {
+      for (const category of entry.categories.length ? entry.categories : [""]) {
+        const list = grouped.get(category) ?? [];
+        list.push(entry);
+        grouped.set(category, list);
+      }
+    }
+    return Array.from(grouped, ([name, entries]) => ({ name, entries })).sort((left, right) => left.name.localeCompare(right.name));
+  }, [catalogEntries, categoryFilter]);
   const moreFromSource = useMemo(() => selected ? allEntries.filter((entry) => entry.sourceId === selected.sourceId && entryKey(entry) !== selectedKey) : [], [allEntries, selected, selectedKey]);
   const libraryEntries = useMemo(() => catalog.apps.map((app) => ({ app, entry: allEntries.find((entry) => entry.id === app.id) })).filter(({ app, entry }) => !query.trim() || `${app.title} ${app.id} ${entry?.publisher ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [allEntries, catalog.apps, query]);
   const today = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
@@ -1187,7 +1150,7 @@ export function StoreApp() {
       >
           {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"} initialVersion={focusVersion}
             backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
-            {home ? null : <header className="store-page-head">
+            {home || view === "all" ? null : <header className="store-page-head">
               <div>
                 <p className="store-kicker">{headerKicker}</p>
                 <h1>{headerTitle}</h1>
@@ -1199,17 +1162,10 @@ export function StoreApp() {
             </header>}
 
             {!home && view === "all" && filteredSourceKind === "community" ? <p className="store-community-note"><ShieldIcon aria-hidden="true" />{t("store.communitySourceNotice")}</p> : null}
-            {!home && view === "all" ? <div className="store-browse-context">
-              <Chip selected={sourceFilter === "all"} onClick={() => setSourceFilter("all")}>{t("store.allSources")}</Chip>
-              {sourceFilter !== "all" ? <Chip selected onClick={() => selectSource(sourceFilter)} onRemove={() => setSourceFilter("all")} removeLabel={t("store.clearSource")}>{sourceName}</Chip> : null}
-              {filteredSourceKind ? <SourceKindTag kind={filteredSourceKind} /> : null}
-              {categoryFilter ? <Chip selected onRemove={clearCategory} removeLabel={t("store.clearCategory")}>{categoryFilter}</Chip> : null}
-              <span>{t("store.appCount", { count: entries.length })}</span>
-            </div> : null}
 
             {failing.map((source) => <p className="store-source-error" role="status" key={source.id}>{t("store.sourceUnavailable", { name: source.name })}</p>)}
             {error ? <p className="store-source-error" role="alert">{error}</p> : null}
-            {installFeature.state !== "ready" ? <p className="store-source-error" role="status">{t("store.installUnavailable")}</p> : null}
+            {installFeature.state !== "ready" && !live?.demo ? <p className="store-source-error" role="status">{t("store.installUnavailable")}</p> : null}
             {view !== "library" && sources.sources.length === 0 ? <section className="store-empty"><StoreIcon aria-hidden="true" /><h2>{t("store.noSources")}</h2><p>{t("store.noSourcesHelp")}</p><Button variant="primary" onClick={addOfficialStore}>{t("storeSources.addOfficial")}</Button><Button onClick={() => open("/settings/store")}>{t("store.addSource")}</Button></section> : null}
             {view !== "library" && loading && allEntries.length === 0 ? <div className="store-skeleton" role="status" aria-label={t("store.loading")}><div /><div /></div> : null}
 
@@ -1220,7 +1176,7 @@ export function StoreApp() {
               </div>
               {query.trim()
                 ? entries.length === 0 && !loading ? <section className="store-empty"><SearchIcon aria-hidden="true" /><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section>
-                  : <div className="store-result-list">{entries.map((entry) => <StoreResultRow key={entryKey(entry)} entry={entry} app={installed(entry)} installing={installing === entryKey(entry)} busy={installing !== null || installFeature.state !== "ready"} onDetails={openDetails} onInstall={install} onOpen={openInstalled} />)}</div>
+                  : <div className="store-app-list-grid">{entries.map((entry) => <StoreAppListCard key={entryKey(entry)} entry={entry} app={installed(entry)} onDetails={openDetails} onOpen={openInstalled} />)}</div>
                 : <section className="store-search-prompt"><span><SearchIcon aria-hidden="true" /></span><p className="store-kicker">{t("store.searchTab")}</p><h2>{t("store.exploreApps")}</h2><p>{t("store.searchPrompt")}</p></section>}
             </div> : view === "sources" ? <>
               <section className="store-panel"><h2>{t("store.howStoreWorks")}</h2><p>{t("store.sourceWorkflow")}</p></section>
@@ -1241,11 +1197,9 @@ export function StoreApp() {
               themes={allThemes}
               feature={editorial?.feature ?? null}
               featureApps={featureApps}
-              installing={installing}
-              busy={installing !== null || installFeature.state !== "ready"}
+              demo={Boolean(live?.demo)}
               installed={installed}
               onDetails={openDetails}
-              onInstall={install}
               onOpen={openInstalled}
               onCategory={selectCategory}
               onBrowseAll={browseAll}
@@ -1266,15 +1220,48 @@ export function StoreApp() {
                   </div>
                   <div className="store-library-actions">{entry ? <Button variant="ghost" size="sm" onClick={() => openDetails(entry)}>{t("store.details")}</Button> : null}<Button variant="secondary" size="sm" rightIcon={<ArrowIcon />} onClick={() => openInstalled(app)}>{t("store.open")}</Button></div>
                 </article>)}</section>}
-            </> : <>
-              {!query.trim() && categories.length ? <div className="store-categories" role="group" aria-label={t("store.categories")}>
-                <Chip selected={categoryFilter === null} onClick={clearCategory}>{t("store.allCategories")}</Chip>
-                {categories.map((category) => <Chip key={category} selected={categoryFilter === category} onClick={() => selectCategory(category)}>{category}</Chip>)}
-              </div> : null}
-              {entries.length === 0 && !loading ? <section className="store-empty"><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section>
-                : query.trim() ? <div className="store-result-list">{entries.map((entry) => <StoreResultRow key={entryKey(entry)} entry={entry} app={installed(entry)} installing={installing === entryKey(entry)} busy={installing !== null || installFeature.state !== "ready"} onDetails={openDetails} onInstall={install} onOpen={openInstalled} />)}</div>
-                : <section className="store-grid">{entries.map((entry) => <StoreGridCard key={entryKey(entry)} entry={entry} app={installed(entry)} installing={installing === entryKey(entry)} busy={installing !== null || installFeature.state !== "ready"} onDetails={openDetails} onInstall={install} onOpen={openInstalled} />)}</section>}
-            </>}
+            </> : <div className="store-catalog">
+              <header className="store-catalog-head">
+                <h1>{t("store.allApps")}<span>.</span></h1>
+                <nav className="store-category-strip" aria-label={t("store.categories")}>
+                  <button type="button" className="store-category-chip" aria-current={categoryFilter === null ? "page" : undefined} onClick={clearCategory}><CategoryGlyph category="All apps" /> {t("store.allApps")}</button>
+                  {allCategories.map((category) => <button
+                    key={category}
+                    type="button"
+                    className="store-category-chip"
+                    data-tone={categoryTone(category)}
+                    aria-current={categoryFilter === category ? "page" : undefined}
+                    onClick={() => selectCategory(category)}
+                  ><CategoryGlyph category={category} /> {category}</button>)}
+                </nav>
+                {live?.demo ? <p className="store-demo-note">{t("store.demoNotice")}</p> : null}
+              </header>
+              <div className="store-results-bar">
+                <p className="store-result-note">{t("store.listings", { count: catalogEntries.length })}</p>
+                <div className="store-results-controls">
+                  <div className="store-sort" role="group" aria-label={t("store.availabilityTitle")}>
+                    <button type="button" aria-current={catalogAvailability === "all" ? "true" : undefined} onClick={() => setCatalogAvailability("all")}>{t("store.filterAll")}</button>
+                    <button type="button" aria-current={catalogAvailability === "installable" ? "true" : undefined} onClick={() => setCatalogAvailability("installable")}>{t("store.filterInstallable")}</button>
+                  </div>
+                  <div className="store-sort" role="group" aria-label={t("store.sortTitle")}>
+                    <button type="button" aria-current={catalogSort === "az" ? "true" : undefined} onClick={() => setCatalogSort("az")}>{t("store.sortAz")}</button>
+                    <button type="button" aria-current={catalogSort === "featured" ? "true" : undefined} onClick={() => setCatalogSort("featured")}>{t("store.featured")}</button>
+                  </div>
+                </div>
+              </div>
+              {catalogEntries.length === 0 && !loading
+                ? <section className="store-empty"><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section>
+                : <div className="store-catalog-groups">
+                  {catalogGroups.map((group, index) => <section key={group.name} data-wide={group.entries.length > 3} aria-labelledby={`catalog-category-${index}`}>
+                    <h2 id={`catalog-category-${index}`}>
+                      <button type="button" className="store-catalog-category-title" data-tone={categoryTone(group.name)} onClick={() => group.name ? selectCategory(group.name) : clearCategory()}>
+                        <span><CategoryGlyph category={group.name || "All apps"} /></span>{group.name || t("store.appsHeading")}
+                      </button>
+                    </h2>
+                    <div className="store-app-list-grid">{group.entries.map((entry) => <StoreAppListCard key={entryKey(entry)} entry={entry} app={installed(entry)} onDetails={openDetails} onOpen={openInstalled} />)}</div>
+                  </section>)}
+                </div>}
+            </div>}
             {view !== "library" && sources.sources.length > 0 && !loading && allEntries.length === 0 && failing.length === 0 ? <section className="store-empty"><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section> : null}
           </>}
       </AppNavLayout>
