@@ -154,7 +154,7 @@ where
         Ok(AppInstallResult { operation_id, app })
     }
 
-    /// Replaces an installation with a newer manifest through the journal.
+    /// Replaces an installation with another manifest through the journal.
     ///
     /// Identity, grants, databases and the private data directory stay; the
     /// derived platform registration is rebuilt and the runtime instance is

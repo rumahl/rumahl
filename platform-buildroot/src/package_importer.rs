@@ -322,8 +322,10 @@ where
             .get_by_app_id(&app_id)
             .map(|app| *app.installation_id());
 
-        // An existing installation is updated in place; the lifecycle rejects
-        // versions that do not move forward.
+        // An existing installation is updated in place. The lifecycle keeps
+        // identity, grants and data when the explicit package selection moves
+        // forwards, backwards or re-selects the current version. Automatic
+        // store updates still only propose newer versions.
         let started = match update_from {
             Some(installation_id) => runner
                 .update(&installation_id, manifest, state, grants)
