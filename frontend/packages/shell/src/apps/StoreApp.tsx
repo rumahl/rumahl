@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { AppNavLayout, Button, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { MobileNavBar } from "../components/MobileNavBar";
-import { ArrowIcon, ArrowLeftIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
+import { ArrowIcon, ArrowLeftIcon, CheckIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
 import { useAppTopbarHost } from "../components/ProtectedWindow";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
@@ -18,6 +18,7 @@ import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCer
 import { SourceKindTag } from "../store/SourceKindTag";
 import { showToast } from "../shell/toasts";
 import { CategoryGlyph, StoreIconImage, categoryTone } from "./store-art";
+import { MarkdownDocument } from "./editor/markdown";
 
 interface SourceState {
   status: "loading" | "ready" | "error";
@@ -285,6 +286,52 @@ function StoreDeveloper({ developer, entries, backLabel, installing, busy, insta
   </div>;
 }
 
+const NETWORK_PERMISSION = {
+  container: {
+    title: "Full network access",
+    summary: "The container gets a normal bridge network: LAN and internet, not a brokered origin list.",
+    can: ["Reach LAN devices and internet hosts the platform can route to.", "Use protocols that need raw sockets, multicast or non-HTTP ports."],
+    cannot: ["Read host files, devices or secrets outside its sandbox.", "Reach another app's container network."]
+  },
+  native: {
+    title: "Full network access",
+    summary: "Native apps share the host network namespace, so the OS cannot bound their destinations. Only enable native apps you trust.",
+    can: ["Reach LAN devices, internet hosts and other apps' container addresses.", "Use any protocol the host can route."],
+    cannot: ["Read host files or secrets outside the native sandbox.", "Ask for a narrower network scope; native apps are all-or-nothing."]
+  },
+  web: {
+    title: "Network access",
+    summary: "The OS performs HTTP(S) requests for this app to origins you approve for this installation. Nothing connects directly.",
+    can: ["Reach websites and local services you explicitly allow.", "Send requests through the platform broker with the app's identity."],
+    cannot: ["Open raw sockets, scan the network or read cookies, tokens or secret plaintext.", "Reach an origin you did not approve."]
+  }
+} as const;
+
+function StorePermissionCard({ id, runtime }: { id: string; runtime?: string | undefined }) {
+  const { t } = useI18n();
+  const known = id === "com.rumahl.os.network";
+  const detail = known
+    ? NETWORK_PERMISSION[runtime === "native" ? "native" : runtime === "web" ? "web" : "container"]
+    : { title: id.replace(/^com\.rumahl\.os\./, "").replace(/[._-]+/g, " "), summary: t("store.permissionsHelp"), can: [] as string[], cannot: [] as string[] };
+  return <article className="store-permission-card">
+    <header className="store-permission-card__head">
+      <strong>{detail.title}</strong>
+      {detail.title !== id ? <code>{id}</code> : null}
+    </header>
+    <p>{detail.summary}</p>
+    {detail.can.length ? <div className="store-permission-card__columns">
+      <div>
+        <span className="store-permission-card__label store-permission-card__label--can">{t("store.permissionCan")}</span>
+        <ul>{detail.can.map((item) => <li key={item}>{item}</li>)}</ul>
+      </div>
+      <div>
+        <span className="store-permission-card__label store-permission-card__label--cannot">{t("store.permissionCannot")}</span>
+        <ul>{detail.cannot.map((item) => <li key={item}>{item}</li>)}</ul>
+      </div>
+    </div> : null}
+  </article>;
+}
+
 function StoreDetail({ entry, app, source, more, installing, busy, backLabel, initialVersion, onSource, onBack, onBrowseAll, onCategory, onDetails, onDeveloper, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
@@ -309,9 +356,11 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   const sourceKind = storeSourceKind(source);
   const sourceKindLabel = sourceKind === "official" ? t("store.officialStore") : t("store.communityStore");
   const [shotIndex, setShotIndex] = useState<number | null>(null);
+  const [shotSlide, setShotSlide] = useState(0);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const shotOpener = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => setShotIndex(null), [entry]);
+  const shotsTrack = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { setShotIndex(null); setShotSlide(0); }, [entry]);
   const closeShot = () => {
     setShotIndex(null);
     requestAnimationFrame(() => shotOpener.current?.focus());
@@ -337,13 +386,31 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
       Number(left.categories.some((category) => entry.categories.includes(category))) ||
       left.title.localeCompare(right.title))
     .slice(0, 3);
+  const goToShot = (next: number) => {
+    const clamped = Math.max(0, Math.min(next, entry.screenshots.length - 1));
+    setShotSlide(clamped);
+    const track = shotsTrack.current;
+    const slide = track?.querySelector<HTMLElement>(".store-shots__slide");
+    if (!track || !slide) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.scrollTo({ left: clamped * slide.offsetWidth, behavior: reduced ? "auto" : "smooth" });
+  };
+  const onShotsScroll = () => {
+    const track = shotsTrack.current;
+    const slide = track?.querySelector<HTMLElement>(".store-shots__slide");
+    if (!track || !slide?.offsetWidth) return;
+    const next = Math.round(track.scrollLeft / slide.offsetWidth);
+    setShotSlide(Math.max(0, Math.min(next, entry.screenshots.length - 1)));
+  };
   const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
       {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
       {release.publishedAt ? <time dateTime={release.publishedAt}>{release.publishedAt}</time> : null}
     </div>
-    <p>{release.releaseNotes || t("store.versionNoNotes")}</p>
+    {release.releaseNotes
+      ? <MarkdownDocument source={release.releaseNotes} className="store-markdown store-markdown--compact" />
+      : <p>{t("store.versionNoNotes")}</p>}
     <div className="store-version-list__actions">
       {demo
         ? <span>{t("store.demoOnly")}</span>
@@ -373,7 +440,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             <div className="store-app-head__eyebrow">
               <span>{entry.categories[0] ?? t("store.category")}</span>
               <span>·</span>
-              <span>{entry.signed ? t("store.signed") : sourceKindLabel}</span>
+              {entry.signed ? <><CheckIcon aria-hidden="true" /><span>{t("store.signed")}</span></> : <span>{sourceKindLabel}</span>}
               {entry.developerVerified ? <><span>·</span><span>{t("store.verified")}</span></> : null}
             </div>
             <h1>{entry.title}</h1>
@@ -396,14 +463,16 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
           ? <button type="button" className="store-link-button" onClick={() => onDeveloper(entry)}>{entry.developer}</button>
           : publisherLabel(entry)}</dd></div>
         <div><dt>{t("store.signed")}</dt><dd>{entry.signed ? t("store.signedBy", { name: entry.publisher || entry.sourceName }) : t("store.unsigned")}</dd></div>
-        <div><dt>{t("store.maintainedBy")}</dt><dd>{entry.submittedBy ? `@${entry.submittedBy}` : "—"}</dd></div>
+        <div><dt>{t("store.maintainedBy")}</dt><dd>{entry.submittedBy
+          ? <>{`@${entry.submittedBy}`} <a href={`https://github.com/${encodeURIComponent(entry.submittedBy)}`} target="_blank" rel="noreferrer">GitHub</a></>
+          : "—"}</dd></div>
         <div><dt>{t("store.compatibility")}</dt><dd>{t("store.rumahlOs")}</dd></div>
       </dl>
 
       {entry.screenshots.length ? <>
         <h2 className="store-shots__title">{t("store.screenshots")}</h2>
         <div className="store-shots" data-count={entry.screenshots.length} data-aspect={entry.screenshotAspect}>
-          <div className="store-shots__track">
+          <div className="store-shots__track" ref={shotsTrack} onScroll={onShotsScroll}>
             {entry.screenshots.map((shot, index) => <div className="store-shots__slide" key={shot}>
               <button
                 type="button"
@@ -414,6 +483,21 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             </div>)}
           </div>
         </div>
+        {entry.screenshots.length > 1 ? <div className="store-carousel-controls store-shots__controls">
+          <div className="store-carousel-dots" aria-label={t("store.screenshots")}>
+            {entry.screenshots.map((shot, index) => <button
+              key={shot}
+              type="button"
+              aria-current={index === shotSlide ? "true" : undefined}
+              aria-label={t("store.coverSlide", { index: index + 1, count: entry.screenshots.length })}
+              onClick={() => goToShot(index)}
+            ><span className="store-carousel-dot" /></button>)}
+          </div>
+          <div className="store-carousel-arrows">
+            <button type="button" aria-label={t("store.previousImage")} disabled={shotSlide === 0} onClick={() => goToShot(shotSlide - 1)}><ArrowLeftIcon /></button>
+            <button type="button" aria-label={t("store.nextImage")} disabled={shotSlide === entry.screenshots.length - 1} onClick={() => goToShot(shotSlide + 1)}><ArrowIcon /></button>
+          </div>
+        </div> : null}
       </> : null}
       {shotIndex !== null ? <StoreLightbox images={entry.screenshots.map((shot, index) => ({ src: storeImageUrl(shot), alt: t("store.screenshotAlt", { title: entry.title, index: index + 1 }) }))} index={shotIndex} onIndexChange={setShotIndex} onClose={closeShot} title={entry.title} returnFocus={shotOpener.current} /> : null}
 
@@ -422,20 +506,23 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
           <section className="store-app-section" id={`${versionId}-about`}>
             <span className="store-kicker">{t("store.about")}</span>
             <h2>{t("store.about")} {entry.title}</h2>
-            <p>{entry.description || entry.summary || t("store.noDescription")}</p>
+            {entry.description
+              ? <MarkdownDocument source={entry.description} className="store-markdown" />
+              : <p>{entry.summary || t("store.noDescription")}</p>}
           </section>
 
           <section className="store-app-section">
             <span className="store-kicker">{t("store.permissions")}</span>
             <h2>{t("store.permissions")}</h2>
             <p>{t("store.permissionsHelp")}</p>
-            {entry.permissions.length ? <div className="store-tags">{entry.permissions.map((permission) => <span key={permission}>{permission}</span>)}</div> : <p>{t("store.nothingRequested")}</p>}
+            {entry.permissions.length
+              ? <div className="store-permission-list">{entry.permissions.map((permission) => <StorePermissionCard key={permission} id={permission} runtime={entry.runtime} />)}</div>
+              : <p>{t("store.nothingRequested")}</p>}
           </section>
         </div>
 
         <aside className="store-app-body__aside">
-          <section className="store-app-section" id={`${versionId}-versions`}>
-            <span className="store-kicker">{t("store.versionHistory")}</span>
+          <section className="store-app-section store-version-card" id={`${versionId}-versions`}>
             <h2>{t("store.versionHistory")}</h2>
             <p>{t("store.versionHistoryHelp")}</p>
             <ol className="store-version-list">{entry.versionHistory.slice(0, 1).map(versionRow)}</ol>
