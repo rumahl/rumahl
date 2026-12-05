@@ -15,6 +15,27 @@ describe("store source protocol", () => {
     expect(index.apps[0]).toMatchObject({ sourceId: source.id, sourceName: "Example", packageUrl: "https://store.example/notes.package.json" });
   });
 
+  test("parses version history and resolves per-release package URLs", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.notes", title: "Notes", version: "2.0.0", packageUrl: "packages/2.0.0.json",
+        versionHistory: [
+          { version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json", signed: true },
+          { version: "1.0.0", releaseNotes: "old", packageUrl: "packages/1.0.0.json", signed: true },
+          { version: "1.0.0", releaseNotes: "duplicate" },
+          { version: "0.9.0", packageUrl: "http://store.example/unsafe.json" }
+        ]
+      }]
+    }, source);
+    expect(index.apps[0]?.versionHistory).toEqual([
+      { version: "2.0.0", releaseNotes: "new", packageUrl: "https://store.example/packages/2.0.0.json", signed: true },
+      { version: "1.0.0", releaseNotes: "old", packageUrl: "https://store.example/packages/1.0.0.json", signed: true },
+      { version: "0.9.0", releaseNotes: "" }
+    ]);
+  });
+
   test("rejects insecure package URLs and duplicate app ids", () => {
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [{ id: "com.example.notes", title: "Notes", version: "1", packageUrl: "http://store.example/notes.json" }] }, source)).toThrow();
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [
