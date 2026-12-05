@@ -1,0 +1,90 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Design System/Surfaces" />
+
+# Surfaces & materials
+
+The window system the shell renders. The values below are the ones the shipped OS
+uses (derived from `shell/src/styles.css` and `reference.css`), and the tokens are
+mirrored into `@rumahl/ui` so Storybook and the OS read from one source.
+
+<table>
+  <thead>
+    <tr>
+      <th>Layer</th>
+      <th>Recipe</th>
+      <th>Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Desktop</strong></td>
+      <td>wallpaper image</td>
+      <td>the picture behind everything</td>
+    </tr>
+    <tr>
+      <td><strong>Window</strong></td>
+      <td><code>color-mix(in srgb, surface-strong 82%, transparent)</code></td>
+      <td><code>backdrop-filter: blur(45px) saturate(1.65)</code>, radius 23, hairline <code>--stroke</code>, drop shadow, top sheen</td>
+    </tr>
+    <tr>
+      <td><strong>Sidebar</strong></td>
+      <td><code>color-mix(in srgb, surface-strong 55%, transparent)</code></td>
+      <td>the <code>--side</code> surface</td>
+    </tr>
+    <tr>
+      <td><strong>Content</strong></td>
+      <td>transparent</td>
+      <td>the window glass shows through</td>
+    </tr>
+    <tr>
+      <td><strong>Group</strong></td>
+      <td><code>--row</code> + <code>--divider</code> hairline</td>
+      <td><code>rgba(255,255,255,0.047)</code> dark / <code>0.41</code> light, radius 15</td>
+    </tr>
+    <tr>
+      <td><strong>Floating</strong></td>
+      <td><code>surface-strong × --material-opacity</code> + sheen + rim</td>
+      <td>over pictures and content</td>
+    </tr>
+    <tr>
+      <td><strong>Solid</strong></td>
+      <td><code>surface-strong</code> (opaque)</td>
+      <td>no blur, no recess</td>
+    </tr>
+  </tbody>
+</table>
+
+Tokens: `--rumahl-ui-color-window-background`, `--rumahl-ui-color-side`,
+`--rumahl-ui-color-row`, `--rumahl-ui-color-divider`, `--rumahl-ui-color-surface-strong`.
+
+## The cascade rule (important)
+
+The shell orders its stylesheets as `@layer(foundation, presentation, reference)`
+and imports `reference/reference.css` into the **`reference`** layer. The
+reference layer sits above `presentation`, so the reference chrome wins over
+`materials.css`, `new-design.css`, `default-theme.css` and the rest of the legacy
+presentation rules. Unlayered host component CSS (`controls.css`, shell
+components) still comes last, and an installed theme's stylesheet is unlayered
+too — a theme can therefore replace reference chrome without `!important`.
+
+Consequences:
+- The window is the theme's strong surface at 82%, so it follows the accent and
+  the light/dark mode.
+- `new-design.css`'s `--nd-window` / `--nd-side` never apply to the shipped window;
+  treat them as reference-only.
+- Referencing `reference.css` means layering, not a specificity war: change the
+  layer order or the theme variable, not the selector weight.
+
+## Rules
+
+- **Window glass is never the content.** Content sits on the window glass or on a
+  group surface — it is transparent by default.
+- **Material is for chrome.** Sidebars, toolbars, the window frame, menus, the
+  dock and popovers carry the material. Content areas are plain.
+- **`floating` only over a picture or another surface.** Never recessed; the
+  specular highlight sits on top of a translucent fill.
+- **Solid is a first-class material.** It removes recess, blur and depth; use it
+  for the flat desktop look or reduced-transparency preferences.
+- **Reduced transparency wins.** `prefers-reduced-transparency: reduce` turns every
+  glass surface into an opaque `surface-strong` surface.

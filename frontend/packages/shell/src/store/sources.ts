@@ -9,6 +9,28 @@ export interface StoreSource {
   enabled: boolean;
 }
 
+export const OFFICIAL_STORE_HOST = "store.rumahl.com";
+/** Canonical index of the official store. */
+export const OFFICIAL_STORE_INDEX_URL = `https://${OFFICIAL_STORE_HOST}/api/catalog`;
+
+export type StoreSourceKind = "official" | "community";
+
+/**
+ * The official store is identified by the canonical HTTPS host in the source
+ * URL, never by a display name or by metadata from the index.
+ */
+export function storeSourceKind(source: Pick<StoreSource, "url"> | string | null | undefined): StoreSourceKind {
+  const raw = typeof source === "string" ? source : source?.url;
+  if (!raw) return "community";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return "community";
+    return url.hostname.replace(/\.$/, "").toLocaleLowerCase() === OFFICIAL_STORE_HOST ? "official" : "community";
+  } catch {
+    return "community";
+  }
+}
+
 const STORAGE_KEY = "rumahl.store.sources.v1";
 const STORE_CHANGED = "rumahl:store-sources";
 const MAX_SOURCES = 16;
@@ -114,9 +136,49 @@ export interface StoreAppEntry {
   permissions: readonly string[];
 }
 
+export interface StoreThemeEntry {
+  sourceId: string;
+  sourceName: string;
+  id: string;
+  title: string;
+  summary: string;
+  modes: readonly string[];
+  categories: readonly string[];
+  iconUrl: string | null;
+  screenshots: readonly string[];
+  featured: boolean;
+}
+
+export interface StoreEditorialCollection {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  image: string | null;
+}
+
+export interface StoreEditorialFeature {
+  eyebrow: string;
+  title: string;
+  summary: string;
+  cta: string;
+  target: string;
+  appIds: readonly string[];
+}
+
+export interface StoreEditorial {
+  featured: readonly string[];
+  popular: readonly string[];
+  recent: readonly string[];
+  feature: StoreEditorialFeature | null;
+  collections: readonly StoreEditorialCollection[];
+}
+
 export interface ParsedStoreIndex {
   name: string;
   apps: StoreAppEntry[];
+  themes: StoreThemeEntry[];
+  editorial: StoreEditorial | null;
 }
 
 const APP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
@@ -139,6 +201,104 @@ function mediaUrl(value: unknown, base: string): string | null {
   } catch {
     return null;
   }
+}
+
+function optionalText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function optionalNames(value: unknown, limit: number, max: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value.slice(0, limit)) {
+    if (typeof item !== "string") continue;
+    const name = item.trim().slice(0, max);
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function optionalIds(value: unknown, known: ReadonlySet<string>, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids: string[] = [];
+  for (const item of value.slice(0, limit)) {
+    if (typeof item !== "string") continue;
+    const id = item.trim().slice(0, 255);
+    if (known.has(id) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function parseThemes(value: unknown, source: StoreSource): StoreThemeEntry[] {
+  if (!Array.isArray(value)) return [];
+  const themes: StoreThemeEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 64)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const theme = item as Record<string, unknown>;
+    const id = optionalText(theme.id, 255);
+    const title = optionalText(theme.title, 256);
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    themes.push({
+      sourceId: source.id,
+      sourceName: source.name,
+      id,
+      title,
+      summary: optionalText(theme.summary, 600),
+      modes: optionalNames(theme.modes, 4, 24),
+      categories: optionalNames(theme.categories, 6, 48),
+      iconUrl: mediaUrl(theme.iconUrl, source.url),
+      screenshots: Array.isArray(theme.screenshots)
+        ? theme.screenshots.slice(0, 6).map((entry) => mediaUrl(entry, source.url)).filter((entry): entry is string => entry !== null)
+        : [],
+      featured: theme.featured === true
+    });
+  }
+  return themes;
+}
+
+function parseEditorial(value: unknown, source: StoreSource, known: ReadonlySet<string>): StoreEditorial | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const collections: StoreEditorialCollection[] = [];
+  if (Array.isArray(raw.collections)) {
+    for (const item of raw.collections.slice(0, 6)) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const collection = item as Record<string, unknown>;
+      const id = optionalText(collection.id, 64);
+      const title = optionalText(collection.title, 120);
+      if (!id || !title) continue;
+      collections.push({
+        id,
+        title,
+        summary: optionalText(collection.summary, 600),
+        category: optionalText(collection.category, 48),
+        image: mediaUrl(collection.image, source.url)
+      });
+    }
+  }
+  let feature: StoreEditorialFeature | null = null;
+  if (raw.feature && typeof raw.feature === "object" && !Array.isArray(raw.feature)) {
+    const entry = raw.feature as Record<string, unknown>;
+    const title = optionalText(entry.title, 120);
+    const summary = optionalText(entry.summary, 600);
+    if (title && summary) {
+      feature = {
+        eyebrow: optionalText(entry.eyebrow, 48) || "Editorial",
+        title,
+        summary,
+        cta: optionalText(entry.cta, 64) || "Browse apps",
+        target: optionalText(entry.target, 48) || "All Apps",
+        appIds: optionalIds(entry.appIds, known, 8)
+      };
+    }
+  }
+  const featured = optionalIds(raw.featured, known, 24);
+  const popular = optionalIds(raw.popular, known, 24);
+  const recent = optionalIds(raw.recent, known, 24);
+  if (!feature && !featured.length && !popular.length && !recent.length && !collections.length) return null;
+  return {featured, popular, recent, feature, collections};
 }
 
 function categories(app: Record<string, unknown>): string[] {
@@ -258,7 +418,13 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       permissions
     };
   });
-  return { name, apps };
+  const known = new Set(apps.map((entry) => entry.id));
+  return {
+    name,
+    apps,
+    themes: parseThemes(record.themes, source),
+    editorial: parseEditorial(record.editorial, source, known)
+  };
 }
 
 export interface StorePackageFile {

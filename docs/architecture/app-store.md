@@ -1,7 +1,8 @@
 # App store and sources
 
 Status: native Store shell app, source management and signed-package install
-path. The store is deliberately source-agnostic.
+path. The store is deliberately source-agnostic apart from naming the canonical
+official host; it does not rank or certify sources.
 
 ## Native app
 
@@ -35,70 +36,39 @@ compact 13.5px/11px, chart 12px/10.5px, registry 12.5px/10.5px) instead of
 leaving 11px copy inside 400px cards; 10.5px is the metadata floor in these
 compact rows.
 
-Discover is composed as a native marketplace, not a catalog list:
+Discover follows the public storefront composition from store.rumahl.com and
+renders it with native RUI controls:
 
-- A Microsoft-Store-style banner mosaic presents up to six apps. A large
-  rotating banner on the left keeps the app screenshot crisp (no blur) behind
-  the app icon, editorial copy, rating/download metadata, install/open and
-  details actions, with count/dots/previous/next controls below it. A light
-  left/bottom scrim keeps the editorial copy readable without hiding the art.
-  The right column contains three full-bleed promo banners: one wide lead and
-  two smaller cards, each linking to its app and using the same crisp treatment.
-  Below 1050px the mosaic stacks; below 760px the lead promo spans the row and
-  the two smaller promos sit beneath it. Sources without a featured app are
-  represented in the remaining sections rather than being forced into a
-  featured slot. Installed state uses a compact pill badge rather than plain
-  uppercase text. Category, registry and app cards press down with the native
-  card scale, matching buttons.
-- Motion stays restrained: staggered section/card entrances, hover lift and
-  side-banner image zoom. The slow banner-art drift is **not** tied to the
-  general animation switch alone; it follows the Appearance setting
-  "Animated backgrounds" (`wallpaperMotion`, also used by the wallpaper). With
-  that setting off the banner is still. The shell's animation setting
-  (`data-animations="off"`) or the OS reduced-motion preference disables all
-  motion, including the rail smooth scrolling.
-- The Store is the reference consumer of the UI package's official
-  `AppNavLayout` (`@rumahl/ui/components`): optional navbar slot, desktop
-  `Sidenav` rail, content scroller, and the standard `MobileIslandNav` supplied
-  through `mobileNav`. Below 760px the rail and titlebar search collapse into the
-  floating island; it carries Discover, All apps, Categories, My apps, Sources
-  and Search, with the active destination as a sliding accent pill. Tapping a
-  destination animates the pill into place; dragging it across destinations
-  previews the target and commits on release. Arrow/Home/End keys move the
-  selection. The same animated shared pill is used by RumahlButtonGroup,
-  RumahlTabs and the converted Settings segmented groups. Content gets bottom clearance so the last row can scroll clear
-  of it, and the island persists on detail pages. Island material and metrics
-  are `--island-*` recipe variables, with a light/square clean-theme variant.
-  The contract is documented in Storybook under `Layout/App/Navbar + sidenav`
-  and `Components/Mobile island`.
-- Search now has a dedicated view: the island's Search entry opens it, focuses
-  the mobile search field and shows result rows. The desktop topbar search feeds
-  the same view. Search stays active while opening an app or developer page, so
-  Back returns to the same query and results.
-- The Edit is an editorial selection: one wide media-led lead followed by two
-  compact Media-style rows with icon, title, publisher and install/open action.
-  The lead uses the same shell-less screenshot-card composition as All apps;
-  compact rows use the lighter list-card rhythm. Featured apps are preferred,
-  followed by category-diverse picks.
-- Top charts is a compact download-ranked set of white list cards with rank,
-  icon, title, publisher/rating and Get/Open, followed by a source trust card
-  and the "software that stays yours" principle. The chart may repeat an app
-  from the cover or The Edit because it represents a different piece of
-  information.
-- Collections are horizontally browsable gradient cards with the lead app's
-  screenshot as a tilted deck, title, category app count and native scroll
-  control. The category preview rails reuse the same media-led app card as All
-  apps.
-- More from your sources is a two-column registry index for additional apps that
-  are not already surfaced in the cover, edit or chart.
-- The source/trust footer closes the page. Empty sections are omitted; missing
-  featured flags fall back to the download-ranked catalogue.
+- The page head is the storefront headline with the category chips beneath it.
+- The spotlight is a screenshot-led carousel with one app per slide: icon,
+  category, title, summary, install/open, details and count, dots and previous/
+  next controls. Slides prefer the source's editorial featured order and fall
+  back to featured flags and downloads.
+- "Ready to install" is a three-column row of compact app rows with a View
+  action and an "All installable apps" link.
+- A horizontal preview rail shows screenshot-led cards for further apps.
+- Collections use the source's editorial collections (title, summary,
+  category, artwork) with four app icons each; sources without collections get
+  one card per top category instead.
+- "Popular picks" and "New arrivals" use the editorial popular/recent order with
+  a download-ranked fallback for popular and an omitted section when no recent
+  order exists.
+- Themes are shown as preview cards from the source's optional theme metadata.
+  Theme management stays native: the section action opens
+  Settings → Display → Themes; the Store does not install themes.
+- The editorial band closes the page with the source's feature copy and a
+  screenshot of one of its referenced apps.
+
+All sections degrade independently when a source does not provide editorial or
+theme metadata, so community sources still render a complete catalogue. The
+sidenav, window chrome, install path and search remain native and unchanged.
 
 Recommendation data stays source-owned: featured flags, ratings, downloads,
 categories, icons and screenshots are optional metadata. The Store never
 invents a weekly ranking, verified-publisher badge, account requirement or
 network permission. A package with no declared permissions is shown as
-"None declared", not as a security claim.
+"None declared", not as a security claim. The official-store label only names
+the canonical host; it is not a publisher or safety badge.
 
 The native sidenav contains Discover, All apps and My apps, followed by every
 enabled source with its live status and app count, and Manage sources. All apps
@@ -108,11 +78,11 @@ metadata, with no outer card shell. The catalogue is two columns at the native
 window width and three columns when the content pane is wide. Search switches
 to a denser result list. My apps is an in-Store library of installed applications
 with open actions and keeps the compact catalogue grid. Narrow OS windows
-replace the sidenav and titlebar search with the bottom island, move the cover
-pager to the top-right, stack the editorial layout, and switch The Edit to a
-single column below 560px; its compact rows are full-width at every size. The detail page stacks its hero,
-preview, support facts and source panel without hiding the install action. The
-content column remains the scroll owner at every width.
+replace the sidenav and titlebar search with the bottom island; Discover stacks
+the spotlight copy over its artwork, and the row, collection and theme grids
+collapse to one column. The detail page stacks its hero, preview, support facts
+and source panel without hiding the install action. The content column remains
+the scroll owner at every width.
 
 Application detail is a page inside the Store rather than a metadata modal. A
 compact back bar returns to the previous scroll position. The banner uses the
@@ -155,6 +125,22 @@ The bridge accepts HTTPS only, rejects embedded credentials and fragments, does
 not follow redirects, applies a 15 second timeout and limits a document to
 32 MiB. Source authors should serve JSON.
 
+### Official and community stores
+
+The Store labels a source as the **official store** only when its configured
+index URL uses the canonical HTTPS host `store.rumahl.com` with no port and no
+credentials. Every other source is labelled a **community store**. The label is
+derived from the device-local source URL, never from the source's display name
+or from index metadata, so a community source cannot claim the label for
+itself.
+
+The label appears in Settings → Store sources, the sources overview, the source
+browser and app detail pages. Settings offers a one-click "Add official store"
+action with the canonical index URL. Sources are still added explicitly; the
+shell never adds one on its own. A community store uses exactly the same fetch
+bridge, certificate policy and signed-package verification as the official
+store. The label describes provenance, not safety.
+
 ### Index format
 
 ```json
@@ -196,6 +182,16 @@ Optional metadata drives the storefront's editorial layout:
 - `permissions` is an optional list of human-readable permissions declared by
   the source. The detail page shows it as source metadata; the signed package
   manifest remains authoritative.
+- `themes` is an optional list of theme entries (`id`, `title`, `summary`,
+  `modes`, `categories`, `iconUrl`, `screenshots`, `featured`). The Store shows
+  them as preview cards on Discover; installing and switching themes stays in
+  Settings → Display → Themes.
+- `editorial` is an optional object with `featured`, `popular` and `recent`
+  app-id lists, a `feature` object (`eyebrow`, `title`, `summary`, `cta`,
+  `target`, `appIds`) and up to six `collections` (`id`, `title`, `summary`,
+  `category`, `image`). It drives the Discover order and the editorial band.
+  Unknown app ids are ignored. Both fields are optional; without them Discover
+  falls back to featured flags, downloads and categories.
 - `iconUrl` and `screenshots` must use the same origin as the index. They are
   fetched through `GET /api/v1/shell/store/image?url=…`, because the shell CSP
   only permits same-origin images. Only PNG, JPEG, WebP, GIF and AVIF are
