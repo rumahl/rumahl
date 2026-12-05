@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-labelledby="title">
+  <title id="title">Hulda, Hüterin des Schnee-Archivs</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#04110e"/>
+      <stop offset=".55" stop-color="#0a211a"/>
+      <stop offset="1" stop-color="#163a46"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".34" r=".62">
+      <stop offset="0" stop-color="#a9d9ff" stop-opacity=".28"/>
+      <stop offset=".6" stop-color="#a9d9ff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#a9d9ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="skin" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#efd2b8"/>
+      <stop offset=".58" stop-color="#d9b79b"/>
+      <stop offset="1" stop-color="#b88f75"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f6584"/>
+      <stop offset=".55" stop-color="#173f57"/>
+      <stop offset="1" stop-color="#0a2332"/>
+    </linearGradient>
+    <linearGradient id="hair" x1=".5" y1="0" x2=".5" y2="1">
+      <stop offset="0" stop-color="#f4f0e7"/>
+      <stop offset="1" stop-color="#c7d2d1"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <rect width="400" height="400" rx="34" fill="url(#bg)"/>
+  <circle cx="200" cy="170" r="158" fill="url(#halo)"/>
+  <g fill="#e7f7ff" opacity=".62">
+    <circle cx="64" cy="80" r="1.5"/>
+    <circle cx="330" cy="72" r="1.6"/>
+    <circle cx="304" cy="116" r="1.2"/>
+    <circle cx="94" cy="178" r="1.1"/>
+    <circle cx="344" cy="206" r="1.4"/>
+    <circle cx="126" cy="48" r="1"/>
+  </g>
+
+  <!-- shoulders and cloak -->
+  <path d="M42 400c8-62 49-98 118-110h80c69 12 110 48 118 110z" fill="url(#cloak)"/>
+  <path d="M128 313c19 20 43 31 72 31s53-11 72-31l-14-23c-17 15-36 23-58 23s-41-8-58-23z" fill="#0a2230"/>
+  <path d="M200 312v88M164 322c24 11 48 11 72 0" fill="none" stroke="#9cc7d7" stroke-opacity=".26" stroke-width="2"/>
+  <g fill="#d9e6e8" opacity=".45">
+    <circle cx="116" cy="368" r="2.2"/>
+    <circle cx="286" cy="350" r="2.2"/>
+    <circle cx="304" cy="386" r="1.6"/>
+    <circle cx="98" cy="344" r="1.6"/>
+  </g>
+
+  <!-- neck and head -->
+  <path d="M174 264h52v47c-11 11-41 11-52 0z" fill="url(#skin)"/>
+  <ellipse cx="200" cy="180" rx="64" ry="73" fill="url(#skin)"/>
+  <circle cx="136" cy="187" r="12" fill="#c8a287"/>
+  <circle cx="264" cy="187" r="12" fill="#c8a287"/>
+
+  <!-- white hair -->
+  <path d="M135 168c0-42 24-71 65-71 42 0 66 29 66 72-18-16-38-24-66-24-27 0-47 8-65 23z" fill="url(#hair)"/>
+  <path d="M132 171c-5 29 1 51 17 67 2-23 1-44-3-65z" fill="url(#hair)"/>
+  <path d="M268 171c5 29-1 51-17 67-2-23-1-44 3-65z" fill="url(#hair)"/>
+  <path d="M172 110c18-10 38-10 57 0M161 123c25-13 53-13 79 0" fill="none" stroke="#fbf8f1" stroke-width="3" stroke-opacity=".5" stroke-linecap="round"/>
+
+  <!-- braid over shoulder -->
+  <path d="M249 222c20 35 28 70 20 108" fill="none" stroke="#e9e6dc" stroke-width="18" stroke-linecap="round"/>
+  <path d="M249 222c20 35 28 70 20 108" fill="none" stroke="#c6d2d2" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/>
+
+  <!-- snowflake hair pins -->
+  <g transform="translate(153 137)">
+    <path d="M0-12V12M-10-6 10 6M-10 6 10-6" stroke="#cfe8ff" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="2.4" fill="#f3c969"/>
+  </g>
+  <g transform="translate(253 158)" opacity=".8">
+    <path d="M0-8V8M-7-4 7 4M-7 4 7-4" stroke="#cfe8ff" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="1.8" fill="#f3c969"/>
+  </g>
+
+  <!-- eyebrows, eyes, nose, mouth -->
+  <path d="M155 174c9-5 18-5 26 0M219 174c9-5 18-5 26 0" fill="none" stroke="#8f725e" stroke-width="3" stroke-linecap="round"/>
+  <path d="M159 189c6 5 14 5 20 0M221 189c6 5 14 5 20 0" fill="none" stroke="#3c2b21" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="169" cy="189" r="2.2" fill="#241711"/>
+  <circle cx="231" cy="189" r="2.2" fill="#241711"/>
+  <path d="M200 190c-1 11-4 17-9 21 5 2 11 2 16-1" fill="none" stroke="#a88368" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M181 223c12 5 26 5 38-1" fill="none" stroke="#7a4f42" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M146 206c-4 5-4 12 0 17M254 206c4 5 4 12 0 17" fill="none" stroke="#9a7158" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- book -->
+  <g transform="translate(64 314)">
+    <path d="M0 0h56c10 0 18 7 18 17v53H18C8 70 0 62 0 52z" fill="#2d1d14" stroke="#b5852f" stroke-width="2"/>
+    <path d="M74 0v70" stroke="#b5852f" stroke-width="2"/>
+    <path d="M12 14h42M12 24h42M12 34h30" stroke="#cbbd9f" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+    <path d="M74 8c8 2 12 8 12 17" fill="none" stroke="#f3c969" stroke-width="2"/>
+  </g>
+
+  <!-- candle light -->
+  <g filter="url(#soft)" opacity=".35">
+    <circle cx="316" cy="350" r="36" fill="#ffcf7a"/>
+  </g>
+  <rect x="312" y="340" width="14" height="30" rx="3" fill="#e8dcc4"/>
+  <path d="M319 334c-7-9 4-14 0-22 8 10 5 16 0 22z" fill="#ffcb66"/>
+
+  <rect x="9" y="9" width="382" height="382" rx="30" fill="none" stroke="#f3c969" stroke-opacity=".34"/>
+</svg>

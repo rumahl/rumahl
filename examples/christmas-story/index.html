@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="de" data-type="story">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winterhain — Das Licht der 24 Nächte</title>
+  <meta name="description" content="Eine Weihnachtsgeschichte in 24 Kapiteln: Hinter dem Nordlicht liegt Winterhain, das verborgene Dorf des Weihnachtsmanns. Ein Adventskalender zum Lesen, Tag für Tag.">
+  <meta name="page-type" content="story">
+  <meta name="site-kind" content="story">
+  <meta name="theme-color" content="#04110e">
+  <meta property="og:title" content="Winterhain — Das Licht der 24 Nächte">
+  <meta property="og:description" content="Ein Adventskalender in 24 Kapiteln über ein Dorf hinter dem Nordlicht, einen erloschenen Stern und sieben Bewohner, die nicht wegschauen.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/hero-winterhain.jpg">
+  <meta property="og:image:alt" content="Winterhain unter dem Nordlicht">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="home">
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
+
+  <header class="site-head">
+    <div class="site-head__inner wrap">
+      <a class="brand" href="index.html" aria-label="Winterhain – Startseite">
+        <span class="brand__star" aria-hidden="true">✦</span>
+        <span class="brand__word">Winterhain</span>
+      </a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="menu-toggle__lines" aria-hidden="true"></span>
+        <span class="sr-only">Menü öffnen</span>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Hauptnavigation">
+        <a href="#geschichte">Geschichte</a>
+        <a href="#kalender">Adventskalender</a>
+        <a href="characters.html">Figuren</a>
+        <a href="#ort">Der Ort</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="start" aria-labelledby="hero-title">
+      <div class="hero__bg" aria-hidden="true">
+        <img src="assets/hero-winterhain.svg" alt="" width="1600" height="900">
+      </div>
+      <div class="hero__snow" aria-hidden="true" data-snow></div>
+      <div class="hero__grain" aria-hidden="true"></div>
+
+      <div class="wrap hero__grid">
+        <div class="hero__copy" data-enter>
+          <p class="kicker">Ein Adventskalender in 24 Kapiteln</p>
+          <h1 id="hero-title">
+            <span class="hero__title">Winterhain</span>
+            <span class="hero__subtitle">Das Licht der 24 Nächte</span>
+          </h1>
+          <p class="hero__lede">Hinter dem Nordlicht liegt ein Dorf, das auf keiner Karte steht. Sein Herzstern ist erloschen. Und ein Gast aus Nebel steht seit dem ersten Advent am Waldrand.</p>
+          <div class="hero__actions">
+            <a class="button" href="#geschichte">Die Geschichte beginnen</a>
+            <a class="button button--quiet" href="#kalender">Zum Adventskalender <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="hero__note">24 Nächte · 24 Funken · ein erloschener Stern</p>
+        </div>
+
+        <aside class="hero-door" aria-label="Nächstes Türchen" data-enter data-delay="2">
+          <span class="hero-door__star" aria-hidden="true">✦</span>
+          <span class="hero-door__day" data-hero-day>01</span>
+          <span class="hero-door__label">Türchen</span>
+          <span class="hero-door__date" data-hero-date>1. Dezember</span>
+          <span class="hero-door__hint" data-hero-hint>Das erste Licht wartet.</span>
+        </aside>
+      </div>
+
+      <div class="hero__bottom">
+        <div class="wrap hero__bottom-inner">
+          <p class="hero__place"><span aria-hidden="true">↟</span> Winterhain · 90° Nord, hinter dem Licht</p>
+          <a class="scroll-cue" href="#geschichte">
+            <span>Weiterlesen</span>
+            <i aria-hidden="true"></i>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="prologue" id="geschichte" aria-labelledby="prologue-title">
+      <div class="wrap prologue__grid">
+        <header class="prologue__aside" data-enter>
+          <p class="kicker">Prolog</p>
+          <h2 id="prologue-title">Das Dorf hinter dem Nordlicht</h2>
+          <div class="ornament" aria-hidden="true"><span></span><b>✦</b><span></span></div>
+          <p class="prologue__meta">24 Nächte<br>24 Funken<br>ein Stern</p>
+        </header>
+        <div class="prologue__body">
+          <div class="story-text story-text--prologue" data-prologue></div>
+          <div class="prologue__pullquote">
+            <span class="prologue__pullquote-mark" aria-hidden="true">„</span>
+            <p>Vielleicht beginnt jede Weihnachtsgeschichte mit einem Licht, das zu früh erlischt. Und mit jemandem, der nicht wegschaut.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="calendar-section" id="kalender" aria-labelledby="calendar-title">
+      <div class="wrap">
+        <header class="section-head section-head--calendar">
+          <div>
+            <p class="kicker">Der Adventskalender</p>
+            <h2 id="calendar-title">Jeden Tag ein Kapitel</h2>
+          </div>
+          <div class="calendar-status" role="status" aria-live="polite" data-calendar-status>
+            Das erste Türchen öffnet am 1. Dezember.
+          </div>
+        </header>
+        <p class="section-lede section-lede--calendar">Vom 1. bis zum 24. Dezember öffnet sich hier jeden Tag eine neue Nacht. Lies der Reihe nach – oder kehre zu einer Nacht zurück, die du noch einmal hören möchtest.</p>
+        <div class="calendar" data-calendar></div>
+        <div class="calendar-foot">
+          <p class="calendar-progress" data-progress>Noch keine Nacht gelesen.</p>
+          <p class="calendar-legend"><span class="legend-star" aria-hidden="true">✦</span> geöffnet <span class="legend-lock" aria-hidden="true">✧</span> wartet auf seinen Abend</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="characters-section" id="figuren" aria-labelledby="characters-title">
+      <div class="wrap">
+        <header class="section-head section-head--split">
+          <div>
+            <p class="kicker">Die Bewohner</p>
+            <h2 id="characters-title">Menschen, Wichtel, Elfen und ein Gast aus Nebel</h2>
+          </div>
+          <a class="text-link" href="characters.html">Alle Figuren <span aria-hidden="true">→</span></a>
+        </header>
+        <div class="character-preview" data-characters-preview></div>
+      </div>
+    </section>
+
+    <section class="world-section" id="ort" aria-labelledby="world-title">
+      <div class="wrap world__grid">
+        <div class="world__intro">
+          <p class="kicker">Der Ort</p>
+          <h2 id="world-title">Orte, die man nur im Nordlicht sieht</h2>
+          <p>Winterhain ist kein Werk, sondern ein Dorf. Es hat Gassen, in denen der Schnee liegen bleibt, eine Bibliothek unter dem Hügel und einen Turm, dessen Stern im Dezember zuerst müde wird.</p>
+          <p>Wer den Ort betritt, sollte langsam gehen. Die Wege merken sich Schritte.</p>
+          <a class="text-link" href="#kalender">Durch den Ort gehen <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="locations" data-locations></div>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="closing__star" aria-hidden="true">✦</div>
+      <div class="wrap closing__inner">
+        <p class="kicker">Für die stillen Abende</p>
+        <h2 id="closing-title">Ein Licht für jeden Tag.</h2>
+        <p>Die Geschichte beginnt, wenn du bereit bist. Und sie gehört zu den Dingen, die man besser langsam liest.</p>
+        <a class="button" href="#kalender">Zum ersten Türchen</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap site-foot__inner">
+      <div class="site-foot__brand">
+        <span aria-hidden="true">✦</span>
+        <strong>Winterhain</strong>
+        <span>Das Licht der 24 Nächte</span>
+      </div>
+      <nav class="site-foot__nav" aria-label="Fußnavigation">
+        <a href="#geschichte">Geschichte</a>
+        <a href="#kalender">Adventskalender</a>
+        <a href="characters.html">Figuren</a>
+      </nav>
+      <p class="site-foot__note">Eine Weihnachtsgeschichte in 24 Kapiteln. Keine Cookies, kein Tracking, keine Eile.</p>
+    </div>
+  </footer>
+
+  <noscript><p class="noscript">Der Adventskalender braucht JavaScript, um die Türchen zu öffnen. Die Geschichte bleibt auch ohne lesbar, wenn du die Kapitel direkt aufrufst.</p></noscript>
+  <script src="story.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

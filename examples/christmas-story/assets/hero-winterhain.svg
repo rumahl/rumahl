@@ -1,0 +1,304 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" role="img" aria-labelledby="title">
+  <title id="title">Blick über das verborgene Dorf Winterhain unter dem Nordlicht</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#01050a"/>
+      <stop offset=".32" stop-color="#04131a"/>
+      <stop offset=".62" stop-color="#06241f"/>
+      <stop offset=".82" stop-color="#0a3028"/>
+      <stop offset="1" stop-color="#03100d"/>
+    </linearGradient>
+    <linearGradient id="auroraA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#65ffce" stop-opacity="0"/>
+      <stop offset=".3" stop-color="#65ffce" stop-opacity=".32"/>
+      <stop offset=".62" stop-color="#b7ffe9" stop-opacity=".12"/>
+      <stop offset=".82" stop-color="#ffdf9a" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#ffdf9a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="auroraB" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffce7a" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#ffce7a" stop-opacity=".16"/>
+      <stop offset=".58" stop-color="#7fffd9" stop-opacity=".22"/>
+      <stop offset=".82" stop-color="#ff9ec0" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#ff9ec0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mountainFar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d2e8e3"/>
+      <stop offset=".12" stop-color="#688d88"/>
+      <stop offset=".45" stop-color="#1b3c3a"/>
+      <stop offset="1" stop-color="#051416"/>
+    </linearGradient>
+    <linearGradient id="mountainNear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8d4cf"/>
+      <stop offset=".09" stop-color="#456b65"/>
+      <stop offset=".42" stop-color="#112f2c"/>
+      <stop offset="1" stop-color="#03100e"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d2e5df"/>
+      <stop offset=".1" stop-color="#88a9a1"/>
+      <stop offset=".34" stop-color="#3c625b"/>
+      <stop offset=".62" stop-color="#17352e"/>
+      <stop offset="1" stop-color="#071611"/>
+    </linearGradient>
+    <linearGradient id="house" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a2c1b"/>
+      <stop offset="1" stop-color="#1b0f09"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f4ef"/>
+      <stop offset=".2" stop-color="#bcd5ce"/>
+      <stop offset=".45" stop-color="#3a5b52"/>
+      <stop offset="1" stop-color="#11241e"/>
+    </linearGradient>
+    <linearGradient id="tree" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b6a51"/>
+      <stop offset=".55" stop-color="#0e3529"/>
+      <stop offset="1" stop-color="#061a14"/>
+    </linearGradient>
+    <radialGradient id="windowGlow">
+      <stop offset="0" stop-color="#ffe9b2"/>
+      <stop offset=".45" stop-color="#ffbf66"/>
+      <stop offset="1" stop-color="#ff9e3e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="moonGlow">
+      <stop offset="0" stop-color="#fff6d9" stop-opacity=".95"/>
+      <stop offset=".35" stop-color="#f4dfaa" stop-opacity=".75"/>
+      <stop offset=".7" stop-color="#d5b876" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#d5b876" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="treeGlow">
+      <stop offset="0" stop-color="#ffcf7a" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="#ffcf7a" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx=".48" cy=".4" r=".7">
+      <stop offset=".45" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".5"/>
+    </radialGradient>
+    <pattern id="starsSmall" width="170" height="150" patternUnits="userSpaceOnUse">
+      <circle cx="18" cy="24" r="1.4" fill="#fff6da" opacity=".72"/>
+      <circle cx="80" cy="58" r="1" fill="#fff6da" opacity=".52"/>
+      <circle cx="126" cy="18" r="1.7" fill="#e9fff8" opacity=".7"/>
+      <circle cx="148" cy="96" r="1.1" fill="#fff6da" opacity=".44"/>
+      <circle cx="44" cy="120" r=".9" fill="#e9fff8" opacity=".55"/>
+      <circle cx="108" cy="136" r="1.3" fill="#fff6da" opacity=".5"/>
+    </pattern>
+    <pattern id="starsBig" width="390" height="310" patternUnits="userSpaceOnUse">
+      <circle cx="52" cy="80" r="2.4" fill="#fff7e0" opacity=".8"/>
+      <circle cx="302" cy="48" r="2" fill="#d8fff4" opacity=".7"/>
+      <circle cx="228" cy="202" r="2.6" fill="#fff7e0" opacity=".65"/>
+      <circle cx="92" cy="248" r="1.8" fill="#d8fff4" opacity=".6"/>
+    </pattern>
+    <filter id="blurAurora" x="-20%" y="-80%" width="140%" height="260%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+    <filter id="blurSoft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="glow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <rect width="1600" height="620" fill="url(#starsSmall)"/>
+  <rect width="1600" height="620" fill="url(#starsBig)" opacity=".8"/>
+
+  <!-- aurora curtains -->
+  <g filter="url(#blurAurora)" opacity=".95">
+    <path d="M-120 216C190 40 430 280 730 116c280-154 470-20 760 70 130 42 230 18 300-8v190c-180 28-292 20-420-18-320-96-510-142-760 10-230 140-420 20-610 100z" fill="url(#auroraA)"/>
+    <path d="M-100 314c260-138 440 40 680-26 280-78 470-120 700-12 120 58 230 80 360 28v142c-190 42-330 6-480-50-260-96-450-36-680 48-210 76-400-8-580 44z" fill="url(#auroraB)" opacity=".82"/>
+    <path d="M210 60c140-66 270-38 390 10 150 60 290 22 480-24v120c-220 52-400 50-560-10-150-56-220-50-310-4z" fill="url(#auroraA)" opacity=".5"/>
+  </g>
+
+  <!-- moon and halo -->
+  <g>
+    <circle cx="1216" cy="188" r="190" fill="#fbe9b8" opacity=".05" filter="url(#blurSoft)"/>
+    <circle cx="1216" cy="188" r="92" fill="url(#moonGlow)"/>
+    <circle cx="1216" cy="188" r="62" fill="#f4e4bb" opacity=".9"/>
+    <circle cx="1194" cy="170" r="9" fill="#d3ba83" opacity=".4"/>
+    <circle cx="1236" cy="202" r="13" fill="#d3ba83" opacity=".3"/>
+    <circle cx="1202" cy="214" r="6" fill="#d3ba83" opacity=".35"/>
+    <path d="M1080 244c80-22 170-16 260 8" fill="none" stroke="#d9ece6" stroke-opacity=".11" stroke-width="12" filter="url(#blurSoft)"/>
+    <path d="M1104 258c68-10 140-6 206 6" fill="none" stroke="#f4e6bf" stroke-opacity=".08" stroke-width="5" filter="url(#blurSoft)"/>
+  </g>
+
+  <!-- mountains -->
+  <g>
+    <path d="M0 648 142 486l94 84 126-168 136 172 102-82 152 158 118-180 132 142 110-90 148 132 140-112v212H0z" fill="url(#mountainFar)" opacity=".55"/>
+    <path d="M0 704 118 580l112 72 132-148 132 152 120-90 148 144 150-170 132 144 142-88 192 158 110-94v158H0z" fill="url(#mountainNear)" opacity=".82"/>
+    <path d="M0 748c164-70 292-64 440 2 152 68 314 58 456-10 180-86 356-78 704 22v138H0z" fill="#08201b"/>
+  </g>
+
+  <!-- distant forest -->
+  <g fill="#09241d" opacity=".9">
+    <path d="M30 710l24-72 24 72h-12l20 50H22l20-50zM82 716l20-60 20 60h-10l16 42H76l16-42zM150 708l26-80 26 80h-13l21 54h-68l21-54zM218 716l22-66 22 66h-11l18 46h-58l18-46z"/>
+    <path d="M1250 716l24-72 24 72h-12l20 50h-64l20-50zM1310 708l28-84 28 84h-14l23 56h-74l23-56zM1392 716l22-66 22 66h-11l18 46h-58l18-46zM1462 704l30-92 30 92h-15l24 62h-78l24-62zM1540 718l24-72 24 72h-12l20 50h-64l20-50z"/>
+  </g>
+
+  <!-- mid forest -->
+  <g fill="#061b16">
+    <path d="M0 740l34-110 34 110H52l26 74H0l26-74zM96 748l28-88 28 88h-14l23 62H87l23-62zM184 736l36-120 36 120h-18l28 82H158l28-82zM302 748l28-88 28 88h-14l23 62H293l23-62zM390 742l32-106 32 106h-16l26 72H374l26-72z"/>
+    <path d="M1160 744l30-98 30 98h-15l24 66h-78l24-66zM1248 736l34-112 34 112h-17l27 76H1213l27-76zM1352 748l28-88 28 88h-14l23 62H1343l23-62zM1440 734l36-120 36 120h-18l29 82H1411l29-82zM1548 744l30-98 30 98h-15l24 66h-78l24-66z"/>
+  </g>
+
+  <!-- snowy ground -->
+  <path d="M0 756c136-52 260-46 380 8 116 52 236 54 360 2 138-58 262-64 400-8 152 62 292 56 460-14v156H0z" fill="url(#ground)"/>
+  <path d="M0 780c180-34 334-24 480 22 162 50 314 46 488-10 170-54 342-48 632 20v88H0z" fill="#112a24" opacity=".65"/>
+  <path d="M0 828c190-26 360-8 520 20 160 28 310 24 470-14 180-42 350-34 610 22v44H0z" fill="#071813"/>
+
+  <!-- river -->
+  <path d="M696 900c-26-48-22-88 24-122 44-32 96-52 126-86 28-32 24-60 8-90 54 30 68 70 38 112-30 44-88 64-116 100-28 36-18 64 8 86z" fill="#0b2021" opacity=".72"/>
+  <path d="M712 900c-18-40-10-74 28-102 40-30 83-49 109-78 26-29 22-54 10-80 23 19 31 45 13 76-22 38-71 57-102 90-27 30-20 59 2 94z" fill="#8bb7b2" opacity=".1"/>
+
+  <!-- village -->
+  <g>
+    <!-- warm glow behind village -->
+    <ellipse cx="670" cy="700" rx="360" ry="150" fill="#ffbd66" opacity=".08" filter="url(#blurSoft)"/>
+    <!-- houses -->
+    <g>
+      <path d="M388 704v-80h112v80z" fill="url(#house)"/>
+      <path d="M372 628l72-54 72 54z" fill="url(#roof)"/>
+      <rect x="410" y="652" width="22" height="24" rx="2" fill="#ffbd66"/>
+      <rect x="460" y="652" width="22" height="24" rx="2" fill="#ffbd66"/>
+      <rect x="436" y="690" width="18" height="14" rx="1" fill="#ff9e3e" opacity=".75"/>
+      <path d="M454 582c7-26 15-42 28-56M462 580c11-18 22-28 36-34" stroke="#d9e2df" stroke-opacity=".16" stroke-width="10" fill="none" filter="url(#blurSoft)"/>
+    </g>
+    <g>
+      <path d="M520 710v-94h142v94z" fill="url(#house)"/>
+      <path d="M502 618l89-66 89 66z" fill="url(#roof)"/>
+      <rect x="548" y="642" width="24" height="27" rx="2" fill="#ffd27a"/>
+      <rect x="602" y="642" width="24" height="27" rx="2" fill="#ffd27a"/>
+      <rect x="580" y="686" width="22" height="24" rx="2" fill="#ff9e3e" opacity=".8"/>
+      <path d="M620 560c10-34 21-54 38-70M628 558c14-23 29-36 47-45" stroke="#d9e2df" stroke-opacity=".14" stroke-width="12" fill="none" filter="url(#blurSoft)"/>
+    </g>
+    <g>
+      <path d="M700 718v-70h98v70z" fill="url(#house)"/>
+      <path d="M686 650l63-48 63 48z" fill="url(#roof)"/>
+      <rect x="722" y="668" width="19" height="22" rx="2" fill="#ffbd66"/>
+      <rect x="758" y="668" width="19" height="22" rx="2" fill="#ffbd66"/>
+    </g>
+    <g>
+      <path d="M822 712v-62h82v62z" fill="url(#house)"/>
+      <path d="M810 654l54-42 54 42z" fill="url(#roof)"/>
+      <rect x="846" y="670" width="17" height="20" rx="2" fill="#ffbd66"/>
+      <rect x="874" y="670" width="17" height="20" rx="2" fill="#ffbd66"/>
+    </g>
+    <!-- workshop with chimney -->
+    <g>
+      <path d="M940 710V606h164v104z" fill="url(#house)"/>
+      <path d="M922 612l100-74 100 74z" fill="url(#roof)"/>
+      <path d="M1060 584h28v-76h-28z" fill="#2a1710"/>
+      <path d="M1064 500c12-28 8-44-2-64 20 18 24 44 10 70 18-12 32-8 48 8-26-4-38 4-46 22z" fill="#c7d7d2" opacity=".16" filter="url(#blurSoft)"/>
+      <rect x="972" y="638" width="28" height="30" rx="2" fill="#ffd27a"/>
+      <rect x="1020" y="638" width="28" height="30" rx="2" fill="#ffd27a"/>
+      <rect x="1066" y="638" width="20" height="30" rx="2" fill="#ffbd66"/>
+      <rect x="1016" y="684" width="28" height="26" rx="2" fill="#ff9e3e" opacity=".8"/>
+    </g>
+  </g>
+
+  <!-- tower -->
+  <g>
+    <path d="M790 654V372h58v282z" fill="#0a1d19"/>
+    <path d="M782 382h74l-37-92z" fill="url(#roof)"/>
+    <path d="M808 330V286" stroke="#b5852f" stroke-width="4"/>
+    <path d="M808 268l10 24 25 3-19 17 5 25-21-13-21 13 5-25-19-17 25-3z" fill="#b8c8c5" opacity=".7"/>
+    <circle cx="808" cy="300" r="26" fill="#f3c969" opacity=".05" filter="url(#blurSoft)"/>
+    <circle cx="808" cy="560" r="20" fill="#0a1d19" stroke="#d9b45e" stroke-opacity=".4" stroke-width="2"/>
+    <path d="M808 548v14l9 5" fill="none" stroke="#f3c969" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+    <rect x="802" y="430" width="34" height="38" rx="4" fill="#ffbd66" opacity=".8"/>
+    <rect x="802" y="492" width="34" height="26" rx="4" fill="#ffbd66" opacity=".55"/>
+    <path d="M782 408h60v5h-60z" fill="#061713"/>
+    <path d="M790 654c-18 0-26 10-26 22h108c0-12-8-22-26-22z" fill="#061713"/>
+  </g>
+
+  <!-- giant village tree -->
+  <g>
+    <ellipse cx="1212" cy="690" rx="220" ry="96" fill="url(#treeGlow)"/>
+    <path d="M1196 716v-100" stroke="#3b2416" stroke-width="18" stroke-linecap="round"/>
+    <path d="M1110 654 1210 450l100 204z" fill="url(#tree)"/>
+    <path d="M1082 714 1210 486l128 228z" fill="url(#tree)"/>
+    <path d="M1058 776 1210 528l152 248z" fill="url(#tree)"/>
+    <path d="M1138 600 1210 450l72 150z" fill="#1d5641" opacity=".4"/>
+    <path d="M1210 450v318" stroke="#04130f" stroke-opacity=".2" stroke-width="2"/>
+    <!-- snow on the branches and a few warm garlands -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M1158 518c30 9 73 9 104-2" stroke="#dff3eb" stroke-opacity=".28" stroke-width="4"/>
+      <path d="M1132 574c38 12 108 12 156-3" stroke="#dff3eb" stroke-opacity=".24" stroke-width="5"/>
+      <path d="M1102 638c48 14 142 14 212-5" stroke="#dff3eb" stroke-opacity=".2" stroke-width="6"/>
+      <path d="M1078 704c62 17 180 17 264-6" stroke="#dff3eb" stroke-opacity=".17" stroke-width="7"/>
+      <path d="M1135 592c46 12 112 10 148-8" stroke="#e8bd68" stroke-opacity=".3" stroke-width="2"/>
+      <path d="M1107 664c56 14 150 11 206-12" stroke="#e8bd68" stroke-opacity=".24" stroke-width="2"/>
+    </g>
+    <!-- tree lights -->
+    <g filter="url(#glow)">
+      <circle cx="1210" cy="492" r="3.4" fill="#ffe6a3"/>
+      <circle cx="1176" cy="536" r="2.7" fill="#ff6b6b"/>
+      <circle cx="1242" cy="550" r="3" fill="#ffe6a3"/>
+      <circle cx="1148" cy="594" r="2.8" fill="#ffd27a"/>
+      <circle cx="1202" cy="612" r="3.2" fill="#ff8a75"/>
+      <circle cx="1260" cy="618" r="2.6" fill="#ffe6a3"/>
+      <circle cx="1120" cy="654" r="3" fill="#ff6b6b"/>
+      <circle cx="1180" cy="678" r="2.8" fill="#ffd27a"/>
+      <circle cx="1246" cy="688" r="3.2" fill="#ffe6a3"/>
+      <circle cx="1308" cy="660" r="2.5" fill="#ff8a75"/>
+      <circle cx="1100" cy="718" r="2.8" fill="#ffd27a"/>
+      <circle cx="1170" cy="744" r="3" fill="#ff6b6b"/>
+      <circle cx="1232" cy="746" r="2.4" fill="#ffe6a3"/>
+      <circle cx="1300" cy="722" r="2.8" fill="#ffd27a"/>
+      <circle cx="1342" cy="760" r="2.2" fill="#ff8a75"/>
+      <circle cx="1224" cy="818" r="2.6" fill="#ffe6a3"/>
+      <circle cx="1196" cy="846" r="2.3" fill="#ff6b6b"/>
+      <circle cx="1168" cy="568" r="3.8" fill="#ffe6a3"/>
+      <circle cx="1250" cy="582" r="3.4" fill="#ff6b6b"/>
+      <circle cx="1136" cy="626" r="3.6" fill="#ffd27a"/>
+      <circle cx="1284" cy="638" r="3.2" fill="#ffe6a3"/>
+      <circle cx="1122" cy="688" r="3.8" fill="#ff8a75"/>
+      <circle cx="1270" cy="702" r="3.5" fill="#ffd27a"/>
+      <circle cx="1148" cy="742" r="3.2" fill="#ffe6a3"/>
+      <circle cx="1248" cy="760" r="3.7" fill="#ff6b6b"/>
+      <circle cx="1320" cy="730" r="2.8" fill="#ffe6a3"/>
+      <circle cx="1096" cy="760" r="2.7" fill="#ffd27a"/>
+      <circle cx="1226" cy="790" r="3.4" fill="#ffe6a3"/>
+    </g>
+    <path d="M1210 436l11 27 29 4-22 20 6 29-24-15-24 15 6-29-22-20 29-4z" fill="#ffe6a3" filter="url(#glow)"/>
+    <path d="M1210 436l11 27 29 4-22 20 6 29-24-15-24 15 6-29-22-20 29-4z" fill="#fff6dc"/>
+  </g>
+
+  <!-- reindeer silhouettes -->
+  <g fill="#061410" opacity=".9">
+    <path d="M450 728c-8-8-14-16-25-16-4 0-8 2-10 5l-9-2-2 5 9 2c3 5 9 7 16 7h14l4 12h5l-3-13 18 1c6 0 10 3 12 7h5c-3-8-9-12-18-13l11-9-3-5-15 11z"/>
+    <path d="M522 738c-7-7-12-14-22-14-4 0-7 2-9 4l-8-2-2 4 8 2c3 4 8 6 14 6h12l4 10h4l-3-11 15 1c5 0 9 2 11 6h4c-2-7-8-10-16-11l9-8-2-4z"/>
+  </g>
+
+  <!-- foreground pines -->
+  <g fill="#03100c">
+    <path d="M0 900V682l42-124 42 124H60l40 104H0l40-104zM154 900V704l36-108 36 108h-18l34 90H138l34-90zM310 900V668l48-140 48 140h-24l46 118H288l46-118z"/>
+    <path d="M1450 900V674l46-138 46 138h-23l44 116H1429l44-116zM1312 900V712l36-108 36 108h-18l34 88H1295l34-88zM1568 900V696l38-114 38 114h-19l36 94h-110l36-94z"/>
+  </g>
+
+  <!-- snowfall -->
+  <g fill="#eefbf7">
+    <circle cx="130" cy="180" r="2.2" opacity=".55"/>
+    <circle cx="240" cy="322" r="1.5" opacity=".42"/>
+    <circle cx="380" cy="122" r="1.8" opacity=".55"/>
+    <circle cx="520" cy="248" r="2.4" opacity=".34"/>
+    <circle cx="690" cy="166" r="1.4" opacity=".5"/>
+    <circle cx="840" cy="252" r="2.1" opacity=".36"/>
+    <circle cx="980" cy="126" r="1.7" opacity=".5"/>
+    <circle cx="1120" cy="330" r="2.2" opacity=".3"/>
+    <circle cx="1330" cy="256" r="1.4" opacity=".5"/>
+    <circle cx="1470" cy="146" r="2.1" opacity=".45"/>
+    <circle cx="90" cy="460" r="1.6" opacity=".3"/>
+    <circle cx="210" cy="586" r="2.2" opacity=".26"/>
+    <circle cx="350" cy="490" r="1.4" opacity=".38"/>
+    <circle cx="560" cy="552" r="2" opacity=".25"/>
+    <circle cx="760" cy="470" r="1.4" opacity=".33"/>
+    <circle cx="1010" cy="586" r="2.1" opacity=".23"/>
+    <circle cx="1370" cy="512" r="1.5" opacity=".32"/>
+    <circle cx="1530" cy="614" r="2.2" opacity=".24"/>
+  </g>
+
+  <rect width="1600" height="900" fill="url(#vignette)"/>
+</svg>

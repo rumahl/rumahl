@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-labelledby="title">
+  <title id="title">Der Graue Gast, die Stille von Winterhain</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#03100e"/>
+      <stop offset=".52" stop-color="#0a1e1b"/>
+      <stop offset="1" stop-color="#153241"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".38" r=".62">
+      <stop offset="0" stop-color="#c7d3dc" stop-opacity=".25"/>
+      <stop offset=".55" stop-color="#9fc5d4" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#9fc5d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mist" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#e4edf0" stop-opacity=".9"/>
+      <stop offset=".38" stop-color="#b9cbd2" stop-opacity=".72"/>
+      <stop offset=".72" stop-color="#7f9aa5" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#4d6873" stop-opacity=".14"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38515b" stop-opacity=".82"/>
+      <stop offset=".6" stop-color="#1f3138" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#0d171b" stop-opacity=".45"/>
+    </linearGradient>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="softer" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="eyeGlow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <rect width="400" height="400" rx="34" fill="url(#bg)"/>
+  <circle cx="200" cy="180" r="174" fill="url(#halo)"/>
+
+  <g fill="#e8f7ff" opacity=".55">
+    <circle cx="62" cy="78" r="1.4"/>
+    <circle cx="330" cy="70" r="1.6"/>
+    <circle cx="302" cy="116" r="1.1"/>
+    <circle cx="94" cy="180" r="1.1"/>
+    <circle cx="344" cy="210" r="1.4"/>
+    <circle cx="126" cy="48" r="1"/>
+  </g>
+
+  <!-- drifting snow and fog -->
+  <ellipse cx="200" cy="324" rx="150" ry="54" fill="#a7c6cf" opacity=".08" filter="url(#softer)"/>
+  <path d="M42 338c35-24 76-31 118-15 43-24 81-25 120-2 33-14 59-10 78 10" fill="none" stroke="#acd4de" stroke-opacity=".14" stroke-width="24" filter="url(#soft)"/>
+
+  <!-- cloak silhouette -->
+  <path d="M74 400c8-56 33-91 81-118l45-16 45 16c48 27 73 62 81 118z" fill="url(#cloak)"/>
+  <path d="M111 400c15-51 43-82 89-82s74 31 89 82z" fill="#15252b" opacity=".6"/>
+
+  <!-- hood and mist body -->
+  <path d="M126 264c-7-77 20-136 74-136 54 0 81 59 74 136-9 43-36 63-74 63s-65-20-74-63z" fill="url(#mist)" filter="url(#soft)"/>
+  <path d="M145 260c-6-58 14-104 55-104 41 0 61 46 55 104-6 33-25 49-55 49s-49-16-55-49z" fill="url(#mist)"/>
+  <path d="M150 279c-12 18-22 43-24 76 25-8 45-7 64 2-10-26-14-52-12-78z" fill="#b5ccd3" opacity=".18" filter="url(#soft)"/>
+  <path d="M250 279c12 18 22 43 24 76-25-8-45-7-64 2 10-26 14-52 12-78z" fill="#b5ccd3" opacity=".18" filter="url(#soft)"/>
+
+  <!-- inner stars -->
+  <g fill="#f3c969" opacity=".48">
+    <circle cx="168" cy="304" r="2"/>
+    <circle cx="238" cy="330" r="1.6"/>
+    <circle cx="204" cy="286" r="1.4"/>
+    <circle cx="226" cy="204" r="1.3"/>
+    <circle cx="174" cy="230" r="1.1"/>
+  </g>
+
+  <!-- eyes -->
+  <g>
+    <ellipse cx="172" cy="207" rx="10" ry="6" fill="#b7f0ff" opacity=".35" filter="url(#eyeGlow)"/>
+    <ellipse cx="228" cy="207" rx="10" ry="6" fill="#b7f0ff" opacity=".35" filter="url(#eyeGlow)"/>
+    <ellipse cx="172" cy="207" rx="4.6" ry="6.2" fill="#e4fbff"/>
+    <ellipse cx="228" cy="207" rx="4.6" ry="6.2" fill="#e4fbff"/>
+    <circle cx="172" cy="208" r="2.3" fill="#4c7f8c"/>
+    <circle cx="228" cy="208" r="2.3" fill="#4c7f8c"/>
+  </g>
+
+  <!-- faint face and no mouth -->
+  <path d="M184 232c10 6 22 6 32 0" fill="none" stroke="#f0f8fa" stroke-opacity=".13" stroke-width="3" stroke-linecap="round"/>
+  <path d="M140 183c12-55 31-80 60-80s48 25 60 80" fill="none" stroke="#eef8fb" stroke-opacity=".13" stroke-width="2"/>
+
+  <!-- one hand offered -->
+  <path d="M282 286c25 6 38 23 39 46-16 8-32 7-44-3" fill="url(#mist)" opacity=".75" filter="url(#soft)"/>
+  <g fill="#cfe2e8" opacity=".4">
+    <circle cx="304" cy="314" r="3"/>
+    <circle cx="316" cy="324" r="2.4"/>
+    <circle cx="325" cy="338" r="2"/>
+  </g>
+
+  <!-- a single grey wish paper -->
+  <g transform="translate(78 300) rotate(-7)">
+    <rect width="62" height="74" rx="4" fill="#c9d4d8" opacity=".68"/>
+    <path d="M10 18h42M10 30h42M10 42h26" stroke="#547077" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+    <path d="M10 56h12" stroke="#8f6a2d" stroke-opacity=".8" stroke-width="2" stroke-linecap="round"/>
+  </g>
+
+  <rect x="9" y="9" width="382" height="382" rx="30" fill="none" stroke="#f3c969" stroke-opacity=".34"/>
+</svg>

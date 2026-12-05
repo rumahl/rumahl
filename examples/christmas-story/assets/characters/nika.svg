@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-labelledby="title">
+  <title id="title">Nika, Sternenkind in Ausbildung</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#04110e"/>
+      <stop offset=".55" stop-color="#0a211a"/>
+      <stop offset="1" stop-color="#143b2e"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".36" r=".6">
+      <stop offset="0" stop-color="#ff6b6b" stop-opacity=".34"/>
+      <stop offset=".55" stop-color="#ff6b6b" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#ff6b6b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="skin" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#bd7c5c"/>
+      <stop offset=".58" stop-color="#9c6146"/>
+      <stop offset="1" stop-color="#7a4833"/>
+    </linearGradient>
+    <linearGradient id="hat" x1="0" y1="0" x2=".7" y2="1">
+      <stop offset="0" stop-color="#e63946"/>
+      <stop offset=".6" stop-color="#b5121b"/>
+      <stop offset="1" stop-color="#7c0814"/>
+    </linearGradient>
+    <linearGradient id="coat" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f5a45"/>
+      <stop offset="1" stop-color="#0a2a21"/>
+    </linearGradient>
+    <linearGradient id="lantern" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe6a3"/>
+      <stop offset="1" stop-color="#ff9e3e"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+
+  <rect width="400" height="400" rx="34" fill="url(#bg)"/>
+  <circle cx="200" cy="168" r="156" fill="url(#halo)"/>
+
+  <g fill="#fff6dc" opacity=".7">
+    <circle cx="62" cy="70" r="1.6"/>
+    <circle cx="330" cy="96" r="1.2"/>
+    <circle cx="304" cy="54" r="2"/>
+    <circle cx="92" cy="128" r="1"/>
+    <circle cx="350" cy="190" r="1.4"/>
+    <circle cx="52" cy="238" r="1.1"/>
+    <circle cx="128" cy="48" r="1.4"/>
+  </g>
+  <g fill="#fff" opacity=".35">
+    <circle cx="280" cy="270" r="3"/>
+    <circle cx="96" cy="300" r="2.2"/>
+    <circle cx="332" cy="320" r="2.4"/>
+    <circle cx="150" cy="250" r="1.5"/>
+    <circle cx="252" cy="92" r="1.8"/>
+  </g>
+
+  <!-- shoulders and coat -->
+  <path d="M52 400c6-58 44-91 112-102h72c68 11 106 44 112 102z" fill="url(#coat)"/>
+  <path d="M136 400c2-48 21-75 64-84 43 9 62 36 64 84z" fill="#0e3328" opacity=".72"/>
+  <path d="M128 313c18 20 38 29 72 29s54-9 72-29l-16-23c-16 14-34 21-56 21s-40-7-56-21z" fill="#f2e7d5" opacity=".9"/>
+
+  <!-- neck -->
+  <path d="M170 265h60v55c-12 12-48 12-60 0z" fill="url(#skin)"/>
+  <path d="M173 281c17 11 37 11 54 0v22c-17 9-37 9-54 0z" fill="#6e402c" opacity=".44"/>
+
+  <!-- head and ears -->
+  <ellipse cx="200" cy="183" rx="67" ry="76" fill="url(#skin)"/>
+  <circle cx="132" cy="190" r="12" fill="#91573f"/>
+  <circle cx="268" cy="190" r="12" fill="#91573f"/>
+  <path d="M146 150c12-35 36-53 62-53 27 0 47 15 57 36-8-4-16-7-25-9-23-5-42-4-58 9-8 6-17 12-36 17z" fill="#2a1918"/>
+
+  <!-- curls -->
+  <g fill="#2a1918">
+    <circle cx="139" cy="157" r="13"/>
+    <circle cx="151" cy="140" r="11"/>
+    <circle cx="249" cy="139" r="10"/>
+    <circle cx="264" cy="156" r="13"/>
+    <circle cx="145" cy="176" r="8"/>
+    <circle cx="256" cy="176" r="8"/>
+    <path d="M137 170c-8 20-8 38 0 55 6-15 9-32 9-52z"/>
+    <path d="M263 170c8 20 8 38 0 55-6-15-9-32-9-52z"/>
+  </g>
+
+  <!-- red knitted hat -->
+  <path d="M132 155c3-49 29-84 70-84 42 0 65 35 67 80-24-14-45-19-69-19-24 0-45 7-68 23z" fill="url(#hat)"/>
+  <path d="M128 154c22-15 45-21 73-21 27 0 51 7 72 21l-3 24c-20-13-43-19-70-19-28 0-50 6-69 19z" fill="#8e0d1b"/>
+  <path d="M130 166c23-12 45-17 71-17 26 0 48 5 69 17" fill="none" stroke="#ff8a75" stroke-opacity=".35" stroke-width="3"/>
+  <circle cx="200" cy="61" r="16" fill="#f4e7d4"/>
+  <circle cx="195" cy="57" r="6" fill="#fff9ef" opacity=".8"/>
+  <path d="M197 130l4.4 10.8 11.6 1-8.8 7.7 2.7 11.4-9.9-6-9.9 6 2.7-11.4-8.8-7.7 11.6-1z" fill="#f3c969"/>
+
+  <!-- eyes, brows, nose, mouth -->
+  <path d="M160 181c7-7 18-7 25 0" fill="none" stroke="#3a2318" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M215 181c7-7 18-7 25 0" fill="none" stroke="#3a2318" stroke-width="3.4" stroke-linecap="round"/>
+  <ellipse cx="172" cy="190" rx="4.2" ry="5" fill="#24130e"/>
+  <ellipse cx="227" cy="190" rx="4.2" ry="5" fill="#24130e"/>
+  <circle cx="173.5" cy="188.5" r="1.4" fill="#fff8e8"/>
+  <circle cx="228.5" cy="188.5" r="1.4" fill="#fff8e8"/>
+  <path d="M199 193c-1 10-3 15-7 19 4 2 9 2 13 0" fill="none" stroke="#6a3b2a" stroke-width="3" stroke-linecap="round"/>
+  <path d="M181 222c12 8 27 8 38-1" fill="none" stroke="#4d241e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M185 220c9 4 21 4 30 0" fill="none" stroke="#fff0e1" stroke-opacity=".35" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#7a4833" opacity=".55">
+    <circle cx="158" cy="209" r="1.2"/>
+    <circle cx="166" cy="213" r="1"/>
+    <circle cx="174" cy="208" r="1.1"/>
+    <circle cx="225" cy="209" r="1.2"/>
+    <circle cx="233" cy="213" r="1"/>
+    <circle cx="241" cy="208" r="1.1"/>
+  </g>
+
+  <!-- scarf and lantern -->
+  <path d="M146 303c28 16 80 16 108 0l12 26c-35 20-97 20-132 0z" fill="#f4e7d4"/>
+  <path d="M168 329c10 6 24 9 32 9s22-3 32-9l-5 42h-54z" fill="#d8c9b5"/>
+  <g opacity=".98">
+    <path d="M76 288c0-7 6-13 13-13h12c7 0 13 6 13 13v39c0 7-6 13-13 13H89c-7 0-13-6-13-13z" fill="#3b2417"/>
+    <rect x="84" y="292" width="22" height="31" rx="5" fill="#ffcd78"/>
+    <rect x="89" y="297" width="12" height="22" rx="3" fill="url(#lantern)"/>
+    <path d="M101 270c0-8-20-8-20 0" fill="none" stroke="#b5852f" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="95" cy="311" r="26" fill="#ffbf69" opacity=".2" filter="url(#soft)"/>
+  </g>
+
+  <rect x="9" y="9" width="382" height="382" rx="30" fill="none" stroke="#f3c969" stroke-opacity=".34"/>
+</svg>

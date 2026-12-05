@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="de" data-type="story">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kapitel — Winterhain</title>
+  <meta name="description" content="Lies ein Kapitel aus Winterhain — Das Licht der 24 Nächte.">
+  <meta name="page-type" content="story">
+  <meta name="site-kind" content="story">
+  <meta name="theme-color" content="#04110e">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="chapter">
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
+
+  <div class="read-progress" aria-hidden="true"><span data-progress-bar></span></div>
+
+  <header class="site-head site-head--chapter">
+    <div class="site-head__inner wrap">
+      <a class="brand" href="index.html" aria-label="Winterhain – Startseite">
+        <span class="brand__star" aria-hidden="true">✦</span>
+        <span class="brand__word">Winterhain</span>
+      </a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="menu-toggle__lines" aria-hidden="true"></span>
+        <span class="sr-only">Menü öffnen</span>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Hauptnavigation">
+        <a href="index.html#geschichte">Geschichte</a>
+        <a href="index.html#kalender">Adventskalender</a>
+        <a href="characters.html">Figuren</a>
+        <a href="index.html#ort">Der Ort</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <article class="chapter" data-chapter hidden>
+      <header class="chapter__head wrap">
+        <a class="back-link" href="index.html#kalender"><span aria-hidden="true">←</span> Zum Adventskalender</a>
+        <p class="kicker" data-chapter-day>Türchen 1 · 1. Dezember</p>
+        <h1 data-chapter-title>Das Tor im Nordlicht</h1>
+        <p class="chapter__teaser" data-chapter-teaser></p>
+        <div class="chapter__meta" data-chapter-meta></div>
+      </header>
+
+      <div class="wrap chapter__layout">
+        <div class="chapter__text story-text story-text--chapter" data-chapter-text></div>
+
+        <aside class="chapter__aside">
+          <div class="spark-card" data-spark-card>
+            <span class="spark-card__num" data-spark-number>1</span>
+            <span class="spark-card__label">Herzfunke</span>
+            <strong data-spark-name>Zuhören</strong>
+            <span class="spark-card__line" aria-hidden="true"></span>
+            <p>Einer von 24 kleinen Momenten, aus denen das Licht von Winterhain gemacht ist.</p>
+          </div>
+          <div class="chapter-people" data-chapter-people></div>
+          <div class="chapter-place" data-chapter-place></div>
+        </aside>
+      </div>
+
+      <div class="wrap chapter__end">
+        <div class="chapter__end-mark" aria-hidden="true">✦</div>
+        <p class="chapter__end-copy">Der Herzfunke dieser Nacht ist geborgen.</p>
+        <nav class="chapter-pager" data-chapter-pager aria-label="Kapitelnavigation"></nav>
+        <a class="back-link back-link--bottom" href="index.html#kalender"><span aria-hidden="true">←</span> Zurück zum Adventskalender</a>
+      </div>
+    </article>
+
+    <section class="locked-chapter" data-locked hidden>
+      <div class="wrap locked-chapter__inner">
+        <div class="locked-chapter__star" aria-hidden="true">✧</div>
+        <p class="kicker">Dieses Türchen ist noch verschlossen</p>
+        <h1 data-locked-title>Noch nicht diese Nacht.</h1>
+        <p data-locked-copy>Dieses Kapitel öffnet sich an seinem Dezemberabend.</p>
+        <div class="locked-chapter__date" data-locked-date>1. Dezember</div>
+        <a class="button" href="index.html#kalender">Zurück zum Adventskalender</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap site-foot__inner">
+      <div class="site-foot__brand">
+        <span aria-hidden="true">✦</span>
+        <strong>Winterhain</strong>
+        <span>Das Licht der 24 Nächte</span>
+      </div>
+      <nav class="site-foot__nav" aria-label="Fußnavigation">
+        <a href="index.html#geschichte">Geschichte</a>
+        <a href="index.html#kalender">Adventskalender</a>
+        <a href="characters.html">Figuren</a>
+      </nav>
+      <p class="site-foot__note">Eine Weihnachtsgeschichte in 24 Kapiteln. Keine Cookies, kein Tracking, keine Eile.</p>
+    </div>
+  </footer>
+
+  <script src="story.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

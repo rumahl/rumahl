@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-labelledby="title">
+  <title id="title">Pelle, Wichtel und Sammler</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#04110e"/>
+      <stop offset=".55" stop-color="#0a2119"/>
+      <stop offset="1" stop-color="#173f2f"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".34" r=".62">
+      <stop offset="0" stop-color="#ffcf9e" stop-opacity=".27"/>
+      <stop offset=".6" stop-color="#ffcf9e" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#ffcf9e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="skin" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#aa7053"/>
+      <stop offset=".58" stop-color="#8d573f"/>
+      <stop offset="1" stop-color="#6d3f2d"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#39745a"/>
+      <stop offset="1" stop-color="#133a2b"/>
+    </linearGradient>
+    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9dcc4"/>
+      <stop offset="1" stop-color="#b9a88e"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <rect width="400" height="400" rx="34" fill="url(#bg)"/>
+  <circle cx="200" cy="170" r="158" fill="url(#halo)"/>
+  <g fill="#fff3da" opacity=".62">
+    <circle cx="64" cy="82" r="1.5"/>
+    <circle cx="330" cy="92" r="1.7"/>
+    <circle cx="292" cy="52" r="1.2"/>
+    <circle cx="96" cy="192" r="1.1"/>
+    <circle cx="348" cy="212" r="1.4"/>
+    <circle cx="126" cy="48" r="1"/>
+  </g>
+
+  <!-- shoulders and clothes -->
+  <path d="M48 400c7-58 46-93 114-105h76c68 12 107 47 114 105z" fill="#164636"/>
+  <path d="M134 305c18 20 41 30 66 30s48-10 66-30l-12-19c-16 15-34 22-54 22s-38-7-54-22z" fill="url(#shirt)"/>
+  <path d="M147 304l53 64 53-64c-15 9-32 14-53 14s-38-5-53-14z" fill="#0c2a20"/>
+  <path d="M255 316c36 18 51 47 44 84h-40z" fill="#4b2d1c"/>
+  <path d="M262 332c22 13 31 36 27 68" fill="none" stroke="#d9b45e" stroke-width="2" stroke-opacity=".55"/>
+  <circle cx="292" cy="369" r="7" fill="#d9b45e"/>
+  <circle cx="292" cy="369" r="3" fill="#4b2d1c"/>
+
+  <!-- neck and head -->
+  <path d="M174 263h52v48c-11 12-41 12-52 0z" fill="url(#skin)"/>
+  <ellipse cx="200" cy="180" rx="65" ry="72" fill="url(#skin)"/>
+  <circle cx="135" cy="187" r="12" fill="#744432"/>
+  <circle cx="265" cy="187" r="12" fill="#744432"/>
+
+  <!-- curls -->
+  <g fill="#261715">
+    <circle cx="143" cy="158" r="14"/>
+    <circle cx="155" cy="138" r="12"/>
+    <circle cx="174" cy="128" r="11"/>
+    <circle cx="227" cy="128" r="11"/>
+    <circle cx="247" cy="139" r="12"/>
+    <circle cx="258" cy="159" r="14"/>
+    <circle cx="139" cy="178" r="9"/>
+    <circle cx="262" cy="179" r="9"/>
+    <path d="M136 170c-7 18-6 35 2 49 6-16 7-31 6-47z"/>
+    <path d="M264 170c7 18 6 35-2 49-6-16-7-31-6-47z"/>
+  </g>
+
+  <!-- oversized green cap -->
+  <path d="M137 150c0-44 28-72 66-72 40 0 62 28 61 71-20-14-42-20-65-20-24 0-44 7-62 21z" fill="url(#cap)"/>
+  <path d="M130 151c22-15 44-21 70-21 27 0 50 7 69 21l-4 19c-18-11-38-16-65-16-27 0-50 6-66 17z" fill="#2a6048"/>
+  <path d="M264 148c27-7 48 4 54 28 4 17-3 33-17 40 2-20-6-35-24-43z" fill="url(#cap)"/>
+  <circle cx="307" cy="214" r="9" fill="#d9b45e"/>
+  <circle cx="307" cy="218" r="4" fill="#3b2417"/>
+  <path d="M136 158c20-11 41-16 68-16 26 0 48 5 66 16" fill="none" stroke="#6fb08e" stroke-opacity=".35" stroke-width="3"/>
+
+  <!-- eyebrows, eyes, nose, grin -->
+  <path d="M156 174c8-5 17-5 24 0M221 174c8-5 17-5 24 0" fill="none" stroke="#3b2318" stroke-width="3.2" stroke-linecap="round"/>
+  <ellipse cx="168" cy="188" rx="4.3" ry="5.1" fill="#21120d"/>
+  <ellipse cx="232" cy="188" rx="4.3" ry="5.1" fill="#21120d"/>
+  <circle cx="169.4" cy="186.4" r="1.4" fill="#fff7e8"/>
+  <circle cx="233.4" cy="186.4" r="1.4" fill="#fff7e8"/>
+  <path d="M200 190c-1 9-3 15-8 19 5 2 11 2 16-1" fill="none" stroke="#5f3524" stroke-width="3" stroke-linecap="round"/>
+  <path d="M177 217c14 14 32 13 46-2" fill="none" stroke="#4b241b" stroke-width="4" stroke-linecap="round"/>
+  <path d="M182 218c12 5 25 4 35-3" fill="none" stroke="#fff0df" stroke-opacity=".4" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#663a27" opacity=".55">
+    <circle cx="157" cy="207" r="1.2"/>
+    <circle cx="165" cy="211" r="1"/>
+    <circle cx="173" cy="206" r="1.2"/>
+    <circle cx="227" cy="206" r="1.2"/>
+    <circle cx="235" cy="211" r="1"/>
+    <circle cx="243" cy="207" r="1.2"/>
+  </g>
+
+  <!-- dangling lucky button -->
+  <path d="M160 316c-10 21-6 43 16 55" fill="none" stroke="#b99a62" stroke-width="2"/>
+  <circle cx="179" cy="376" r="10" fill="#4f7a5d" stroke="#d9b45e" stroke-width="2"/>
+  <circle cx="175" cy="372" r="2" fill="#e8f5ed"/>
+  <circle cx="183" cy="380" r="2" fill="#e8f5ee"/>
+
+  <rect x="9" y="9" width="382" height="382" rx="30" fill="none" stroke="#f3c969" stroke-opacity=".34"/>
+</svg>

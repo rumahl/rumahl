@@ -1,0 +1,431 @@
+{
+  "id": "com.rumahl.christmas",
+  "name": "Nordpol",
+  "description": "Ein filmreifer Weihnachtsabend am Nordpol: Polarlicht über einem verschneiten Tannenwald, eine Kerzenhütte, fallender Schnee, warmes Messinglicht, ein lebendiger Weihnachts-Countdown, seltene Sternschnuppen und leise Glocken.",
+  "version": "1.1.0",
+  "author": "rumahl",
+  "preview": "preview.jpg",
+  "locked": true,
+  "paletteTuning": false,
+  "modes": [
+    "dark"
+  ],
+  "variants": {
+    "shellLayout": "dock",
+    "launcherLayout": "springboard",
+    "windowChrome": "standard"
+  },
+  "tokens": {
+    "color.accent": "#ff6b6b",
+    "color.accent.strong": "#f3c969",
+    "color.on.accent": "#1a0606",
+    "color.surface": "#0b211bcc",
+    "color.surface.strong": "#102a23",
+    "color.outline": "#f3c9693d",
+    "color.on.wallpaper": "#fff7e8",
+    "color.shadow": "#000000a6",
+    "color.text.primary": "#f6efe3",
+    "color.text.muted": "#c8bcae",
+    "color.canvas.background": "#050d0b",
+    "color.panel.background": "#0b1f1a",
+    "color.window.titlebar.background": "#0d241e",
+    "color.window.titlebar.foreground": "#f6efe3",
+    "color.wallpaper.tint": "#00000000",
+    "color.success": "#7fe0b0",
+    "color.success.surface": "#0d2a20",
+    "color.warning": "#ffd27a",
+    "color.warning.surface": "#2b2112",
+    "color.danger": "#ff8a80",
+    "color.danger.surface": "#2c1414",
+    "color.info": "#9fd9ff",
+    "color.info.surface": "#0e2230",
+    "material.blur": "34px",
+    "material.saturation": "1.45",
+    "material.opacity": "0.72",
+    "material.morphism": "1",
+    "shape.radius.window": "26px",
+    "shape.radius.dock": "32px",
+    "shape.radius.icon": "16px",
+    "shape.icon.size": "54px",
+    "shape.icon.size.large": "68px",
+    "motion.duration": "260ms",
+    "motion.duration.fast": "160ms",
+    "motion.easing.spring": "cubic-bezier(0.22, 1, 0.36, 1)",
+    "layout.dock.offset": "18px",
+    "icon.gradient": "linear-gradient(145deg, #2f7a5d, #0a261e)",
+    "texture.wallpaper": "none",
+    "typography.family": "\"Manrope Variable\", \"Avenir Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif",
+    "typography.display": "\"Fraunces Variable\", \"Iowan Old Style\", Georgia, serif",
+    "typography.scale": "1",
+    "app.inputs": "glass",
+    "iris.controls": "soft",
+    "effect.snow": "72",
+    "effect.aurora": "1",
+    "effect.lights": "1",
+    "effect.sparkle": "1",
+    "effect.bells": "1",
+    "effect.frost": "64"
+  },
+  "parameters": [
+    {
+      "kind": "range",
+      "id": "snow",
+      "token": "effect.snow",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "label": {
+        "en": "Snowfall",
+        "de": "Schneefall"
+      }
+    },
+    {
+      "kind": "range",
+      "id": "frost",
+      "token": "effect.frost",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "label": {
+        "en": "Window frost",
+        "de": "Fensterfrost"
+      }
+    },
+    {
+      "kind": "choice",
+      "id": "aurora",
+      "token": "effect.aurora",
+      "options": [
+        {
+          "value": "1",
+          "label": {
+            "en": "On",
+            "de": "An"
+          }
+        },
+        {
+          "value": "0",
+          "label": {
+            "en": "Off",
+            "de": "Aus"
+          }
+        }
+      ],
+      "label": {
+        "en": "Aurora",
+        "de": "Polarlicht"
+      }
+    },
+    {
+      "kind": "choice",
+      "id": "lights",
+      "token": "effect.lights",
+      "options": [
+        {
+          "value": "1",
+          "label": {
+            "en": "On",
+            "de": "An"
+          }
+        },
+        {
+          "value": "0",
+          "label": {
+            "en": "Off",
+            "de": "Aus"
+          }
+        }
+      ],
+      "label": {
+        "en": "Fairy lights",
+        "de": "Lichterkette"
+      }
+    },
+    {
+      "kind": "choice",
+      "id": "sparkle",
+      "token": "effect.sparkle",
+      "options": [
+        {
+          "value": "1",
+          "label": {
+            "en": "On",
+            "de": "An"
+          }
+        },
+        {
+          "value": "0",
+          "label": {
+            "en": "Off",
+            "de": "Aus"
+          }
+        }
+      ],
+      "label": {
+        "en": "Stardust trail",
+        "de": "Sternenstaub"
+      }
+    },
+    {
+      "kind": "choice",
+      "id": "bells",
+      "token": "effect.bells",
+      "options": [
+        {
+          "value": "1",
+          "label": {
+            "en": "On",
+            "de": "An"
+          }
+        },
+        {
+          "value": "0",
+          "label": {
+            "en": "Off",
+            "de": "Aus"
+          }
+        }
+      ],
+      "label": {
+        "en": "Bells",
+        "de": "Glocken"
+      }
+    }
+  ],
+  "icons": {
+    "home": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M3 11.3 12 3.2l9 8.1" } },
+        { "tag": "path", "attrs": { "d": "M5.2 10.7V21h13.6V10.7" } },
+        { "tag": "path", "attrs": { "d": "M9.4 21v-6.1h5.2V21" } },
+        { "tag": "path", "attrs": { "d": "M4.2 11.1c2.4.7 4.7.5 7.8-.9 3.1 1.4 5.4 1.6 7.8.9" } }
+      ]
+    },
+    "phone": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 7, "y": 3, "width": 10, "height": 18, "rx": 2.5 } },
+        { "tag": "path", "attrs": { "d": "M11 18h2" } },
+        { "tag": "path", "attrs": { "d": "M9.2 5.2h5.6" } }
+      ]
+    },
+    "store": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 3.5, "y": 8.5, "width": 17, "height": 12.5, "rx": 1.5 } },
+        { "tag": "path", "attrs": { "d": "M3.5 13h17" } },
+        { "tag": "path", "attrs": { "d": "M12 8.5v12.5" } },
+        { "tag": "path", "attrs": { "d": "M12 8.5C12 5.8 9.7 4 7.8 4 5.9 4 4.6 5.2 4.6 6.7c0 1.5 1.3 1.8 3.3 1.8H12Z" } },
+        { "tag": "path", "attrs": { "d": "M12 8.5c0-2.7 2.3-4.5 4.2-4.5 1.9 0 3.2 1.2 3.2 2.7 0 1.5-1.3 1.8-3.3 1.8H12Z" } }
+      ]
+    },
+    "grid": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "line", "attrs": { "x1": 7.3, "y1": 3.7, "x2": 7.3, "y2": 5.4 } },
+        { "tag": "circle", "attrs": { "cx": 7.3, "cy": 8.2, "r": 2.8 } },
+        { "tag": "line", "attrs": { "x1": 16.7, "y1": 3.7, "x2": 16.7, "y2": 5.4 } },
+        { "tag": "circle", "attrs": { "cx": 16.7, "cy": 8.2, "r": 2.8 } },
+        { "tag": "line", "attrs": { "x1": 7.3, "y1": 13.8, "x2": 7.3, "y2": 15.5 } },
+        { "tag": "circle", "attrs": { "cx": 7.3, "cy": 18.3, "r": 2.8 } },
+        { "tag": "line", "attrs": { "x1": 16.7, "y1": 13.8, "x2": 16.7, "y2": 15.5 } },
+        { "tag": "circle", "attrs": { "cx": 16.7, "cy": 18.3, "r": 2.8 } }
+      ]
+    },
+    "pulse": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M2 12h4l2.4-5.8 4.4 11.6 2.4-5.8H22" } },
+        { "tag": "path", "attrs": { "d": "M18.2 4.2l.4 1.3 1.3.4-1.3.4-.4 1.3-.4-1.3-1.3-.4 1.3-.4Z" } }
+      ]
+    },
+    "settings": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "circle", "attrs": { "cx": 12, "cy": 12, "r": 2.4 } },
+        { "tag": "path", "attrs": { "d": "M12 2.4v19.2" } },
+        { "tag": "path", "attrs": { "d": "M3.7 7.2 20.3 16.8" } },
+        { "tag": "path", "attrs": { "d": "M20.3 7.2 3.7 16.8" } },
+        { "tag": "path", "attrs": { "d": "m12 4.8-1.7-1.7M12 4.8l1.7-1.7M12 19.2l-1.7 1.7M12 19.2l1.7 1.7" } },
+        { "tag": "path", "attrs": { "d": "m5.4 8.2-.2-2.4M5.4 8.2l-2.4-.2M18.6 15.8l.2 2.4M18.6 15.8l2.4.2" } },
+        { "tag": "path", "attrs": { "d": "m18.6 8.2.2-2.4M18.6 8.2l2.4-.2M5.4 15.8l-.2 2.4M5.4 15.8l-2.4.2" } }
+      ]
+    },
+    "search": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "circle", "attrs": { "cx": 10.5, "cy": 10.5, "r": 6.2 } },
+        { "tag": "line", "attrs": { "x1": 15.2, "y1": 15.2, "x2": 21, "y2": 21 } },
+        { "tag": "path", "attrs": { "d": "M10.5 7.4l.7 2.4 2.4.7-2.4.7-.7 2.4-.7-2.4-2.4-.7 2.4-.7Z" } }
+      ]
+    },
+    "sliders": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M4 7h16M4 12h16M4 17h16" } },
+        { "tag": "circle", "attrs": { "cx": 9, "cy": 7, "r": 2 } },
+        { "tag": "circle", "attrs": { "cx": 15, "cy": 12, "r": 2 } },
+        { "tag": "circle", "attrs": { "cx": 8, "cy": 17, "r": 2 } }
+      ]
+    },
+    "moon": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M19.5 14.8A8 8 0 0 1 9.2 4.5a8 8 0 1 0 10.3 10.3Z" } },
+        { "tag": "path", "attrs": { "d": "M17.4 2.9l.6 2 2 .6-2 .6-.6 2-.6-2-2-.6 2-.6Z" } }
+      ]
+    },
+    "spark": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M12 2.6c.8 4.7 2.2 6.1 6.9 6.9-4.7.8-6.1 2.2-6.9 6.9-.8-4.7-2.2-6.1-6.9-6.9 4.7-.8 6.1-2.2 6.9-6.9Z" } },
+        { "tag": "path", "attrs": { "d": "M18.4 15.5l.4 1.3 1.3.4-1.3.4-.4 1.3-.4-1.3-1.3-.4 1.3-.4Z" } }
+      ]
+    },
+    "arrow": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M4 12h16" } },
+        { "tag": "path", "attrs": { "d": "M14.5 6.5 20 12l-5.5 5.5" } }
+      ]
+    },
+    "arrow-left": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M20 12H4" } },
+        { "tag": "path", "attrs": { "d": "M9.5 6.5 4 12l5.5 5.5" } }
+      ]
+    },
+    "shield": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M12 3 5 6v5.2c0 4.6 2.8 8.2 7 10 4.2-1.8 7-5.4 7-10V6z" } },
+        { "tag": "path", "attrs": { "d": "m8.7 12.1 2.2 2.2 4.4-4.6" } }
+      ]
+    },
+    "user": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "circle", "attrs": { "cx": 12, "cy": 7.7, "r": 3 } },
+        { "tag": "path", "attrs": { "d": "M5.6 20.9c.7-4.5 3-6.6 6.4-6.6s5.7 2.1 6.4 6.6" } },
+        { "tag": "path", "attrs": { "d": "M8.2 5.5h7.6M9.6 3.5h4.8" } },
+        { "tag": "path", "attrs": { "d": "M9 10.7c2 1 4 1 6 0" } }
+      ]
+    },
+    "desktop": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 3, "y": 4, "width": 18, "height": 12.5, "rx": 2 } },
+        { "tag": "path", "attrs": { "d": "M12 16.5V21M8 21h8" } },
+        { "tag": "path", "attrs": { "d": "M5 6.5c2.8 1 4.7.9 7 0s4.2-1 7 0" } }
+      ]
+    },
+    "info": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "circle", "attrs": { "cx": 12, "cy": 12, "r": 9 } },
+        { "tag": "path", "attrs": { "d": "M12 11v5.5" } },
+        { "tag": "path", "attrs": { "d": "M12 7.4h.01" } }
+      ]
+    },
+    "warning": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M10.4 4.3 2.7 17.8a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.6 4.3a2 2 0 0 0-3.2 0Z" } },
+        { "tag": "path", "attrs": { "d": "M12 9.6v4.4" } },
+        { "tag": "path", "attrs": { "d": "M12 17.3h.01" } }
+      ]
+    },
+    "document": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 3.5, "y": 4.5, "width": 17, "height": 15, "rx": 1.5 } },
+        { "tag": "path", "attrs": { "d": "M3.8 5.3 12 12.4l8.2-7.1" } },
+        { "tag": "path", "attrs": { "d": "M7.2 16.4h4.2M7.2 13.2h2.4" } }
+      ]
+    },
+    "external-link": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M14 4h6v6" } },
+        { "tag": "path", "attrs": { "d": "M20 4 11 13" } },
+        { "tag": "path", "attrs": { "d": "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" } }
+      ]
+    },
+    "terminal": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 3, "y": 4, "width": 18, "height": 16, "rx": 2 } },
+        { "tag": "path", "attrs": { "d": "M7 9l3 3-3 3M13 15h4" } }
+      ]
+    },
+    "window-minimize": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M6 12h12" } }
+      ]
+    },
+    "window-maximize": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 6, "y": 6, "width": 12, "height": 12, "rx": 1 } }
+      ]
+    },
+    "window-restore": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 9, "y": 9, "width": 9, "height": 9, "rx": 1 } },
+        { "tag": "path", "attrs": { "d": "M6 15V8.5A2.5 2.5 0 0 1 8.5 6H15" } }
+      ]
+    },
+    "window-close": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M6 6 18 18" } },
+        { "tag": "path", "attrs": { "d": "M18 6 6 18" } }
+      ]
+    },
+    "edit": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M4 20h4L19.5 8.5l-4-4L4 16z" } },
+        { "tag": "path", "attrs": { "d": "m13.5 6.5 4 4" } }
+      ]
+    },
+    "refresh": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M20 11.5a8 8 0 1 0-2.4 5.8" } },
+        { "tag": "path", "attrs": { "d": "M20 4.5v7h-7" } }
+      ]
+    },
+    "check": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M4.5 12.5 9.5 17.5 20 6.5" } }
+      ]
+    },
+    "window-stack": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "rect", "attrs": { "x": 4, "y": 8, "width": 12, "height": 12, "rx": 2 } },
+        { "tag": "path", "attrs": { "d": "M8 8V4h12v12h-4" } }
+      ]
+    },
+    "window-fullscreen": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M8 3H4v4M16 3h4v4M20 16v4h-4M4 16v4h4" } }
+      ]
+    },
+    "window-exit-fullscreen": {
+      "viewBox": "0 0 24 24",
+      "shapes": [
+        { "tag": "path", "attrs": { "d": "M4 8h4V4M20 8h-4V4M16 20v-4h4M4 16h4v4" } }
+      ]
+    }
+  },
+  "css": "styles.css",
+  "code": "code.js"
+}
