@@ -309,9 +309,17 @@ where
                     committed += 1;
                 }
                 (AppOperationKind::Update, AppOperationPhase::Applying) => {
+                    let operation_id = *operation.id();
                     let staged = self.stage_update_target(&operation, state)?;
-                    self.apply_update(operation, staged, state, grant_store)?;
-                    committed += 1;
+                    match self.apply_update(operation, staged, state, grant_store) {
+                        Ok(()) => committed += 1,
+                        Err(error @ AppOperationRunnerError::RuntimeUnhealthy(_)) => {
+                            self.compensate_update(&operation_id, state, grant_store)?;
+                            compensated += 1;
+                            let _ = error;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
                 (AppOperationKind::Update, AppOperationPhase::Compensating) => {
                     self.compensate_update_operation(operation, state, grant_store)?;

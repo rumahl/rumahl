@@ -8,7 +8,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rumahl_core::{InstallationId, PackagePath};
+use rumahl_core::{AppVersion, InstallationId, PackagePath};
 
 use crate::{
     DockerImageReference, DockerImageReferenceError, StagedDockerImageWriter,
@@ -33,6 +33,7 @@ pub trait ContainerImageImporter {
     fn stage_image(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         package_root: &Path,
         artifact: &PackagePath,
     ) -> Result<(), Self::Error>;
@@ -46,6 +47,7 @@ pub trait DockerImageTarget {
     fn import_archive(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         artifact: &PackagePath,
         archive: &[u8],
     ) -> Result<(), Self::Error>;
@@ -242,6 +244,7 @@ impl DockerImageTarget for DockerImageImporter {
     fn import_archive(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         artifact: &PackagePath,
         archive: &[u8],
     ) -> Result<(), Self::Error> {
@@ -271,7 +274,7 @@ impl DockerImageTarget for DockerImageImporter {
 
         let outcome = self.load_archive(&path).and_then(|reference| {
             self.writer
-                .write(installation_id, artifact, &reference)
+                .write(installation_id, version, artifact, &reference)
                 .map_err(DockerImageImportError::StagedReference)
         });
         let _ = fs::remove_file(&path);
@@ -285,6 +288,7 @@ impl ContainerImageImporter for DockerImageImporter {
     fn stage_image(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         package_root: &Path,
         artifact: &PackagePath,
     ) -> Result<(), Self::Error> {
@@ -302,7 +306,7 @@ impl ContainerImageImporter for DockerImageImporter {
         }
 
         let archive = fs::read(&path).map_err(DockerImageImportError::ArtifactRead)?;
-        self.import_archive(installation_id, artifact, &archive)
+        self.import_archive(installation_id, version, artifact, &archive)
     }
 }
 
@@ -566,6 +570,7 @@ mod tests {
         fs::read_to_string(
             images
                 .join(installation_id.to_string())
+                .join(AppVersion::new(1, 0, 0).to_string())
                 .join("image-reference"),
         )
         .unwrap()
@@ -587,6 +592,7 @@ mod tests {
         importer(&executable, &work, &images)
             .stage_image(
                 &installation_id,
+                &AppVersion::new(1, 0, 0),
                 &package,
                 &PackagePath::parse("runtime/server.oci").unwrap(),
             )
@@ -616,6 +622,7 @@ mod tests {
         importer(&executable, &work, &images)
             .stage_image(
                 &installation_id,
+                &AppVersion::new(1, 0, 0),
                 &package,
                 &PackagePath::parse("runtime/server.oci").unwrap(),
             )
@@ -638,6 +645,7 @@ mod tests {
         let error = importer(&executable, &work, &images)
             .stage_image(
                 &InstallationId::new(),
+                &AppVersion::new(1, 0, 0),
                 &package,
                 &PackagePath::parse("runtime/server.oci").unwrap(),
             )
@@ -659,6 +667,7 @@ mod tests {
         let error = importer(Path::new("/usr/bin/docker"), &work, &images)
             .stage_image(
                 &InstallationId::new(),
+                &AppVersion::new(1, 0, 0),
                 &package,
                 &PackagePath::parse("runtime/server.oci").unwrap(),
             )
@@ -674,6 +683,7 @@ mod tests {
         let error = importer(Path::new("/usr/bin/docker"), &work, &images)
             .import_archive(
                 &InstallationId::new(),
+                &AppVersion::new(1, 0, 0),
                 &PackagePath::parse("runtime/server.oci").unwrap(),
                 b"",
             )

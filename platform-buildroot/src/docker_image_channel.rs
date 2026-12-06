@@ -7,18 +7,18 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rumahl_core::{InstallationId, PackagePath};
+use rumahl_core::{AppVersion, InstallationId, PackagePath};
 
 use crate::docker_image_importer::MAX_ARCHIVE_BYTES;
 use crate::runtime_secrets::peer_uid;
 use crate::{ContainerImageImporter, DockerImageTarget};
 
-pub(crate) const PROTOCOL_MAGIC: &[u8; 4] = b"DPI1";
+pub(crate) const PROTOCOL_MAGIC: &[u8; 4] = b"DPI2";
 pub(crate) const OP_IMPORT: u8 = 1;
 pub(crate) const STATUS_OK: u8 = 0;
 pub(crate) const STATUS_REJECTED: u8 = 2;
 const HEADER_LENGTH: usize = 6;
-const IMPORT_FIELD_COUNT: u8 = 3;
+const IMPORT_FIELD_COUNT: u8 = 4;
 const MAX_STRING_FIELD: usize = 1024;
 const OWNER_ONLY_SOCKET_MODE: u32 = 0o600;
 const OWNER_GROUP_SOCKET_MODE: u32 = 0o660;
@@ -95,6 +95,7 @@ pub enum UnixDockerImageServerError {
 
 struct ImportRequest {
     installation_id: InstallationId,
+    version: AppVersion,
     artifact: PackagePath,
     archive: Vec<u8>,
 }
@@ -207,7 +208,7 @@ impl UnixDockerImageImporter {
         &self.config
     }
 
-    fn exchange(&self, fields: [&[u8]; 3]) -> Result<(), UnixDockerImageImporterError> {
+    fn exchange(&self, fields: [&[u8]; 4]) -> Result<(), UnixDockerImageImporterError> {
         let mut stream = UnixStream::connect(&self.config.socket_path)
             .map_err(UnixDockerImageImporterError::Connect)?;
         stream
@@ -264,6 +265,7 @@ impl ContainerImageImporter for UnixDockerImageImporter {
     fn stage_image(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         package_root: &Path,
         artifact: &PackagePath,
     ) -> Result<(), Self::Error> {
@@ -287,6 +289,7 @@ impl ContainerImageImporter for UnixDockerImageImporter {
 
         self.exchange([
             installation_id.to_string().as_bytes(),
+            version.to_string().as_bytes(),
             artifact.as_str().as_bytes(),
             &archive,
         ])
@@ -357,6 +360,7 @@ where
 
         match self.target.import_archive(
             &request.installation_id,
+            &request.version,
             &request.artifact,
             &request.archive,
         ) {
@@ -382,6 +386,7 @@ fn read_request(stream: &mut UnixStream) -> Result<ImportRequest, UnixDockerImag
     }
 
     let installation_field = read_field(stream, MAX_STRING_FIELD)?;
+    let version_field = read_field(stream, MAX_STRING_FIELD)?;
     let artifact_field = read_field(stream, MAX_STRING_FIELD)?;
     let archive = read_field(stream, MAX_ARCHIVE_BYTES)?;
 
@@ -396,6 +401,10 @@ fn read_request(stream: &mut UnixStream) -> Result<ImportRequest, UnixDockerImag
         .ok()
         .and_then(|value| InstallationId::parse(value).ok())
         .ok_or(UnixDockerImageServerError::InvalidRequest)?;
+    let version = std::str::from_utf8(&version_field)
+        .ok()
+        .and_then(|value| AppVersion::parse(value).ok())
+        .ok_or(UnixDockerImageServerError::InvalidRequest)?;
     let artifact = std::str::from_utf8(&artifact_field)
         .ok()
         .and_then(|value| PackagePath::parse(value).ok())
@@ -406,6 +415,7 @@ fn read_request(stream: &mut UnixStream) -> Result<ImportRequest, UnixDockerImag
 
     Ok(ImportRequest {
         installation_id,
+        version,
         artifact,
         archive,
     })
@@ -575,7 +585,7 @@ mod tests {
         requests: Arc<Mutex<Vec<RecordedRequest>>>,
     }
 
-    type RecordedRequest = (InstallationId, String, Vec<u8>);
+    type RecordedRequest = (InstallationId, AppVersion, String, Vec<u8>);
 
     impl DockerImageTarget for RecordingTarget {
         type Error = Infallible;
@@ -583,11 +593,13 @@ mod tests {
         fn import_archive(
             &self,
             installation_id: &InstallationId,
+            version: &AppVersion,
             artifact: &PackagePath,
             archive: &[u8],
         ) -> Result<(), Self::Error> {
             self.requests.lock().unwrap().push((
                 *installation_id,
+                *version,
                 artifact.as_str().to_owned(),
                 archive.to_vec(),
             ));
@@ -603,6 +615,7 @@ mod tests {
         fn import_archive(
             &self,
             _installation_id: &InstallationId,
+            _version: &AppVersion,
             _artifact: &PackagePath,
             _archive: &[u8],
         ) -> Result<(), Self::Error> {
@@ -635,15 +648,21 @@ mod tests {
             UnixDockerImageImporterConfig::new(&socket_path, current_uid()).unwrap(),
         );
         importer
-            .stage_image(&installation_id, &package, &artifact)
+            .stage_image(
+                &installation_id,
+                &AppVersion::new(1, 0, 0),
+                &package,
+                &artifact,
+            )
             .unwrap();
         worker.join().unwrap().unwrap();
 
         let requests = target.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].0, installation_id);
-        assert_eq!(requests[0].1, "runtime/server.oci");
-        assert_eq!(requests[0].2, b"archive-bytes");
+        assert_eq!(requests[0].1, AppVersion::new(1, 0, 0));
+        assert_eq!(requests[0].2, "runtime/server.oci");
+        assert_eq!(requests[0].3, b"archive-bytes");
         assert_eq!(
             fs::metadata(&socket_path).unwrap().permissions().mode() & 0o777,
             OWNER_ONLY_SOCKET_MODE
@@ -667,7 +686,12 @@ mod tests {
             UnixDockerImageImporterConfig::new(&socket_path, current_uid()).unwrap(),
         );
         let error = importer
-            .stage_image(&InstallationId::new(), &package, &artifact)
+            .stage_image(
+                &InstallationId::new(),
+                &AppVersion::new(1, 0, 0),
+                &package,
+                &artifact,
+            )
             .unwrap_err();
 
         assert!(matches!(error, UnixDockerImageImporterError::Rejected));

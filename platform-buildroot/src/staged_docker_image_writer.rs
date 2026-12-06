@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use rumahl_core::{InstallationId, PackagePath};
+use rumahl_core::{AppVersion, InstallationId, PackagePath};
 
 use crate::DockerImageReference;
 use crate::staged_docker_image_resolver::{FORMAT_VERSION, METADATA_FILE};
@@ -27,9 +27,9 @@ pub enum StagedDockerImageWriterConfigError {
 /// Publishes the immutable image reference consumed by [`StagedDockerImageResolver`].
 ///
 /// The caller is responsible for loading and verifying the OCI image and for
-/// obtaining a digest-pinned [`DockerImageReference`]. This writer only records
-/// the handoff in the exact `RDI1` format the resolver requires, replacing any
-/// previous reference atomically.
+/// obtaining a digest-pinned [`DockerImageReference`]. This writer records the
+/// handoff in the exact `RDI1` format the resolver requires, under the app
+/// version so an update never overwrites the image a rollback needs.
 #[derive(Debug, Clone)]
 pub struct StagedDockerImageWriter {
     config: StagedDockerImageWriterConfig,
@@ -41,6 +41,8 @@ pub enum StagedDockerImageWriterError {
     RootIsNotDirectory,
     CreateInstallation(io::Error),
     InstallationIsNotDirectory,
+    CreateVersion(io::Error),
+    VersionIsNotDirectory,
     Metadata(io::Error),
     Write(io::Error),
     Commit(io::Error),
@@ -74,6 +76,7 @@ impl StagedDockerImageWriter {
     pub fn write(
         &self,
         installation_id: &InstallationId,
+        version: &AppVersion,
         artifact: &PackagePath,
         image: &DockerImageReference,
     ) -> Result<(), StagedDockerImageWriterError> {
@@ -92,9 +95,17 @@ impl StagedDockerImageWriter {
             || StagedDockerImageWriterError::InstallationIsNotDirectory,
         )?;
 
+        let version_root = installation_root.join(version.to_string());
+        prepare_directory(
+            &version_root,
+            INSTALLATION_DIRECTORY_MODE,
+            StagedDockerImageWriterError::CreateVersion,
+            || StagedDockerImageWriterError::VersionIsNotDirectory,
+        )?;
+
         let metadata = format!("{FORMAT_VERSION}\n{artifact}\n{image}\n");
         let temporary =
-            installation_root.join(format!(".{METADATA_FILE}.tmp-{}", InstallationId::new()));
+            version_root.join(format!(".{METADATA_FILE}.tmp-{}", InstallationId::new()));
 
         {
             let mut file = OpenOptions::new()
@@ -109,7 +120,7 @@ impl StagedDockerImageWriter {
                 .map_err(StagedDockerImageWriterError::Write)?;
         }
 
-        fs::rename(&temporary, installation_root.join(METADATA_FILE))
+        fs::rename(&temporary, version_root.join(METADATA_FILE))
             .map_err(StagedDockerImageWriterError::Commit)
     }
 }
@@ -162,6 +173,12 @@ impl fmt::Display for StagedDockerImageWriterError {
             Self::InstallationIsNotDirectory => {
                 write!(f, "staged installation path is not a non-symlink directory")
             }
+            Self::CreateVersion(error) => {
+                write!(f, "staged version directory could not be created: {error}")
+            }
+            Self::VersionIsNotDirectory => {
+                write!(f, "staged version path is not a non-symlink directory")
+            }
             Self::Metadata(error) => {
                 write!(f, "staged image metadata could not be opened: {error}")
             }
@@ -178,10 +195,13 @@ impl Error for StagedDockerImageWriterError {
         match self {
             Self::CreateRoot(error)
             | Self::CreateInstallation(error)
+            | Self::CreateVersion(error)
             | Self::Metadata(error)
             | Self::Write(error)
             | Self::Commit(error) => Some(error),
-            Self::RootIsNotDirectory | Self::InstallationIsNotDirectory => None,
+            Self::RootIsNotDirectory
+            | Self::InstallationIsNotDirectory
+            | Self::VersionIsNotDirectory => None,
         }
     }
 }
@@ -212,7 +232,12 @@ mod tests {
 
         StagedDockerImageWriter::new(&root)
             .unwrap()
-            .write(&installation_id, &artifact, &image)
+            .write(
+                &installation_id,
+                &AppVersion::new(1, 0, 0),
+                &artifact,
+                &image,
+            )
             .unwrap();
 
         let resolver =
@@ -232,6 +257,63 @@ mod tests {
     }
 
     #[test]
+    fn keeps_versioned_references_apart() {
+        let root = unique_test_root('w');
+        let installation_id = InstallationId::new();
+        let artifact = PackagePath::parse("runtime/server.oci").unwrap();
+        let writer = StagedDockerImageWriter::new(&root).unwrap();
+        let identity = AppIdentity::new(
+            AppId::parse("com.rumahl.test").unwrap(),
+            installation_id,
+            PublisherId::parse("com.rumahl").unwrap(),
+        );
+
+        writer
+            .write(
+                &installation_id,
+                &AppVersion::new(1, 0, 0),
+                &artifact,
+                &digest('a'),
+            )
+            .unwrap();
+        writer
+            .write(
+                &installation_id,
+                &AppVersion::new(1, 1, 0),
+                &artifact,
+                &digest('b'),
+            )
+            .unwrap();
+
+        let resolver =
+            StagedDockerImageResolver::new(StagedDockerImageResolverConfig::new(&root).unwrap());
+        let first = resolver
+            .resolve_image(
+                &RuntimeInstallationSpec::new(
+                    identity.clone(),
+                    AppVersion::new(1, 0, 0),
+                    RuntimeDescriptor::container(),
+                ),
+                &artifact,
+            )
+            .unwrap();
+        let second = resolver
+            .resolve_image(
+                &RuntimeInstallationSpec::new(
+                    identity,
+                    AppVersion::new(1, 1, 0),
+                    RuntimeDescriptor::container(),
+                ),
+                &artifact,
+            )
+            .unwrap();
+
+        assert_eq!(first, digest('a'));
+        assert_eq!(second, digest('b'));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn replaces_an_existing_reference_atomically() {
         let root = unique_test_root('w');
         let installation_id = InstallationId::new();
@@ -239,10 +321,20 @@ mod tests {
         let writer = StagedDockerImageWriter::new(&root).unwrap();
 
         writer
-            .write(&installation_id, &artifact, &digest('a'))
+            .write(
+                &installation_id,
+                &AppVersion::new(1, 0, 0),
+                &artifact,
+                &digest('a'),
+            )
             .unwrap();
         writer
-            .write(&installation_id, &artifact, &digest('b'))
+            .write(
+                &installation_id,
+                &AppVersion::new(1, 0, 0),
+                &artifact,
+                &digest('b'),
+            )
             .unwrap();
 
         let resolver =
@@ -262,9 +354,12 @@ mod tests {
             digest('b').as_str()
         );
 
-        let metadata =
-            fs::symlink_metadata(root.join(installation_id.to_string()).join(METADATA_FILE))
-                .unwrap();
+        let metadata = fs::symlink_metadata(
+            root.join(installation_id.to_string())
+                .join(AppVersion::new(1, 0, 0).to_string())
+                .join(METADATA_FILE),
+        )
+        .unwrap();
         assert_eq!(metadata.mode() & 0o777, METADATA_MODE);
         fs::remove_dir_all(root).unwrap();
     }

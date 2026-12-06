@@ -127,7 +127,9 @@ impl StagedDockerImageResolver {
             .root
             .join(spec.identity().installation_id().to_string());
         self.validate_directory(&installation_root, false)?;
-        let path = installation_root.join(METADATA_FILE);
+        let version_root = installation_root.join(spec.version().to_string());
+        self.validate_directory(&version_root, false)?;
+        let path = version_root.join(METADATA_FILE);
         let file = open_regular_file(&path)?;
         let metadata = file
             .metadata()
@@ -307,9 +309,11 @@ mod tests {
     ) -> (PathBuf, StagedDockerImageResolver, RuntimeInstallationSpec) {
         let root = unique_test_root('i');
         let spec = spec();
-        let installation_root = root.join(spec.identity().installation_id().to_string());
-        fs::create_dir(&installation_root).unwrap();
-        fs::write(installation_root.join(METADATA_FILE), metadata).unwrap();
+        let version_root = root
+            .join(spec.identity().installation_id().to_string())
+            .join(spec.version().to_string());
+        fs::create_dir_all(&version_root).unwrap();
+        fs::write(version_root.join(METADATA_FILE), metadata).unwrap();
         let resolver =
             StagedDockerImageResolver::new(StagedDockerImageResolverConfig::new(&root).unwrap());
         (root, resolver, spec)
@@ -354,24 +358,25 @@ mod tests {
         let root = unique_test_root('i');
         let spec = spec();
         let installation_root = root.join(spec.identity().installation_id().to_string());
-        fs::create_dir(&installation_root).unwrap();
+        let version_root = installation_root.join(spec.version().to_string());
+        fs::create_dir_all(&version_root).unwrap();
         let outside = root.join("outside");
         fs::write(&outside, "RDI1\nruntime/server.oci\nsha256:00\n").unwrap();
-        symlink(&outside, installation_root.join(METADATA_FILE)).unwrap();
+        symlink(&outside, version_root.join(METADATA_FILE)).unwrap();
         let resolver =
             StagedDockerImageResolver::new(StagedDockerImageResolverConfig::new(&root).unwrap());
         assert!(matches!(
             resolver.resolve_image(&spec, &PackagePath::parse("runtime/server.oci").unwrap()),
             Err(StagedDockerImageResolverError::Open(_))
         ));
-        fs::remove_file(installation_root.join(METADATA_FILE)).unwrap();
+        fs::remove_file(version_root.join(METADATA_FILE)).unwrap();
         fs::write(
-            installation_root.join(METADATA_FILE),
+            version_root.join(METADATA_FILE),
             format!("RDI1\nruntime/server.oci\nsha256:{}\n", "c".repeat(64)),
         )
         .unwrap();
         fs::set_permissions(
-            installation_root.join(METADATA_FILE),
+            version_root.join(METADATA_FILE),
             fs::Permissions::from_mode(0o666),
         )
         .unwrap();

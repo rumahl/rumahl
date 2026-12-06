@@ -5,9 +5,9 @@ update and uninstall execution, resumable install/update compensation,
 authenticated Buildroot runtime-provider channel, a replaceable hardened Docker
 target, an independently restarted runtime-supervisor process with
 installation-bound runtime-secret materialization, and signed package
-verification/import behind the image resolver implemented. Static web packages
-update in place; container and native package updates remain closed until their
-staged artifacts are versioned.
+verification/import behind the image resolver implemented. Static web and container packages update in
+place; native updates remain unsupported because native runtimes have no import
+path.
 
 ## Purpose
 
@@ -77,12 +77,17 @@ state. Recovery replays an interrupted update forward and an interrupted
 update compensation in reverse; the previous app remains in the durable
 snapshot until the new snapshot commits.
 
-Static web packages are imported through `install_or_update`: when the catalog
-already installed the app id, the importer replaces the installation-scoped
-asset tree atomically after the update commits. Container and native updates
-are rejected with a dedicated error until the image/artifact handoff carries
-the app version, so a rollback can never restart an old version on a new
-artifact.
+Static web and container packages are imported through `install_or_update`.
+When the catalog already installed the app id, the importer replaces the
+installation-scoped web asset tree atomically after the update commits.
+Container images are staged under the installation and the **app version**, so
+the update prepare waits for the new version's image; a failed or rolled-back
+update resolves the previous version's image from its own directory. Native
+updates remain rejected because native runtimes have no import path.
+
+Existing developer installations that still use the old flat
+`<installation>/image-reference` layout need one reinstall; the resolver no
+longer guesses which app version an unversioned reference belongs to.
 
 ## Crash-visible states
 
@@ -180,8 +185,9 @@ interrupted compensation.
 
 ## Remaining integration
 
-- versioned container image and native artifact handoff, so container/native
-  updates can be enabled with the same rollback guarantees as web updates;
+- a native runtime import path and versioned native artifact handoff;
+- migration of pre-versioning flat container image references (reinstall is
+  the current documented path);
 - database schema migration policy for manifests that change database
   declarations (updates currently require unchanged declarations);
 - the higher-level policy that classifies an install or update failure as
