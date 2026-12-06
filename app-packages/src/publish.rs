@@ -136,6 +136,71 @@ impl WebAssetPublisher {
         }
     }
 
+    /// Replaces the installation's published asset tree atomically.
+    ///
+    /// The new tree is staged and verified first, the previous tree is moved
+    /// aside, and the new tree is renamed into place. The previous tree is
+    /// removed after the swap; a failure before the swap leaves the old tree
+    /// untouched.
+    pub fn replace(
+        &self,
+        installation_id: &InstallationId,
+        package_root: &Path,
+        package: &VerifiedPackage,
+    ) -> Result<PublishedAssets, WebAssetPublishError> {
+        fs::create_dir_all(&self.config.root).map_err(WebAssetPublishError::CreateRoot)?;
+
+        let target = self.config.root.join(installation_id.to_string());
+        let had_target = match fs::symlink_metadata(&target) {
+            Ok(_) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(WebAssetPublishError::CreateRoot(error)),
+        };
+
+        let staging = self
+            .config
+            .root
+            .join(format!(".staging-{}", InstallationId::new()));
+        fs::create_dir(&staging).map_err(WebAssetPublishError::CreateStaging)?;
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o700))
+            .map_err(WebAssetPublishError::CreateStaging)?;
+
+        let (file_count, total_bytes) = match self.write_files(&staging, package_root, package) {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+        };
+
+        let backup = self
+            .config
+            .root
+            .join(format!(".previous-{}", InstallationId::new()));
+        if had_target {
+            fs::rename(&target, &backup).map_err(WebAssetPublishError::Commit)?;
+        }
+
+        if let Err(error) = fs::rename(&staging, &target) {
+            if had_target {
+                let _ = fs::rename(&backup, &target);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err(WebAssetPublishError::Commit(error));
+        }
+
+        if had_target {
+            let _ = fs::remove_dir_all(&backup);
+        }
+
+        Ok(PublishedAssets {
+            installation_id: *installation_id,
+            path: target,
+            file_count,
+            total_bytes,
+        })
+    }
+
     fn write_files(
         &self,
         staging: &Path,

@@ -385,7 +385,7 @@ fn install_with(
     .map_err(InstallError::Importer)?;
 
     let installed = importer
-        .install(&runner, package_dir, &mut state, &mut grants)
+        .install_or_update(&runner, package_dir, &mut state, &mut grants)
         .map_err(InstallError::Import)?;
 
     // Public metadata of the freshly installed app, read from the trusted snapshot.
@@ -448,6 +448,15 @@ fn install_with(
             let issuer: Identity = UserIdentity::new(*account.user_id()).into();
             let subject: Identity = UserIdentity::new(*account.user_id()).into();
             for (permission, scope, resources) in &targets {
+                let already_granted = grants.grants().iter().any(|grant| {
+                    grant.subject() == &subject
+                        && grant.permission() == permission
+                        && grant.scope() == *scope
+                        && grant.resources() == resources.as_slice()
+                });
+                if already_granted {
+                    continue;
+                }
                 let grant = GrantAuthority::new()
                     .issue(
                         &policy,

@@ -31,6 +31,23 @@ type StoreView = "discover" | "all" | "library" | "categories" | "sources" | "se
 
 const entryKey = (entry: StoreAppEntry) => `${entry.sourceId}:${entry.id}`;
 
+function versionParts(value: string): number[] {
+  return value.split(".").slice(0, 3).map((part) => {
+    const number = Number.parseInt(part, 10);
+    return Number.isFinite(number) ? number : 0;
+  });
+}
+
+function isNewerVersion(next: string, current: string): boolean {
+  const left = versionParts(next);
+  const right = versionParts(current);
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
 function AppArtwork({ id, title, iconUrl, large = false }: { id: string; title: string; iconUrl?: string | null | undefined; large?: boolean }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [iconUrl]);
@@ -72,6 +89,8 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, compact 
   const demo = Boolean(live?.demo);
   const size = compact ? "sm" : "md";
   const variant = compact ? "secondary" : "primary";
+  const update = app ? isNewerVersion(entry.version, app.version) : false;
+  if (app && update && !demo) return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{t("store.update")}</Button>;
   if (app) return <Button variant={variant} size={size} rightIcon={<ArrowIcon />} onClick={() => onOpen(app)}>{t("store.open")}</Button>;
   if (demo) return <span className="store-demo-action">{t("store.demoOnly")}</span>;
   return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{installing ? t("store.installing") : t("store.install")}</Button>;
@@ -1139,6 +1158,7 @@ export function StoreApp() {
     const target = release
       ? { ...entry, version: release.version, packageUrl: release.packageUrl! }
       : entry;
+    const updating = Boolean(catalog.apps.find((app) => app.id === entry.id));
     setInstalling(entryKey(entry));
     setError(null);
     const controller = new AbortController();
@@ -1146,7 +1166,7 @@ export function StoreApp() {
       const files = await fetchStorePackage(live.request, target, controller.signal);
       await importPackage(live.request, files, browserProfile().id, controller.signal, "store");
       window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
-      showToast({ title: entry.title, message: t("store.installed"), variant: "success" });
+      showToast({ title: entry.title, message: updating ? t("store.updated") : t("store.installed"), variant: "success" });
     } catch (failure) {
       if (failure instanceof UntrustedCertificateError) {
         setCertificate({ host: failure.host, fingerprint: failure.fingerprint, sourceName: entry.sourceName });
@@ -1154,7 +1174,9 @@ export function StoreApp() {
         const existing = catalog.apps.find((app) => app.id === entry.id);
         setError(release && existing && release.version !== existing.version
           ? t("store.versionInstallFailed", { title: entry.title, version: release.version })
-          : t("store.installFailed", { title: entry.title }));
+          : updating
+            ? t("store.updateFailed", { title: entry.title })
+            : t("store.installFailed", { title: entry.title }));
       }
     } finally {
       setInstalling(null);
