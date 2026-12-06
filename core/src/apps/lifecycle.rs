@@ -29,6 +29,11 @@ pub enum AppLifecycleError {
     InstalledAppConflict(InstalledAppRegistryError),
     PlatformRegistrationConflict(PlatformRegistrarError),
     InstallationNotFound,
+    UpdateIdentityMismatch,
+    UpdateVersionNotNewer,
+    UpdateRuntimeKindChanged,
+    UpdateDatabasesChanged,
+    UpdateOidcChanged,
 }
 
 impl AppLifecycle {
@@ -115,6 +120,74 @@ impl AppLifecycle {
         Ok(app)
     }
 
+    /// Replaces one installed app with a newer manifest while preserving its
+    /// installation identity, grants and private data.
+    pub fn update(
+        &self,
+        manifest: AppManifest,
+        installation_id: &InstallationId,
+        state: &mut PlatformState,
+    ) -> Result<InstalledApp, AppLifecycleError> {
+        let previous = state
+            .installed_apps()
+            .get_by_installation_id(installation_id)
+            .cloned()
+            .ok_or(AppLifecycleError::InstallationNotFound)?;
+
+        if manifest.app_id() != previous.identity().app_id()
+            || manifest.publisher_id() != previous.identity().publisher_id()
+        {
+            return Err(AppLifecycleError::UpdateIdentityMismatch);
+        }
+
+        if manifest.version() <= previous.manifest().version() {
+            return Err(AppLifecycleError::UpdateVersionNotNewer);
+        }
+
+        if manifest.runtime().kind() != previous.manifest().runtime().kind() {
+            return Err(AppLifecycleError::UpdateRuntimeKindChanged);
+        }
+
+        if manifest.databases() != previous.manifest().databases() {
+            return Err(AppLifecycleError::UpdateDatabasesChanged);
+        }
+
+        if manifest.oidc_client() != previous.manifest().oidc_client() {
+            return Err(AppLifecycleError::UpdateOidcChanged);
+        }
+
+        let app = InstalledApp::restore(previous.identity().clone(), manifest, &self.validator)
+            .map_err(AppLifecycleError::InvalidApp)?;
+        let registration = PlatformRegistration::prepare(&app)
+            .map_err(AppLifecycleError::RegistrationPreparationFailed)?;
+
+        let mut staged = state.clone();
+        self.registrar.apply_deregistration(&previous, &mut staged);
+        staged
+            .installed_apps_mut()
+            .remove(installation_id)
+            .ok_or(AppLifecycleError::InstallationNotFound)?;
+
+        staged
+            .installed_apps()
+            .can_register(&app)
+            .map_err(AppLifecycleError::InstalledAppConflict)?;
+        self.registrar
+            .can_register(&registration, &staged)
+            .map_err(AppLifecycleError::PlatformRegistrationConflict)?;
+
+        staged
+            .installed_apps_mut()
+            .register(app.clone())
+            .map_err(AppLifecycleError::InstalledAppConflict)?;
+        self.registrar
+            .apply_registration(&registration, &mut staged)
+            .map_err(AppLifecycleError::PlatformRegistrationConflict)?;
+
+        *state = staged;
+        Ok(app)
+    }
+
     pub fn uninstall(
         &self,
         installation_id: &InstallationId,
@@ -196,6 +269,24 @@ impl fmt::Display for AppLifecycleError {
             Self::InstallationNotFound => {
                 write!(f, "app installation was not found")
             }
+            Self::UpdateIdentityMismatch => {
+                write!(f, "app update changes the app or publisher identity")
+            }
+            Self::UpdateVersionNotNewer => {
+                write!(
+                    f,
+                    "app update version must be newer than the installed version"
+                )
+            }
+            Self::UpdateRuntimeKindChanged => {
+                write!(f, "app update cannot change the runtime kind")
+            }
+            Self::UpdateDatabasesChanged => {
+                write!(f, "app update cannot change database declarations")
+            }
+            Self::UpdateOidcChanged => {
+                write!(f, "app update cannot change the OIDC client declaration")
+            }
         }
     }
 }
@@ -211,7 +302,12 @@ impl Error for AppLifecycleError {
 
             Self::PlatformRegistrationConflict(error) => Some(error),
 
-            Self::InstallationNotFound => None,
+            Self::InstallationNotFound
+            | Self::UpdateIdentityMismatch
+            | Self::UpdateVersionNotNewer
+            | Self::UpdateRuntimeKindChanged
+            | Self::UpdateDatabasesChanged
+            | Self::UpdateOidcChanged => None,
         }
     }
 }
@@ -241,10 +337,14 @@ mod tests {
     }
 
     fn manifest() -> AppManifest {
+        manifest_at(AppVersion::new(1, 0, 0))
+    }
+
+    fn manifest_at(version: AppVersion) -> AppManifest {
         let mut manifest = AppManifest::new(
             AppId::parse("com.rumahl.notes").unwrap(),
             PublisherId::parse("com.rumahl").unwrap(),
-            AppVersion::new(1, 0, 0),
+            version,
             "Notes",
             web_runtime(),
         )
@@ -317,6 +417,109 @@ mod tests {
                 .get_by_installation_id(app.installation_id())
                 .is_some()
         );
+    }
+
+    #[test]
+    fn updates_app_in_place_and_keeps_installation_identity() {
+        let lifecycle = AppLifecycle::new();
+        let mut state = PlatformState::new();
+        let installed = lifecycle.install(manifest(), &mut state).unwrap();
+        let installation_id = *installed.installation_id();
+
+        let updated = lifecycle
+            .update(
+                manifest_at(AppVersion::new(1, 1, 0)),
+                &installation_id,
+                &mut state,
+            )
+            .unwrap();
+
+        assert_eq!(updated.installation_id(), &installation_id);
+        assert_eq!(updated.manifest().version(), &AppVersion::new(1, 1, 0));
+        assert_eq!(state.installed_apps().len(), 1);
+        assert_eq!(
+            state
+                .installed_apps()
+                .get_by_installation_id(&installation_id)
+                .unwrap()
+                .manifest()
+                .version(),
+            &AppVersion::new(1, 1, 0)
+        );
+        assert_eq!(state.capability_registry().len(), 1);
+        assert_eq!(state.contribution_registry().len(), 2);
+        assert_eq!(state.database_registry().len(), 1);
+    }
+
+    #[test]
+    fn rejects_update_without_a_newer_version() {
+        let lifecycle = AppLifecycle::new();
+        let mut state = PlatformState::new();
+        let installed = lifecycle.install(manifest(), &mut state).unwrap();
+        let installation_id = *installed.installation_id();
+
+        assert_eq!(
+            lifecycle
+                .update(manifest(), &installation_id, &mut state)
+                .unwrap_err(),
+            AppLifecycleError::UpdateVersionNotNewer
+        );
+        assert_eq!(
+            lifecycle
+                .update(
+                    manifest_at(AppVersion::new(0, 9, 0)),
+                    &installation_id,
+                    &mut state,
+                )
+                .unwrap_err(),
+            AppLifecycleError::UpdateVersionNotNewer
+        );
+        assert_eq!(state.installed_apps().len(), 1);
+    }
+
+    #[test]
+    fn rejects_update_with_changed_publisher() {
+        let lifecycle = AppLifecycle::new();
+        let mut state = PlatformState::new();
+        let installed = lifecycle.install(manifest(), &mut state).unwrap();
+        let installation_id = *installed.installation_id();
+        let mut next = manifest_at(AppVersion::new(1, 1, 0));
+        next = AppManifest::new(
+            AppId::parse("com.rumahl.notes").unwrap(),
+            PublisherId::parse("com.example").unwrap(),
+            AppVersion::new(1, 1, 0),
+            next.display_name(),
+            web_runtime(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            lifecycle
+                .update(next, &installation_id, &mut state)
+                .unwrap_err(),
+            AppLifecycleError::UpdateIdentityMismatch
+        );
+    }
+
+    #[test]
+    fn rejects_update_with_changed_database_declarations() {
+        let lifecycle = AppLifecycle::new();
+        let mut state = PlatformState::new();
+        let installed = lifecycle.install(manifest(), &mut state).unwrap();
+        let installation_id = *installed.installation_id();
+        let mut next = manifest_at(AppVersion::new(1, 1, 0));
+        next.add_database(AppDatabaseDeclaration::new(
+            AppDatabaseId::parse("secondary").unwrap(),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            lifecycle
+                .update(next, &installation_id, &mut state)
+                .unwrap_err(),
+            AppLifecycleError::UpdateDatabasesChanged
+        );
+        assert_eq!(state.installed_apps().len(), 1);
     }
 
     #[test]

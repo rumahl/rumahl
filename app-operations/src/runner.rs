@@ -6,7 +6,7 @@ use rumahl_core::{
     AppOperationError, AppOperationId, AppOperationKind, AppOperationPhase, AppOperationRepository,
     AppOperationResource, AppOperationResourceState, AppRuntimeProvider, Identity,
     InMemoryGrantStore, InstallationId, InstalledApp, PlatformSnapshot, PlatformSnapshotRepository,
-    PlatformState, SecretStore, UnixTimestamp, UnixTimestampError,
+    PlatformState, RuntimeKind, RuntimeLifecycle, SecretStore, UnixTimestamp, UnixTimestampError,
 };
 use rumahl_oidc_provider::{
     InstalledAppOriginResolver, OidcClientProvisioningError, OidcClientRegistrar,
@@ -19,6 +19,12 @@ type BoxedError = Box<dyn Error + Send + Sync + 'static>;
 
 #[derive(Debug, Clone)]
 pub struct AppInstallResult {
+    operation_id: AppOperationId,
+    app: InstalledApp,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppUpdateResult {
     operation_id: AppOperationId,
     app: InstalledApp,
 }
@@ -62,6 +68,8 @@ pub enum AppOperationRunnerError {
         state: AppOperationResourceState,
     },
     RecoveredTargetMismatch(AppOperationId),
+    PreviousTargetMissing(InstallationId),
+    RuntimeUnhealthy(InstallationId),
 }
 
 /// Executes and resumes durable app install and uninstall plans.
@@ -136,6 +144,69 @@ where
         self.apply_install(operation, staged, state, grant_store)?;
 
         Ok(AppInstallResult { operation_id, app })
+    }
+
+    pub fn update(
+        &self,
+        manifest: AppManifest,
+        installation_id: &InstallationId,
+        state: &mut PlatformState,
+        grant_store: &mut InMemoryGrantStore,
+    ) -> Result<AppUpdateResult, AppOperationRunnerError> {
+        let mut staged = state.clone();
+        let app = self
+            .lifecycle
+            .update(manifest, installation_id, &mut staged)
+            .map_err(AppOperationRunnerError::AppLifecycle)?;
+        let started_at = UnixTimestamp::now().map_err(AppOperationRunnerError::Clock)?;
+        let operation = AppOperation::for_app(&app, AppOperationKind::Update, started_at)
+            .map_err(AppOperationRunnerError::Operation)?;
+        let operation_id = *operation.id();
+
+        self.journal
+            .create(&operation)
+            .map_err(|error| AppOperationRunnerError::Journal(Box::new(error)))?;
+        match self.apply_update(operation, staged, state, grant_store) {
+            Ok(()) => Ok(AppUpdateResult { operation_id, app }),
+            Err(error) => {
+                if matches!(error, AppOperationRunnerError::RuntimeUnhealthy(_)) {
+                    self.compensate_update(&operation_id, state, grant_store)?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn compensate_update(
+        &self,
+        operation_id: &AppOperationId,
+        state: &mut PlatformState,
+        grant_store: &mut InMemoryGrantStore,
+    ) -> Result<(), AppOperationRunnerError> {
+        let mut operation = self
+            .journal
+            .find(operation_id)
+            .map_err(|error| AppOperationRunnerError::Journal(Box::new(error)))?
+            .ok_or(AppOperationRunnerError::OperationNotFound(*operation_id))?;
+
+        if operation.kind() != AppOperationKind::Update {
+            return Err(AppOperationRunnerError::UnsupportedOperationKind(
+                operation.kind(),
+            ));
+        }
+        match operation.phase() {
+            AppOperationPhase::Applying => {
+                let at = transition_time(&operation)?;
+                operation
+                    .begin_compensation(at)
+                    .map_err(AppOperationRunnerError::Operation)?;
+                self.store_transition(&operation)?;
+            }
+            AppOperationPhase::Compensating => {}
+            phase => return Err(AppOperationRunnerError::UnsupportedOperationPhase(phase)),
+        }
+
+        self.compensate_update_operation(operation, state, grant_store)
     }
 
     pub fn uninstall(
@@ -237,10 +308,14 @@ where
                     )?;
                     committed += 1;
                 }
-                (AppOperationKind::Update, _) => {
-                    return Err(AppOperationRunnerError::UnsupportedOperationKind(
-                        AppOperationKind::Update,
-                    ));
+                (AppOperationKind::Update, AppOperationPhase::Applying) => {
+                    let staged = self.stage_update_target(&operation, state)?;
+                    self.apply_update(operation, staged, state, grant_store)?;
+                    committed += 1;
+                }
+                (AppOperationKind::Update, AppOperationPhase::Compensating) => {
+                    self.compensate_update_operation(operation, state, grant_store)?;
+                    compensated += 1;
                 }
                 (_, phase) => {
                     return Err(AppOperationRunnerError::UnsupportedOperationPhase(phase));
@@ -284,6 +359,304 @@ where
         }
 
         Ok(staged)
+    }
+
+    fn stage_update_target(
+        &self,
+        operation: &AppOperation,
+        state: &PlatformState,
+    ) -> Result<PlatformState, AppOperationRunnerError> {
+        let target = operation
+            .target_app()
+            .ok_or_else(|| AppOperationRunnerError::MissingOperationTarget(*operation.id()))?;
+        let app = target.installed_app();
+        let mut staged = state.clone();
+
+        match staged
+            .installed_apps()
+            .get_by_installation_id(app.installation_id())
+        {
+            Some(existing) if existing == app => {}
+            Some(_) => {
+                let updated = self
+                    .lifecycle
+                    .update(app.manifest().clone(), app.installation_id(), &mut staged)
+                    .map_err(AppOperationRunnerError::AppLifecycle)?;
+                if &updated != app {
+                    return Err(AppOperationRunnerError::RecoveredTargetMismatch(
+                        *operation.id(),
+                    ));
+                }
+            }
+            None => {
+                return Err(AppOperationRunnerError::PreviousTargetMissing(
+                    *app.installation_id(),
+                ));
+            }
+        }
+
+        Ok(staged)
+    }
+
+    fn apply_update(
+        &self,
+        mut operation: AppOperation,
+        staged: PlatformState,
+        live: &mut PlatformState,
+        grant_store: &InMemoryGrantStore,
+    ) -> Result<(), AppOperationRunnerError> {
+        let app = operation
+            .target_app()
+            .ok_or_else(|| AppOperationRunnerError::MissingOperationTarget(*operation.id()))?
+            .installed_app()
+            .clone();
+        self.validate_operation_plan(&operation, &app)?;
+        let steps = operation.steps().to_vec();
+
+        for step in steps {
+            match step.state() {
+                AppOperationResourceState::Applied => continue,
+                AppOperationResourceState::Pending => {
+                    let at = transition_time(&operation)?;
+                    operation
+                        .begin_resource(step.resource(), at)
+                        .map_err(AppOperationRunnerError::Operation)?;
+                    self.store_transition(&operation)?;
+                }
+                AppOperationResourceState::Applying => {}
+                state => {
+                    return Err(AppOperationRunnerError::UnexpectedResourceState {
+                        resource: step.resource(),
+                        state,
+                    });
+                }
+            }
+
+            self.apply_update_resource(&operation, step.resource(), &app, &staged, grant_store)?;
+
+            let at = transition_time(&operation)?;
+            operation
+                .complete_resource(step.resource(), at)
+                .map_err(AppOperationRunnerError::Operation)?;
+            self.store_transition(&operation)?;
+        }
+
+        let at = transition_time(&operation)?;
+        operation
+            .commit(at)
+            .map_err(AppOperationRunnerError::Operation)?;
+        self.store_transition(&operation)?;
+        *live = staged;
+
+        // Cleanup is outside the durable journal; the new version is already
+        // committed, so a failed cleanup must not roll the update back.
+        let _ = self.database_provider.finish_update(app.installation_id());
+
+        Ok(())
+    }
+
+    fn compensate_update_operation(
+        &self,
+        mut operation: AppOperation,
+        live_state: &mut PlatformState,
+        _live_grants: &mut InMemoryGrantStore,
+    ) -> Result<(), AppOperationRunnerError> {
+        let app = operation
+            .target_app()
+            .ok_or_else(|| AppOperationRunnerError::MissingOperationTarget(*operation.id()))?
+            .installed_app()
+            .clone();
+        self.validate_operation_plan(&operation, &app)?;
+        let previous = live_state
+            .installed_apps()
+            .get_by_installation_id(app.installation_id())
+            .cloned()
+            .ok_or(AppOperationRunnerError::PreviousTargetMissing(
+                *app.installation_id(),
+            ))?;
+        let steps = operation.steps().iter().rev().cloned().collect::<Vec<_>>();
+
+        for step in steps {
+            match step.state() {
+                AppOperationResourceState::Pending | AppOperationResourceState::Compensated => {
+                    continue;
+                }
+                AppOperationResourceState::CompensationPending => {
+                    let at = transition_time(&operation)?;
+                    operation
+                        .begin_resource_compensation(step.resource(), at)
+                        .map_err(AppOperationRunnerError::Operation)?;
+                    self.store_transition(&operation)?;
+                }
+                AppOperationResourceState::Compensating => {}
+                state => {
+                    return Err(AppOperationRunnerError::UnexpectedResourceState {
+                        resource: step.resource(),
+                        state,
+                    });
+                }
+            }
+
+            self.compensate_update_resource(step.resource(), &app, &previous, live_state)?;
+
+            let at = transition_time(&operation)?;
+            operation
+                .complete_resource_compensation(step.resource(), at)
+                .map_err(AppOperationRunnerError::Operation)?;
+            self.store_transition(&operation)?;
+        }
+
+        let at = transition_time(&operation)?;
+        operation
+            .finish_compensation(at)
+            .map_err(AppOperationRunnerError::Operation)?;
+        self.store_transition(&operation)?;
+
+        Ok(())
+    }
+
+    fn apply_update_resource(
+        &self,
+        operation: &AppOperation,
+        resource: AppOperationResource,
+        app: &InstalledApp,
+        staged: &PlatformState,
+        grant_store: &InMemoryGrantStore,
+    ) -> Result<(), AppOperationRunnerError> {
+        match resource {
+            AppOperationResource::AppDatabases => {
+                self.database_provider
+                    .backup_for_update(app.installation_id())
+                    .map_err(|error| AppOperationRunnerError::DatabaseProvider(Box::new(error)))?;
+                let bindings = staged
+                    .database_registry()
+                    .databases_for_owner(app.identity())
+                    .into_iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                self.database_provider
+                    .provision_installation(&bindings)
+                    .map_err(|error| AppOperationRunnerError::DatabaseProvider(Box::new(error)))
+            }
+            AppOperationResource::RuntimeInstance => {
+                // The previous runtime must be stopped before its replacement
+                // is prepared. Deactivation is idempotent for an absent or
+                // already stopped runtime.
+                self.runtime_provider
+                    .deactivate_installation(app.installation_id())
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))?;
+                self.runtime_provider
+                    .remove_installation(app.installation_id())
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))?;
+                self.runtime_provider
+                    .prepare_installation(app)
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))
+            }
+            AppOperationResource::OidcClient => {
+                let registration = self
+                    .oidc_registrar
+                    .register_or_recover_installed_app(
+                        staged,
+                        app.installation_id(),
+                        operation.started_at(),
+                        &self.secret_store,
+                    )
+                    .map_err(|error: OidcClientProvisioningError<_, _, _>| {
+                        AppOperationRunnerError::OidcProvisioning(Box::new(error))
+                    })?;
+
+                if let Some(registration) = registration
+                    && let Some(secret) = registration.client_secret()
+                {
+                    self.runtime_secrets
+                        .deliver_oidc_client_secret(
+                            operation.id(),
+                            app,
+                            registration.client().client_id(),
+                            secret,
+                        )
+                        .map_err(|error| {
+                            AppOperationRunnerError::RuntimeSecretDelivery(Box::new(error))
+                        })?;
+                }
+
+                Ok(())
+            }
+            AppOperationResource::RuntimeActivation => {
+                self.runtime_provider
+                    .activate_installation(app)
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))?;
+                let needs_probe = app.manifest().runtime().kind() != RuntimeKind::Web
+                    && activates_at_install(app);
+                if needs_probe {
+                    let healthy = self.runtime_provider.health_check(app).map_err(|error| {
+                        AppOperationRunnerError::RuntimeProvider(Box::new(error))
+                    })?;
+                    if !healthy {
+                        return Err(AppOperationRunnerError::RuntimeUnhealthy(
+                            *app.installation_id(),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            AppOperationResource::PlatformSnapshot => self
+                .snapshot_repository
+                .store(&PlatformSnapshot::capture(staged, grant_store))
+                .map_err(|error| AppOperationRunnerError::SnapshotRepository(Box::new(error))),
+        }
+    }
+
+    fn compensate_update_resource(
+        &self,
+        resource: AppOperationResource,
+        app: &InstalledApp,
+        previous: &InstalledApp,
+        live_state: &PlatformState,
+    ) -> Result<(), AppOperationRunnerError> {
+        match resource {
+            AppOperationResource::AppDatabases => {
+                self.database_provider
+                    .restore_after_failed_update(app.installation_id())
+                    .map_err(|error| AppOperationRunnerError::DatabaseProvider(Box::new(error)))?;
+                let bindings = live_state
+                    .database_registry()
+                    .databases_for_owner(previous.identity())
+                    .into_iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                self.database_provider
+                    .provision_installation(&bindings)
+                    .map_err(|error| AppOperationRunnerError::DatabaseProvider(Box::new(error)))
+            }
+            AppOperationResource::RuntimeInstance => {
+                self.runtime_provider
+                    .remove_installation(app.installation_id())
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))?;
+                self.runtime_provider
+                    .prepare_installation(previous)
+                    .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))?;
+                if activates_at_install(previous) {
+                    self.runtime_provider
+                        .activate_installation(previous)
+                        .map_err(|error| {
+                            AppOperationRunnerError::RuntimeProvider(Box::new(error))
+                        })?;
+                }
+                Ok(())
+            }
+            AppOperationResource::OidcClient => {
+                // The update policy keeps the OIDC declaration stable; the
+                // existing client is reused, so there is nothing to undo.
+                Ok(())
+            }
+            AppOperationResource::RuntimeActivation => self
+                .runtime_provider
+                .deactivate_installation(app.installation_id())
+                .map(|_| ())
+                .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error))),
+            AppOperationResource::PlatformSnapshot => Ok(()),
+        }
     }
 
     fn apply_install(
@@ -738,6 +1111,16 @@ impl AppInstallResult {
     }
 }
 
+impl AppUpdateResult {
+    pub fn operation_id(&self) -> &AppOperationId {
+        &self.operation_id
+    }
+
+    pub fn app(&self) -> &InstalledApp {
+        &self.app
+    }
+}
+
 impl AppUninstallResult {
     pub fn operation_id(&self) -> &AppOperationId {
         &self.operation_id
@@ -760,6 +1143,11 @@ impl AppOperationRecoveryReport {
     pub fn compensated(&self) -> usize {
         self.compensated
     }
+}
+
+fn activates_at_install(app: &InstalledApp) -> bool {
+    !(app.manifest().runtime().kind() == RuntimeKind::Container
+        && app.manifest().lifecycle() == RuntimeLifecycle::OnDemand)
 }
 
 fn transition_time(operation: &AppOperation) -> Result<UnixTimestamp, AppOperationRunnerError> {
@@ -808,6 +1196,15 @@ impl fmt::Display for AppOperationRunnerError {
                     "recovered app operation {id} conflicts with live platform state"
                 )
             }
+            Self::PreviousTargetMissing(id) => {
+                write!(f, "app update cannot find the previous installation {id}")
+            }
+            Self::RuntimeUnhealthy(id) => {
+                write!(
+                    f,
+                    "app runtime {id} did not become healthy after activation"
+                )
+            }
         }
     }
 }
@@ -830,7 +1227,9 @@ impl Error for AppOperationRunnerError {
             | Self::UnsupportedOperationKind(_)
             | Self::UnsupportedOperationPhase(_)
             | Self::UnexpectedResourceState { .. }
-            | Self::RecoveredTargetMismatch(_) => None,
+            | Self::RecoveredTargetMismatch(_)
+            | Self::PreviousTargetMissing(_)
+            | Self::RuntimeUnhealthy(_) => None,
         }
     }
 }
@@ -921,6 +1320,9 @@ mod tests {
     #[derive(Default)]
     struct MemoryDatabaseProvider {
         provisioned: RefCell<Vec<InstallationId>>,
+        backups: RefCell<Vec<InstallationId>>,
+        restores: RefCell<Vec<InstallationId>>,
+        finishes: RefCell<Vec<InstallationId>>,
     }
 
     impl AppDatabaseProvider for MemoryDatabaseProvider {
@@ -974,18 +1376,41 @@ mod tests {
         ) -> Result<bool, Self::Error> {
             Ok(false)
         }
+
+        fn backup_for_update(&self, installation_id: &InstallationId) -> Result<bool, Self::Error> {
+            self.backups.borrow_mut().push(*installation_id);
+            Ok(true)
+        }
+
+        fn restore_after_failed_update(
+            &self,
+            installation_id: &InstallationId,
+        ) -> Result<bool, Self::Error> {
+            self.restores.borrow_mut().push(*installation_id);
+            Ok(true)
+        }
+
+        fn finish_update(&self, installation_id: &InstallationId) -> Result<bool, Self::Error> {
+            self.finishes.borrow_mut().push(*installation_id);
+            Ok(true)
+        }
     }
 
     #[derive(Default)]
     struct MemoryRuntimeProvider {
         runtimes: RefCell<Vec<(InstalledApp, AppRuntimeInstallationState)>>,
         trace: Rc<RefCell<Vec<&'static str>>>,
+        fail_next_prepare: Cell<bool>,
+        fail_health: Cell<bool>,
     }
 
     impl AppRuntimeProvider for MemoryRuntimeProvider {
         type Error = TestError;
 
         fn prepare_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
+            if self.fail_next_prepare.replace(false) {
+                return Err(TestError("prepare failed"));
+            }
             self.trace.borrow_mut().push("runtime-prepared");
             let mut runtimes = self.runtimes.borrow_mut();
             if let Some((existing, _)) = runtimes
@@ -1046,6 +1471,10 @@ mod tests {
                 return Ok(true);
             }
             Ok(false)
+        }
+
+        fn health_check(&self, _app: &InstalledApp) -> Result<bool, Self::Error> {
+            Ok(!self.fail_health.get())
         }
 
         fn remove_installation(
@@ -1285,6 +1714,8 @@ mod tests {
             MemoryRuntimeProvider {
                 runtimes: RefCell::new(Vec::new()),
                 trace: Rc::clone(&trace),
+                fail_next_prepare: Cell::new(false),
+                fail_health: Cell::new(false),
             },
             MemoryRuntimeSecrets {
                 fail_next: Cell::new(false),
@@ -1306,6 +1737,10 @@ mod tests {
     }
 
     fn container_manifest() -> AppManifest {
+        container_manifest_at(AppVersion::new(1, 0, 0))
+    }
+
+    fn container_manifest_at(version: AppVersion) -> AppManifest {
         let mut runtime = RuntimeDescriptor::container();
         runtime
             .add_entrypoint(RuntimeEntrypoint::container_artifact(
@@ -1322,7 +1757,7 @@ mod tests {
         let mut manifest = AppManifest::new(
             AppId::parse("com.rumahl.cloud").unwrap(),
             PublisherId::parse("com.rumahl").unwrap(),
-            AppVersion::new(1, 0, 0),
+            version,
             "Cloud",
             runtime,
         )
@@ -1412,6 +1847,180 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn updates_container_in_place_and_keeps_installation_identity() {
+        let runner = runner();
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let first = runner
+            .install(container_manifest(), &mut state, &grants)
+            .unwrap();
+        let installation_id = *first.app().installation_id();
+
+        let updated = runner
+            .update(
+                container_manifest_at(AppVersion::new(1, 1, 0)),
+                &installation_id,
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+
+        assert_eq!(updated.app().installation_id(), &installation_id);
+        assert_eq!(state.installed_apps().len(), 1);
+        assert_eq!(
+            state
+                .installed_apps()
+                .get_by_installation_id(&installation_id)
+                .unwrap()
+                .manifest()
+                .version(),
+            &AppVersion::new(1, 1, 0)
+        );
+        assert_eq!(
+            runner
+                .runtime_provider()
+                .installation_state(&installation_id)
+                .unwrap(),
+            AppRuntimeInstallationState::Active
+        );
+        assert_eq!(
+            runner
+                .journal()
+                .find(updated.operation_id())
+                .unwrap()
+                .unwrap()
+                .phase(),
+            AppOperationPhase::Committed
+        );
+        assert_eq!(runner.database_provider().backups.borrow().len(), 1);
+        assert_eq!(runner.database_provider().finishes.borrow().len(), 1);
+        assert_eq!(
+            runner
+                .snapshot_repository()
+                .load()
+                .unwrap()
+                .unwrap()
+                .installed_apps()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn update_health_failure_restores_previous_runtime_and_database() {
+        let runner = runner();
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let first = runner
+            .install(container_manifest(), &mut state, &grants)
+            .unwrap();
+        let installation_id = *first.app().installation_id();
+        runner.runtime_provider().fail_health.set(true);
+
+        let error = runner
+            .update(
+                container_manifest_at(AppVersion::new(1, 1, 0)),
+                &installation_id,
+                &mut state,
+                &mut grants,
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AppOperationRunnerError::RuntimeUnhealthy(id) if id == installation_id
+        ));
+        assert_eq!(
+            state
+                .installed_apps()
+                .get_by_installation_id(&installation_id)
+                .unwrap()
+                .manifest()
+                .version(),
+            &AppVersion::new(1, 0, 0)
+        );
+        assert_eq!(
+            runner
+                .runtime_provider()
+                .installation_state(&installation_id)
+                .unwrap(),
+            AppRuntimeInstallationState::Active
+        );
+        let runtimes = runner.runtime_provider().runtimes.borrow();
+        assert_eq!(
+            runtimes[0].0.manifest().version(),
+            &AppVersion::new(1, 0, 0)
+        );
+        drop(runtimes);
+        assert_eq!(runner.database_provider().restores.borrow().len(), 1);
+        let operations = runner.journal().list_incomplete().unwrap();
+        assert!(operations.is_empty());
+        assert_eq!(
+            runner
+                .journal()
+                .find(first.operation_id())
+                .unwrap()
+                .unwrap()
+                .phase(),
+            AppOperationPhase::Committed
+        );
+    }
+
+    #[test]
+    fn update_resumes_after_a_failed_runtime_prepare() {
+        let runner = runner();
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let first = runner
+            .install(container_manifest(), &mut state, &grants)
+            .unwrap();
+        let installation_id = *first.app().installation_id();
+        runner.runtime_provider().fail_next_prepare.set(true);
+
+        let error = runner
+            .update(
+                container_manifest_at(AppVersion::new(1, 1, 0)),
+                &installation_id,
+                &mut state,
+                &mut grants,
+            )
+            .unwrap_err();
+        assert!(matches!(error, AppOperationRunnerError::RuntimeProvider(_)));
+        assert_eq!(
+            state
+                .installed_apps()
+                .get_by_installation_id(&installation_id)
+                .unwrap()
+                .manifest()
+                .version(),
+            &AppVersion::new(1, 0, 0)
+        );
+        assert_eq!(runner.journal().list_incomplete().unwrap().len(), 1);
+
+        let report = runner.recover_incomplete(&mut state, &mut grants).unwrap();
+
+        assert_eq!(report.resumed(), 1);
+        assert_eq!(report.committed(), 1);
+        assert_eq!(
+            state
+                .installed_apps()
+                .get_by_installation_id(&installation_id)
+                .unwrap()
+                .manifest()
+                .version(),
+            &AppVersion::new(1, 1, 0)
+        );
+        assert_eq!(
+            runner
+                .runtime_provider()
+                .installation_state(&installation_id)
+                .unwrap(),
+            AppRuntimeInstallationState::Active
+        );
+        assert!(runner.journal().list_incomplete().unwrap().is_empty());
     }
 
     #[test]

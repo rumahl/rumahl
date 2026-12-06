@@ -1,11 +1,13 @@
 # App resource operations
 
-Status: durable operation state machine, SQLite journal, restart-safe install
-and uninstall execution, resumable install compensation, authenticated
-Buildroot runtime-provider channel, a replaceable hardened Docker target, an
-independently restarted runtime-supervisor process with installation-bound
-runtime-secret materialization, and signed package verification/import behind
-the image resolver implemented. Update execution remains to be connected.
+Status: durable operation state machine, SQLite journal, restart-safe install,
+update and uninstall execution, resumable install/update compensation,
+authenticated Buildroot runtime-provider channel, a replaceable hardened Docker
+target, an independently restarted runtime-supervisor process with
+installation-bound runtime-secret materialization, and signed package
+verification/import behind the image resolver implemented. Static web packages
+update in place; container and native package updates remain closed until their
+staged artifacts are versioned.
 
 ## Purpose
 
@@ -47,9 +49,40 @@ removed snapshot. Install compensation naturally performs the equivalent work
 in reverse install order.
 
 The same journal model supports install, update, and uninstall operations.
-Execution policy remains operation-specific: an install can compensate on a
-terminal provider failure, while a security-sensitive uninstall normally
-continues forward until data access is retained and credentials are revoked.
+Execution policy remains operation-specific: an install or update can
+compensate on a terminal provider failure, while a security-sensitive uninstall
+normally continues forward until data access is retained and credentials are
+revoked.
+
+## Updates
+
+An update keeps the installation identity, grants and private data. It is
+accepted only when the new manifest:
+
+- declares the same app id and publisher id;
+- has a strictly newer `major.minor.patch` version;
+- keeps the same runtime kind;
+- leaves the database declarations and the OIDC client declaration unchanged.
+
+The update plan follows the install order. The runtime step first deactivates
+and removes the previous runtime, then prepares the new one. The database step
+copies the active application databases aside before it verifies the new
+bindings. After activation, the runner probes the runtime provider's health.
+The platform snapshot stays the final step.
+
+A health failure, or an explicit `compensate_update`, reverses the touched
+steps in plan order: deactivate the new runtime, remove it, restore the previous
+runtime, restore the database backup, and keep the previous live platform
+state. Recovery replays an interrupted update forward and an interrupted
+update compensation in reverse; the previous app remains in the durable
+snapshot until the new snapshot commits.
+
+Static web packages are imported through `install_or_update`: when the catalog
+already installed the app id, the importer replaces the installation-scoped
+asset tree atomically after the update commits. Container and native updates
+are rejected with a dedicated error until the image/artifact handoff carries
+the app version, so a rollback can never restart an old version on a new
+artifact.
 
 ## Crash-visible states
 
@@ -147,10 +180,12 @@ interrupted compensation.
 
 ## Remaining integration
 
-- update execution with version validation, database migration/backup, health
-  checks, and rollback;
-- the higher-level policy that classifies an install failure as retryable or
-  terminal before invoking compensation;
+- versioned container image and native artifact handoff, so container/native
+  updates can be enabled with the same rollback guarantees as web updates;
+- database schema migration policy for manifests that change database
+  declarations (updates currently require unchanged declarations);
+- the higher-level policy that classifies an install or update failure as
+  retryable or terminal before invoking compensation;
 - audit events without secrets, credentials, or database queries.
 
 Provider-specific credentials, filesystem paths, and connection types remain

@@ -42,6 +42,13 @@ pub trait AppRuntimeProvider {
     /// Removes a stopped/prepared runtime. An absent runtime is an idempotent
     /// no-op; implementations must reject removal of an active runtime.
     fn remove_installation(&self, installation_id: &InstallationId) -> Result<bool, Self::Error>;
+
+    /// Confirms that a freshly activated runtime is ready for traffic. The
+    /// default checks the provider's own installation state; providers with a
+    /// deeper probe may override it.
+    fn health_check(&self, app: &InstalledApp) -> Result<bool, Self::Error> {
+        Ok(self.installation_state(app.installation_id())? == AppRuntimeInstallationState::Active)
+    }
 }
 
 /// Lets one provider be shared by several adapters (for example one per
@@ -73,5 +80,9 @@ impl<P: AppRuntimeProvider> AppRuntimeProvider for Arc<P> {
 
     fn remove_installation(&self, installation_id: &InstallationId) -> Result<bool, Self::Error> {
         (**self).remove_installation(installation_id)
+    }
+
+    fn health_check(&self, app: &InstalledApp) -> Result<bool, Self::Error> {
+        (**self).health_check(app)
     }
 }

@@ -14,6 +14,7 @@ use rusqlite::Connection;
 const ACTIVE_DIRECTORY: &str = "active";
 const RETAINED_DIRECTORY: &str = "retained";
 const STAGING_DIRECTORY: &str = ".staging";
+const UPDATE_DIRECTORY: &str = "updates";
 
 #[derive(Debug)]
 pub struct SqliteAppDatabaseProvider {
@@ -39,7 +40,12 @@ impl SqliteAppDatabaseProvider {
         let root = fs::canonicalize(root.as_ref()).map_err(SqliteAppDatabaseProviderError::Io)?;
         let provider = Self { root };
 
-        for directory in [ACTIVE_DIRECTORY, RETAINED_DIRECTORY, STAGING_DIRECTORY] {
+        for directory in [
+            ACTIVE_DIRECTORY,
+            RETAINED_DIRECTORY,
+            STAGING_DIRECTORY,
+            UPDATE_DIRECTORY,
+        ] {
             fs::create_dir_all(provider.root.join(directory))
                 .map_err(SqliteAppDatabaseProviderError::Io)?;
         }
@@ -279,6 +285,78 @@ impl AppDatabaseProvider for SqliteAppDatabaseProvider {
 
         Ok(true)
     }
+
+    fn backup_for_update(&self, installation_id: &InstallationId) -> Result<bool, Self::Error> {
+        let active = self.installation_directory(ACTIVE_DIRECTORY, installation_id);
+        if !active
+            .try_exists()
+            .map_err(SqliteAppDatabaseProviderError::Io)?
+        {
+            return Ok(false);
+        }
+
+        let backup = self.installation_directory(UPDATE_DIRECTORY, installation_id);
+        if backup
+            .try_exists()
+            .map_err(SqliteAppDatabaseProviderError::Io)?
+        {
+            fs::remove_dir_all(&backup).map_err(SqliteAppDatabaseProviderError::Io)?;
+        }
+        copy_directory(&active, &backup).map_err(SqliteAppDatabaseProviderError::Io)?;
+
+        Ok(true)
+    }
+
+    fn restore_after_failed_update(
+        &self,
+        installation_id: &InstallationId,
+    ) -> Result<bool, Self::Error> {
+        let backup = self.installation_directory(UPDATE_DIRECTORY, installation_id);
+        if !backup
+            .try_exists()
+            .map_err(SqliteAppDatabaseProviderError::Io)?
+        {
+            return Ok(false);
+        }
+
+        let active = self.installation_directory(ACTIVE_DIRECTORY, installation_id);
+        if active
+            .try_exists()
+            .map_err(SqliteAppDatabaseProviderError::Io)?
+        {
+            fs::remove_dir_all(&active).map_err(SqliteAppDatabaseProviderError::Io)?;
+        }
+        fs::rename(backup, active).map_err(SqliteAppDatabaseProviderError::Io)?;
+
+        Ok(true)
+    }
+
+    fn finish_update(&self, installation_id: &InstallationId) -> Result<bool, Self::Error> {
+        let backup = self.installation_directory(UPDATE_DIRECTORY, installation_id);
+        if !backup
+            .try_exists()
+            .map_err(SqliteAppDatabaseProviderError::Io)?
+        {
+            return Ok(false);
+        }
+        fs::remove_dir_all(backup).map_err(SqliteAppDatabaseProviderError::Io)?;
+        Ok(true)
+    }
+}
+
+fn copy_directory(source: &Path, target: &Path) -> io::Result<()> {
+    fs::create_dir(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let destination = target.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_directory(&entry.path(), &destination)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
 }
 
 impl fmt::Display for SqliteAppDatabaseProviderError {
@@ -425,6 +503,56 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM note", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
+
+        drop(restored);
+        drop(provider);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn backs_up_and_restores_database_files_for_updates() {
+        let root = provider_root("update-app-databases");
+        let provider = SqliteAppDatabaseProvider::open(&root).unwrap();
+        let owner = owner("com.rumahl.notes");
+        let primary = binding(&owner, "primary");
+        provider
+            .provision_installation(std::slice::from_ref(&primary))
+            .unwrap();
+        {
+            let connection = provider.access(&primary).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE note (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+                     INSERT INTO note (title) VALUES ('Before update');",
+                )
+                .unwrap();
+        }
+
+        assert!(provider.backup_for_update(owner.installation_id()).unwrap());
+        {
+            let connection = provider.access(&primary).unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO note (title) VALUES ('After update');
+                     DROP TABLE note;",
+                )
+                .unwrap();
+        }
+
+        assert!(
+            provider
+                .restore_after_failed_update(owner.installation_id())
+                .unwrap()
+        );
+        let restored = provider.access(&primary).unwrap();
+        let count: i64 = restored
+            .query_row("SELECT COUNT(*) FROM note", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+
+        assert!(provider.backup_for_update(owner.installation_id()).unwrap());
+        assert!(provider.finish_update(owner.installation_id()).unwrap());
+        assert!(!provider.finish_update(owner.installation_id()).unwrap());
 
         drop(restored);
         drop(provider);
