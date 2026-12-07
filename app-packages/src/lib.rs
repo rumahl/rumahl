@@ -27,6 +27,7 @@ mod verifier;
 pub use manifest::{
     MANIFEST_FILE, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES,
     PackageAppManifest, PackageFile, PackageManifest, PackageManifestError,
+    PackageServiceIsolation, PackageServiceProvider,
 };
 pub use publish::{
     PublishedAssets, WebAssetPublishError, WebAssetPublisher, WebAssetPublisherConfig,

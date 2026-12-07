@@ -459,6 +459,102 @@ impl ContainerUser {
     }
 }
 
+/// Whether an app can use a shared provider for this service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ContainerSharing {
+    /// The app may use a shared provider or install a private copy.
+    #[default]
+    Optional,
+    /// The app needs its own service and never uses a shared provider.
+    Unsupported,
+}
+
+impl ContainerSharing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Optional => "optional",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "optional" => Some(Self::Optional),
+            "unsupported" => Some(Self::Unsupported),
+            _ => None,
+        }
+    }
+}
+
+/// Environment variables that receive a shared provider's connection details.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContainerSharingEnv {
+    host: Option<ContainerEnvironmentName>,
+    port: Option<ContainerEnvironmentName>,
+    database: Option<ContainerEnvironmentName>,
+    user: Option<ContainerEnvironmentName>,
+    password: Option<ContainerEnvironmentName>,
+}
+
+impl ContainerSharingEnv {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_host(mut self, name: ContainerEnvironmentName) -> Self {
+        self.host = Some(name);
+        self
+    }
+
+    pub fn with_port(mut self, name: ContainerEnvironmentName) -> Self {
+        self.port = Some(name);
+        self
+    }
+
+    pub fn with_database(mut self, name: ContainerEnvironmentName) -> Self {
+        self.database = Some(name);
+        self
+    }
+
+    pub fn with_user(mut self, name: ContainerEnvironmentName) -> Self {
+        self.user = Some(name);
+        self
+    }
+
+    pub fn with_password(mut self, name: ContainerEnvironmentName) -> Self {
+        self.password = Some(name);
+        self
+    }
+
+    pub fn host(&self) -> Option<&ContainerEnvironmentName> {
+        self.host.as_ref()
+    }
+
+    pub fn port(&self) -> Option<&ContainerEnvironmentName> {
+        self.port.as_ref()
+    }
+
+    pub fn database(&self) -> Option<&ContainerEnvironmentName> {
+        self.database.as_ref()
+    }
+
+    pub fn user(&self) -> Option<&ContainerEnvironmentName> {
+        self.user.as_ref()
+    }
+
+    pub fn password(&self) -> Option<&ContainerEnvironmentName> {
+        self.password.as_ref()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.host.is_none()
+            && self.port.is_none()
+            && self.database.is_none()
+            && self.user.is_none()
+            && self.password.is_none()
+    }
+}
+
 /// One container in a signed container stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerService {
@@ -475,6 +571,9 @@ pub struct ContainerService {
     user: ContainerUser,
     read_only_rootfs: bool,
     command: Vec<String>,
+    service_kind: Option<RuntimeEntrypointId>,
+    sharing: ContainerSharing,
+    sharing_env: Option<ContainerSharingEnv>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -500,6 +599,8 @@ pub enum ContainerServiceError {
     CommandArgumentTooLong,
     ZeroPort,
     HostNetworkWithPorts,
+    SharingEnvWithUnsupportedSharing,
+    EmptySharingEnvironment,
 }
 
 impl ContainerService {
@@ -518,6 +619,9 @@ impl ContainerService {
             user: ContainerUser::Platform,
             read_only_rootfs: true,
             command: Vec::new(),
+            service_kind: None,
+            sharing: ContainerSharing::Optional,
+            sharing_env: None,
         }
     }
 
@@ -576,7 +680,44 @@ impl ContainerService {
         self
     }
 
+    pub fn with_service_kind(mut self, service_kind: RuntimeEntrypointId) -> Self {
+        self.service_kind = Some(service_kind);
+        self
+    }
+
+    pub fn with_sharing(mut self, sharing: ContainerSharing) -> Self {
+        self.sharing = sharing;
+        self
+    }
+
+    pub fn with_sharing_env(mut self, sharing_env: ContainerSharingEnv) -> Self {
+        self.sharing_env = Some(sharing_env);
+        self
+    }
+
+    pub fn service_kind(&self) -> Option<&RuntimeEntrypointId> {
+        self.service_kind.as_ref()
+    }
+
+    pub fn sharing(&self) -> ContainerSharing {
+        self.sharing
+    }
+
+    pub fn sharing_env(&self) -> Option<&ContainerSharingEnv> {
+        self.sharing_env.as_ref()
+    }
+
     pub fn validate(&self) -> Result<(), ContainerServiceError> {
+        if self.sharing == ContainerSharing::Unsupported && self.sharing_env.is_some() {
+            return Err(ContainerServiceError::SharingEnvWithUnsupportedSharing);
+        }
+        if self
+            .sharing_env
+            .as_ref()
+            .is_some_and(ContainerSharingEnv::is_empty)
+        {
+            return Err(ContainerServiceError::EmptySharingEnvironment);
+        }
         if self.environment.len() > MAX_ENVIRONMENT {
             return Err(ContainerServiceError::TooManyEnvironment);
         }
@@ -770,6 +911,13 @@ impl fmt::Display for ContainerServiceError {
                 formatter,
                 "service with host networking must not publish ports"
             ),
+            Self::SharingEnvWithUnsupportedSharing => write!(
+                formatter,
+                "service with unsupported sharing must not declare sharing environment names"
+            ),
+            Self::EmptySharingEnvironment => {
+                write!(formatter, "service declares an empty sharing environment")
+            }
         }
     }
 }

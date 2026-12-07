@@ -5,9 +5,10 @@ use std::fmt;
 use rumahl_core::{
     AppId, AppManifest, AppSettingDeclaration, AppSettingKey, AppSettingKind, AppSettingOption,
     AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
-    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentValue,
-    ContainerHttpEndpoint, ContainerHttpEndpointError, ContainerImageReference, ContainerNetwork,
-    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerServiceError,
+    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentName,
+    ContainerEnvironmentValue, ContainerHttpEndpoint, ContainerHttpEndpointError,
+    ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort, ContainerPortProtocol,
+    ContainerService, ContainerServiceError, ContainerSharing, ContainerSharingEnv,
     ContainerSysctl, ContainerUser, ContainerVolume, ContributionId, NativeArtifact,
     NativeArtifactError, PackagePath, PermissionId, PermissionRequest, PermissionScope,
     PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
@@ -52,12 +53,53 @@ pub struct PackageAppManifest {
     version: AppVersion,
     display_name: String,
     runtime: RuntimeDescriptor,
+    service: Option<PackageServiceProvider>,
     lifecycle: RuntimeLifecycle,
     permissions: Vec<PermissionRequest>,
     provided_capabilities: Vec<CapabilityId>,
     connectors: Vec<ConnectorDeclaration>,
     settings: Vec<AppSettingDeclaration>,
     surfaces: Vec<SurfaceDeclaration>,
+}
+
+/// The signed identity of a standalone service package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageServiceProvider {
+    kind: RuntimeEntrypointId,
+    isolation: PackageServiceIsolation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageServiceIsolation {
+    Database,
+    Keyspace,
+}
+
+impl PackageServiceIsolation {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "database" => Some(Self::Database),
+            "keyspace" => Some(Self::Keyspace),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Database => "database",
+            Self::Keyspace => "keyspace",
+        }
+    }
+}
+
+impl PackageServiceProvider {
+    pub fn kind(&self) -> &RuntimeEntrypointId {
+        &self.kind
+    }
+
+    pub fn isolation(&self) -> PackageServiceIsolation {
+        self.isolation
+    }
 }
 
 /// One payload file authenticated by the signed manifest.
@@ -106,6 +148,7 @@ pub enum PackageManifestError {
     InvalidContainerServiceId,
     InvalidContainerServiceField(&'static str),
     InvalidServiceEndpoint,
+    InvalidServiceProvider,
     DuplicateService,
     ContainerServicesWithPayload,
 }
@@ -127,6 +170,8 @@ struct RawApp {
     version: String,
     display_name: String,
     runtime: RawRuntime,
+    #[serde(default)]
+    service: Option<RawServiceProvider>,
     #[serde(default)]
     lifecycle: Option<String>,
     #[serde(default)]
@@ -211,6 +256,12 @@ struct RawService {
     id: String,
     image: String,
     #[serde(default)]
+    service_kind: Option<String>,
+    #[serde(default)]
+    sharing: Option<String>,
+    #[serde(default)]
+    sharing_env: Option<RawSharingEnv>,
+    #[serde(default)]
     environment: Vec<RawEnvironment>,
     #[serde(default)]
     volumes: Vec<RawVolume>,
@@ -232,6 +283,28 @@ struct RawService {
     read_only_rootfs: Option<bool>,
     #[serde(default)]
     command: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawSharingEnv {
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    port: Option<String>,
+    #[serde(default)]
+    database: Option<String>,
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawServiceProvider {
+    kind: String,
+    isolation: String,
 }
 
 #[derive(Deserialize)]
@@ -416,6 +489,10 @@ impl PackageAppManifest {
         &self.runtime
     }
 
+    pub fn service(&self) -> Option<&PackageServiceProvider> {
+        self.service.as_ref()
+    }
+
     pub fn lifecycle(&self) -> RuntimeLifecycle {
         self.lifecycle
     }
@@ -454,6 +531,20 @@ impl PackageAppManifest {
         }
 
         let runtime = parse_runtime(raw.runtime)?;
+        let service = match raw.service {
+            None => None,
+            Some(raw_service) => {
+                let provider = parse_service_provider(raw_service)?;
+                if !runtime
+                    .services()
+                    .iter()
+                    .any(|service| service.service_kind() == Some(provider.kind()))
+                {
+                    return Err(PackageManifestError::InvalidServiceProvider);
+                }
+                Some(provider)
+            }
+        };
 
         let lifecycle = match raw.lifecycle.as_deref() {
             None => RuntimeLifecycle::default(),
@@ -540,6 +631,7 @@ impl PackageAppManifest {
             version,
             display_name,
             runtime,
+            service,
             lifecycle,
             permissions,
             provided_capabilities,
@@ -734,12 +826,60 @@ fn parse_runtime(raw: RawRuntime) -> Result<RuntimeDescriptor, PackageManifestEr
     Ok(descriptor)
 }
 
+fn parse_service_provider(
+    raw: RawServiceProvider,
+) -> Result<PackageServiceProvider, PackageManifestError> {
+    let kind = RuntimeEntrypointId::parse(raw.kind)
+        .map_err(|_| PackageManifestError::InvalidServiceProvider)?;
+    let isolation = PackageServiceIsolation::parse(&raw.isolation)
+        .ok_or(PackageManifestError::InvalidServiceProvider)?;
+    Ok(PackageServiceProvider { kind, isolation })
+}
+
 fn parse_service(raw: RawService) -> Result<ContainerService, PackageManifestError> {
     let id = RuntimeEntrypointId::parse(raw.id)
         .map_err(|_| PackageManifestError::InvalidContainerServiceId)?;
     let image = ContainerImageReference::parse(raw.image)
         .map_err(PackageManifestError::InvalidContainerImage)?;
     let mut service = ContainerService::new(id, image);
+
+    if let Some(kind) = raw.service_kind {
+        let kind = RuntimeEntrypointId::parse(kind).map_err(|_| {
+            PackageManifestError::InvalidContainerServiceField("service kind is invalid")
+        })?;
+        service = service.with_service_kind(kind);
+    }
+    if let Some(sharing) = raw.sharing {
+        service = service.with_sharing(ContainerSharing::parse(&sharing).ok_or(
+            PackageManifestError::InvalidContainerServiceField("sharing mode is invalid"),
+        )?);
+    }
+    if let Some(sharing_env) = raw.sharing_env {
+        let mut env = ContainerSharingEnv::new();
+        let parse_name = |value: String| {
+            ContainerEnvironmentName::parse(value).map_err(|_| {
+                PackageManifestError::InvalidContainerServiceField(
+                    "sharing environment name is invalid",
+                )
+            })
+        };
+        if let Some(name) = sharing_env.host {
+            env = env.with_host(parse_name(name)?);
+        }
+        if let Some(name) = sharing_env.port {
+            env = env.with_port(parse_name(name)?);
+        }
+        if let Some(name) = sharing_env.database {
+            env = env.with_database(parse_name(name)?);
+        }
+        if let Some(name) = sharing_env.user {
+            env = env.with_user(parse_name(name)?);
+        }
+        if let Some(name) = sharing_env.password {
+            env = env.with_password(parse_name(name)?);
+        }
+        service = service.with_sharing_env(env);
+    }
 
     let mut environment = Vec::with_capacity(raw.environment.len());
     for entry in raw.environment {
@@ -1088,6 +1228,10 @@ impl fmt::Display for PackageManifestError {
                 f,
                 "registry container services must not declare payload files"
             ),
+            Self::InvalidServiceProvider => write!(
+                f,
+                "package manifest declares an invalid shared service provider"
+            ),
         }
     }
 }
@@ -1131,6 +1275,7 @@ impl Error for PackageManifestError {
             | Self::InvalidContainerServiceId
             | Self::InvalidContainerServiceField(_)
             | Self::InvalidServiceEndpoint
+            | Self::InvalidServiceProvider
             | Self::DuplicateService
             | Self::ContainerServicesWithPayload => None,
         }
@@ -1148,6 +1293,34 @@ mod tests {
         format!(
             r#"{{"formatVersion":1,"publisherId":"com.rumahl","app":{{"appId":"com.rumahl.notes","version":"1.0.0","displayName":"Notes","runtime":{{"kind":"web","entrypoints":[{{"id":"main","kind":"web-asset","path":"index.html"}}]}},"settings":{settings}}},"files":[]}}"#
         )
+    }
+
+    #[test]
+    fn parses_shared_service_provider_metadata() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"service.postgresql","version":"17.12.0","displayName":"PostgreSQL","runtime":{"kind":"container","services":[{"id":"postgres","image":"docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","serviceKind":"postgresql","sharing":"optional","sharingEnv":{"host":"DB_HOSTNAME","password":"DB_PASSWORD"}}],"entrypoints":[]},"service":{"kind":"postgresql","isolation":"database"},"lifecycle":"always-on"},"files":[]}"#;
+        let manifest = PackageManifest::from_bytes(bytes.as_bytes()).unwrap();
+        let provider = manifest.app().service().unwrap();
+        assert_eq!(provider.kind().as_str(), "postgresql");
+        assert_eq!(provider.isolation(), PackageServiceIsolation::Database);
+
+        let service = &manifest.app().runtime().services()[0];
+        assert_eq!(service.service_kind().unwrap().as_str(), "postgresql");
+        assert_eq!(service.sharing(), ContainerSharing::Optional);
+        assert_eq!(
+            service.sharing_env().unwrap().host().unwrap().as_str(),
+            "DB_HOSTNAME"
+        );
+        assert_eq!(
+            service.sharing_env().unwrap().password().unwrap().as_str(),
+            "DB_PASSWORD"
+        );
+        assert!(manifest.to_app_manifest().is_ok());
+    }
+
+    #[test]
+    fn rejects_a_service_provider_without_a_matching_service() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"service.postgresql","version":"17.12.0","displayName":"PostgreSQL","runtime":{"kind":"container","services":[{"id":"postgres","image":"docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","serviceKind":"valkey"}],"entrypoints":[]},"service":{"kind":"postgresql","isolation":"database"}},"files":[]}"#;
+        assert!(PackageManifest::from_bytes(bytes.as_bytes()).is_err());
     }
 
     #[test]

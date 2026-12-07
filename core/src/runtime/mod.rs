@@ -32,9 +32,10 @@ pub use container_service::{
     ContainerCapability, ContainerDevice, ContainerEnvironment, ContainerEnvironmentError,
     ContainerEnvironmentName, ContainerEnvironmentNameError, ContainerEnvironmentValue,
     ContainerNetwork, ContainerPath, ContainerPathError, ContainerPort, ContainerPortProtocol,
-    ContainerService, ContainerServiceError, ContainerSysctl, ContainerUser, ContainerVolume,
-    MAX_COMMAND_ARGUMENT_BYTES, MAX_COMMAND_ARGUMENTS, MAX_CONTAINER_PATH_BYTES, MAX_ENVIRONMENT,
-    MAX_ENVIRONMENT_VALUE_BYTES, MAX_SERVICES,
+    ContainerService, ContainerServiceError, ContainerSharing, ContainerSharingEnv,
+    ContainerSysctl, ContainerUser, ContainerVolume, MAX_COMMAND_ARGUMENT_BYTES,
+    MAX_COMMAND_ARGUMENTS, MAX_CONTAINER_PATH_BYTES, MAX_ENVIRONMENT, MAX_ENVIRONMENT_VALUE_BYTES,
+    MAX_SERVICES,
 };
 pub use controller::RuntimeController;
 pub use descriptor::{RuntimeDescriptor, RuntimeDescriptorError};
