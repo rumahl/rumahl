@@ -369,9 +369,13 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   onInstall: (entry: StoreAppEntry, release?: StoreAppRelease) => void;
   onOpen: (app: InstalledApp) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { live } = useShell();
   const demo = Boolean(live?.demo);
+  const releaseDate = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }),
+    [locale],
+  );
   const sourceKind = storeSourceKind(source);
   const sourceKindLabel = sourceKind === "official" ? t("store.officialStore") : t("store.communityStore");
   const [shotIndex, setShotIndex] = useState<number | null>(null);
@@ -425,7 +429,7 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
       {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
-      {release.publishedAt ? <time dateTime={release.publishedAt}>{release.publishedAt}</time> : null}
+      {release.publishedAt ? <time dateTime={release.publishedAt}>{releaseDate.format(new Date(release.publishedAt))}</time> : null}
     </div>
     {release.releaseNotes
       ? <MarkdownDocument source={release.releaseNotes} className="store-markdown store-markdown--compact" />
