@@ -482,7 +482,7 @@ function StoreShotCarousel({ entry, onOpen }: {
   </section>;
 }
 
-function StoreDetail({ entry, app, source, sources, more, installing, busy, update, backLabel, onSource, onSelectSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
+function StoreDetail({ entry, app, source, sources, more, installing, busy, update, backLabel, shareServices, onShareServicesChange, onSource, onSelectSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
   source: StoreSource | undefined;
@@ -492,6 +492,8 @@ function StoreDetail({ entry, app, source, sources, more, installing, busy, upda
   busy: boolean;
   update?: StoreUpdate | null | undefined;
   backLabel: string;
+  shareServices: boolean;
+  onShareServicesChange: (value: boolean) => void;
   onSource: () => void;
   onSelectSource: (entry: StoreAppEntry) => void;
   onBack: () => void;
@@ -542,6 +544,18 @@ function StoreDetail({ entry, app, source, sources, more, installing, busy, upda
         </div>
       </div>
     </header>
+
+    <label className="store-share-services">
+      <input
+        type="checkbox"
+        checked={shareServices}
+        onChange={(event) => onShareServicesChange(event.target.checked)}
+      />
+      <span>
+        <strong>{t("store.shareServices")}</strong>
+        <small>{t("store.shareServicesHelp")}</small>
+      </span>
+    </label>
 
     {sources.length > 1 ? <div className="store-source-picker">
       <span className="store-source-picker__label">{t("store.availableFrom", { count: sources.length })}</span>
@@ -1111,6 +1125,7 @@ export function StoreApp() {
   const [reload, setReload] = useState(0);
   const [fullAccess, setFullAccess] = useState<StoreAppEntry | null>(null);
   const [unsignedAccepted, setUnsignedAccepted] = useState(false);
+  const [shareServices, setShareServices] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const installJobs = useInstallJobs();
   const updateSettings = useStoreUpdateSettings();
@@ -1540,7 +1555,7 @@ export function StoreApp() {
   const performInstall = (entry: StoreAppEntry, update = false) => {
     if (!live || installFeature.state !== "ready") return;
     setError(null);
-    startStoreInstall({ request: live.request, entry, update, messages: installMessages(entry, update) });
+    startStoreInstall({ request: live.request, entry, update, shareServices, messages: installMessages(entry, update) });
   };
 
   const confirmInstallConsent = () => {
@@ -1697,7 +1712,7 @@ export function StoreApp() {
         }}
       >
           {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} sources={selectedSources} more={moreFromSource} update={updateFor(selected.id)} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"}
-            backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onSelectSource={(entry) => setSelectedKey(entryKey(entry))} onBack={closeDetails} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
+            backLabel={detailBackLabel} shareServices={shareServices} onShareServicesChange={setShareServices} onSource={() => selectSource(selected.sourceId)} onSelectSource={(entry) => setSelectedKey(entryKey(entry))} onBack={closeDetails} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} /> : <>
             {!home ? <header className="store-page-head">
               <div>
                 <p className="store-kicker">{headerKicker}</p>

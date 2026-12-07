@@ -49,6 +49,7 @@ struct PlatformRuntimeProvider {
     storage: Option<(PathBuf, QuotaSource)>,
     channel: Option<std::sync::Arc<crate::channel::ChannelTokens>>,
     endpoint_ports: Option<std::sync::Arc<crate::app_ports::BrokerAppPorts>>,
+    share_services: bool,
 }
 
 /// Where the per-app storage quota comes from: a fixed deployment value or a
@@ -116,7 +117,14 @@ impl PlatformRuntimeProvider {
             storage: None,
             channel: None,
             endpoint_ports: None,
+            share_services: true,
         }
+    }
+
+    /// Whether compatible apps may use an installed shared service provider.
+    fn with_share_services(mut self, share_services: bool) -> Self {
+        self.share_services = share_services;
+        self
     }
 
     /// Enforces a fixed per-app storage quota before a container app starts.
@@ -153,10 +161,11 @@ impl PlatformRuntimeProvider {
         self
     }
 
-    fn runtime_flags(app: &InstalledApp) -> RuntimeSpecFlags {
+    fn runtime_flags(&self, app: &InstalledApp) -> RuntimeSpecFlags {
         RuntimeSpecFlags {
             network: app.manifest().network_egress(),
             always_on: app.manifest().lifecycle() == RuntimeLifecycle::AlwaysOn,
+            share_services: self.share_services,
         }
     }
 
@@ -278,7 +287,7 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         self.within_quota(app)?;
         self.prepare_app_storage(app)?;
         self.supervisor
-            .prepare_installation_with_flags(app, Self::runtime_flags(app))
+            .prepare_installation_with_flags(app, self.runtime_flags(app))
             .map_err(PlatformRuntimeError::Supervisor)?;
         self.enforce_network_scope(app)
     }
@@ -288,7 +297,7 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
             return Ok(());
         }
         self.supervisor
-            .activate_installation_with_flags(app, Self::runtime_flags(app))
+            .activate_installation_with_flags(app, self.runtime_flags(app))
             .map_err(PlatformRuntimeError::Supervisor)?;
         if let Err(error) = self.publish_endpoint(app) {
             let _ = self
@@ -548,7 +557,14 @@ pub fn runtime_adapters_from_env(
 
 /// Verifies and installs a package, recovering interrupted container installs.
 pub fn install_package(state_dir: &Path, package_dir: &Path) -> Result<(), InstallError> {
-    install_with(&InstallConfig::from_env()?, state_dir, package_dir, false).map(|_| ())
+    install_with(
+        &InstallConfig::from_env()?,
+        state_dir,
+        package_dir,
+        false,
+        true,
+    )
+    .map(|_| ())
 }
 
 /// Installs a package from a staged directory and returns its public metadata.
@@ -568,11 +584,24 @@ pub fn install_package_dir_consented(
     package_dir: &Path,
     allow_unsigned: bool,
 ) -> Result<InstalledPackageInfo, InstallError> {
+    install_package_dir_with_options(state_dir, package_dir, allow_unsigned, true)
+}
+
+/// Installs a package with an explicit unsigned consent and shared-service
+/// preference. The preference only affects compatible container services; an
+/// app can still declare a service as dedicated in its signed manifest.
+pub fn install_package_dir_with_options(
+    state_dir: &Path,
+    package_dir: &Path,
+    allow_unsigned: bool,
+    share_services: bool,
+) -> Result<InstalledPackageInfo, InstallError> {
     install_with(
         &InstallConfig::from_env()?,
         state_dir,
         package_dir,
         allow_unsigned,
+        share_services,
     )
 }
 
@@ -974,6 +1003,7 @@ fn install_with(
     state_dir: &Path,
     package_dir: &Path,
     allow_unsigned: bool,
+    share_services: bool,
 ) -> Result<InstalledPackageInfo, InstallError> {
     let platform = state_dir.join("platform.sqlite");
 
@@ -984,7 +1014,7 @@ fn install_with(
         .map_err(InstallError::provider)?;
     let oidc_repository =
         SqliteOidcClientRepository::open(&platform).map_err(InstallError::provider)?;
-    let runtime_provider = runtime_provider(config, state_dir)?;
+    let runtime_provider = runtime_provider(config, state_dir)?.with_share_services(share_services);
     let secret_delivery = UnixRuntimeSecretDelivery::new(
         UnixRuntimeSecretDeliveryConfig::new(&config.secret_socket, config.runtime_uid)
             .map_err(InstallError::provider)?,
@@ -1827,7 +1857,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path(), false).unwrap();
+        install_with(&config, state.path(), package.path(), false, true).unwrap();
 
         // The snapshot records the app and its assets are published.
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
@@ -1922,7 +1952,7 @@ mod tests {
             secret_key_policy_session: None,
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
-        install_with(&config, state.path(), package.path(), false).unwrap();
+        install_with(&config, state.path(), package.path(), false, true).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2183,7 +2213,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path(), false).unwrap();
+        install_with(&config, state.path(), package.path(), false, true).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2233,7 +2263,7 @@ mod tests {
             .sign(upgrade.path(), &manifest)
             .unwrap();
 
-        install_with(&config, state.path(), upgrade.path(), false).unwrap();
+        install_with(&config, state.path(), upgrade.path(), false, true).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -2368,7 +2398,7 @@ mod tests {
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path(), false).unwrap();
+        install_with(&config, state.path(), package.path(), false, true).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()

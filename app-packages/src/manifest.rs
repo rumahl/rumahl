@@ -12,8 +12,8 @@ use rumahl_core::{
     ContainerSysctl, ContainerUser, ContainerVolume, ContributionId, NativeArtifact,
     NativeArtifactError, PackagePath, PermissionId, PermissionRequest, PermissionScope,
     PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
-    RuntimeKind, RuntimeLifecycle, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
-    SurfaceSize, SurfaceSlot, SurfaceTone,
+    RuntimeKind, RuntimeLifecycle, ServiceIsolation, ServiceProvider, SurfaceDeclaration,
+    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
 };
 use serde::Deserialize;
 
@@ -654,6 +654,17 @@ impl PackageAppManifest {
         )
         .map_err(|_| PackageManifestError::InvalidAppManifest)?;
         manifest.set_lifecycle(self.lifecycle);
+        if let Some(service) = &self.service {
+            manifest
+                .set_service_provider(ServiceProvider::new(
+                    service.kind.clone(),
+                    match service.isolation {
+                        PackageServiceIsolation::Database => ServiceIsolation::Database,
+                        PackageServiceIsolation::Keyspace => ServiceIsolation::Keyspace,
+                    },
+                ))
+                .map_err(|_| PackageManifestError::InvalidServiceProvider)?;
+        }
         for permission in &self.permissions {
             manifest
                 .add_permission_request(permission.clone())
@@ -836,9 +847,29 @@ fn parse_service_provider(
     Ok(PackageServiceProvider { kind, isolation })
 }
 
+fn inferred_service_kind(image: &str) -> Option<&'static str> {
+    let repository = image.split('@').next().unwrap_or(image);
+    match repository {
+        "docker.io/library/postgres" | "postgres" => Some("postgresql"),
+        "docker.io/valkey/valkey" | "valkey/valkey" => Some("valkey"),
+        "docker.io/library/redis" | "redis" => Some("redis"),
+        "docker.io/library/mariadb" | "mariadb" => Some("mariadb"),
+        "docker.io/library/mysql" | "mysql" => Some("mysql"),
+        "docker.io/library/rabbitmq" | "rabbitmq" => Some("rabbitmq"),
+        "docker.io/library/memcached" | "memcached" => Some("memcached"),
+        "quay.io/minio/minio" | "minio/minio" => Some("minio"),
+        _ => None,
+    }
+}
+
 fn parse_service(raw: RawService) -> Result<ContainerService, PackageManifestError> {
     let id = RuntimeEntrypointId::parse(raw.id)
         .map_err(|_| PackageManifestError::InvalidContainerServiceId)?;
+    let inferred_kind = raw
+        .service_kind
+        .is_none()
+        .then(|| inferred_service_kind(&raw.image))
+        .flatten();
     let image = ContainerImageReference::parse(raw.image)
         .map_err(PackageManifestError::InvalidContainerImage)?;
     let mut service = ContainerService::new(id, image);
@@ -848,6 +879,10 @@ fn parse_service(raw: RawService) -> Result<ContainerService, PackageManifestErr
             PackageManifestError::InvalidContainerServiceField("service kind is invalid")
         })?;
         service = service.with_service_kind(kind);
+    } else if let Some(kind) = inferred_kind {
+        if let Ok(kind) = RuntimeEntrypointId::parse(kind) {
+            service = service.with_service_kind(kind);
+        }
     }
     if let Some(sharing) = raw.sharing {
         service = service.with_sharing(ContainerSharing::parse(&sharing).ok_or(
@@ -1314,7 +1349,25 @@ mod tests {
             service.sharing_env().unwrap().password().unwrap().as_str(),
             "DB_PASSWORD"
         );
-        assert!(manifest.to_app_manifest().is_ok());
+        let app = manifest.to_app_manifest().unwrap();
+        assert!(
+            rumahl_core::AppManifestValidator::new()
+                .validate(&app)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn infers_a_standard_service_kind_for_existing_packages() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"app.mealie","version":"1.0.0","displayName":"Mealie","runtime":{"kind":"container","services":[{"id":"database","image":"docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"entrypoints":[]}},"files":[]}"#;
+        let manifest = PackageManifest::from_bytes(bytes.as_bytes()).unwrap();
+        assert_eq!(
+            manifest.app().runtime().services()[0]
+                .service_kind()
+                .unwrap()
+                .as_str(),
+            "postgresql"
+        );
     }
 
     #[test]

@@ -3684,3 +3684,16 @@
 .store-list-card__title, .store-web-list-card__title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .store-signed-mark { display: inline-flex; flex: none; color: var(--accent); }
 .store-signed-mark svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+.store-share-services {
+  display: flex; align-items: flex-start; gap: 11px;
+  margin: 14px 0 0; padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 5%, var(--rumahl-ui-color-panel-background));
+  cursor: pointer;
+}
+.store-share-services input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--rumahl-ui-color-accent); }
+.store-share-services span { display: grid; gap: 2px; min-width: 0; }
+.store-share-services strong { font-size: 13px; font-weight: 650; }
+.store-share-services small { color: var(--store-muted); font-size: 12px; line-height: 1.45; }

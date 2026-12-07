@@ -1212,6 +1212,7 @@ struct InstallRequest {
     expected_id: Option<String>,
     title: String,
     version: String,
+    share_services: bool,
 }
 
 fn parse_install_request(value: &serde_json::Value) -> Option<InstallRequest> {
@@ -1226,6 +1227,7 @@ fn parse_install_request(value: &serde_json::Value) -> Option<InstallRequest> {
                 | "expectedId"
                 | "title"
                 | "version"
+                | "shareServices"
         )
     }) {
         return None;
@@ -1270,6 +1272,10 @@ fn parse_install_request(value: &serde_json::Value) -> Option<InstallRequest> {
         .chars()
         .take(128)
         .collect();
+    let share_services = match value.get("shareServices") {
+        None => true,
+        Some(value) => value.as_bool()?,
+    };
     Some(InstallRequest {
         device,
         store_install,
@@ -1277,6 +1283,7 @@ fn parse_install_request(value: &serde_json::Value) -> Option<InstallRequest> {
         expected_id,
         title,
         version,
+        share_services,
     })
 }
 
@@ -1596,6 +1603,7 @@ fn run_install_job(
     runtime: String,
     token: Option<String>,
     allow_unsigned: bool,
+    share_services: bool,
 ) {
     use crate::install_jobs::InstallPhase;
     let jobs = apps.install_jobs.clone();
@@ -1610,7 +1618,13 @@ fn run_install_job(
     let import_job = job.clone();
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            import_apps.import_package(identity, files, consent.as_deref(), allow_unsigned)
+            import_apps.import_package_with_options(
+                identity,
+                files,
+                consent.as_deref(),
+                allow_unsigned,
+                share_services,
+            )
         })
         .await;
         match result {
@@ -1769,7 +1783,20 @@ fn spawn_install_preview(apps: Arc<crate::AppAccess>, job: String, identity: She
             });
             return;
         }
-        run_install_job(apps, job, identity, files, preview.runtime, None, false);
+        let share_services = apps
+            .install_jobs
+            .share_services(&job, identity.user_id)
+            .unwrap_or(true);
+        run_install_job(
+            apps,
+            job,
+            identity,
+            files,
+            preview.runtime,
+            None,
+            false,
+            share_services,
+        );
     });
 }
 
@@ -1789,6 +1816,7 @@ fn spawn_download_install(
     jobs.set(&job, user, |job| {
         job.phase = InstallPhase::Downloading;
         job.install_started = Some(std::time::Instant::now());
+        job.share_services = request.share_services;
     });
     tokio::spawn(async move {
         let allow_http = crate::store::developer_mode(
@@ -1909,6 +1937,7 @@ pub(crate) async fn start_scheduled_update(
             expected_id: Some(app_id.to_owned()),
             title: title.to_owned(),
             version: version.to_owned(),
+            share_services: false,
         },
     );
 }
@@ -1948,6 +1977,7 @@ async fn app_install_start(
         job.version = request.version.clone();
         job.app_id = request.expected_id.clone().unwrap_or_default();
         job.expected_id = request.expected_id.clone();
+        job.share_services = request.share_services;
     });
     spawn_download_install(state.clone(), job.clone(), identity, request);
     let mut response = axum::Json(apps.install_jobs.view(&job, identity.user_id)).into_response();
@@ -2038,6 +2068,7 @@ async fn app_install_confirm(
     let Some(files) = jobs.take_files(&job, identity.user_id) else {
         return error(StatusCode::CONFLICT);
     };
+    let share_services = jobs.share_services(&job, identity.user_id).unwrap_or(true);
     run_install_job(
         apps.clone(),
         job.clone(),
@@ -2046,6 +2077,7 @@ async fn app_install_confirm(
         preview.preview.runtime,
         Some(preview.token),
         allow_unsigned,
+        share_services,
     );
     let mut response = axum::Json(jobs.view(&job, identity.user_id)).into_response();
     *response.status_mut() = StatusCode::ACCEPTED;

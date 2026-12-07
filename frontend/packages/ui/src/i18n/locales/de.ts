@@ -1248,6 +1248,8 @@ export const german = {
   "store.addSource": "Quelle hinzufügen",
   "store.noDescription": "Keine Beschreibung vorhanden.",
   "store.install": "Installieren",
+  "store.shareServices": "Geteilte Dienste verwenden, wenn verfügbar",
+  "store.shareServicesHelp": "Ein installiertes PostgreSQL oder Valkey wiederverwenden, statt eine private Kopie zu installieren.",
   "store.installing": "Wird installiert…",
   "store.installNeedsConsent": "Installation bestätigen",
   "store.installed": "App installiert.",

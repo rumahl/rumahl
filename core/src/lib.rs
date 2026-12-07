@@ -50,8 +50,9 @@ pub use apps::{
     OidcClientDeclarationError, OidcClientType, OidcScope, PlatformDeregistrationReport,
     PlatformRegistrar, PlatformRegistrarError, PlatformRegistration, PlatformRegistrationError,
     PreferredStreamSize, RuntimeLifecycle, STREAMING_ENGINE_CAPABILITY,
-    SearchContributionDeclaration, StreamPresentation, StreamPresentationError, SurfaceDeclaration,
-    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    SearchContributionDeclaration, ServiceIsolation, ServiceProvider, StreamPresentation,
+    StreamPresentationError, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+    SurfaceSize, SurfaceSlot, SurfaceTone,
 };
 
 pub use context::{CorrelationId, CorrelationIdError, OperationContext};

@@ -606,6 +606,18 @@ pub trait AppProvider: Send + Sync + 'static {
     ) -> Result<ImportedApp, AppAccessError> {
         self.import_package(identity, files)
     }
+    /// Installs a package with the user's shared-service preference. Providers
+    /// that do not model the preference keep the default behavior.
+    fn import_package_consented_with_options(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
+        allow_unsigned: bool,
+        _share_services: bool,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.import_package_consented(identity, files, consent, allow_unsigned)
+    }
     /// Installs a signed package without a user session (OS update scheduler).
     /// Providers must verify the app is an existing installation of `user` and
     /// keep the update web-only; the default denies every request.
@@ -1244,6 +1256,23 @@ impl AppAccess {
     ) -> Result<ImportedApp, AppAccessError> {
         self.provider
             .import_package_consented(identity, files, consent, allow_unsigned)
+    }
+
+    pub fn import_package_with_options(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
+        allow_unsigned: bool,
+        share_services: bool,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.provider.import_package_consented_with_options(
+            identity,
+            files,
+            consent,
+            allow_unsigned,
+            share_services,
+        )
     }
     /// OS-initiated update install (no session); providers enforce update-only.
     pub fn system_import_update(

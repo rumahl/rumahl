@@ -175,6 +175,10 @@ pub enum DockerRuntimeTargetError<E> {
     ServiceSecretInvalid,
     /// More than one service container claims the app endpoint.
     ServiceEndpointAmbiguous,
+    /// A shared service provider still has consumers and cannot be removed.
+    SharedServiceInUse,
+    /// A shared service could not provision an isolated database or keyspace.
+    SharedServiceProvisioning,
 }
 
 #[derive(Debug)]
@@ -1252,6 +1256,13 @@ fn spec_fingerprint_and_sources<'a, E>(
     hash_field(&mut hasher, spec.network().as_str());
     hash_field(&mut hasher, "always-on");
     hash_field(&mut hasher, if spec.always_on() { "1" } else { "0" });
+    hash_field(&mut hasher, "share-services");
+    hash_field(&mut hasher, if spec.share_services() { "1" } else { "0" });
+    if let Some(provider) = spec.service_provider() {
+        hash_field(&mut hasher, "service-provider");
+        hash_field(&mut hasher, provider.kind().as_str());
+        hash_field(&mut hasher, provider.isolation().as_str());
+    }
 
     let mut sources = Vec::new();
     if spec.runtime().has_services() {
@@ -1319,6 +1330,27 @@ fn hash_endpoint(hasher: &mut Sha256, endpoint: &rumahl_core::ContainerEndpoint)
 fn hash_service(hasher: &mut Sha256, service: &rumahl_core::ContainerService) {
     hash_field(hasher, service.id().as_str());
     hash_field(hasher, service.image().as_str());
+    if let Some(kind) = service.service_kind() {
+        hash_field(hasher, "service-kind");
+        hash_field(hasher, kind.as_str());
+    }
+    hash_field(hasher, "sharing");
+    hash_field(hasher, service.sharing().as_str());
+    if let Some(environment) = service.sharing_env() {
+        hash_field(hasher, "sharing-env");
+        for name in [
+            environment.host(),
+            environment.port(),
+            environment.database(),
+            environment.user(),
+            environment.password(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            hash_field(hasher, name.as_str());
+        }
+    }
     hash_field(hasher, service.network().as_str());
     hash_field(hasher, service.user().as_str());
     hash_field(
@@ -1515,6 +1547,12 @@ where
             Self::ServiceSecretInvalid => write!(f, "container service secret is malformed"),
             Self::ServiceEndpointAmbiguous => {
                 write!(f, "more than one service container claims the app endpoint")
+            }
+            Self::SharedServiceInUse => {
+                write!(f, "the shared service is still used by another app")
+            }
+            Self::SharedServiceProvisioning => {
+                write!(f, "shared service data isolation could not be provisioned")
             }
         }
     }

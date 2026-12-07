@@ -3,7 +3,7 @@ use std::fmt;
 
 use crate::{
     AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PermissionScope,
-    PublisherId, RuntimeDescriptor, RuntimeDescriptorError,
+    PublisherId, RuntimeDescriptor, RuntimeDescriptorError, RuntimeEntrypointId,
 };
 
 use super::settings::{self, AppSettingDeclaration};
@@ -39,6 +39,53 @@ impl RuntimeLifecycle {
     }
 }
 
+/// How a shared service provider separates app data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceIsolation {
+    /// Each app gets its own database and credentials.
+    Database,
+    /// Each app gets its own keyspace in the same cache.
+    Keyspace,
+}
+
+impl ServiceIsolation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Database => "database",
+            Self::Keyspace => "keyspace",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "database" => Some(Self::Database),
+            "keyspace" => Some(Self::Keyspace),
+            _ => None,
+        }
+    }
+}
+
+/// The signed identity of a standalone shared service app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceProvider {
+    kind: RuntimeEntrypointId,
+    isolation: ServiceIsolation,
+}
+
+impl ServiceProvider {
+    pub fn new(kind: RuntimeEntrypointId, isolation: ServiceIsolation) -> Self {
+        Self { kind, isolation }
+    }
+
+    pub fn kind(&self) -> &RuntimeEntrypointId {
+        &self.kind
+    }
+
+    pub fn isolation(&self) -> ServiceIsolation {
+        self.isolation
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppManifest {
     app_id: AppId,
@@ -46,6 +93,7 @@ pub struct AppManifest {
     version: AppVersion,
     display_name: String,
     runtime: RuntimeDescriptor,
+    service_provider: Option<ServiceProvider>,
     lifecycle: RuntimeLifecycle,
     permission_requests: Vec<PermissionRequest>,
     provided_capabilities: Vec<CapabilityId>,
@@ -77,6 +125,7 @@ pub enum AppManifestError {
     DuplicateOidcClientDeclaration,
     DuplicateStreamPresentation,
     InvalidRuntime(RuntimeDescriptorError),
+    InvalidServiceProvider,
 }
 
 impl AppManifest {
@@ -113,6 +162,7 @@ impl AppManifest {
             version,
             display_name: display_name.to_owned(),
             runtime,
+            service_provider: None,
             lifecycle: RuntimeLifecycle::default(),
             permission_requests: Vec::new(),
             provided_capabilities: Vec::new(),
@@ -159,6 +209,28 @@ impl AppManifest {
 
     pub fn set_lifecycle(&mut self, lifecycle: RuntimeLifecycle) {
         self.lifecycle = lifecycle;
+    }
+
+    pub fn service_provider(&self) -> Option<&ServiceProvider> {
+        self.service_provider.as_ref()
+    }
+
+    /// Marks the app as a shared service provider. The provider kind must be
+    /// declared by one of the app's container services.
+    pub fn set_service_provider(
+        &mut self,
+        provider: ServiceProvider,
+    ) -> Result<(), AppManifestError> {
+        if !self
+            .runtime
+            .services()
+            .iter()
+            .any(|service| service.service_kind() == Some(provider.kind()))
+        {
+            return Err(AppManifestError::InvalidServiceProvider);
+        }
+        self.service_provider = Some(provider);
+        Ok(())
     }
 
     pub fn add_permission_request(
@@ -469,6 +541,12 @@ impl fmt::Display for AppManifestError {
             }
             Self::InvalidRuntime(error) => {
                 write!(f, "app runtime descriptor is invalid: {error}")
+            }
+            Self::InvalidServiceProvider => {
+                write!(
+                    f,
+                    "app service provider must match a declared container service"
+                )
             }
         }
     }

@@ -50,6 +50,7 @@ interface StartOptions {
   request: ShellRequest;
   entry: StoreAppEntry;
   update?: boolean;
+  shareServices?: boolean;
   messages: InstallMessages;
 }
 
@@ -235,7 +236,7 @@ function apply(view: InstallJobView, key: string): void {
 }
 
 /** Starts an OS-owned install for a store entry and polls its progress. */
-export function startStoreInstall({ request, entry, update = false, messages: text }: StartOptions): void {
+export function startStoreInstall({ request, entry, update = false, shareServices = true, messages: text }: StartOptions): void {
   const key = `${entry.sourceId}:${entry.id}`;
   const running = jobs.get(key);
   if (running && (running.phase === "preparing" || running.phase === "installing")) return;
@@ -273,7 +274,8 @@ export function startStoreInstall({ request, entry, update = false, messages: te
         expectedId: entry.id,
         title: entry.title,
         version: entry.version,
-        origin: "store"
+        origin: "store",
+        shareServices: update ? false : shareServices
       }, new AbortController().signal);
       const current = jobs.get(key);
       if (!current) return;

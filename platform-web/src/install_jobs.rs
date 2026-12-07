@@ -75,6 +75,9 @@ pub struct InstallJob {
     pub origin: Option<String>,
     /// OS-initiated update: no session, provider enforces update-only.
     pub system: bool,
+    /// The user allows compatible container services to use an installed
+    /// shared provider instead of a private copy.
+    pub share_services: bool,
     pub install_started: Option<Instant>,
     pub finished: Option<Instant>,
     pub download_total: Option<u64>,
@@ -194,6 +197,7 @@ impl InstallJobs {
                     files: None,
                     origin,
                     system,
+                    share_services: true,
                     install_started: None,
                     finished: None,
                     download_total: None,
@@ -203,6 +207,15 @@ impl InstallJobs {
             );
         }
         id
+    }
+
+    pub fn share_services(&self, id: &str, user: UserId) -> Option<bool> {
+        self.jobs
+            .lock()
+            .ok()?
+            .get(id)
+            .filter(|job| job.user == user)
+            .map(|job| job.share_services)
     }
 
     pub fn attach(&self, id: &str, user: UserId, files: Vec<PackageUploadFile>) {

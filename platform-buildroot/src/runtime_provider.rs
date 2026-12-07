@@ -11,11 +11,12 @@ use std::time::Duration;
 use rumahl_core::{
     AppId, AppIdentity, AppRuntimeInstallationState, AppRuntimeProvider, AppVersion,
     ContainerCapability, ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
-    ContainerEnvironmentValue, ContainerHttpEndpoint, ContainerImageReference, ContainerNetwork,
-    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerSysctl,
-    ContainerUser, ContainerVolume, InstallationId, InstalledApp, NativeArtifact, NetworkEgress,
-    PackagePath, PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
-    RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind,
+    ContainerEnvironmentName, ContainerEnvironmentValue, ContainerHttpEndpoint,
+    ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort, ContainerPortProtocol,
+    ContainerService, ContainerSharing, ContainerSharingEnv, ContainerSysctl, ContainerUser,
+    ContainerVolume, InstallationId, InstalledApp, NativeArtifact, NetworkEgress, PackagePath,
+    PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
+    RuntimeEntrypointTarget, RuntimeKind,
 };
 
 use crate::runtime_secrets::peer_uid;
@@ -35,9 +36,11 @@ const STATE_PREPARED: u8 = 1;
 const STATE_ACTIVE: u8 = 2;
 const RESPONSE_LENGTH: usize = 7;
 /// Base fields: installation id, app id, publisher id, version, runtime kind,
-/// the optional app data directory (`-` when none), network egress, always-on
-/// and the JSON-encoded container services (`[]` when none).
-const BASE_SPEC_FIELD_COUNT: usize = 9;
+/// the optional app data directory (`-` when none), network egress, always-on,
+/// the JSON-encoded container services (`[]` when none), whether the user
+/// allows shared services, and the optional signed service-provider block
+/// (`null` when none).
+const BASE_SPEC_FIELD_COUNT: usize = 11;
 /// Sentinel for "this app has no data directory".
 const NO_DATA_DIR: &str = "-";
 /// Entrypoint id, kind, target, HTTP protocol, port, path, health path and
@@ -165,6 +168,11 @@ pub struct RuntimeInstallationSpec {
     /// Whether the app is an always-on service. Docker restarts it after a
     /// crash; on-demand apps stay stopped when they exit.
     always_on: bool,
+    /// Whether the user allows compatible services to use an installed
+    /// provider instead of a private container.
+    share_services: bool,
+    /// Set when this app is itself a standalone service provider.
+    service_provider: Option<rumahl_core::ServiceProvider>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,6 +424,7 @@ impl UnixAppRuntimeProvider {
                 self.config.data_root.as_deref(),
                 flags.network,
                 flags.always_on,
+                flags.share_services,
             )?,
         )
     }
@@ -594,6 +603,8 @@ impl RuntimeInstallationSpec {
             data_dir: None,
             network: NetworkEgress::None,
             always_on: false,
+            share_services: true,
+            service_provider: None,
         }
     }
 
@@ -623,6 +634,26 @@ impl RuntimeInstallationSpec {
         self
     }
 
+    pub fn with_shared_services(mut self, share_services: bool) -> Self {
+        self.share_services = share_services;
+        self
+    }
+
+    pub fn with_service_provider(
+        mut self,
+        service_provider: Option<rumahl_core::ServiceProvider>,
+    ) -> Self {
+        self.service_provider = service_provider;
+        self
+    }
+
+    /// Replaces the runtime descriptor, used by the supervisor when it removes
+    /// services that are provided by another installation.
+    pub fn with_runtime(mut self, runtime: RuntimeDescriptor) -> Self {
+        self.runtime = runtime;
+        self
+    }
+
     pub fn data_dir(&self) -> Option<&Path> {
         self.data_dir.as_deref()
     }
@@ -638,6 +669,14 @@ impl RuntimeInstallationSpec {
 
     pub fn always_on(&self) -> bool {
         self.always_on
+    }
+
+    pub fn share_services(&self) -> bool {
+        self.share_services
+    }
+
+    pub fn service_provider(&self) -> Option<&rumahl_core::ServiceProvider> {
+        self.service_provider.as_ref()
     }
 
     pub fn identity(&self) -> &AppIdentity {
@@ -836,10 +875,21 @@ impl ParsedRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeSpecFlags {
     pub network: NetworkEgress,
     pub always_on: bool,
+    pub share_services: bool,
+}
+
+impl Default for RuntimeSpecFlags {
+    fn default() -> Self {
+        Self {
+            network: NetworkEgress::None,
+            always_on: false,
+            share_services: true,
+        }
+    }
 }
 
 fn encode_spec(
@@ -847,6 +897,7 @@ fn encode_spec(
     data_root: Option<&Path>,
     network: NetworkEgress,
     always_on: bool,
+    share_services: bool,
 ) -> Result<Vec<Vec<u8>>, UnixAppRuntimeProviderError> {
     let runtime = app.manifest().runtime();
     if runtime.entrypoints().len() > MAX_ENTRYPOINTS {
@@ -877,6 +928,19 @@ fn encode_spec(
         b"0".to_vec()
     });
     fields.push(encode_services(runtime)?);
+    fields.push(if share_services {
+        b"1".to_vec()
+    } else {
+        b"0".to_vec()
+    });
+    fields.push(match app.manifest().service_provider() {
+        Some(provider) => serde_json::to_vec(&serde_json::json!({
+            "kind": provider.kind().as_str(),
+            "isolation": provider.isolation().as_str(),
+        }))
+        .map_err(|_| UnixAppRuntimeProviderError::InvalidRequest)?,
+        None => b"null".to_vec(),
+    });
 
     for entrypoint in runtime.entrypoints() {
         fields.push(entrypoint.id().as_str().as_bytes().to_vec());
@@ -997,6 +1061,15 @@ fn encode_services(runtime: &RuntimeDescriptor) -> Result<Vec<u8>, UnixAppRuntim
                 "user": service.user().as_str(),
                 "readOnlyRootfs": service.read_only_rootfs(),
                 "command": service.command(),
+                "serviceKind": service.service_kind().map(|kind| kind.as_str()),
+                "sharing": service.sharing().as_str(),
+                "sharingEnv": service.sharing_env().map(|env| serde_json::json!({
+                    "host": env.host().map(|name| name.as_str()),
+                    "port": env.port().map(|name| name.as_str()),
+                    "database": env.database().map(|name| name.as_str()),
+                    "user": env.user().map(|name| name.as_str()),
+                    "password": env.password().map(|name| name.as_str()),
+                })),
             })
         })
         .collect::<Vec<_>>();
@@ -1131,6 +1204,12 @@ fn parse_spec(
             .add_service(service)
             .map_err(|_| UnixRuntimeControlServerError::InvalidRequest)?;
     }
+    let share_services = match field_as_str(&fields[9])? {
+        "1" => true,
+        "0" => false,
+        _ => return Err(UnixRuntimeControlServerError::InvalidRequest),
+    };
+    let service_provider = parse_service_provider(field_as_str(&fields[10])?)?;
 
     for entrypoint in fields[BASE_SPEC_FIELD_COUNT..].chunks_exact(ENTRYPOINT_FIELD_COUNT) {
         let id = RuntimeEntrypointId::parse(field_as_str(&entrypoint[0])?)
@@ -1233,8 +1312,40 @@ fn parse_spec(
     if let Some(data_dir) = data_dir {
         spec = spec.with_data_dir(data_dir);
     }
-    spec = spec.with_network(network).with_always_on(always_on);
+    spec = spec
+        .with_network(network)
+        .with_always_on(always_on)
+        .with_shared_services(share_services)
+        .with_service_provider(service_provider);
     Ok(spec)
+}
+
+fn parse_service_provider(
+    value: &str,
+) -> Result<Option<rumahl_core::ServiceProvider>, UnixRuntimeControlServerError> {
+    if value == "null" {
+        return Ok(None);
+    }
+    let document: serde_json::Value =
+        serde_json::from_str(value).map_err(|_| UnixRuntimeControlServerError::InvalidRequest)?;
+    let object = document
+        .as_object()
+        .ok_or(UnixRuntimeControlServerError::InvalidRequest)?;
+    let kind = RuntimeEntrypointId::parse(
+        object
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(UnixRuntimeControlServerError::InvalidRequest)?,
+    )
+    .map_err(|_| UnixRuntimeControlServerError::InvalidRequest)?;
+    let isolation = rumahl_core::ServiceIsolation::parse(
+        object
+            .get("isolation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(UnixRuntimeControlServerError::InvalidRequest)?,
+    )
+    .ok_or(UnixRuntimeControlServerError::InvalidRequest)?;
+    Ok(Some(rumahl_core::ServiceProvider::new(kind, isolation)))
 }
 
 fn parse_services(value: &str) -> Result<Vec<ContainerService>, UnixRuntimeControlServerError> {
@@ -1266,6 +1377,54 @@ fn parse_services(value: &str) -> Result<Vec<ContainerService>, UnixRuntimeContr
         )
         .map_err(|_| UnixRuntimeControlServerError::InvalidRequest)?;
         let mut service = ContainerService::new(id, image);
+        if let Some(kind) = object
+            .get("serviceKind")
+            .and_then(serde_json::Value::as_str)
+        {
+            service = service.with_service_kind(
+                RuntimeEntrypointId::parse(kind)
+                    .map_err(|_| UnixRuntimeControlServerError::InvalidRequest)?,
+            );
+        }
+        if let Some(sharing) = object.get("sharing").and_then(serde_json::Value::as_str) {
+            service = service.with_sharing(
+                ContainerSharing::parse(sharing)
+                    .ok_or(UnixRuntimeControlServerError::InvalidRequest)?,
+            );
+        }
+        if let Some(sharing_env) = object
+            .get("sharingEnv")
+            .and_then(serde_json::Value::as_object)
+        {
+            let name = |key: &str| -> Result<
+                Option<ContainerEnvironmentName>,
+                UnixRuntimeControlServerError,
+            > {
+                match sharing_env.get(key).and_then(serde_json::Value::as_str) {
+                    None => Ok(None),
+                    Some(value) => ContainerEnvironmentName::parse(value)
+                        .map(Some)
+                        .map_err(|_| UnixRuntimeControlServerError::InvalidRequest),
+                }
+            };
+            let mut env = ContainerSharingEnv::new();
+            if let Some(value) = name("host")? {
+                env = env.with_host(value);
+            }
+            if let Some(value) = name("port")? {
+                env = env.with_port(value);
+            }
+            if let Some(value) = name("database")? {
+                env = env.with_database(value);
+            }
+            if let Some(value) = name("user")? {
+                env = env.with_user(value);
+            }
+            if let Some(value) = name("password")? {
+                env = env.with_password(value);
+            }
+            service = service.with_sharing_env(env);
+        }
 
         let mut environment = Vec::new();
         for entry in array_field(object, "environment")? {
@@ -1694,7 +1853,10 @@ mod tests {
 
     use super::*;
     use crate::test_support::unique_test_root;
-    use rumahl_core::{AppManifest, AppManifestValidator};
+    use rumahl_core::{
+        AppManifest, AppManifestValidator, ContainerEnvironmentName, ContainerSharing,
+        ContainerSharingEnv, ServiceIsolation, ServiceProvider,
+    };
 
     #[derive(Default)]
     struct MemoryTarget {
@@ -1867,7 +2029,7 @@ mod tests {
     #[test]
     fn endpoint_http_metadata_survives_the_supervisor_protocol() {
         let app = installed_app(AppVersion::new(1, 0, 0));
-        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false, true).unwrap();
         let spec = parse_spec(&fields).unwrap();
         let (id, http) = spec.runtime().container_http_endpoint().unwrap();
         assert_eq!(id.as_str(), "main");
@@ -1898,7 +2060,7 @@ mod tests {
         )
         .unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false, true).unwrap();
         let spec = parse_spec(&fields).unwrap();
         assert_eq!(spec.runtime().kind(), RuntimeKind::Native);
         assert_eq!(spec.runtime().entrypoints().len(), 1);
@@ -1927,7 +2089,7 @@ mod tests {
         .unwrap();
         let manifest = package.to_app_manifest().unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::None, false, true).unwrap();
         let spec = parse_spec(&fields).unwrap();
         assert_eq!(spec.runtime().kind(), RuntimeKind::Native);
     }
@@ -1940,6 +2102,13 @@ mod tests {
         ))
         .unwrap();
         let service = ContainerService::new(RuntimeEntrypointId::parse("app").unwrap(), image)
+            .with_service_kind(RuntimeEntrypointId::parse("postgresql").unwrap())
+            .with_sharing(ContainerSharing::Optional)
+            .with_sharing_env(
+                ContainerSharingEnv::new()
+                    .with_host(ContainerEnvironmentName::parse("DB_HOSTNAME").unwrap())
+                    .with_password(ContainerEnvironmentName::parse("DB_PASSWORD").unwrap()),
+            )
             .with_environment(vec![
                 ContainerEnvironment::new(
                     "DB_PASSWORD",
@@ -1968,7 +2137,7 @@ mod tests {
                 ContainerHttpEndpoint::http(8080, "/", None).unwrap(),
             ))
             .unwrap();
-        let manifest = AppManifest::new(
+        let mut manifest = AppManifest::new(
             AppId::parse("app.stack").unwrap(),
             PublisherId::parse("com.rumahl").unwrap(),
             AppVersion::new(1, 0, 0),
@@ -1976,12 +2145,33 @@ mod tests {
             runtime,
         )
         .unwrap();
+        manifest
+            .set_service_provider(ServiceProvider::new(
+                RuntimeEntrypointId::parse("postgresql").unwrap(),
+                ServiceIsolation::Database,
+            ))
+            .unwrap();
         let app = InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap();
-        let fields = encode_spec(&app, None, NetworkEgress::Full, true).unwrap();
+        let fields = encode_spec(&app, None, NetworkEgress::Full, true, true).unwrap();
         let spec = parse_spec(&fields).unwrap();
+        assert!(spec.share_services());
+        assert_eq!(
+            spec.service_provider().unwrap().kind().as_str(),
+            "postgresql"
+        );
+        assert_eq!(
+            spec.service_provider().unwrap().isolation(),
+            ServiceIsolation::Database
+        );
         assert_eq!(spec.runtime().services().len(), 1);
         let service = &spec.runtime().services()[0];
         assert_eq!(service.id().as_str(), "app");
+        assert_eq!(service.service_kind().unwrap().as_str(), "postgresql");
+        assert_eq!(service.sharing(), ContainerSharing::Optional);
+        assert_eq!(
+            service.sharing_env().unwrap().host().unwrap().as_str(),
+            "DB_HOSTNAME"
+        );
         assert_eq!(service.ports()[0].host(), 18080);
         assert!(service.has_capability(ContainerCapability::NetBindService));
         let (_, http) = spec.runtime().container_http_endpoint().unwrap();
@@ -2168,7 +2358,8 @@ mod tests {
         let app = installed_app(AppVersion::new(1, 0, 0));
         provider.prepare_installation(&app).unwrap();
 
-        let mut conflicting_fields = encode_spec(&app, None, NetworkEgress::None, false).unwrap();
+        let mut conflicting_fields =
+            encode_spec(&app, None, NetworkEgress::None, false, true).unwrap();
         conflicting_fields[3] = AppVersion::new(2, 0, 0).to_string().into_bytes();
         let error = provider
             .exchange(OP_PREPARE, &conflicting_fields)

@@ -18,7 +18,9 @@ pub use contribution::{
     SearchContributionDeclaration,
 };
 
-pub use manifest::{AppManifest, AppManifestError, RuntimeLifecycle};
+pub use manifest::{
+    AppManifest, AppManifestError, RuntimeLifecycle, ServiceIsolation, ServiceProvider,
+};
 
 /// Permission that lets an installed app ask the OS to make an HTTP(S)
 /// request to an origin the user explicitly approved. Containers and native

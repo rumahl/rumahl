@@ -432,6 +432,7 @@ export interface StartInstallInput {
   title?: string | undefined;
   version?: string | undefined;
   origin?: "store" | undefined;
+  shareServices?: boolean | undefined;
 }
 
 /**
@@ -451,7 +452,8 @@ export async function startPackageInstall(
       ...(input.origin ? { installOrigin: input.origin } : {}),
       ...(input.expectedId ? { expectedId: input.expectedId } : {}),
       ...(input.title ? { title: input.title } : {}),
-      ...(input.version ? { version: input.version } : {})
+      ...(input.version ? { version: input.version } : {}),
+      ...(input.shareServices === false ? { shareServices: false } : {})
     })
   });
   if (!response.ok) throw new Error("install job unavailable");

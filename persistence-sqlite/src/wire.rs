@@ -4,16 +4,20 @@ use std::fmt;
 use rumahl_core::{
     AppDatabaseDeclaration, AppDatabaseId, AppId, AppIdentity, AppManifest, AppSettingDeclaration,
     AppSettingKey, AppSettingKind, AppSettingOption, AppVersion, CapabilityId, CommandAction,
-    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget,
-    ContainerEndpointProtocol, ContainerHttpEndpoint, ContributionDeclaration, ContributionId,
-    EventName, GrantId, GrantValidity, Identity, InstallationId, InstalledAppSnapshot,
-    NativeArtifact, OidcCallbackPath, OidcClientDeclaration, OidcClientType, OidcScope,
-    PackagePath, PermissionGrantSnapshot, PermissionId, PermissionRequest, PermissionScope,
-    PlatformSnapshot, PreferredStreamSize, PublisherId, ResourceKey, ResourceKind,
+    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
+    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentName,
+    ContainerEnvironmentValue, ContainerHttpEndpoint, ContainerImageReference, ContainerNetwork,
+    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerSharing,
+    ContainerSharingEnv, ContainerSysctl, ContainerUser, ContainerVolume, ContributionDeclaration,
+    ContributionId, EventName, GrantId, GrantValidity, Identity, InstallationId,
+    InstalledAppSnapshot, NativeArtifact, OidcCallbackPath, OidcClientDeclaration, OidcClientType,
+    OidcScope, PackagePath, PermissionGrantSnapshot, PermissionId, PermissionRequest,
+    PermissionScope, PlatformSnapshot, PreferredStreamSize, PublisherId, ResourceKey, ResourceKind,
     ResourceNamespace, ResourceRef, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
     RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind, RuntimeLifecycle, ServiceId,
-    ServiceIdentity, StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind,
-    SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone, UnixTimestamp, UserId, UserIdentity,
+    ServiceIdentity, ServiceIsolation, ServiceProvider, StreamPresentation, SurfaceDeclaration,
+    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    UnixTimestamp, UserId, UserIdentity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +143,8 @@ struct WireManifest {
     display_name: String,
     runtime: WireRuntime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_provider: Option<WireServiceProvider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     lifecycle: Option<String>,
     permission_requests: Vec<WirePermissionRequest>,
     provided_capabilities: Vec<String>,
@@ -166,6 +172,9 @@ impl WireManifest {
             version: manifest.version().to_string(),
             display_name: manifest.display_name().to_owned(),
             runtime: WireRuntime::capture(manifest.runtime()),
+            service_provider: manifest
+                .service_provider()
+                .map(WireServiceProvider::capture),
             lifecycle: match manifest.lifecycle() {
                 RuntimeLifecycle::OnDemand => None,
                 other => Some(other.as_str().to_owned()),
@@ -229,6 +238,12 @@ impl WireManifest {
             self.runtime.into_domain()?,
         )
         .map_err(|error| WireSnapshotError::invalid("manifest", error))?;
+
+        if let Some(provider) = self.service_provider {
+            manifest
+                .set_service_provider(provider.into_domain()?)
+                .map_err(|error| WireSnapshotError::invalid("manifest service provider", error))?;
+        }
 
         if let Some(lifecycle) = self.lifecycle.as_deref() {
             let lifecycle = RuntimeLifecycle::parse(lifecycle).ok_or_else(|| {
@@ -605,8 +620,350 @@ impl From<WireOidcScope> for OidcScope {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WireServiceProvider {
+    kind: String,
+    isolation: String,
+}
+
+impl WireServiceProvider {
+    fn capture(provider: &ServiceProvider) -> Self {
+        Self {
+            kind: provider.kind().as_str().to_owned(),
+            isolation: provider.isolation().as_str().to_owned(),
+        }
+    }
+
+    fn into_domain(self) -> Result<ServiceProvider, WireSnapshotError> {
+        let kind = RuntimeEntrypointId::parse(&self.kind)
+            .map_err(|error| WireSnapshotError::invalid("service provider kind", error))?;
+        let isolation = ServiceIsolation::parse(&self.isolation).ok_or_else(|| {
+            WireSnapshotError::invalid("service provider isolation", "unknown mode")
+        })?;
+        Ok(ServiceProvider::new(kind, isolation))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireService {
+    id: String,
+    image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharing_env: Option<WireSharingEnv>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    environment: Vec<WireServiceEnvironment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    volumes: Vec<WireServiceVolume>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<WireServicePort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    devices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sysctls: Vec<WireServiceSysctl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_only_rootfs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    command: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireSharingEnv {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    password: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceEnvironment {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceVolume {
+    name: String,
+    path: String,
+    #[serde(default)]
+    read_only: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServicePort {
+    container: u16,
+    host: u16,
+    protocol: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceSysctl {
+    name: String,
+    value: String,
+}
+
+impl WireService {
+    fn capture(service: &ContainerService) -> Self {
+        Self {
+            id: service.id().as_str().to_owned(),
+            image: service.image().as_str().to_owned(),
+            service_kind: service.service_kind().map(|kind| kind.as_str().to_owned()),
+            sharing: Some(service.sharing().as_str().to_owned()),
+            sharing_env: service.sharing_env().map(|env| WireSharingEnv {
+                host: env.host().map(|name| name.as_str().to_owned()),
+                port: env.port().map(|name| name.as_str().to_owned()),
+                database: env.database().map(|name| name.as_str().to_owned()),
+                user: env.user().map(|name| name.as_str().to_owned()),
+                password: env.password().map(|name| name.as_str().to_owned()),
+            }),
+            environment: service
+                .environment()
+                .iter()
+                .map(|entry| WireServiceEnvironment {
+                    name: entry.name().as_str().to_owned(),
+                    value: match entry.value() {
+                        ContainerEnvironmentValue::Plain(value) => Some(value.clone()),
+                        ContainerEnvironmentValue::Secret(_) => None,
+                    },
+                    secret: match entry.value() {
+                        ContainerEnvironmentValue::Plain(_) => None,
+                        ContainerEnvironmentValue::Secret(secret) => {
+                            Some(secret.as_str().to_owned())
+                        }
+                    },
+                })
+                .collect(),
+            volumes: service
+                .volumes()
+                .iter()
+                .map(|volume| WireServiceVolume {
+                    name: volume.name().as_str().to_owned(),
+                    path: volume.path().as_str().to_owned(),
+                    read_only: volume.read_only(),
+                })
+                .collect(),
+            depends_on: service
+                .depends_on()
+                .iter()
+                .map(|dependency| dependency.as_str().to_owned())
+                .collect(),
+            ports: service
+                .ports()
+                .iter()
+                .map(|port| WireServicePort {
+                    container: port.container(),
+                    host: port.host(),
+                    protocol: port.protocol().as_str().to_owned(),
+                })
+                .collect(),
+            capabilities: service
+                .capabilities()
+                .iter()
+                .map(|capability| capability.as_str().to_owned())
+                .collect(),
+            devices: service
+                .devices()
+                .iter()
+                .map(|device| device.as_path().to_owned())
+                .collect(),
+            sysctls: service
+                .sysctls()
+                .iter()
+                .map(|sysctl| WireServiceSysctl {
+                    name: sysctl.name().to_owned(),
+                    value: sysctl.value().to_owned(),
+                })
+                .collect(),
+            network: Some(service.network().as_str().to_owned()),
+            user: Some(service.user().as_str().to_owned()),
+            read_only_rootfs: Some(service.read_only_rootfs()),
+            command: service.command().to_vec(),
+        }
+    }
+
+    fn into_domain(self) -> Result<ContainerService, WireSnapshotError> {
+        let id = RuntimeEntrypointId::parse(&self.id)
+            .map_err(|error| WireSnapshotError::invalid("runtime service id", error))?;
+        let image = ContainerImageReference::parse(&self.image)
+            .map_err(|error| WireSnapshotError::invalid("runtime service image", error))?;
+        let mut service = ContainerService::new(id, image);
+
+        if let Some(kind) = self.service_kind {
+            service = service.with_service_kind(
+                RuntimeEntrypointId::parse(&kind)
+                    .map_err(|error| WireSnapshotError::invalid("service kind", error))?,
+            );
+        }
+        if let Some(sharing) = self.sharing {
+            service = service
+                .with_sharing(ContainerSharing::parse(&sharing).ok_or_else(|| {
+                    WireSnapshotError::invalid("service sharing", "unknown mode")
+                })?);
+        }
+        if let Some(env) = self.sharing_env {
+            let name = |value: Option<String>, field: &str| {
+                value
+                    .map(|value| {
+                        ContainerEnvironmentName::parse(&value)
+                            .map_err(|error| WireSnapshotError::invalid(field, error))
+                    })
+                    .transpose()
+            };
+            let mut sharing = ContainerSharingEnv::new();
+            if let Some(value) = name(env.host, "sharing env host")? {
+                sharing = sharing.with_host(value);
+            }
+            if let Some(value) = name(env.port, "sharing env port")? {
+                sharing = sharing.with_port(value);
+            }
+            if let Some(value) = name(env.database, "sharing env database")? {
+                sharing = sharing.with_database(value);
+            }
+            if let Some(value) = name(env.user, "sharing env user")? {
+                sharing = sharing.with_user(value);
+            }
+            if let Some(value) = name(env.password, "sharing env password")? {
+                sharing = sharing.with_password(value);
+            }
+            service = service.with_sharing_env(sharing);
+        }
+
+        let mut environment = Vec::with_capacity(self.environment.len());
+        for entry in self.environment {
+            let value = match (entry.value, entry.secret) {
+                (Some(value), None) => ContainerEnvironmentValue::Plain(value),
+                (None, Some(secret)) => ContainerEnvironmentValue::Secret(
+                    RuntimeEntrypointId::parse(&secret)
+                        .map_err(|error| WireSnapshotError::invalid("service secret", error))?,
+                ),
+                _ => {
+                    return Err(WireSnapshotError::invalid(
+                        "runtime service environment",
+                        "must set exactly one of value or secret",
+                    ));
+                }
+            };
+            environment.push(ContainerEnvironment::new(entry.name, value).map_err(|_| {
+                WireSnapshotError::invalid("service environment", "invalid environment entry")
+            })?);
+        }
+        service = service.with_environment(environment);
+
+        let mut volumes = Vec::with_capacity(self.volumes.len());
+        for volume in self.volumes {
+            volumes.push(ContainerVolume::new(
+                RuntimeEntrypointId::parse(&volume.name)
+                    .map_err(|error| WireSnapshotError::invalid("service volume name", error))?,
+                ContainerPath::parse(&volume.path)
+                    .map_err(|error| WireSnapshotError::invalid("service volume path", error))?,
+                volume.read_only,
+            ));
+        }
+        service = service.with_volumes(volumes);
+
+        let mut dependencies = Vec::with_capacity(self.depends_on.len());
+        for dependency in self.depends_on {
+            dependencies.push(
+                RuntimeEntrypointId::parse(&dependency)
+                    .map_err(|error| WireSnapshotError::invalid("service dependency", error))?,
+            );
+        }
+        service = service.with_dependencies(dependencies);
+
+        let mut ports = Vec::with_capacity(self.ports.len());
+        for port in self.ports {
+            let protocol = ContainerPortProtocol::parse(&port.protocol).ok_or_else(|| {
+                WireSnapshotError::invalid("service port protocol", "unknown protocol")
+            })?;
+            ports.push(
+                ContainerPort::new(port.container, port.host, protocol)
+                    .map_err(|error| WireSnapshotError::invalid("service port", error))?,
+            );
+        }
+        service = service.with_ports(ports);
+
+        let mut capabilities = Vec::with_capacity(self.capabilities.len());
+        for capability in self.capabilities {
+            capabilities.push(ContainerCapability::parse(&capability).ok_or_else(|| {
+                WireSnapshotError::invalid("service capability", "not allowlisted")
+            })?);
+        }
+        service = service.with_capabilities(capabilities);
+
+        let mut devices = Vec::with_capacity(self.devices.len());
+        for device in self.devices {
+            devices.push(
+                ContainerDevice::parse(&device).ok_or_else(|| {
+                    WireSnapshotError::invalid("service device", "not allowlisted")
+                })?,
+            );
+        }
+        service = service.with_devices(devices);
+
+        let mut sysctls = Vec::with_capacity(self.sysctls.len());
+        for sysctl in self.sysctls {
+            sysctls.push(
+                ContainerSysctl::parse(&sysctl.name, &sysctl.value).ok_or_else(|| {
+                    WireSnapshotError::invalid("service sysctl", "not allowlisted")
+                })?,
+            );
+        }
+        service = service.with_sysctls(sysctls);
+
+        if let Some(network) = self.network {
+            service = service
+                .with_network(ContainerNetwork::parse(&network).ok_or_else(|| {
+                    WireSnapshotError::invalid("service network", "unknown mode")
+                })?);
+        }
+        if let Some(user) = self.user {
+            service = service.with_user(
+                ContainerUser::parse(&user)
+                    .ok_or_else(|| WireSnapshotError::invalid("service user", "unknown mode"))?,
+            );
+        }
+        if let Some(read_only) = self.read_only_rootfs {
+            service = service.with_read_only_rootfs(read_only);
+        }
+        service = service.with_command(self.command);
+        service
+            .validate()
+            .map_err(|error| WireSnapshotError::invalid("runtime service", error))?;
+        Ok(service)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireRuntime {
     kind: WireRuntimeKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    services: Vec<WireService>,
     entrypoints: Vec<WireRuntimeEntrypoint>,
 }
 
@@ -614,6 +971,11 @@ impl WireRuntime {
     fn capture(runtime: &RuntimeDescriptor) -> Self {
         Self {
             kind: runtime.kind().into(),
+            services: runtime
+                .services()
+                .iter()
+                .map(WireService::capture)
+                .collect(),
             entrypoints: runtime
                 .entrypoints()
                 .iter()
@@ -624,6 +986,12 @@ impl WireRuntime {
 
     fn into_domain(self) -> Result<RuntimeDescriptor, WireSnapshotError> {
         let mut runtime = RuntimeDescriptor::new(self.kind.into());
+
+        for service in self.services {
+            runtime
+                .add_service(service.into_domain()?)
+                .map_err(|error| WireSnapshotError::invalid("runtime service", error))?;
+        }
 
         for entrypoint in self.entrypoints {
             runtime
@@ -1353,5 +1721,88 @@ mod surface_tests {
         json["surfaces"][0]["placement"] = serde_json::json!("middle");
         let wire: WireManifest = serde_json::from_value(json).unwrap();
         assert!(wire.into_domain().is_err());
+    }
+}
+
+#[cfg(test)]
+mod service_wire_tests {
+    use super::*;
+
+    fn shared_manifest() -> AppManifest {
+        let image = ContainerImageReference::parse(format!(
+            "docker.io/library/postgres@sha256:{}",
+            "a".repeat(64)
+        ))
+        .unwrap();
+        let service = ContainerService::new(RuntimeEntrypointId::parse("postgres").unwrap(), image)
+            .with_service_kind(RuntimeEntrypointId::parse("postgresql").unwrap())
+            .with_sharing(ContainerSharing::Optional)
+            .with_sharing_env(
+                ContainerSharingEnv::new()
+                    .with_host(ContainerEnvironmentName::parse("DB_HOSTNAME").unwrap())
+                    .with_password(ContainerEnvironmentName::parse("DB_PASSWORD").unwrap()),
+            )
+            .with_environment(vec![
+                ContainerEnvironment::new(
+                    "POSTGRES_USER",
+                    ContainerEnvironmentValue::Plain("rumahl".to_owned()),
+                )
+                .unwrap(),
+                ContainerEnvironment::new(
+                    "POSTGRES_PASSWORD",
+                    ContainerEnvironmentValue::Secret(
+                        RuntimeEntrypointId::parse("admin-password").unwrap(),
+                    ),
+                )
+                .unwrap(),
+            ])
+            .with_volumes(vec![ContainerVolume::new(
+                RuntimeEntrypointId::parse("data").unwrap(),
+                ContainerPath::parse("/var/lib/postgresql/data").unwrap(),
+                false,
+            )])
+            .with_user(ContainerUser::Image)
+            .with_read_only_rootfs(false);
+        let mut runtime = RuntimeDescriptor::container();
+        runtime.add_service(service).unwrap();
+        let mut manifest = AppManifest::new(
+            AppId::parse("service.postgresql").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(17, 12, 0),
+            "PostgreSQL",
+            runtime,
+        )
+        .unwrap();
+        manifest
+            .set_service_provider(ServiceProvider::new(
+                RuntimeEntrypointId::parse("postgresql").unwrap(),
+                ServiceIsolation::Database,
+            ))
+            .unwrap();
+        manifest.set_lifecycle(RuntimeLifecycle::AlwaysOn);
+        manifest
+    }
+
+    #[test]
+    fn shared_service_provider_survives_manifest_wire_roundtrip() {
+        let manifest = shared_manifest();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored = serde_json::from_slice::<WireManifest>(&json)
+            .unwrap()
+            .into_domain()
+            .unwrap();
+        assert_eq!(restored, manifest);
+        assert_eq!(restored.runtime().services().len(), 1);
+        assert_eq!(
+            restored.runtime().services()[0]
+                .service_kind()
+                .unwrap()
+                .as_str(),
+            "postgresql"
+        );
+        assert_eq!(
+            restored.service_provider().unwrap().isolation(),
+            ServiceIsolation::Database
+        );
     }
 }

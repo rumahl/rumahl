@@ -1253,6 +1253,8 @@ export const english = {
   "store.addSource": "Add source",
   "store.noDescription": "No description provided.",
   "store.install": "Install",
+  "store.shareServices": "Use shared services when available",
+  "store.shareServicesHelp": "Reuse an installed PostgreSQL or Valkey instead of installing a private copy.",
   "store.installing": "Installing…",
   "store.installNeedsConsent": "Confirm install",
   "store.installed": "App installed.",

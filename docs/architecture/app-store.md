@@ -260,6 +260,18 @@ per installation and shared by services that reference the same name. The
 consent preview is derived from the signed manifest, so it shows the services,
 images, ports and capabilities before anything is pulled.
 
+A service entry can name a stable `serviceKind` and set `sharing` to
+`optional` (default) or `unsupported`. A standalone service package adds the
+signed `app.service` provider block with a `kind` and a `database` or `keyspace`
+isolation mode. When the user allows shared services, the supervisor finds a
+running provider of the same kind, removes the consumer's private service from
+its stack, connects the provider to the consumer network under the consumer's
+service id, and injects per-app credentials. PostgreSQL gets a deterministic
+database and role; cache providers get a deterministic keyspace index. Apps
+that ship a fork or need a custom image declare `unsupported` and keep their
+private service. An existing installation keeps the mode it was installed
+with, so updates do not silently move an app between private and shared.
+
 Native packages carry one signed `native-artifact` (path plus target ABI).
 The validator accepts them; the preview reports the artifact path, size,
 SHA-256 and ABI, and flags a foreign ABI as uninstallable. The device policies

@@ -643,6 +643,7 @@ impl PersistentApps {
         files: Vec<PackageUploadFile>,
         consent: Option<&str>,
         allow_unsigned: bool,
+        share_services: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
         let staging = state_dir.join("import-staging").join(format!(
@@ -677,8 +678,13 @@ impl PersistentApps {
                     return Err(AppAccessError::ConsentRequired);
                 }
             }
-            crate::install::install_package_dir_consented(state_dir, &staging, allow_unsigned)
-                .map_err(|error| install_error_access(state_dir, error))
+            crate::install::install_package_dir_with_options(
+                state_dir,
+                &staging,
+                allow_unsigned,
+                share_services,
+            )
+            .map_err(|error| install_error_access(state_dir, error))
         })();
         let _ = std::fs::remove_dir_all(&staging);
         let info = result?;
@@ -778,7 +784,7 @@ impl AppProvider for PersistentApps {
         if !preview.installable || preview.runtime != "web" || preview.app_id != expected_id {
             return Err(AppAccessError::ConsentRequired);
         }
-        self.import_owned(identity, files, None, false)
+        self.import_owned(identity, files, None, false, true)
     }
     fn entrypoint(
         &self,
@@ -1066,8 +1072,18 @@ impl AppProvider for PersistentApps {
         consent: Option<&str>,
         allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
+        self.import_package_consented_with_options(identity, files, consent, allow_unsigned, true)
+    }
+    fn import_package_consented_with_options(
+        &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        consent: Option<&str>,
+        allow_unsigned: bool,
+        share_services: bool,
+    ) -> Result<ImportedApp, AppAccessError> {
         self.authenticate(identity)?;
-        self.import_owned(identity, files, consent, allow_unsigned)
+        self.import_owned(identity, files, consent, allow_unsigned, share_services)
     }
     fn import_package(
         &self,

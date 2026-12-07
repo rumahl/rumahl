@@ -10,12 +10,46 @@ use std::thread;
 use std::time::Instant;
 
 use rumahl_core::{
-    ContainerEnvironmentValue, ContainerNetwork, ContainerService, ContainerUser,
-    RuntimeEntrypointId,
+    ContainerEnvironmentName, ContainerEnvironmentValue, ContainerNetwork, ContainerService,
+    ContainerSharing, ContainerSharingEnv, ContainerUser, RuntimeDescriptor, RuntimeEntrypointId,
 };
+use sha2::{Digest, Sha256};
 
 const SERVICE_SECRET_DIRECTORY: &str = ".rumahl-secrets";
 const SERVICE_SECRET_BYTES: usize = 32;
+const SERVICE_KIND_LABEL: &str = "com.rumahl.service-kind";
+const SERVICE_PROVIDER_LABEL: &str = "com.rumahl.service-provider";
+const SERVICE_ISOLATION_LABEL: &str = "com.rumahl.service-isolation";
+const SHARED_PROVIDER_LABEL: &str = "com.rumahl.shared-provider";
+const SHARED_SERVICE_LABEL: &str = "com.rumahl.shared-service";
+const POSTGRES_PORT: u16 = 5432;
+const VALKEY_PORT: u16 = 6379;
+
+#[derive(Debug, Clone)]
+struct SharedProvider {
+    container: String,
+    installation: String,
+    kind: String,
+    isolation: String,
+}
+
+#[derive(Debug, Clone)]
+struct PostgresAdmin {
+    user: String,
+    database: String,
+    password: String,
+}
+
+#[derive(Debug, Clone)]
+struct SharedServiceBinding {
+    consumer_service: RuntimeEntrypointId,
+    provider: SharedProvider,
+    env: HashMap<String, String>,
+    database: Option<String>,
+    user: Option<String>,
+    password: Option<String>,
+    admin: Option<PostgresAdmin>,
+}
 
 impl<R> DockerRuntimeTarget<R>
 where
@@ -25,19 +59,22 @@ where
         &self,
         spec: &RuntimeInstallationSpec,
     ) -> Result<RuntimeControlTargetOutcome, DockerRuntimeTargetError<R::Error>> {
-        let (fingerprint, sources) = super::spec_fingerprint_and_sources::<R::Error>(spec)?;
-        let installation_id = spec.identity().installation_id();
-        if let Some(name) = self.matching_stack(spec, &fingerprint)? {
+        let (effective_spec, shared) = self.effective_spec(spec)?;
+        let (fingerprint, sources) =
+            super::spec_fingerprint_and_sources::<R::Error>(&effective_spec)?;
+        let installation_id = effective_spec.identity().installation_id();
+        if let Some(name) = self.matching_stack(&effective_spec, &fingerprint)? {
             if name.is_empty() {
                 return Ok(RuntimeControlTargetOutcome::Conflict);
             }
+            self.ensure_shared_bindings(&effective_spec, &shared)?;
             return Ok(RuntimeControlTargetOutcome::Accepted {
                 state: self.stack_state(installation_id)?,
                 changed: false,
             });
         }
 
-        let services = spec.runtime().services();
+        let services = effective_spec.runtime().services();
         if services.len() != sources.len() {
             return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
         }
@@ -48,7 +85,7 @@ where
         for service in services {
             mounts.insert(
                 service.id().as_str().to_owned(),
-                self.service_mounts(spec, service)?,
+                self.service_mounts(&effective_spec, service)?,
             );
         }
 
@@ -56,7 +93,7 @@ where
             .iter()
             .any(|service| service.network() == ContainerNetwork::Bridge);
         let (network, network_created) = if any_bridge {
-            self.ensure_network(installation_id, spec.network())?
+            self.ensure_network(installation_id, effective_spec.network())?
         } else {
             (String::new(), false)
         };
@@ -68,11 +105,11 @@ where
             for (service, source) in services.iter().zip(sources.iter()) {
                 let image = self
                     .image_resolver
-                    .resolve_image(spec, *source)
+                    .resolve_image(&effective_spec, *source)
                     .map_err(DockerRuntimeTargetError::ImageResolution)?;
                 let name = stack_container_name(installation_id, service);
                 let mut arguments = self.service_create_arguments(
-                    spec,
+                    &effective_spec,
                     service,
                     &name,
                     &fingerprint,
@@ -83,6 +120,7 @@ where
                     mounts
                         .get(service.id().as_str())
                         .expect("every service has a mount list"),
+                    &shared,
                 )?;
                 if let Some(command) = self.service_command(service) {
                     arguments.extend(command);
@@ -90,6 +128,7 @@ where
                 self.run_checked("container create", &arguments)?;
                 created.push(name);
             }
+            self.ensure_shared_bindings(&effective_spec, &shared)?;
             Ok(())
         })();
 
@@ -116,22 +155,25 @@ where
         &self,
         spec: &RuntimeInstallationSpec,
     ) -> Result<RuntimeControlTargetOutcome, DockerRuntimeTargetError<R::Error>> {
-        let (fingerprint, _) = super::spec_fingerprint_and_sources::<R::Error>(spec)?;
-        let installation_id = spec.identity().installation_id();
-        let Some(name) = self.matching_stack(spec, &fingerprint)? else {
+        let (effective_spec, shared) = self.effective_spec(spec)?;
+        let (fingerprint, _) = super::spec_fingerprint_and_sources::<R::Error>(&effective_spec)?;
+        let installation_id = effective_spec.identity().installation_id();
+        let Some(name) = self.matching_stack(&effective_spec, &fingerprint)? else {
             return Ok(RuntimeControlTargetOutcome::Rejected);
         };
         if name.is_empty() {
             return Ok(RuntimeControlTargetOutcome::Conflict);
         }
         if self.stack_state(installation_id)? == AppRuntimeInstallationState::Active {
+            self.ensure_shared_bindings(&effective_spec, &shared)?;
             return Ok(RuntimeControlTargetOutcome::Accepted {
                 state: AppRuntimeInstallationState::Active,
                 changed: false,
             });
         }
 
-        let order = stack_start_order(spec.runtime().services())
+        self.ensure_shared_bindings(&effective_spec, &shared)?;
+        let order = stack_start_order(effective_spec.runtime().services())
             .ok_or(DockerRuntimeTargetError::InvalidRuntimeSpec)?;
         for service in order {
             let name = stack_container_name(installation_id, service);
@@ -213,6 +255,10 @@ where
                 &self.config.runtime_root.join(installation_id.to_string()),
             )?;
             return Ok(false);
+        }
+        let providers = self.provider_containers_in_use(installation_id)?;
+        if self.shared_provider_is_used(&providers)? {
+            return Err(DockerRuntimeTargetError::SharedServiceInUse);
         }
         if self.stack_state(installation_id)? == AppRuntimeInstallationState::Active {
             return Ok(false);
@@ -495,6 +541,7 @@ where
         namespace: &Path,
         channel_mount: Option<&str>,
         mounts: &[String],
+        shared: &[SharedServiceBinding],
     ) -> Result<Vec<String>, DockerRuntimeTargetError<R::Error>> {
         let installation_id = spec.identity().installation_id();
         let image_id = self.run_checked(
@@ -535,6 +582,38 @@ where
             "--tmpfs".to_owned(),
             "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777".to_owned(),
         ];
+        if let Some(kind) = service.service_kind() {
+            arguments.push("--label".to_owned());
+            arguments.push(format!("{SERVICE_KIND_LABEL}={}", kind.as_str()));
+            if let Some(provider) = spec
+                .service_provider()
+                .filter(|provider| provider.kind() == kind)
+            {
+                arguments.push("--label".to_owned());
+                arguments.push(format!("{SERVICE_PROVIDER_LABEL}={}", kind.as_str()));
+                arguments.push("--label".to_owned());
+                arguments.push(format!(
+                    "{SERVICE_ISOLATION_LABEL}={}",
+                    provider.isolation().as_str()
+                ));
+            }
+        }
+        if !shared.is_empty() {
+            let providers = shared
+                .iter()
+                .map(|binding| binding.provider.container.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let services = shared
+                .iter()
+                .map(|binding| binding.consumer_service.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            arguments.push("--label".to_owned());
+            arguments.push(format!("{SHARED_PROVIDER_LABEL}={providers}"));
+            arguments.push("--label".to_owned());
+            arguments.push(format!("{SHARED_SERVICE_LABEL}={services}"));
+        }
         if service.read_only_rootfs() {
             arguments.push("--read-only".to_owned());
         }
@@ -572,13 +651,36 @@ where
             ContainerUser::Image => {}
         }
 
+        let shared_env: HashMap<&str, &str> = shared
+            .iter()
+            .flat_map(|binding| {
+                binding
+                    .env
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+            })
+            .collect();
+        let mut applied_env = HashSet::new();
         for entry in service.environment() {
-            let value = match entry.value() {
-                ContainerEnvironmentValue::Plain(value) => value.clone(),
-                ContainerEnvironmentValue::Secret(secret) => self.service_secret(spec, secret)?,
+            let name = entry.name().as_str();
+            let value = match shared_env.get(name) {
+                Some(value) => (*value).to_owned(),
+                None => match entry.value() {
+                    ContainerEnvironmentValue::Plain(value) => value.clone(),
+                    ContainerEnvironmentValue::Secret(secret) => {
+                        self.service_secret(spec, secret)?
+                    }
+                },
             };
+            applied_env.insert(name.to_owned());
             arguments.push("--env".to_owned());
-            arguments.push(format!("{}={value}", entry.name().as_str()));
+            arguments.push(format!("{name}={value}"));
+        }
+        for (name, value) in &shared_env {
+            if !applied_env.contains(*name) {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={value}"));
+            }
         }
         for mount in mounts {
             arguments.push("--mount".to_owned());
@@ -827,6 +929,610 @@ where
     Ok(value.to_owned())
 }
 
+impl<R> DockerRuntimeTarget<R>
+where
+    R: DockerImageResolver,
+{
+    /// Removes services that are provided by another installed app and
+    /// returns the effective spec plus the bindings the supervisor must wire.
+    fn effective_spec(
+        &self,
+        spec: &RuntimeInstallationSpec,
+    ) -> Result<
+        (RuntimeInstallationSpec, Vec<SharedServiceBinding>),
+        DockerRuntimeTargetError<R::Error>,
+    > {
+        if spec.service_provider().is_some() {
+            return Ok((spec.clone(), Vec::new()));
+        }
+        let services = spec.runtime().services();
+        if services.is_empty() {
+            return Ok((spec.clone(), Vec::new()));
+        }
+        let share_services = match self.existing_shared_mode(spec.identity().installation_id())? {
+            Some(existing) => existing,
+            None => spec.share_services(),
+        };
+        if !share_services {
+            return Ok((spec.clone(), Vec::new()));
+        }
+
+        let mut shared_ids = HashSet::new();
+        let mut bindings = Vec::new();
+        for service in services {
+            let Some(kind) = service.service_kind() else {
+                continue;
+            };
+            if service.sharing() == ContainerSharing::Unsupported {
+                continue;
+            }
+            let Some(provider) = self.find_shared_provider(kind.as_str())? else {
+                continue;
+            };
+            let Some(binding) = self.shared_binding(spec, service, provider)? else {
+                continue;
+            };
+            shared_ids.insert(service.id().clone());
+            bindings.push(binding);
+        }
+        if bindings.is_empty() {
+            return Ok((spec.clone(), Vec::new()));
+        }
+
+        let mut runtime = RuntimeDescriptor::new(spec.runtime().kind());
+        for service in services {
+            if shared_ids.contains(service.id()) {
+                continue;
+            }
+            let dependencies = service
+                .depends_on()
+                .iter()
+                .filter(|dependency| !shared_ids.contains(*dependency))
+                .cloned()
+                .collect();
+            runtime
+                .add_service(service.clone().with_dependencies(dependencies))
+                .map_err(|_| DockerRuntimeTargetError::InvalidRuntimeSpec)?;
+        }
+        for entrypoint in spec.runtime().entrypoints() {
+            runtime
+                .add_entrypoint(entrypoint.clone())
+                .map_err(|_| DockerRuntimeTargetError::InvalidRuntimeSpec)?;
+        }
+        runtime
+            .validate_services()
+            .map_err(|_| DockerRuntimeTargetError::InvalidRuntimeSpec)?;
+        Ok((spec.clone().with_runtime(runtime), bindings))
+    }
+
+    /// Keeps an existing installation in the mode it was installed with, so an
+    /// update cannot silently move a private stack onto a shared provider or
+    /// the other way round.
+    fn existing_shared_mode(
+        &self,
+        installation_id: &InstallationId,
+    ) -> Result<Option<bool>, DockerRuntimeTargetError<R::Error>> {
+        let names = self.managed_containers(installation_id)?;
+        if names.is_empty() {
+            return Ok(None);
+        }
+        for name in names {
+            let label = self.inspect_label(&name, SHARED_PROVIDER_LABEL)?;
+            if !label.is_empty() && label != "<no value>" {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
+    }
+
+    fn find_shared_provider(
+        &self,
+        kind: &str,
+    ) -> Result<Option<SharedProvider>, DockerRuntimeTargetError<R::Error>> {
+        let filter = format!("label={SERVICE_PROVIDER_LABEL}={kind}");
+        let instance = format!("label={INSTANCE_LABEL}={}", self.config.supervisor_instance);
+        let output = self.run_checked(
+            "shared provider lookup",
+            [
+                "container",
+                "ls",
+                "--all",
+                "--filter",
+                filter.as_str(),
+                "--filter",
+                instance.as_str(),
+                "--format",
+                "{{.Names}}",
+            ],
+        )?;
+        let mut names: Vec<&str> = output.lines().filter(|name| !name.is_empty()).collect();
+        names.sort();
+        let expected_isolation = match kind {
+            "postgresql" | "mariadb" | "mysql" => "database",
+            "valkey" | "redis" | "memcached" => "keyspace",
+            _ => return Ok(None),
+        };
+        let mut fallback = None;
+        for name in names {
+            let isolation = self.inspect_label(name, SERVICE_ISOLATION_LABEL)?;
+            if isolation != expected_isolation {
+                continue;
+            }
+            let installation = self.inspect_label(name, INSTALLATION_LABEL)?;
+            if installation.is_empty() || installation == "<no value>" {
+                continue;
+            }
+            let provider = SharedProvider {
+                container: name.to_owned(),
+                installation,
+                kind: kind.to_owned(),
+                isolation,
+            };
+            if self.container_status(name)?.as_deref() == Some("running") {
+                return Ok(Some(provider));
+            }
+            if fallback.is_none() {
+                fallback = Some(provider);
+            }
+        }
+        Ok(fallback)
+    }
+
+    fn shared_binding(
+        &self,
+        spec: &RuntimeInstallationSpec,
+        service: &ContainerService,
+        provider: SharedProvider,
+    ) -> Result<Option<SharedServiceBinding>, DockerRuntimeTargetError<R::Error>> {
+        let local_services: Vec<&ContainerService> = spec
+            .runtime()
+            .services()
+            .iter()
+            .filter(|candidate| candidate.id() != service.id())
+            .collect();
+        let explicit = service.sharing_env();
+        let host = env_name(
+            explicit.and_then(ContainerSharingEnv::host),
+            &local_services,
+            &[
+                "DB_HOSTNAME",
+                "POSTGRES_SERVER",
+                "DB_HOST",
+                "POSTGRES_HOST",
+                "REDIS_HOSTNAME",
+                "REDIS_HOST",
+                "REDIS_SERVER",
+                "CACHE_HOST",
+            ],
+        );
+        let port = env_name(
+            explicit.and_then(ContainerSharingEnv::port),
+            &local_services,
+            &["DB_PORT", "POSTGRES_PORT", "REDIS_PORT", "CACHE_PORT"],
+        );
+        let database = env_name(
+            explicit.and_then(ContainerSharingEnv::database),
+            &local_services,
+            &[
+                "DB_DATABASE_NAME",
+                "POSTGRES_DB",
+                "DB_DATABASE",
+                "DB_NAME",
+                "REDIS_DBINDEX",
+                "REDIS_DB",
+                "VALKEY_DB",
+                "CACHE_DB",
+            ],
+        );
+        let user = env_name(
+            explicit.and_then(ContainerSharingEnv::user),
+            &local_services,
+            &["DB_USERNAME", "POSTGRES_USER", "DB_USER"],
+        );
+        let password = env_name(
+            explicit.and_then(ContainerSharingEnv::password),
+            &local_services,
+            &["DB_PASSWORD", "POSTGRES_PASSWORD"],
+        );
+        match (provider.kind.as_str(), provider.isolation.as_str()) {
+            ("postgresql" | "mariadb" | "mysql", "database") => {
+                let (Some(host), Some(database), Some(user), Some(password)) =
+                    (host, database, user, password)
+                else {
+                    return Ok(None);
+                };
+                let Some(admin) = self.postgres_admin(&provider.container)? else {
+                    return Ok(None);
+                };
+                let (db, user_value, password_value) = shared_credentials(&provider, spec, service);
+                let mut env = HashMap::new();
+                env.insert(host, service.id().as_str().to_owned());
+                if let Some(port) = port {
+                    env.insert(port, POSTGRES_PORT.to_string());
+                }
+                env.insert(database, db.clone());
+                env.insert(user, user_value.clone());
+                env.insert(password, password_value.clone());
+                Ok(Some(SharedServiceBinding {
+                    consumer_service: service.id().clone(),
+                    provider,
+                    env,
+                    database: Some(db),
+                    user: Some(user_value),
+                    password: Some(password_value),
+                    admin: Some(admin),
+                }))
+            }
+            ("valkey" | "redis" | "memcached", "keyspace") => {
+                let redis_url = redis_url_env(&local_services);
+                if host.is_none() && database.is_none() && redis_url.is_none() {
+                    return Ok(None);
+                }
+                let digest = shared_digest(&provider, spec, service);
+                let index = (u8::from_str_radix(&digest[..2], 16).unwrap_or(0) % 15) + 1;
+                let alias = service.id().as_str();
+                let mut env = HashMap::new();
+                if let Some(host) = host {
+                    env.insert(host, alias.to_owned());
+                }
+                if let Some(port) = port {
+                    env.insert(port, VALKEY_PORT.to_string());
+                }
+                if let Some(database) = database {
+                    env.insert(database, index.to_string());
+                } else if env.contains_key("REDIS_HOSTNAME")
+                    || env.keys().any(|name| name.starts_with("REDIS_"))
+                {
+                    env.insert("REDIS_DBINDEX".to_owned(), index.to_string());
+                }
+                if let Some((name, value)) = redis_url {
+                    env.insert(name, rewrite_redis_url(&value, alias, index));
+                }
+                Ok(Some(SharedServiceBinding {
+                    consumer_service: service.id().clone(),
+                    provider,
+                    env,
+                    database: Some(index.to_string()),
+                    user: None,
+                    password: None,
+                    admin: None,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn postgres_admin(
+        &self,
+        container: &str,
+    ) -> Result<Option<PostgresAdmin>, DockerRuntimeTargetError<R::Error>> {
+        let env = self.container_environment(container)?;
+        let user = env.get("POSTGRES_USER").or_else(|| env.get("PGUSER"));
+        let database = env.get("POSTGRES_DB").or_else(|| env.get("PGDATABASE"));
+        let password = env
+            .get("POSTGRES_PASSWORD")
+            .or_else(|| env.get("PGPASSWORD"));
+        Ok(match (user, database, password) {
+            (Some(user), Some(database), Some(password)) => Some(PostgresAdmin {
+                user: user.clone(),
+                database: database.clone(),
+                password: password.clone(),
+            }),
+            _ => None,
+        })
+    }
+
+    fn container_environment(
+        &self,
+        container: &str,
+    ) -> Result<HashMap<String, String>, DockerRuntimeTargetError<R::Error>> {
+        let output = self.run_checked(
+            "container environment",
+            [
+                "container",
+                "inspect",
+                "--format",
+                "{{json .Config.Env}}",
+                container,
+            ],
+        )?;
+        let values: Vec<String> = serde_json::from_str(&output)
+            .map_err(|_| DockerRuntimeTargetError::InvalidOutput("container environment"))?;
+        let mut environment = HashMap::new();
+        for value in values {
+            if let Some((name, value)) = value.split_once('=') {
+                environment.insert(name.to_owned(), value.to_owned());
+            }
+        }
+        Ok(environment)
+    }
+
+    fn container_status(
+        &self,
+        container: &str,
+    ) -> Result<Option<String>, DockerRuntimeTargetError<R::Error>> {
+        let status = self.run_checked(
+            "container state",
+            [
+                "container",
+                "inspect",
+                "--format",
+                "{{.State.Status}}",
+                container,
+            ],
+        )?;
+        Ok((!status.is_empty() && status != "<no value>").then_some(status))
+    }
+
+    fn ensure_shared_bindings(
+        &self,
+        spec: &RuntimeInstallationSpec,
+        bindings: &[SharedServiceBinding],
+    ) -> Result<(), DockerRuntimeTargetError<R::Error>> {
+        if bindings.is_empty() {
+            return Ok(());
+        }
+        let network = self.config.network_name(spec.identity().installation_id());
+        for binding in bindings {
+            self.ensure_provider_running(&binding.provider)?;
+            self.attach_provider(&network, binding)?;
+            if binding.provider.kind == "postgresql" {
+                self.provision_postgres(binding)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_provider_running(
+        &self,
+        provider: &SharedProvider,
+    ) -> Result<(), DockerRuntimeTargetError<R::Error>> {
+        match self.container_status(&provider.container)?.as_deref() {
+            Some("running") => Ok(()),
+            _ => {
+                self.run_checked(
+                    "shared provider start",
+                    ["container", "start", provider.container.as_str()],
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    fn attach_provider(
+        &self,
+        network: &str,
+        binding: &SharedServiceBinding,
+    ) -> Result<(), DockerRuntimeTargetError<R::Error>> {
+        let output = self.run_checked(
+            "shared provider network inspection",
+            [
+                "container",
+                "inspect",
+                "--format",
+                "{{json .NetworkSettings.Networks}}",
+                binding.provider.container.as_str(),
+            ],
+        )?;
+        let networks: HashMap<String, serde_json::Value> = serde_json::from_str(&output)
+            .map_err(|_| DockerRuntimeTargetError::InvalidOutput("shared provider network"))?;
+        if networks.contains_key(network) {
+            return Ok(());
+        }
+        self.run_checked(
+            "shared provider network connect",
+            [
+                "network",
+                "connect",
+                "--alias",
+                binding.consumer_service.as_str(),
+                network,
+                binding.provider.container.as_str(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn provision_postgres(
+        &self,
+        binding: &SharedServiceBinding,
+    ) -> Result<(), DockerRuntimeTargetError<R::Error>> {
+        let Some(admin) = binding.admin.as_ref() else {
+            return Err(DockerRuntimeTargetError::SharedServiceProvisioning);
+        };
+        let Some(database) = binding.database.as_ref() else {
+            return Err(DockerRuntimeTargetError::SharedServiceProvisioning);
+        };
+        let Some(user) = binding.user.as_ref() else {
+            return Err(DockerRuntimeTargetError::SharedServiceProvisioning);
+        };
+        let Some(password) = binding.password.as_ref() else {
+            return Err(DockerRuntimeTargetError::SharedServiceProvisioning);
+        };
+        for _ in 0..60 {
+            if self
+                .pg_exec(&binding.provider.container, admin, "SELECT 1")
+                .is_ok()
+            {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(250));
+        }
+
+        let role_query = format!("SELECT 1 FROM pg_roles WHERE rolname = '{user}'");
+        let role_exists = self.pg_exec(&binding.provider.container, admin, &role_query)?;
+        let role_sql = if role_exists.trim().is_empty() {
+            format!(r#"CREATE ROLE "{user}" LOGIN PASSWORD '{password}'"#)
+        } else {
+            format!(r#"ALTER ROLE "{user}" WITH PASSWORD '{password}'"#)
+        };
+        self.pg_exec(&binding.provider.container, admin, &role_sql)?;
+
+        let database_query = format!("SELECT 1 FROM pg_database WHERE datname = '{database}'");
+        let database_exists = self.pg_exec(&binding.provider.container, admin, &database_query)?;
+        if database_exists.trim().is_empty() {
+            let database_sql = format!(r#"CREATE DATABASE "{database}" OWNER "{user}""#);
+            self.pg_exec(&binding.provider.container, admin, &database_sql)?;
+        }
+        Ok(())
+    }
+
+    fn pg_exec(
+        &self,
+        container: &str,
+        admin: &PostgresAdmin,
+        sql: &str,
+    ) -> Result<String, DockerRuntimeTargetError<R::Error>> {
+        let arguments = |binary: &str| {
+            vec![
+                "container".to_owned(),
+                "exec".to_owned(),
+                "-e".to_owned(),
+                format!("PGPASSWORD={}", admin.password),
+                container.to_owned(),
+                binary.to_owned(),
+                "--no-psqlrc".to_owned(),
+                "--tuples-only".to_owned(),
+                "--no-align".to_owned(),
+                "-U".to_owned(),
+                admin.user.clone(),
+                "-d".to_owned(),
+                admin.database.clone(),
+                "-c".to_owned(),
+                sql.to_owned(),
+            ]
+        };
+        match self.run_checked("shared database query", arguments("psql")) {
+            Ok(output) => Ok(output),
+            Err(_) => self.run_checked("shared database query", arguments("/usr/local/bin/psql")),
+        }
+    }
+
+    fn provider_containers_in_use(
+        &self,
+        installation_id: &InstallationId,
+    ) -> Result<Vec<String>, DockerRuntimeTargetError<R::Error>> {
+        let names = self.managed_containers(installation_id)?;
+        let mut providers = Vec::new();
+        for name in names {
+            let label = self.inspect_label(&name, SERVICE_PROVIDER_LABEL)?;
+            if !label.is_empty() && label != "<no value>" {
+                providers.push(name);
+            }
+        }
+        Ok(providers)
+    }
+
+    fn shared_provider_is_used(
+        &self,
+        providers: &[String],
+    ) -> Result<bool, DockerRuntimeTargetError<R::Error>> {
+        if providers.is_empty() {
+            return Ok(false);
+        }
+        let filter = format!("label={SHARED_PROVIDER_LABEL}");
+        let output = self.run_checked(
+            "shared provider usage",
+            [
+                "container",
+                "ls",
+                "--all",
+                "--filter",
+                filter.as_str(),
+                "--format",
+                "{{.Names}}",
+            ],
+        )?;
+        for name in output.lines().filter(|name| !name.is_empty()) {
+            let used = self.inspect_label(name, SHARED_PROVIDER_LABEL)?;
+            if used
+                .split(',')
+                .any(|entry| providers.iter().any(|provider| provider == entry))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn redis_url_env(services: &[&ContainerService]) -> Option<(String, String)> {
+    for service in services {
+        for entry in service.environment() {
+            if let ContainerEnvironmentValue::Plain(value) = entry.value()
+                && (value.starts_with("redis://") || value.starts_with("rediss://"))
+            {
+                return Some((entry.name().as_str().to_owned(), value.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn rewrite_redis_url(value: &str, alias: &str, index: u8) -> String {
+    let (scheme, rest) = match value.strip_prefix("rediss://") {
+        Some(rest) => ("rediss", rest),
+        None => ("redis", value.strip_prefix("redis://").unwrap_or(value)),
+    };
+    let authority = rest
+        .split_once('/')
+        .map_or(rest, |(authority, _)| authority);
+    let port = authority
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .filter(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or("6379");
+    format!("{scheme}://{alias}:{port}/{index}")
+}
+
+fn env_name(
+    explicit: Option<&ContainerEnvironmentName>,
+    services: &[&ContainerService],
+    candidates: &[&str],
+) -> Option<String> {
+    if let Some(name) = explicit {
+        return Some(name.as_str().to_owned());
+    }
+    candidates.iter().find_map(|candidate| {
+        services
+            .iter()
+            .any(|service| {
+                service
+                    .environment()
+                    .iter()
+                    .any(|entry| entry.name().as_str() == *candidate)
+            })
+            .then(|| (*candidate).to_owned())
+    })
+}
+
+fn shared_digest(
+    provider: &SharedProvider,
+    spec: &RuntimeInstallationSpec,
+    service: &ContainerService,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rumahl-shared-service");
+    hasher.update(provider.installation.as_bytes());
+    hasher.update(spec.identity().installation_id().to_string().as_bytes());
+    hasher.update(provider.kind.as_bytes());
+    hasher.update(service.id().as_str().as_bytes());
+    super::hex(&hasher.finalize())
+}
+
+fn shared_credentials(
+    provider: &SharedProvider,
+    spec: &RuntimeInstallationSpec,
+    service: &ContainerService,
+) -> (String, String, String) {
+    let digest = shared_digest(provider, spec, service);
+    (
+        format!("app_{}", &digest[..16]),
+        format!("u_{}", &digest[16..32]),
+        digest[32..64].to_owned(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
@@ -909,6 +1615,170 @@ mod tests {
         )
         .with_network_egress(true)
         .with_always_on(true)
+    }
+
+    fn sharing_spec() -> RuntimeInstallationSpec {
+        let image =
+            ContainerImageReference::parse(format!("ghcr.io/rumahl/app@sha256:{}", "a".repeat(64)))
+                .unwrap();
+        let database_image = ContainerImageReference::parse(format!(
+            "docker.io/library/postgres@sha256:{}",
+            "b".repeat(64)
+        ))
+        .unwrap();
+        let app = ContainerService::new(RuntimeEntrypointId::parse("app").unwrap(), image)
+            .with_environment(vec![
+                ContainerEnvironment::new(
+                    "DB_HOSTNAME",
+                    ContainerEnvironmentValue::Plain("database".to_owned()),
+                )
+                .unwrap(),
+                ContainerEnvironment::new(
+                    "DB_DATABASE_NAME",
+                    ContainerEnvironmentValue::Plain("app".to_owned()),
+                )
+                .unwrap(),
+                ContainerEnvironment::new(
+                    "DB_USERNAME",
+                    ContainerEnvironmentValue::Plain("app".to_owned()),
+                )
+                .unwrap(),
+                ContainerEnvironment::new(
+                    "DB_PASSWORD",
+                    ContainerEnvironmentValue::Secret(
+                        RuntimeEntrypointId::parse("db-password").unwrap(),
+                    ),
+                )
+                .unwrap(),
+            ])
+            .with_dependencies(vec![RuntimeEntrypointId::parse("database").unwrap()])
+            .with_user(ContainerUser::Image);
+        let database = ContainerService::new(
+            RuntimeEntrypointId::parse("database").unwrap(),
+            database_image,
+        )
+        .with_service_kind(RuntimeEntrypointId::parse("postgresql").unwrap())
+        .with_sharing(ContainerSharing::Optional)
+        .with_user(ContainerUser::Image);
+        let mut runtime = RuntimeDescriptor::container();
+        runtime.add_service(app).unwrap();
+        runtime.add_service(database).unwrap();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_endpoint_for_service(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                RuntimeEntrypointId::parse("app").unwrap(),
+                RuntimeEndpointId::parse("web").unwrap(),
+                ContainerHttpEndpoint::http(8080, "/", None).unwrap(),
+            ))
+            .unwrap();
+        RuntimeInstallationSpec::new(
+            AppIdentity::new(
+                AppId::parse("app.mealie").unwrap(),
+                InstallationId::new(),
+                PublisherId::parse("com.rumahl").unwrap(),
+            ),
+            AppVersion::new(1, 0, 0),
+            runtime,
+        )
+        .with_network_egress(true)
+        .with_always_on(true)
+        .with_shared_services(true)
+        .with_service_provider(None)
+    }
+
+    #[test]
+    fn rewrites_a_redis_url_to_an_isolated_keyspace() {
+        assert_eq!(
+            rewrite_redis_url("redis://cache:6379", "cache", 3),
+            "redis://cache:6379/3"
+        );
+        assert_eq!(
+            rewrite_redis_url("rediss://cache:6380/0", "cache", 5),
+            "rediss://cache:6380/5"
+        );
+        assert_eq!(
+            rewrite_redis_url("redis://cache", "cache", 2),
+            "redis://cache:6379/2"
+        );
+    }
+
+    #[test]
+    fn reuses_a_shared_postgres_provider_and_skips_the_private_database() {
+        let uid = current_uid();
+        if uid == 0 {
+            return;
+        }
+        let root = unique_test_root('h');
+        let apps_root = root.join("apps");
+        fs::create_dir(&apps_root).unwrap();
+        fs::set_permissions(&apps_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = root.join("docker");
+        let log = root.join("args.log");
+        let provider_installation = InstallationId::new();
+        let script = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> {log}
+case "$1 $2" in
+  'container ls')
+    case "$*" in
+      *service-provider=postgresql*) echo rumahl-app-provider-postgres ;;
+      *) exit 0 ;;
+    esac ;;
+  'container inspect')
+    case "$*" in
+      *service-isolation*) echo database ;;
+      *com.rumahl.installation*) echo {provider} ;;
+      *State.Status*) echo running ;;
+      *Config.Env*) echo '["POSTGRES_USER=rumahl","POSTGRES_PASSWORD=adminpass","POSTGRES_DB=rumahl"]' ;;
+      *NetworkSettings.Networks*) echo '{{}}' ;;
+      *) echo '<no value>' ;;
+    esac ;;
+  'container exec')
+    case "$*" in
+      *'SELECT 1 FROM pg_roles'*|*'SELECT 1 FROM pg_database'*) echo '' ;;
+      *'SELECT 1'*) echo 1 ;;
+      *) exit 0 ;;
+    esac ;;
+  'image inspect') echo 'sha256:{image}' ;;
+  *) exit 0 ;;
+esac
+"#,
+            log = log.display(),
+            provider = provider_installation,
+            image = "c".repeat(64),
+        );
+        fs::write(&executable, script).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = DockerRuntimeTargetConfig::new(&executable, &root, "rumahl-apps", "system")
+            .unwrap()
+            .with_app_storage(&apps_root, uid)
+            .unwrap();
+        let target = DockerRuntimeTarget::new(
+            config,
+            FixedResolver(
+                DockerImageReference::parse(format!("sha256:{}", "d".repeat(64))).unwrap(),
+            ),
+        );
+        let spec = sharing_spec();
+        let outcome = target.prepare_stack(&spec).unwrap();
+        assert_eq!(
+            outcome,
+            RuntimeControlTargetOutcome::Accepted {
+                state: AppRuntimeInstallationState::Prepared,
+                changed: true,
+            }
+        );
+        let logged = fs::read_to_string(&log).unwrap();
+        assert_eq!(logged.matches("container create").count(), 1);
+        assert!(!logged.contains("docker.io/library/postgres"));
+        assert!(logged.contains("network connect --alias database"));
+        assert!(logged.contains("--env DB_HOSTNAME=database"));
+        assert!(logged.contains("--env DB_DATABASE_NAME=app_"));
+        assert!(logged.contains("--env DB_USERNAME=u_"));
+        assert!(!logged.contains("DB_PASSWORD=db-password"));
+        assert!(logged.contains("CREATE ROLE"));
+        assert!(logged.contains("CREATE DATABASE"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
