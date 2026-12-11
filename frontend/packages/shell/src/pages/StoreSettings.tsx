@@ -1,70 +1,23 @@
 import { Button } from "@rumahl/ui/components";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { SettingsHeading } from "../components/SettingsHeading";
 import { StoreIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
 import { fetchStoreIndex, useStoreSources } from "../store/sources";
 import { useAppCatalog } from "../apps/AppCatalog";
+import { setAutoUpdateAll, useStoreUpdateSettings } from "../preferences/store-updates";
 
 export function StoreSettings() {
   const { t } = useI18n();
   const { open, live } = useShell();
   const { sources, add, remove, setEnabled } = useStoreSources();
   const catalog = useAppCatalog();
-  const [autoUpdates, setAutoUpdates] = useState(false);
-  const [policyApps, setPolicyApps] = useState<Record<string, boolean>>({});
-  const [policyState, setPolicyState] = useState<"loading" | "ready" | "saving" | "error">("loading");
+  const updateSettings = useStoreUpdateSettings();
   const [security, setSecurity] = useState<{
     state: "idle" | "running" | "ready" | "error";
     findings: Array<{id: string; title: string; version: string; advisories: string[]; fixed?: string}>;
   }>({state: "idle", findings: []});
-
-  useEffect(() => {
-    if (!live) return;
-    const controller = new AbortController();
-    live.request("/api/v1/shell/store/updates", {
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: {Accept: "application/json"},
-      signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error("update policy unavailable");
-      const value = await response.json() as {all?: unknown; apps?: unknown};
-      setAutoUpdates(value.all === true);
-      if (value.apps && typeof value.apps === "object" && !Array.isArray(value.apps)) {
-        const apps: Record<string, boolean> = {};
-        for (const [id, enabled] of Object.entries(value.apps)) {
-          if (typeof enabled === "boolean") apps[id] = enabled;
-        }
-        setPolicyApps(apps);
-      }
-      setPolicyState("ready");
-    }).catch(() => {
-      if (!controller.signal.aborted) setPolicyState("error");
-    });
-    return () => controller.abort();
-  }, [live]);
-
-  const saveAutoUpdates = async (next: boolean) => {
-    if (!live) return;
-    setAutoUpdates(next);
-    setPolicyState("saving");
-    try {
-      const response = await live.request("/api/v1/shell/store/updates", {
-        method: "PUT",
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: {Accept: "application/json", "Content-Type": "application/json"},
-        body: JSON.stringify({all: next, apps: policyApps}),
-      });
-      if (!response.ok) throw new Error("update policy unavailable");
-      setPolicyState("ready");
-    } catch {
-      setAutoUpdates(!next);
-      setPolicyState("error");
-    }
-  };
 
   const runSecurityCheck = async () => {
     if (!live) return;
@@ -136,8 +89,8 @@ export function StoreSettings() {
     <h3 className="section-title">{t("storeSources.updates")}</h3>
     <div className="settings-group">
       <div className="setting">
-        <div className="copy"><strong>{t("storeSources.autoUpdates")}</strong><p>{t("storeSources.autoUpdatesHelp")}</p>{policyState === "error" ? <p className="store-source-error">{t("storeSources.policyError")}</p> : null}</div>
-        <div className="visual"><input type="checkbox" role="switch" aria-label={t("storeSources.autoUpdates")} checked={autoUpdates} disabled={policyState === "loading" || policyState === "saving"} onChange={(event) => void saveAutoUpdates(event.target.checked)} /></div>
+        <div className="copy"><strong>{t("storeSources.autoUpdates")}</strong><p>{t("storeSources.autoUpdatesHelp")}</p></div>
+        <div className="visual"><input type="checkbox" role="switch" aria-label={t("storeSources.autoUpdates")} checked={updateSettings.all} onChange={(event) => setAutoUpdateAll(event.target.checked)} /></div>
       </div>
     </div>
     <h3 className="section-title">{t("storeSources.security")}</h3>
