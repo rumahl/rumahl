@@ -39,7 +39,7 @@ describe("store source protocol", () => {
     expect(app.searchTags).toEqual(["Smart Home", "Home"]);
     expect(app.versionHistory).toHaveLength(2);
     expect(app.versionHistory[0]).toMatchObject({ version: "2.0.0", line: "2", releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0" });
-    expect(app.versionHistory[1].security).toEqual({ advisory: "CVE-2026-1", severity: "high" });
+    expect(app.versionHistory[1]!.security).toEqual({ advisory: "CVE-2026-1", severity: "high" });
     expect(app.releaseLines).toHaveLength(2);
     expect(app.releaseLines[1]).toMatchObject({ id: "1", label: "1.x LTS", status: "lts" });
   });
