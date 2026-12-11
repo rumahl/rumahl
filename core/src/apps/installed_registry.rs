@@ -22,12 +22,18 @@ impl InstalledAppRegistry {
     }
 
     pub fn can_register(&self, app: &InstalledApp) -> Result<(), InstalledAppRegistryError> {
-        if self
+        let duplicate = self
             .apps
             .iter()
-            .any(|existing| existing.identity().app_id() == app.identity().app_id())
-        {
-            return Err(InstalledAppRegistryError::AppAlreadyInstalled);
+            .find(|existing| existing.identity().app_id() == app.identity().app_id());
+        if let Some(existing) = duplicate {
+            // A service provider may be installed more than once so that apps
+            // can choose between PostgreSQL 17, 18 and 19 (or similar lines).
+            let both_services = existing.manifest().service_provider().is_some()
+                && app.manifest().service_provider().is_some();
+            if !both_services {
+                return Err(InstalledAppRegistryError::AppAlreadyInstalled);
+            }
         }
 
         if self
@@ -163,6 +169,49 @@ mod tests {
         assert!(registry.can_register(&app).is_ok());
 
         assert!(registry.is_empty());
+    }
+
+    fn installed_service(version: AppVersion) -> InstalledApp {
+        let image = crate::ContainerImageReference::parse(format!(
+            "docker.io/library/postgres@sha256:{}",
+            "a".repeat(64)
+        ))
+        .unwrap();
+        let mut runtime = crate::RuntimeDescriptor::container();
+        runtime
+            .add_service(
+                crate::ContainerService::new(
+                    crate::RuntimeEntrypointId::parse("postgres").unwrap(),
+                    image,
+                )
+                .with_service_kind(crate::RuntimeEntrypointId::parse("postgresql").unwrap()),
+            )
+            .unwrap();
+        let mut manifest = AppManifest::new(
+            AppId::parse("service.postgresql").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            version,
+            "PostgreSQL",
+            runtime,
+        )
+        .unwrap();
+        manifest
+            .set_service_provider(crate::ServiceProvider::new(
+                crate::RuntimeEntrypointId::parse("postgresql").unwrap(),
+                crate::ServiceIsolation::Database,
+            ))
+            .unwrap();
+        InstalledApp::create(manifest, &AppManifestValidator::new()).unwrap()
+    }
+
+    #[test]
+    fn allows_multiple_versions_of_a_service_provider() {
+        let first = installed_service(AppVersion::new(17, 12, 0));
+        let second = installed_service(AppVersion::new(19, 0, 0));
+        let mut registry = InstalledAppRegistry::new();
+        registry.register(first).unwrap();
+        registry.register(second).unwrap();
+        assert_eq!(registry.len(), 2);
     }
 
     #[test]

@@ -262,6 +262,10 @@ struct RawService {
     #[serde(default)]
     sharing_env: Option<RawSharingEnv>,
     #[serde(default)]
+    min_version: Option<String>,
+    #[serde(default)]
+    fixed_version: Option<String>,
+    #[serde(default)]
     environment: Vec<RawEnvironment>,
     #[serde(default)]
     volumes: Vec<RawVolume>,
@@ -915,6 +919,38 @@ fn parse_service(raw: RawService) -> Result<ContainerService, PackageManifestErr
         }
         service = service.with_sharing_env(env);
     }
+    let min_version = raw
+        .min_version
+        .map(|value| {
+            AppVersion::parse(&value).map_err(|_| {
+                PackageManifestError::InvalidContainerServiceField("min version is invalid")
+            })
+        })
+        .transpose()?;
+    let fixed_version = raw
+        .fixed_version
+        .map(|value| {
+            AppVersion::parse(&value).map_err(|_| {
+                PackageManifestError::InvalidContainerServiceField("fixed version is invalid")
+            })
+        })
+        .transpose()?;
+    if min_version.is_some() && fixed_version.is_some() {
+        return Err(PackageManifestError::InvalidContainerServiceField(
+            "min version and fixed version are mutually exclusive",
+        ));
+    }
+    if (min_version.is_some() || fixed_version.is_some()) && service.service_kind().is_none() {
+        return Err(PackageManifestError::InvalidContainerServiceField(
+            "a service requirement needs a service kind",
+        ));
+    }
+    if let Some(version) = min_version {
+        service = service.with_min_version(version);
+    }
+    if let Some(version) = fixed_version {
+        service = service.with_fixed_version(version);
+    }
 
     let mut environment = Vec::with_capacity(raw.environment.len());
     for entry in raw.environment {
@@ -1355,6 +1391,29 @@ mod tests {
                 .validate(&app)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn parses_service_version_requirements() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"app.notes","version":"2.0.0","displayName":"Notes","runtime":{"kind":"container","services":[{"id":"database","image":"docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","serviceKind":"postgresql","minVersion":"17.0.0"},{"id":"cache","image":"docker.io/valkey/valkey@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","serviceKind":"valkey","fixedVersion":"9.2.2"}],"entrypoints":[]}},"files":[]}"#;
+        let manifest = PackageManifest::from_bytes(bytes.as_bytes()).unwrap();
+        let services = manifest.app().runtime().services();
+        assert_eq!(
+            services[0].min_version().map(ToString::to_string),
+            Some("17.0.0".to_owned())
+        );
+        assert!(services[0].fixed_version().is_none());
+        assert_eq!(
+            services[1].fixed_version().map(ToString::to_string),
+            Some("9.2.2".to_owned())
+        );
+        assert!(services[1].min_version().is_none());
+    }
+
+    #[test]
+    fn rejects_conflicting_service_version_requirements() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"app.notes","version":"2.0.0","displayName":"Notes","runtime":{"kind":"container","services":[{"id":"database","image":"docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","serviceKind":"postgresql","minVersion":"17.0.0","fixedVersion":"19.0.0"}],"entrypoints":[]}},"files":[]}"#;
+        assert!(PackageManifest::from_bytes(bytes.as_bytes()).is_err());
     }
 
     #[test]

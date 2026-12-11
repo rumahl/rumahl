@@ -10,8 +10,9 @@ use std::thread;
 use std::time::Instant;
 
 use rumahl_core::{
-    ContainerEnvironmentName, ContainerEnvironmentValue, ContainerNetwork, ContainerService,
-    ContainerSharing, ContainerSharingEnv, ContainerUser, RuntimeDescriptor, RuntimeEntrypointId,
+    AppVersion, ContainerEnvironmentName, ContainerEnvironmentValue, ContainerNetwork,
+    ContainerService, ContainerSharing, ContainerSharingEnv, ContainerUser, RuntimeDescriptor,
+    RuntimeEntrypointId,
 };
 use sha2::{Digest, Sha256};
 
@@ -20,6 +21,7 @@ const SERVICE_SECRET_BYTES: usize = 32;
 const SERVICE_KIND_LABEL: &str = "com.rumahl.service-kind";
 const SERVICE_PROVIDER_LABEL: &str = "com.rumahl.service-provider";
 const SERVICE_ISOLATION_LABEL: &str = "com.rumahl.service-isolation";
+const SERVICE_VERSION_LABEL: &str = "com.rumahl.service-version";
 const SHARED_PROVIDER_LABEL: &str = "com.rumahl.shared-provider";
 const SHARED_SERVICE_LABEL: &str = "com.rumahl.shared-service";
 const POSTGRES_PORT: u16 = 5432;
@@ -31,6 +33,7 @@ struct SharedProvider {
     installation: String,
     kind: String,
     isolation: String,
+    version: Option<AppVersion>,
 }
 
 #[derive(Debug, Clone)]
@@ -596,6 +599,8 @@ where
                     "{SERVICE_ISOLATION_LABEL}={}",
                     provider.isolation().as_str()
                 ));
+                arguments.push("--label".to_owned());
+                arguments.push(format!("{SERVICE_VERSION_LABEL}={}", spec.version()));
             }
         }
         if !shared.is_empty() {
@@ -966,7 +971,7 @@ where
             if service.sharing() == ContainerSharing::Unsupported {
                 continue;
             }
-            let Some(provider) = self.find_shared_provider(kind.as_str())? else {
+            let Some(provider) = self.find_shared_provider(kind.as_str(), service)? else {
                 continue;
             };
             let Some(binding) = self.shared_binding(spec, service, provider)? else {
@@ -1028,6 +1033,7 @@ where
     fn find_shared_provider(
         &self,
         kind: &str,
+        service: &ContainerService,
     ) -> Result<Option<SharedProvider>, DockerRuntimeTargetError<R::Error>> {
         let filter = format!("label={SERVICE_PROVIDER_LABEL}={kind}");
         let instance = format!("label={INSTANCE_LABEL}={}", self.config.supervisor_instance);
@@ -1052,7 +1058,8 @@ where
             "valkey" | "redis" | "memcached" => "keyspace",
             _ => return Ok(None),
         };
-        let mut fallback = None;
+        let mut running: Option<SharedProvider> = None;
+        let mut stopped: Option<SharedProvider> = None;
         for name in names {
             let isolation = self.inspect_label(name, SERVICE_ISOLATION_LABEL)?;
             if isolation != expected_isolation {
@@ -1062,20 +1069,39 @@ where
             if installation.is_empty() || installation == "<no value>" {
                 continue;
             }
+            let version = match self.inspect_label(name, SERVICE_VERSION_LABEL)? {
+                value if value.is_empty() || value == "<no value>" => None,
+                value => AppVersion::parse(&value).ok(),
+            };
+            if let Some(fixed) = service.fixed_version() {
+                if version.as_ref() != Some(fixed) {
+                    continue;
+                }
+            } else if let Some(minimum) = service.min_version() {
+                if version.as_ref().map_or(true, |value| value < minimum) {
+                    continue;
+                }
+            }
             let provider = SharedProvider {
                 container: name.to_owned(),
                 installation,
                 kind: kind.to_owned(),
                 isolation,
+                version,
             };
-            if self.container_status(name)?.as_deref() == Some("running") {
-                return Ok(Some(provider));
-            }
-            if fallback.is_none() {
-                fallback = Some(provider);
+            let slot = if self.container_status(name)?.as_deref() == Some("running") {
+                &mut running
+            } else {
+                &mut stopped
+            };
+            if slot
+                .as_ref()
+                .map_or(true, |current| current.version < provider.version)
+            {
+                *slot = Some(provider);
             }
         }
-        Ok(fallback)
+        Ok(running.or(stopped))
     }
 
     fn shared_binding(

@@ -317,10 +317,25 @@ where
             }
         }
         let app_id = verified.manifest().app().app_id().clone();
-        let update_from = state
-            .installed_apps()
-            .get_by_app_id(&app_id)
-            .map(|app| *app.installation_id());
+        let update_from = if manifest.service_provider().is_some() {
+            // A service provider can be installed in several versions next to
+            // each other. Re-select the same version updates it in place; a
+            // different version becomes a new installation.
+            state
+                .installed_apps()
+                .apps()
+                .iter()
+                .find(|app| {
+                    app.identity().app_id() == &app_id
+                        && app.manifest().version() == manifest.version()
+                })
+                .map(|app| *app.installation_id())
+        } else {
+            state
+                .installed_apps()
+                .get_by_app_id(&app_id)
+                .map(|app| *app.installation_id())
+        };
 
         // An existing installation is updated in place. The lifecycle keeps
         // identity, grants and data when the explicit package selection moves

@@ -1351,6 +1351,14 @@ fn hash_service(hasher: &mut Sha256, service: &rumahl_core::ContainerService) {
             hash_field(hasher, name.as_str());
         }
     }
+    if let Some(version) = service.min_version() {
+        hash_field(hasher, "min-version");
+        hash_field(hasher, &version.to_string());
+    }
+    if let Some(version) = service.fixed_version() {
+        hash_field(hasher, "fixed-version");
+        hash_field(hasher, &version.to_string());
+    }
     hash_field(hasher, service.network().as_str());
     hash_field(hasher, service.user().as_str());
     hash_field(

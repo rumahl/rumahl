@@ -654,6 +654,10 @@ struct WireService {
     sharing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sharing_env: Option<WireSharingEnv>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed_version: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     environment: Vec<WireServiceEnvironment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -741,6 +745,8 @@ impl WireService {
                 user: env.user().map(|name| name.as_str().to_owned()),
                 password: env.password().map(|name| name.as_str().to_owned()),
             }),
+            min_version: service.min_version().map(ToString::to_string),
+            fixed_version: service.fixed_version().map(ToString::to_string),
             environment: service
                 .environment()
                 .iter()
@@ -851,6 +857,18 @@ impl WireService {
                 sharing = sharing.with_password(value);
             }
             service = service.with_sharing_env(sharing);
+        }
+        if let Some(value) = self.min_version {
+            service = service.with_min_version(
+                AppVersion::parse(&value)
+                    .map_err(|error| WireSnapshotError::invalid("min version", error))?,
+            );
+        }
+        if let Some(value) = self.fixed_version {
+            service = service.with_fixed_version(
+                AppVersion::parse(&value)
+                    .map_err(|error| WireSnapshotError::invalid("fixed version", error))?,
+            );
         }
 
         let mut environment = Vec::with_capacity(self.environment.len());

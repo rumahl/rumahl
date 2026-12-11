@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 
 use super::{ContainerImageReference, RuntimeEntrypointId};
+use crate::AppVersion;
 
 pub const MAX_SERVICES: usize = 8;
 pub const MAX_ENVIRONMENT: usize = 64;
@@ -574,6 +575,8 @@ pub struct ContainerService {
     service_kind: Option<RuntimeEntrypointId>,
     sharing: ContainerSharing,
     sharing_env: Option<ContainerSharingEnv>,
+    min_version: Option<AppVersion>,
+    fixed_version: Option<AppVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -622,7 +625,27 @@ impl ContainerService {
             service_kind: None,
             sharing: ContainerSharing::Optional,
             sharing_env: None,
+            min_version: None,
+            fixed_version: None,
         }
+    }
+
+    pub fn with_min_version(mut self, version: AppVersion) -> Self {
+        self.min_version = Some(version);
+        self
+    }
+
+    pub fn with_fixed_version(mut self, version: AppVersion) -> Self {
+        self.fixed_version = Some(version);
+        self
+    }
+
+    pub fn min_version(&self) -> Option<&AppVersion> {
+        self.min_version.as_ref()
+    }
+
+    pub fn fixed_version(&self) -> Option<&AppVersion> {
+        self.fixed_version.as_ref()
     }
 
     pub fn with_environment(mut self, environment: Vec<ContainerEnvironment>) -> Self {
