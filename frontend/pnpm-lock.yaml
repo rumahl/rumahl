@@ -20,8 +20,8 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(vitest@5.1.1)
       axe-core:
-        specifier: 4.14.0
-        version: 4.14.0
+        specifier: 4.14.1
+        version: 4.14.1
       eslint:
         specifier: 10.15.0
         version: 10.15.0
@@ -1446,6 +1446,10 @@ packages:
 
   axe-core@4.14.0:
     resolution: {integrity: sha512-9WTZxEjsZ7b13TH8JPmbV2z8CHbl80/2hm3XPEG4JgNdQLK81IBRXmSxHfMAOkSqQeRxT/0dwNDz2GOm3zzpcQ==}
+    engines: {node: '>=4'}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
     engines: {node: '>=4'}
 
   balanced-match@4.0.4:
@@ -3537,6 +3541,8 @@ snapshots:
       js-tokens: 10.0.1
 
   axe-core@4.14.0: {}
+
+  axe-core@4.14.1: {}
 
   balanced-match@4.0.4: {}
 
