@@ -3,8 +3,8 @@ use std::fmt;
 
 use crate::{CapabilityId, RuntimeEntrypointId};
 
-/// An engine implementation provides this capability; apps depend on the API,
-/// not on the Selkies fork or a particular transport implementation.
+/// The rumahl Display Engine provides this capability; apps depend on the API,
+/// not on a particular transport implementation.
 pub const STREAMING_ENGINE_CAPABILITY: &str = "com.rumahl.streaming.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

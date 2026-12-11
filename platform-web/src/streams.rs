@@ -112,8 +112,9 @@ impl RegisteredStreamProvider {
         }
     }
 
-    /// Provision a server-only Selkies token before publishing the session.
-    /// An alternative streaming engine can implement StreamProvider directly.
+    /// Provision a server-only token for the rumahl Display Engine before
+    /// publishing the session. Another display engine can implement
+    /// StreamProvider directly.
     pub async fn register_selkies(
         &self,
         endpoint: StreamEndpoint,
