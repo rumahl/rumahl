@@ -1126,6 +1126,7 @@ export const german = {
   "store.resultsFor": "Ergebnisse für „{query}“",
   "store.appCount": { one: "{count} App", other: "{count} Apps" },
   "store.sourceCollections": "Deine Quellen",
+  "store.services": "Dienste",
   "store.categories": "Kategorien",
   "store.allCategories": "Alle",
   "store.category": "Kategorie",
