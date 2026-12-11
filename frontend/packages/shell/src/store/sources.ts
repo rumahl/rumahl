@@ -186,6 +186,14 @@ export interface StoreAppSecurity {
   summary?: string;
 }
 
+export interface StoreAppAdvisory {
+  id: string;
+  severity?: "critical" | "high" | "medium" | "low";
+  summary?: string;
+  url?: string;
+  fixed?: string;
+}
+
 export interface StoreAppRelease {
   version: string;
   releaseNotes: string;
@@ -194,6 +202,8 @@ export interface StoreAppRelease {
   releaseNotesUrl?: string;
   signed?: boolean;
   security?: StoreAppSecurity;
+  vulnerable?: boolean;
+  advisories?: StoreAppAdvisory[];
   line?: string;
   channel?: string;
 }
@@ -354,6 +364,34 @@ function releaseLines(app: Record<string, unknown>, source: StoreSource): StoreA
   return lines;
 }
 
+function advisories(value: unknown): StoreAppAdvisory[] {
+  if (!Array.isArray(value)) return [];
+  const result: StoreAppAdvisory[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 8)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const id = optionalText(entry.id, 128);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const severity = optionalText(entry.severity, 16).toLowerCase();
+    const safeSeverity = severity === "critical" || severity === "high" || severity === "medium" || severity === "low"
+      ? severity
+      : undefined;
+    const summary = optionalText(entry.summary, 500);
+    const url = storePackageUrl(entry.url, "https://store.rumahl.com/");
+    const fixed = optionalText(entry.fixed, 64);
+    result.push({
+      id,
+      ...(safeSeverity ? {severity: safeSeverity} : {}),
+      ...(summary ? {summary} : {}),
+      ...(url ? {url} : {}),
+      ...(fixed ? {fixed} : {}),
+    });
+  }
+  return result;
+}
+
 function versionHistory(app: Record<string, unknown>, source: StoreSource, current: StoreAppRelease): StoreAppRelease[] {
   const releases: StoreAppRelease[] = [];
   const seen = new Set<string>();
@@ -367,6 +405,8 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
     const publishedAt = typeof entry.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.publishedAt)
       && !Number.isNaN(Date.parse(entry.publishedAt)) ? entry.publishedAt : undefined;
     const entrySecurity = security(entry.security);
+    const entryAdvisories = advisories(entry.advisories);
+    const vulnerable = entry.vulnerable === true || entryAdvisories.length > 0;
     const line = optionalText(entry.line, 64);
     const channel = optionalText(entry.channel, 32);
     seen.add(version);
@@ -378,6 +418,8 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
       ...(publishedAt ? {publishedAt} : {}),
       ...(entry.signed === true || entry.signed === false ? {signed: entry.signed} : {}),
       ...(entrySecurity ? {security: entrySecurity} : {}),
+      ...(vulnerable ? {vulnerable: true} : {}),
+      ...(entryAdvisories.length ? {advisories: entryAdvisories} : {}),
       ...(line ? {line} : {}),
       ...(channel ? {channel} : {}),
     });

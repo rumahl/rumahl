@@ -610,6 +610,16 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
       <div><p className="store-kicker">{t("store.versionHistory")}</p><h2>{t("store.versionHistory")}</h2></div>
       <p>{t("store.versionHistoryHelp")}</p>
     </div>
+    {releases[0]?.vulnerable ? <aside className="store-warning" role="alert">
+      <strong>{t("store.versionAffectedTitle")}</strong>
+      <p>
+        {releases[0].advisories?.map((advisory) => advisory.id).join(", ")}
+        {" — "}
+        {releases[0].advisories?.find((advisory) => advisory.fixed)?.fixed
+          ? t("store.versionAffectedHelp", {version: releases[0].advisories.find((advisory) => advisory.fixed)!.fixed!})
+          : t("store.versionAffectedNoFix")}
+      </p>
+    </aside> : null}
     <GroupContainer>
       <GroupRow
         title={`v${entry.version}`}
@@ -668,11 +678,21 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
                 {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
                 {release.line ? <span className="store-tag">{release.channel && release.channel !== "stable" ? `${release.channel} · ` : ""}{release.line}</span> : null}
                 {release.security ? <span className="store-tag store-tag--security">{t("store.securityPatch")}</span> : null}
+                {release.vulnerable ? <span className="store-tag store-tag--vulnerable">{t("store.versionAffected")}</span> : null}
                 {release.publishedAt ? <time dateTime={release.publishedAt}>{releaseDate.format(new Date(release.publishedAt))}</time> : null}
               </div>
               {release.releaseNotes
                 ? <MarkdownDocument source={release.releaseNotes} className="store-description" />
                 : <p className="store-description">{t("store.versionNoNotes")}</p>}
+              {release.advisories?.length ? <div className="store-version-advisories">
+                {release.advisories.map((advisory) => <p className="store-version-advisory" key={advisory.id}>
+                  <span data-severity={advisory.severity ?? "medium"}>{advisory.severity ?? "advisory"}</span>{" "}
+                  <code>{advisory.id}</code>
+                  {advisory.summary ? <> · {advisory.summary}</> : null}
+                  {advisory.fixed ? <> · {t("store.versionFixedIn", {version: advisory.fixed})}</> : null}
+                  {advisory.url ? <> · <a href={advisory.url} target="_blank" rel="noreferrer">{t("store.versionAdvisoryLink")}</a></> : null}
+                </p>)}
+              </div> : null}
               {release.releaseNotesUrl
                 ? <a className="store-package-link" href={release.releaseNotesUrl} target="_blank" rel="noreferrer">{t("store.versionFullNotes")}</a>
                 : null}

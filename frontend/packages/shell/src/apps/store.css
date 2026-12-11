@@ -2646,3 +2646,11 @@
 @media (max-width: 640px) {
   .store-version-filters { grid-template-columns: minmax(0, 1fr); }
 }
+.store-tag--vulnerable { color: color-mix(in srgb, #b42318 86%, var(--foreground)); background: color-mix(in srgb, #b42318 13%, var(--surface)); font-weight: 700; }
+.store-version-advisories { display: grid; gap: 4px; margin-top: 6px; }
+.store-version-advisory { margin: 0; color: var(--store-muted); font-size: 11.5px; line-height: 1.45; }
+.store-version-advisory > span { text-transform: uppercase; font-weight: 700; font-size: 10px; letter-spacing: .04em; }
+.store-version-advisory > span[data-severity="critical"],
+.store-version-advisory > span[data-severity="high"] { color: color-mix(in srgb, #b42318 86%, var(--foreground)); }
+.store-version-advisory > span[data-severity="medium"] { color: color-mix(in srgb, #b07a1f 86%, var(--foreground)); }
+.store-version-advisory > span[data-severity="low"] { color: color-mix(in srgb, #2f7d5b 86%, var(--foreground)); }
