@@ -563,7 +563,7 @@ export function parseStorePackage(value: unknown): StorePackageFile[] {
   });
 }
 
-export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 2 * 1024 * 1024): Promise<unknown> {
+export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024): Promise<unknown> {
   const response = await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}`, {
     cache: "no-store",
     credentials: "same-origin",

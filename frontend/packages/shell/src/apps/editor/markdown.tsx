@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { nameToEmoji } from "gemoji";
 
 /**
  * Markdown for the native editor: one parser, three projections.
@@ -41,22 +42,32 @@ type Block =
   | { type: "hr" }
   | { type: "table"; header: Inline[][]; rows: Inline[][][] };
 
-const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9/g;
+const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9|:([a-z0-9_+-]+):/g;
+const EMOJI = /:([a-z0-9_+-]+):/gi;
+
+/** GitHub release notes use :shortcode: aliases; render the Unicode emoji. */
+function emojiText(value: string): string {
+  return value.replace(EMOJI, (match, name: string) => nameToEmoji[name.toLowerCase()] ?? match);
+}
+
+function text(value: string): Inline {
+  return { type: "text", value: emojiText(value) };
+}
 
 function parseInline(source: string): Inline[] {
   const nodes: Inline[] = [];
   let last = 0;
   for (const match of source.matchAll(INLINE)) {
     const at = match.index ?? 0;
-    if (at > last) nodes.push({ type: "text", value: source.slice(last, at) });
+    if (at > last) nodes.push(text(source.slice(last, at)));
     if (match[1] !== undefined) {
       const src = safeUrl(match[2] ?? "");
       if (src) nodes.push({ type: "image", src, alt: match[1] });
-      else nodes.push({ type: "text", value: match[1] });
+      else nodes.push(text(match[1]));
     } else if (match[3] !== undefined) {
       const href = safeUrl(match[4] ?? "");
       const children = parseInline(match[3]);
-      nodes.push(href ? { type: "link", href, children } : { type: "text", value: match[3] });
+      nodes.push(href ? { type: "link", href, children } : text(match[3]));
     } else if (match[5] !== undefined) {
       nodes.push({ type: "code", value: match[5].slice(1, -1) });
     } else if (match[6] !== undefined) {
@@ -65,10 +76,12 @@ function parseInline(source: string): Inline[] {
       nodes.push({ type: "del", children: parseInline(match[8]) });
     } else if (match[9] !== undefined) {
       nodes.push({ type: "em", children: parseInline(match[10] ?? "") });
+    } else if (match[11] !== undefined) {
+      nodes.push({ type: "text", value: nameToEmoji[match[11].toLowerCase()] ?? match[0] });
     }
     last = at + match[0].length;
   }
-  if (last < source.length) nodes.push({ type: "text", value: source.slice(last) });
+  if (last < source.length) nodes.push(text(source.slice(last)));
   return nodes;
 }
 
