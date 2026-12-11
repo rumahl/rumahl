@@ -611,12 +611,13 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
       <p>{t("store.versionHistoryHelp")}</p>
     </div>
     {releases[0]?.vulnerable ? <aside className="store-warning" role="alert">
-      <strong>This version is affected by a security advisory</strong>
+      <strong>{t("store.versionAffectedTitle")}</strong>
       <p>
-        {releases[0].advisories?.map((advisory) => advisory.id).join(", ") || "A security advisory"}
-        {releases[0].advisories?.some((advisory) => advisory.fixed)
-          ? ` — update to v${releases[0].advisories.find((advisory) => advisory.fixed)?.fixed}.`
-          : " — update to a newer release."}
+        {releases[0].advisories?.map((advisory) => advisory.id).join(", ")}
+        {" — "}
+        {releases[0].advisories?.find((advisory) => advisory.fixed)?.fixed
+          ? t("store.versionAffectedHelp", {version: releases[0].advisories.find((advisory) => advisory.fixed)!.fixed!})
+          : t("store.versionAffectedNoFix")}
       </p>
     </aside> : null}
     <GroupContainer>
@@ -677,7 +678,7 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
                 {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
                 {release.line ? <span className="store-tag">{release.channel && release.channel !== "stable" ? `${release.channel} · ` : ""}{release.line}</span> : null}
                 {release.security ? <span className="store-tag store-tag--security">{t("store.securityPatch")}</span> : null}
-                {release.vulnerable ? <span className="store-tag store-tag--vulnerable">Affected</span> : null}
+                {release.vulnerable ? <span className="store-tag store-tag--vulnerable">{t("store.versionAffected")}</span> : null}
                 {release.publishedAt ? <time dateTime={release.publishedAt}>{releaseDate.format(new Date(release.publishedAt))}</time> : null}
               </div>
               {release.releaseNotes
@@ -688,8 +689,8 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
                   <span data-severity={advisory.severity ?? "medium"}>{advisory.severity ?? "advisory"}</span>{" "}
                   <code>{advisory.id}</code>
                   {advisory.summary ? <> · {advisory.summary}</> : null}
-                  {advisory.fixed ? <> · fixed in v{advisory.fixed}</> : null}
-                  {advisory.url ? <> · <a href={advisory.url} target="_blank" rel="noreferrer">Advisory ↗</a></> : null}
+                  {advisory.fixed ? <> · {t("store.versionFixedIn", {version: advisory.fixed})}</> : null}
+                  {advisory.url ? <> · <a href={advisory.url} target="_blank" rel="noreferrer">{t("store.versionAdvisoryLink")}</a></> : null}
                 </p>)}
               </div> : null}
               {release.releaseNotesUrl
