@@ -14,7 +14,9 @@ import { browserProfile } from "../preferences/storage";
 import { useThemeTuning } from "../preferences/theme-tuning";
 import { importPackage, type InstalledApp } from "./client";
 import { useFeature } from "../features/ShellFeatures";
-import { fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreSource } from "../store/sources";
+import { fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreSource } from "../store/sources";
+import { searchStoreApps } from "../store/search";
+import { MarkdownDocument } from "./editor/markdown";
 import { showToast } from "../shell/toasts";
 
 interface SourceState {
@@ -540,6 +542,151 @@ function StoreDeveloper({ developer, entries, backLabel, installing, busy, insta
   </div>;
 }
 
+/** Calendar versions share a year.month line; everything else uses its major. */
+function versionLine(version: string): string {
+  const parts = version.replace(/^v/i, "").split(/[.+-]/);
+  const major = Number.parseInt(parts[0] ?? "0", 10) || 0;
+  if (parts.length >= 2 && major >= 2000) {
+    return `${major}.${Number.parseInt(parts[1] ?? "0", 10) || 0}`;
+  }
+  return String(major);
+}
+
+function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry; busy: boolean; onInstall: (entry: StoreAppEntry) => void }) {
+  const { t, locale } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [versionQuery, setVersionQuery] = useState("");
+  const [lineFilter, setLineFilter] = useState("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "security" | "current">("all");
+  const releaseDate = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }),
+    [locale],
+  );
+  const history = entry.versionHistory;
+  const current = history.find((release) => release.version === entry.version);
+  const releases: StoreAppRelease[] = [
+    {
+      version: entry.version,
+      releaseNotes: entry.releaseNotes || current?.releaseNotes || "",
+      ...(current?.publishedAt ? {publishedAt: current.publishedAt} : {}),
+      packageUrl: current?.packageUrl ?? entry.packageUrl,
+      ...(current?.releaseNotesUrl ? {releaseNotesUrl: current.releaseNotesUrl} : {}),
+      ...((current?.signed ?? entry.signed) ? {signed: true} : {}),
+      ...(current?.security ? {security: current.security} : {}),
+      ...(current?.line ? {line: current.line} : {}),
+      ...(current?.channel ? {channel: current.channel} : {}),
+    },
+    ...history.filter((release) => release.version !== entry.version),
+  ];
+  const lines = entry.releaseLines.filter((line) => line.maintained !== false);
+  const showLines = lines.length > 1 || lines.some((line) => line.channel !== "stable" || line.status !== "active");
+  const lineLabels = new Map(entry.releaseLines.map((line) => [line.id, line.label]));
+  const lineCounts = new Map<string, number>();
+  for (const release of releases) {
+    const line = release.line ?? versionLine(release.version);
+    lineCounts.set(line, (lineCounts.get(line) ?? 0) + 1);
+  }
+  const lineOptions = [...lineCounts.entries()]
+    .sort(([left], [right]) => right.localeCompare(left, "en", {numeric: true}))
+    .map(([id, count]) => ({
+      id,
+      label: lineLabels.get(id) ?? (id.includes(".") ? id : `${id}.x`),
+      count,
+    }));
+  const needle = versionQuery.trim().toLowerCase();
+  const filtered = releases.filter((release) => {
+    const line = release.line ?? versionLine(release.version);
+    if (lineFilter !== "all" && line !== lineFilter) return false;
+    if (kindFilter === "security" && !release.security) return false;
+    if (kindFilter === "current" && release.version !== entry.version) return false;
+    if (!needle) return true;
+    return `${release.version} ${line} ${release.channel ?? ""} ${release.security?.advisory ?? ""} ${release.security?.summary ?? ""} ${release.releaseNotes}`.toLowerCase().includes(needle);
+  });
+  const install = (release: StoreAppRelease) => {
+    onInstall({...entry, version: release.version, packageUrl: release.packageUrl ?? entry.packageUrl});
+  };
+  return <section className="store-detail-section store-version-history" id="version-history">
+    <div className="store-detail-section-head">
+      <div><p className="store-kicker">{t("store.versionHistory")}</p><h2>{t("store.versionHistory")}</h2></div>
+      <p>{t("store.versionHistoryHelp")}</p>
+    </div>
+    <GroupContainer>
+      <GroupRow
+        title={`v${entry.version}`}
+        description={current?.publishedAt ? releaseDate.format(new Date(current.publishedAt)) : undefined}
+        value={t("store.versionCurrent")}
+      />
+      {showLines ? lines.map((line) => <GroupRow
+        key={`${line.id}:${line.channel}`}
+        title={line.label}
+        description={[
+          line.channel !== "stable" ? line.channel : "",
+          line.status === "lts" ? "LTS" : line.status === "eol" ? t("store.versionUnavailable") : "",
+          line.until ? releaseDate.format(new Date(line.until)) : "",
+        ].filter(Boolean).join(" · ")}
+      >
+        <Button variant="secondary" size="sm" disabled={!line.packageUrl || busy} onClick={() => onInstall({...entry, version: line.version, packageUrl: line.packageUrl ?? entry.packageUrl})}>{t("store.versionInstall", {version: line.version})}</Button>
+      </GroupRow>) : null}
+    </GroupContainer>
+    {releases.length > 1 ? <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>{t("store.versionShowAll", {count: releases.length})}</Button> : null}
+    <RumahlModal
+      open={open}
+      onClose={() => setOpen(false)}
+      title={t("store.versionHistory")}
+      description={t("store.versionHistoryHelp")}
+      application={t("store.title")}
+      closeLabel={t("store.close")}
+      className="store-version-modal"
+      actions={<Button variant="secondary" onClick={() => setOpen(false)}>{t("store.close")}</Button>}
+    >
+      <div className="store-version-filters">
+        <label className="store-version-filter">
+          <span>{t("store.versionSearch")}</span>
+          <input type="search" value={versionQuery} onChange={(event) => setVersionQuery(event.target.value)} placeholder={t("store.versionSearchPlaceholder")} />
+        </label>
+        <label className="store-version-filter">
+          <span>{t("store.versionLine")}</span>
+          <select value={lineFilter} onChange={(event) => setLineFilter(event.target.value)}>
+            <option value="all">{t("store.versionAllLines", {count: releases.length})}</option>
+            {lineOptions.map((line) => <option key={line.id} value={line.id}>{line.label} ({line.count})</option>)}
+          </select>
+        </label>
+        <label className="store-version-filter">
+          <span>{t("store.versionShow")}</span>
+          <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as typeof kindFilter)}>
+            <option value="all">{t("store.versionAll")}</option>
+            <option value="security">{t("store.versionSecurity")}</option>
+            <option value="current">{t("store.versionCurrentOnly")}</option>
+          </select>
+        </label>
+      </div>
+      {filtered.length
+        ? <ol className="store-version-list">
+            {filtered.map((release) => <li className="store-version-entry" key={release.version}>
+              <div className="store-version-entry__head">
+                <strong>v{release.version}</strong>
+                {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
+                {release.line ? <span className="store-tag">{release.channel && release.channel !== "stable" ? `${release.channel} · ` : ""}{release.line}</span> : null}
+                {release.security ? <span className="store-tag store-tag--security">{t("store.securityPatch")}</span> : null}
+                {release.publishedAt ? <time dateTime={release.publishedAt}>{releaseDate.format(new Date(release.publishedAt))}</time> : null}
+              </div>
+              {release.releaseNotes
+                ? <MarkdownDocument source={release.releaseNotes} className="store-description" />
+                : <p className="store-description">{t("store.versionNoNotes")}</p>}
+              {release.releaseNotesUrl
+                ? <a className="store-package-link" href={release.releaseNotesUrl} target="_blank" rel="noreferrer">{t("store.versionFullNotes")}</a>
+                : null}
+              <div className="store-version-entry__actions">
+                {release.packageUrl ? <a href={release.packageUrl} target="_blank" rel="noreferrer">{t("store.versionDownload")}</a> : null}
+                <Button variant="secondary" size="sm" disabled={!release.packageUrl || busy} onClick={() => install(release)}>{t("store.versionInstall", {version: release.version})}</Button>
+              </div>
+            </li>)}
+          </ol>
+        : <p className="store-version-empty">{t("store.versionNoMatches")}</p>}
+    </RumahlModal>
+  </section>;
+}
+
 function StoreDetail({ entry, app, source, more, installing, busy, backLabel, onSource, onBack, onDetails, onDeveloper, onInstall, onOpen }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
@@ -626,6 +773,8 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, on
       </p> : null}
       <p className="store-requirements__note">{t("store.requirementsNote")}</p>
     </section>
+
+    <StoreVersionHistory entry={entry} busy={busy} onInstall={onInstall} />
 
     <section className="store-detail-section" id={sectionId("preview")}>
       <div className="store-detail-section-head"><div><p className="store-kicker">{t("store.preview")}</p><h2>{t("store.seeInAction", { title: entry.title })}</h2></div><p>{t("store.previewHelp")}</p></div>
@@ -920,10 +1069,13 @@ export function StoreApp() {
   const sourceEntries = useMemo(() => sourceFilter === "all" ? allEntries : allEntries.filter((entry) => entry.sourceId === sourceFilter), [allEntries, sourceFilter]);
   const categories = useMemo(() => Array.from(new Set(sourceEntries.flatMap((entry) => entry.categories))).sort((left, right) => left.localeCompare(right)), [sourceEntries]);
   const entries = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
+    const trimmed = query.trim();
+    const matched = trimmed
+      ? new Set(searchStoreApps(sourceEntries, trimmed).map((entry) => entryKey(entry)))
+      : null;
     return sourceEntries
+      .filter((entry) => !matched || matched.has(entryKey(entry)))
       .filter((entry) => categoryFilter === null || entry.categories.includes(categoryFilter))
-      .filter((entry) => !normalized || `${entry.title} ${entry.id} ${entry.publisher} ${entry.sourceName} ${entry.categories.join(" ")}`.toLocaleLowerCase().includes(normalized))
       .sort((left, right) => left.title.localeCompare(right.title));
   }, [sourceEntries, categoryFilter, query]);
   const moreFromSource = useMemo(() => selected ? allEntries.filter((entry) => entry.sourceId === selected.sourceId && entryKey(entry) !== selectedKey) : [], [allEntries, selected, selectedKey]);

@@ -180,6 +180,38 @@ export function useStoreSources() {
   return useMemo(() => ({ sources, add, remove, setEnabled }), [sources, add, remove, setEnabled]);
 }
 
+export interface StoreAppSecurity {
+  advisory?: string;
+  severity?: "critical" | "high" | "medium" | "low";
+  summary?: string;
+}
+
+export interface StoreAppRelease {
+  version: string;
+  releaseNotes: string;
+  publishedAt?: string;
+  packageUrl?: string;
+  releaseNotesUrl?: string;
+  signed?: boolean;
+  security?: StoreAppSecurity;
+  line?: string;
+  channel?: string;
+}
+
+export interface StoreAppLine {
+  id: string;
+  label: string;
+  channel: string;
+  version: string;
+  status: "active" | "lts" | "deprecated" | "eol";
+  maintained?: boolean;
+  recommended?: boolean;
+  until?: string;
+  publishedAt?: string;
+  packageUrl?: string;
+  security?: StoreAppSecurity;
+}
+
 export interface StoreAppEntry {
   sourceId: string;
   sourceName: string;
@@ -190,8 +222,19 @@ export interface StoreAppEntry {
   description?: string;
   releaseNotes?: string;
   publisher: string;
+  developer?: string;
+  developerVerified?: boolean;
+  submittedBy?: string;
   packageUrl: string;
+  sourceUrl?: string;
+  runtime?: string;
+  lifecycle?: string;
+  screenshotAspect?: "portrait" | "landscape" | undefined;
+  signed?: boolean;
+  versionHistory: readonly StoreAppRelease[];
+  releaseLines: readonly StoreAppLine[];
   categories: readonly string[];
+  searchTags: readonly string[];
   iconUrl: string | null;
   screenshots: readonly string[];
   rating: number | null;
@@ -243,6 +286,116 @@ function categories(app: Record<string, unknown>): string[] {
   return result;
 }
 
+function optionalText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function storePackageUrl(value: unknown, base: string): string | undefined {
+  if (typeof value !== "string" || !value.trim() || value.length > 2048) return undefined;
+  try {
+    const url = new URL(value, base);
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) return undefined;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function security(value: unknown): StoreAppSecurity | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const advisory = optionalText(entry.advisory, 128);
+  const severity = optionalText(entry.severity, 16).toLowerCase();
+  const summary = optionalText(entry.summary, 500);
+  const safeSeverity = severity === "critical" || severity === "high" || severity === "medium" || severity === "low"
+    ? severity
+    : undefined;
+  if (!advisory && !safeSeverity && !summary) return undefined;
+  return {
+    ...(advisory ? {advisory} : {}),
+    ...(safeSeverity ? {severity: safeSeverity} : {}),
+    ...(summary ? {summary} : {}),
+  };
+}
+
+function releaseLines(app: Record<string, unknown>, source: StoreSource): StoreAppLine[] {
+  if (!Array.isArray(app.releaseLines)) return [];
+  const lines: StoreAppLine[] = [];
+  const seen = new Set<string>();
+  for (const value of app.releaseLines.slice(0, 16)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const entry = value as Record<string, unknown>;
+    const id = optionalText(entry.id, 64);
+    const version = optionalText(entry.version, 128);
+    const channel = optionalText(entry.channel, 32) || "stable";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) || !version) continue;
+    const key = `${id}:${channel}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const status = optionalText(entry.status, 16).toLowerCase();
+    const until = optionalText(entry.until, 10);
+    const publishedAt = optionalText(entry.publishedAt, 10);
+    const linePackageUrl = storePackageUrl(entry.packageUrl, source.url);
+    const lineSecurity = security(entry.security);
+    lines.push({
+      id,
+      label: optionalText(entry.label, 64) || id,
+      channel,
+      version,
+      status: status === "lts" || status === "deprecated" || status === "eol" ? status : "active",
+      ...(entry.maintained === true || entry.maintained === false ? {maintained: entry.maintained} : {}),
+      ...(entry.recommended === true ? {recommended: true} : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(until) ? {until} : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(publishedAt) ? {publishedAt} : {}),
+      ...(linePackageUrl ? {packageUrl: linePackageUrl} : {}),
+      ...(lineSecurity ? {security: lineSecurity} : {}),
+    });
+  }
+  return lines;
+}
+
+function versionHistory(app: Record<string, unknown>, source: StoreSource, current: StoreAppRelease): StoreAppRelease[] {
+  const releases: StoreAppRelease[] = [];
+  const seen = new Set<string>();
+  const add = (value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    const entry = value as Record<string, unknown>;
+    if (typeof entry.version !== "string" || !entry.version.trim() || entry.version.length > 128 || seen.has(entry.version.trim())) return;
+    const version = entry.version.trim();
+    const packageUrl = storePackageUrl(entry.packageUrl, source.url);
+    const releaseNotesUrl = storePackageUrl(entry.releaseNotesUrl, source.url);
+    const publishedAt = typeof entry.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.publishedAt)
+      && !Number.isNaN(Date.parse(entry.publishedAt)) ? entry.publishedAt : undefined;
+    const entrySecurity = security(entry.security);
+    const line = optionalText(entry.line, 64);
+    const channel = optionalText(entry.channel, 32);
+    seen.add(version);
+    releases.push({
+      version,
+      releaseNotes: typeof entry.releaseNotes === "string" ? entry.releaseNotes.slice(0, 6000) : "",
+      ...(packageUrl ? {packageUrl} : {}),
+      ...(releaseNotesUrl ? {releaseNotesUrl} : {}),
+      ...(publishedAt ? {publishedAt} : {}),
+      ...(entry.signed === true || entry.signed === false ? {signed: entry.signed} : {}),
+      ...(entrySecurity ? {security: entrySecurity} : {}),
+      ...(line ? {line} : {}),
+      ...(channel ? {channel} : {}),
+    });
+  };
+  if (Array.isArray(app.versionHistory)) app.versionHistory.slice(0, 256).forEach(add);
+  if (!seen.has(current.version)) releases.unshift(current);
+  return releases;
+}
+
+function searchTagList(app: Record<string, unknown>): string[] {
+  if (!Array.isArray(app.searchTags)) return [];
+  return Array.from(new Set(app.searchTags
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0 && value.length <= 48)))
+    .slice(0, 16);
+}
+
 export function storeImageUrl(url: string): string {
   return `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
 }
@@ -281,18 +434,34 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
           .filter((value) => value.length > 0 && value.length <= 120)))
           .slice(0, 16)
       : [];
+    const version = text(app.version, 128);
+    const releaseNotes = typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "";
+    const signed = app.signed === true;
     return {
       sourceId: source.id,
       sourceName: source.name,
       id,
       title: text(app.title, 256),
-      version: text(app.version, 128),
+      version,
       summary: typeof app.summary === "string" ? app.summary.slice(0, 600) : "",
       description: typeof app.description === "string" ? app.description.slice(0, 12000).trim() : "",
-      releaseNotes: typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "",
+      releaseNotes,
       publisher: typeof app.publisher === "string" ? app.publisher.slice(0, 256) : "",
+      ...(optionalText(app.developer, 256) ? {developer: optionalText(app.developer, 256)} : {}),
+      ...(app.developerVerified === true ? {developerVerified: true} : {}),
+      ...(optionalText(app.submittedBy, 64) ? {submittedBy: optionalText(app.submittedBy, 64)} : {}),
       packageUrl: packageUrl.href,
+      ...(storePackageUrl(app.sourceUrl, source.url) ? {sourceUrl: storePackageUrl(app.sourceUrl, source.url)!} : {}),
+      ...(optionalText(app.runtime, 32) ? {runtime: optionalText(app.runtime, 32)} : {}),
+      ...(optionalText(app.lifecycle, 32) ? {lifecycle: optionalText(app.lifecycle, 32)} : {}),
+      ...(app.screenshotAspect === "portrait" || app.screenshotAspect === "landscape"
+        ? {screenshotAspect: app.screenshotAspect}
+        : {}),
+      signed,
+      versionHistory: versionHistory(app, source, {version, releaseNotes, packageUrl: packageUrl.href, signed}),
+      releaseLines: releaseLines(app, source),
       categories: categories(app),
+      searchTags: searchTagList(app),
       iconUrl: mediaUrl(app.iconUrl, source.url),
       screenshots,
       rating,
@@ -433,7 +602,10 @@ async function fetchSingleAppIndex(request: ShellRequest, source: StoreSource, s
       summary: "",
       publisher: typeof manifest.publisherId === "string" ? manifest.publisherId.slice(0, 256) : "",
       packageUrl: `${directory}store-package.json`,
+      versionHistory: [],
+      releaseLines: [],
       categories: [],
+      searchTags: [],
       iconUrl: null,
       screenshots: [],
       rating: null,

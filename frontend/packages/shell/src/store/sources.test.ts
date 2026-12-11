@@ -15,6 +15,35 @@ describe("store source protocol", () => {
     expect(index.apps[0]).toMatchObject({ sourceId: source.id, sourceName: "Example", packageUrl: "https://store.example/notes.package.json" });
   });
 
+  test("parses version history, release lines and search tags", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.notes", title: "Notes", version: "2.0.0", packageUrl: "packages/2.0.0.json",
+        searchTags: ["Smart Home", "Home", "Smart Home"],
+        versionHistory: [
+          {
+            version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json",
+            releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0", line: "2", channel: "stable"
+          },
+          { version: "1.9.4", releaseNotes: "old", packageUrl: "packages/1.9.4.json", line: "1", security: { advisory: "CVE-2026-1", severity: "high" } }
+        ],
+        releaseLines: [
+          { id: "2", label: "2.x", channel: "stable", version: "2.0.0", packageUrl: "packages/2.0.0.json", recommended: true },
+          { id: "1", label: "1.x LTS", channel: "stable", version: "1.9.4", packageUrl: "packages/1.9.4.json", status: "lts" }
+        ]
+      }]
+    }, source);
+    const app = index.apps[0]!;
+    expect(app.searchTags).toEqual(["Smart Home", "Home"]);
+    expect(app.versionHistory).toHaveLength(2);
+    expect(app.versionHistory[0]).toMatchObject({ version: "2.0.0", line: "2", releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0" });
+    expect(app.versionHistory[1]!.security).toEqual({ advisory: "CVE-2026-1", severity: "high" });
+    expect(app.releaseLines).toHaveLength(2);
+    expect(app.releaseLines[1]).toMatchObject({ id: "1", label: "1.x LTS", status: "lts" });
+  });
+
   test("rejects insecure package URLs and duplicate app ids", () => {
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [{ id: "com.example.notes", title: "Notes", version: "1", packageUrl: "http://store.example/notes.json" }] }, source)).toThrow();
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [
