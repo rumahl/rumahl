@@ -8,6 +8,8 @@ import { fetchStoreIndex, useStoreSources } from "../store/sources";
 import { useAppCatalog } from "../apps/AppCatalog";
 import { setAutoUpdateAll, useStoreUpdateSettings } from "../preferences/store-updates";
 
+const OFFICIAL_STORE = "https://store.rumahl.com/api/catalog";
+
 export function StoreSettings() {
   const { t } = useI18n();
   const { open, live } = useShell();
@@ -25,7 +27,11 @@ export function StoreSettings() {
     const controller = new AbortController();
     try {
       const enabled = sources.filter((source) => source.enabled);
-      const indexes = await Promise.all(enabled.map((source) => fetchStoreIndex(live.request, source, controller.signal)));
+      // A device without a saved source list still has the official store.
+      const targets = enabled.length
+        ? enabled
+        : [{id: OFFICIAL_STORE, kind: "website" as const, name: "rumahl store", url: OFFICIAL_STORE, enabled: true}];
+      const indexes = await Promise.all(targets.map((source) => fetchStoreIndex(live.request, source, controller.signal)));
       const entries = new Map(indexes.flatMap((index) => index.apps).map((entry) => [entry.id, entry]));
       const findings = catalog.apps.flatMap((app) => {
         const release = entries.get(app.id)?.versionHistory.find((entry) => entry.version === app.version);
