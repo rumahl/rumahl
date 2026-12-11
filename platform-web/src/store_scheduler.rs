@@ -163,8 +163,10 @@ async fn apply_automatic(
         if update.get("updateKind").and_then(Value::as_str) == Some("major") {
             continue;
         }
-        // Only web packages update without another consent decision.
-        if update.get("runtime").and_then(Value::as_str) != Some("web") {
+        // Web and container packages follow the per-account update policy.
+        // Native packages still need an explicit install decision.
+        let runtime = update.get("runtime").and_then(Value::as_str);
+        if runtime != Some("web") && runtime != Some("container") {
             continue;
         }
         let Some(app_id) = update.get("appId").and_then(Value::as_str) else {
