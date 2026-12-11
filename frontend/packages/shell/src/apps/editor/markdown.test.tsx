@@ -56,6 +56,15 @@ describe("markdown document", () => {
     expect(markup).toContain("const a = 1;");
   });
 
+  test("renders GitHub emoji shortcodes", () => {
+    const markup = react(":rocket: Ship it :sparkles: and `:rocket:` in code");
+    expect(markup).toContain("🚀");
+    expect(markup).toContain("✨");
+    expect(markup).toContain("<code>:rocket:</code>");
+    expect(markdownToHtml(":white_check_mark: done")).toContain("✅");
+    expect(markdownToHtml(":unknown_shortcode: stays")).toContain(":unknown_shortcode:");
+  });
+
   test("renders tables", () => {
     const markup = react("| Name | Value |\n| --- | --- |\n| A | 1 |");
     expect(markup).toContain("<table>");
