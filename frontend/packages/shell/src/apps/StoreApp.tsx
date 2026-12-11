@@ -16,6 +16,7 @@ import { importPackage, type InstalledApp } from "./client";
 import { useFeature } from "../features/ShellFeatures";
 import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppLine, type StoreAppRelease, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
 import { SourceKindTag } from "../store/SourceKindTag";
+import { searchStoreApps } from "../store/search";
 import { showToast } from "../shell/toasts";
 import { CategoryGlyph, StoreIconImage, categoryTone } from "./store-art";
 import { MarkdownDocument } from "./editor/markdown";
@@ -419,6 +420,9 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
   const [shotIndex, setShotIndex] = useState<number | null>(null);
   const [shotSlide, setShotSlide] = useState(0);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionQuery, setVersionQuery] = useState("");
+  const [versionLine, setVersionLine] = useState("all");
+  const [versionKind, setVersionKind] = useState<"all" | "security" | "current">("all");
   const shotOpener = useRef<HTMLButtonElement | null>(null);
   const shotsTrack = useRef<HTMLDivElement | null>(null);
   useEffect(() => { setShotIndex(null); setShotSlide(0); }, [entry]);
@@ -473,6 +477,28 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     channel: line.channel,
   });
   const maintainedLines = entry.releaseLines.filter((line) => line.maintained !== false);
+  const versionLineLabels = new Map(entry.releaseLines.map((line) => [line.id, line.label]));
+  const versionLineCounts = new Map<string, number>();
+  for (const release of entry.versionHistory) {
+    const line = release.line ?? defaultLine(release.version);
+    versionLineCounts.set(line, (versionLineCounts.get(line) ?? 0) + 1);
+  }
+  const versionLineOptions = [...versionLineCounts.entries()]
+    .sort(([left], [right]) => right.localeCompare(left, "en", {numeric: true}))
+    .map(([id, count]) => ({
+      id,
+      label: versionLineLabels.get(id) ?? (id.includes(".") ? id : `${id}.x`),
+      count,
+    }));
+  const versionNeedle = versionQuery.trim().toLowerCase();
+  const filteredVersions = entry.versionHistory.filter((release) => {
+    const line = release.line ?? defaultLine(release.version);
+    if (versionLine !== "all" && line !== versionLine) return false;
+    if (versionKind === "security" && !release.security) return false;
+    if (versionKind === "current" && release.version !== entry.version) return false;
+    if (!versionNeedle) return true;
+    return `${release.version} ${line} ${release.security?.advisory ?? ""} ${release.releaseNotes}`.toLowerCase().includes(versionNeedle);
+  });
   const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
@@ -586,6 +612,12 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
               : <p>{entry.summary || t("store.noDescription")}</p>}
           </section>
 
+          {entry.searchTags.length ? <section className="store-app-section">
+            <span className="store-kicker">{t("store.tags")}</span>
+            <h2>{t("store.tags")}</h2>
+            <div className="store-tag-list">{entry.searchTags.map((tag) => <span key={tag}>{tag}</span>)}</div>
+          </section> : null}
+
           <section className="store-app-section">
             <span className="store-kicker">{t("store.permissions")}</span>
             <h2>{t("store.permissions")}</h2>
@@ -624,7 +656,30 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
             {entry.versionHistory.length > 1 ? <Button variant="secondary" size="sm" className="store-version-list__more" onClick={() => setVersionsOpen(true)}>{t("store.versionShowAll", { count: entry.versionHistory.length })}</Button> : null}
             <RumahlModal open={versionsOpen} onClose={() => setVersionsOpen(false)} title={t("store.versionHistory")} description={t("store.versionHistoryHelp")} application={t("store.title")} closeLabel={t("store.close")} className="store-version-modal"
               actions={<Button variant="secondary" onClick={() => setVersionsOpen(false)}>{t("store.close")}</Button>}>
-              <ol className="store-version-list store-version-list--modal">{entry.versionHistory.map(versionRow)}</ol>
+              <div className="store-version-filters">
+                <label className="store-version-filter">
+                  <span>{t("store.versionSearch")}</span>
+                  <input type="search" value={versionQuery} onChange={(event) => setVersionQuery(event.target.value)} placeholder={t("store.versionSearchPlaceholder")} />
+                </label>
+                <label className="store-version-filter">
+                  <span>{t("store.versionLine")}</span>
+                  <select value={versionLine} onChange={(event) => setVersionLine(event.target.value)}>
+                    <option value="all">{t("store.versionAllLines", { count: entry.versionHistory.length })}</option>
+                    {versionLineOptions.map((line) => <option key={line.id} value={line.id}>{line.label} ({line.count})</option>)}
+                  </select>
+                </label>
+                <label className="store-version-filter">
+                  <span>{t("store.versionShow")}</span>
+                  <select value={versionKind} onChange={(event) => setVersionKind(event.target.value as typeof versionKind)}>
+                    <option value="all">{t("store.versionAll")}</option>
+                    <option value="security">{t("store.versionSecurity")}</option>
+                    <option value="current">{t("store.versionCurrentOnly")}</option>
+                  </select>
+                </label>
+              </div>
+              {filteredVersions.length
+                ? <ol className="store-version-list store-version-list--modal">{filteredVersions.map(versionRow)}</ol>
+                : <p className="store-version-empty">{t("store.versionNoMatches")}</p>}
             </RumahlModal>
           </section>
 
@@ -1091,10 +1146,13 @@ export function StoreApp() {
   }, [allEntries]);
   const sourceEntries = useMemo(() => sourceFilter === "all" ? allEntries : allEntries.filter((entry) => entry.sourceId === sourceFilter), [allEntries, sourceFilter]);
   const entries = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
+    const trimmed = query.trim();
+    const matched = trimmed
+      ? new Set(searchStoreApps(sourceEntries, trimmed).map((entry) => entryKey(entry)))
+      : null;
     return sourceEntries
+      .filter((entry) => !matched || matched.has(entryKey(entry)))
       .filter((entry) => categoryFilter === null || entry.categories.includes(categoryFilter))
-      .filter((entry) => !normalized || `${entry.title} ${entry.id} ${entry.publisher} ${entry.sourceName} ${entry.categories.join(" ")}`.toLocaleLowerCase().includes(normalized))
       .sort((left, right) => left.title.localeCompare(right.title));
   }, [sourceEntries, categoryFilter, query]);
   const catalogEntries = useMemo(() => entries

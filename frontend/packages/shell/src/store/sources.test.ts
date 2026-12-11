@@ -57,6 +57,18 @@ describe("store source protocol", () => {
     expect(index.apps[0]?.versionHistory?.[1]).toMatchObject({ line: "1", channel: "stable", security: { advisory: "CVE-2026-1", severity: "high" } });
   });
 
+  test("parses and bounds search tags", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "io.home-assistant.app", title: "Home Assistant", version: "1.0.0", packageUrl: "packages/1.0.0.json",
+        searchTags: ["Smart Home", "Home", "Smart Home", "Light Control", "x".repeat(60)]
+      }]
+    }, source);
+    expect(index.apps[0]?.searchTags).toEqual(["Smart Home", "Home", "Light Control"]);
+  });
+
   test("rejects insecure package URLs and duplicate app ids", () => {
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [{ id: "com.example.notes", title: "Notes", version: "1", packageUrl: "http://store.example/notes.json" }] }, source)).toThrow();
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [

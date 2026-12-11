@@ -159,6 +159,7 @@ export interface StoreAppEntry {
   versionHistory: readonly StoreAppRelease[];
   releaseLines: readonly StoreAppLine[];
   categories: readonly string[];
+  searchTags: readonly string[];
   iconUrl: string | null;
   screenshots: readonly string[];
   rating: number | null;
@@ -498,6 +499,13 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
           .filter((value) => value.length > 0 && value.length <= 120)))
           .slice(0, 16)
       : [];
+    const searchTags = Array.isArray(app.searchTags)
+      ? Array.from(new Set(app.searchTags
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0 && value.length <= 48)))
+          .slice(0, 16)
+      : [];
     const version = text(app.version, 128);
     const releaseNotes = typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "";
     const signed = app.signed === true;
@@ -529,6 +537,7 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       versionHistory: history,
       releaseLines: releaseLines(app, source),
       categories: categories(app),
+      searchTags,
       iconUrl: mediaUrl(app.iconUrl, source.url),
       screenshots,
       rating,
