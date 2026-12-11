@@ -14,7 +14,7 @@ import { browserProfile } from "../preferences/storage";
 import { useThemeTuning } from "../preferences/theme-tuning";
 import { importPackage, type InstalledApp } from "./client";
 import { useFeature } from "../features/ShellFeatures";
-import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
+import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppLine, type StoreAppRelease, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
 import { SourceKindTag } from "../store/SourceKindTag";
 import { showToast } from "../shell/toasts";
 import { CategoryGlyph, StoreIconImage, categoryTone } from "./store-art";
@@ -46,6 +46,44 @@ function isNewerVersion(next: string, current: string): boolean {
     if (difference !== 0) return difference > 0;
   }
   return false;
+}
+
+function defaultLine(version: string): string {
+  const parts = versionParts(version);
+  if (parts.length >= 2 && (parts[0] ?? 0) >= 2000) return `${parts[0]}.${parts[1]}`;
+  return String(parts[0] ?? 0);
+}
+
+function updateKindFor(installed: string, target: string, installedLine: string, targetLine: string): "major" | "minor" | "patch" {
+  if (installedLine !== targetLine) return "major";
+  const a = versionParts(installed);
+  const b = versionParts(target);
+  if ((a[0] ?? 0) !== (b[0] ?? 0)) return "major";
+  if ((a[1] ?? 0) !== (b[1] ?? 0)) return "minor";
+  return "patch";
+}
+
+function lineUpdate(entry: StoreAppEntry, installedVersion: string): {release: StoreAppRelease; kind: "major" | "minor" | "patch"} | null {
+  const installed = entry.versionHistory.find((release) => release.version === installedVersion);
+  const installedLine = installed?.line ?? defaultLine(installedVersion);
+  const installedChannel = installed?.channel ?? "stable";
+  const maintained = entry.releaseLines.filter((line) => line.maintained !== false);
+  const line = maintained.find((candidate) => candidate.id === installedLine && candidate.channel === installedChannel && candidate.status !== "eol")
+    ?? entry.releaseLines.find((candidate) => candidate.recommended)
+    ?? entry.releaseLines.find((candidate) => candidate.version === entry.version);
+  if (!line || !isNewerVersion(line.version, installedVersion)) return null;
+  return {
+    release: {
+      version: line.version,
+      releaseNotes: entry.versionHistory.find((release) => release.version === line.version)?.releaseNotes ?? "",
+      ...(line.packageUrl ? {packageUrl: line.packageUrl} : {}),
+      ...(entry.signed === true ? {signed: true} : {}),
+      ...(line.security ? {security: line.security} : {}),
+      line: line.id,
+      channel: line.channel,
+    },
+    kind: updateKindFor(installedVersion, line.version, installedLine, line.id),
+  };
 }
 
 function AppArtwork({ id, title, iconUrl, large = false }: { id: string; title: string; iconUrl?: string | null | undefined; large?: boolean }) {
@@ -80,7 +118,7 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, compact 
   app: InstalledApp | undefined;
   installing: boolean;
   busy: boolean;
-  onInstall: (entry: StoreAppEntry) => void;
+  onInstall: (entry: StoreAppEntry, release?: StoreAppRelease) => void;
   onOpen: (app: InstalledApp) => void;
   compact?: boolean;
 }) {
@@ -89,8 +127,8 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, compact 
   const demo = Boolean(live?.demo);
   const size = compact ? "sm" : "md";
   const variant = compact ? "secondary" : "primary";
-  const update = app ? isNewerVersion(entry.version, app.version) : false;
-  if (app && update && !demo) return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{t("store.update")}</Button>;
+  const update = app ? lineUpdate(entry, app.version) : null;
+  if (app && update && !demo) return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry, update.release)}>{update.kind === "major" ? t("store.majorUpgrade") : t("store.update")}</Button>;
   if (app) return <Button variant={variant} size={size} rightIcon={<ArrowIcon />} onClick={() => onOpen(app)}>{t("store.open")}</Button>;
   if (demo) return <span className="store-demo-action">{t("store.demoOnly")}</span>;
   return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{installing ? t("store.installing") : t("store.install")}</Button>;
@@ -425,10 +463,24 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     const next = Math.round(track.scrollLeft / slide.offsetWidth);
     setShotSlide(Math.max(0, Math.min(next, entry.screenshots.length - 1)));
   };
+  const lineRelease = (line: StoreAppLine): StoreAppRelease => ({
+    version: line.version,
+    releaseNotes: entry.versionHistory.find((release) => release.version === line.version)?.releaseNotes ?? "",
+    ...(line.packageUrl ? {packageUrl: line.packageUrl} : {}),
+    ...(entry.signed === true ? {signed: true} : {}),
+    ...(line.security ? {security: line.security} : {}),
+    line: line.id,
+    channel: line.channel,
+  });
+  const maintainedLines = entry.releaseLines.filter((line) => line.maintained !== false);
   const versionRow = (release: StoreAppRelease) => <li key={release.version} data-requested={initialVersion === release.version ? "true" : undefined}>
     <div className="store-version-list__head">
       <strong>v{release.version}</strong>
       {release.version === entry.version ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
+      {release.line && (maintainedLines.length > 1 || (release.channel && release.channel !== "stable"))
+        ? <span className="store-tag">{release.channel && release.channel !== "stable" ? `${release.channel} · ` : ""}{release.line}</span>
+        : null}
+      {release.security ? <span className="store-tag store-tag--security" title={release.security.advisory ?? ""}>{t("store.securityPatch")}</span> : null}
       {release.publishedAt ? <time dateTime={release.publishedAt}>{releaseDate.format(new Date(release.publishedAt))}</time> : null}
     </div>
     {release.releaseNotes
@@ -545,6 +597,26 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
         </div>
 
         <aside className="store-app-body__aside">
+          {maintainedLines.length > 1 ? <section className="store-app-section store-release-lines">
+            <h2>{t("store.releaseLines")}</h2>
+            <p>{t("store.releaseLinesHelp")}</p>
+            <ul className="store-release-lines__list">
+              {maintainedLines.map((line) => <li className="store-release-line" key={`${line.id}:${line.channel}`}>
+                <div className="store-version-list__head">
+                  <strong>{line.label}</strong>
+                  {line.channel !== "stable" ? <span className="store-tag">{line.channel}</span> : null}
+                  {line.status === "lts" ? <span className="store-tag">{t("store.lts")}</span> : null}
+                  {line.recommended ? <span className="store-tag">{t("store.versionCurrent")}</span> : null}
+                  {line.security ? <span className="store-tag store-tag--security">{t("store.securityPatch")}</span> : null}
+                </div>
+                <p>v{line.version}
+                  {line.publishedAt ? <> · <time dateTime={line.publishedAt}>{releaseDate.format(new Date(line.publishedAt))}</time></> : null}
+                  {line.until ? <> · {t("store.maintainedUntil", { date: releaseDate.format(new Date(line.until)) })}</> : null}
+                </p>
+                <Button variant="secondary" size="sm" disabled={!line.packageUrl || busy} onClick={() => onInstall(entry, lineRelease(line))}>{t("store.versionInstall", { version: line.version })}</Button>
+              </li>)}
+            </ul>
+          </section> : null}
           <section className="store-app-section store-version-card" id={`${versionId}-versions`}>
             <h2>{t("store.versionHistory")}</h2>
             <p>{t("store.versionHistoryHelp")}</p>

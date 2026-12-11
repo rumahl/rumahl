@@ -430,6 +430,14 @@
 .store-grid-card > .btn { justify-self: start; }
 .store-library-card .store-grid-card__main { cursor: default; }
 .store-tag { color: var(--store-muted); font-size: 12px; }
+.store-tag--security { color: var(--warning, #c45d3a); font-weight: 650; }
+.store-release-lines__list { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.store-release-line {
+  display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--surface-edge);
+  border-radius: 12px; background: var(--surface);
+}
+.store-release-line p { margin: 0; color: var(--store-muted); font-size: 12.5px; }
+.store-release-line .store-version-list__head { gap: 6px; }
 .store-kind {
   display: inline-flex; align-items: center; padding: 2px 7px;
   border: 1px solid var(--surface-edge); border-radius: 999px;

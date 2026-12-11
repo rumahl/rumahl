@@ -106,12 +106,35 @@ export function useStoreSources() {
   return useMemo(() => ({ sources, add, remove, setEnabled }), [sources, add, remove, setEnabled]);
 }
 
+export interface StoreAppSecurity {
+  advisory?: string;
+  severity?: "critical" | "high" | "medium" | "low";
+  summary?: string;
+}
+
 export interface StoreAppRelease {
   version: string;
   releaseNotes: string;
   publishedAt?: string;
   packageUrl?: string;
   signed?: boolean;
+  security?: StoreAppSecurity;
+  line?: string;
+  channel?: string;
+}
+
+export interface StoreAppLine {
+  id: string;
+  label: string;
+  channel: string;
+  version: string;
+  status: "active" | "lts" | "deprecated" | "eol";
+  maintained?: boolean;
+  recommended?: boolean;
+  until?: string;
+  publishedAt?: string;
+  packageUrl?: string;
+  security?: StoreAppSecurity;
 }
 
 export interface StoreAppEntry {
@@ -134,6 +157,7 @@ export interface StoreAppEntry {
   screenshotAspect?: "portrait" | "landscape" | undefined;
   signed?: boolean;
   versionHistory: readonly StoreAppRelease[];
+  releaseLines: readonly StoreAppLine[];
   categories: readonly string[];
   iconUrl: string | null;
   screenshots: readonly string[];
@@ -345,6 +369,59 @@ function storePackageUrl(value: unknown, base: string): string | undefined {
   }
 }
 
+function security(value: unknown): StoreAppSecurity | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const advisory = optionalText(entry.advisory, 128);
+  const severity = optionalText(entry.severity, 16).toLowerCase();
+  const summary = optionalText(entry.summary, 500);
+  const safeSeverity = severity === "critical" || severity === "high" || severity === "medium" || severity === "low"
+    ? severity
+    : undefined;
+  if (!advisory && !safeSeverity && !summary) return undefined;
+  return {
+    ...(advisory ? {advisory} : {}),
+    ...(safeSeverity ? {severity: safeSeverity} : {}),
+    ...(summary ? {summary} : {}),
+  };
+}
+
+function releaseLines(app: Record<string, unknown>, source: StoreSource): StoreAppLine[] {
+  if (!Array.isArray(app.releaseLines)) return [];
+  const lines: StoreAppLine[] = [];
+  const seen = new Set<string>();
+  for (const value of app.releaseLines.slice(0, 16)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const entry = value as Record<string, unknown>;
+    const id = optionalText(entry.id, 64);
+    const version = optionalText(entry.version, 128);
+    const channel = optionalText(entry.channel, 32) || "stable";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) || !version) continue;
+    const key = `${id}:${channel}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const status = optionalText(entry.status, 16).toLowerCase();
+    const until = optionalText(entry.until, 10);
+    const publishedAt = optionalText(entry.publishedAt, 10);
+    const linePackageUrl = storePackageUrl(entry.packageUrl, source.url);
+    const lineSecurity = security(entry.security);
+    lines.push({
+      id,
+      label: optionalText(entry.label, 64) || id,
+      channel,
+      version,
+      status: status === "lts" || status === "deprecated" || status === "eol" ? status : "active",
+      ...(entry.maintained === true || entry.maintained === false ? {maintained: entry.maintained} : {}),
+      ...(entry.recommended === true ? {recommended: true} : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(until) ? {until} : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(publishedAt) ? {publishedAt} : {}),
+      ...(linePackageUrl ? {packageUrl: linePackageUrl} : {}),
+      ...(lineSecurity ? {security: lineSecurity} : {}),
+    });
+  }
+  return lines;
+}
+
 function versionHistory(app: Record<string, unknown>, source: StoreSource, current: StoreAppRelease): StoreAppRelease[] {
   const releases: StoreAppRelease[] = [];
   const seen = new Set<string>();
@@ -356,6 +433,9 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
     const packageUrl = storePackageUrl(entry.packageUrl, source.url);
     const publishedAt = typeof entry.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.publishedAt)
       && !Number.isNaN(Date.parse(entry.publishedAt)) ? entry.publishedAt : undefined;
+    const entrySecurity = security(entry.security);
+    const line = optionalText(entry.line, 64);
+    const channel = optionalText(entry.channel, 32);
     seen.add(version);
     releases.push({
       version,
@@ -363,9 +443,12 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
       ...(packageUrl ? {packageUrl} : {}),
       ...(publishedAt ? {publishedAt} : {}),
       ...(entry.signed === true || entry.signed === false ? {signed: entry.signed} : {}),
+      ...(entrySecurity ? {security: entrySecurity} : {}),
+      ...(line ? {line} : {}),
+      ...(channel ? {channel} : {}),
     });
   };
-  if (Array.isArray(app.versionHistory)) app.versionHistory.slice(0, 64).forEach(add);
+  if (Array.isArray(app.versionHistory)) app.versionHistory.slice(0, 256).forEach(add);
   if (!seen.has(current.version)) releases.unshift(current);
   return releases;
 }
@@ -444,6 +527,7 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       screenshotAspect: app.screenshotAspect === "portrait" ? "portrait" : app.screenshotAspect === "landscape" ? "landscape" : undefined,
       signed,
       versionHistory: history,
+      releaseLines: releaseLines(app, source),
       categories: categories(app),
       iconUrl: mediaUrl(app.iconUrl, source.url),
       screenshots,

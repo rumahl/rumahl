@@ -36,6 +36,27 @@ describe("store source protocol", () => {
     ]);
   });
 
+  test("parses maintained lines, channels and security releases", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.notes", title: "Notes", version: "2.0.0", packageUrl: "packages/2.0.0.json",
+        versionHistory: [
+          { version: "2.0.0", packageUrl: "packages/2.0.0.json", line: "2", channel: "stable" },
+          { version: "1.9.4", packageUrl: "packages/1.9.4.json", line: "1", channel: "stable", security: { advisory: "CVE-2026-1", severity: "high" } }
+        ],
+        releaseLines: [
+          { id: "2", label: "2.x", channel: "stable", version: "2.0.0", packageUrl: "packages/2.0.0.json", recommended: true },
+          { id: "1", label: "1.x LTS", channel: "stable", version: "1.9.4", packageUrl: "packages/1.9.4.json", status: "lts" }
+        ]
+      }]
+    }, source);
+    expect(index.apps[0]?.releaseLines).toHaveLength(2);
+    expect(index.apps[0]?.releaseLines?.[1]).toMatchObject({ id: "1", label: "1.x LTS", status: "lts" });
+    expect(index.apps[0]?.versionHistory?.[1]).toMatchObject({ line: "1", channel: "stable", security: { advisory: "CVE-2026-1", severity: "high" } });
+  });
+
   test("rejects insecure package URLs and duplicate app ids", () => {
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [{ id: "com.example.notes", title: "Notes", version: "1", packageUrl: "http://store.example/notes.json" }] }, source)).toThrow();
     expect(() => parseStoreIndex({ storeVersion: 1, name: "Bad", apps: [
