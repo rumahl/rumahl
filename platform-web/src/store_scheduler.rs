@@ -158,6 +158,11 @@ async fn apply_automatic(
         return;
     };
     for update in updates {
+        // A major upgrade changes the maintenance line and needs an explicit
+        // consent in the store. Automatic updates only follow the current line.
+        if update.get("updateKind").and_then(Value::as_str) == Some("major") {
+            continue;
+        }
         // Only web packages update without another consent decision.
         if update.get("runtime").and_then(Value::as_str) != Some("web") {
             continue;

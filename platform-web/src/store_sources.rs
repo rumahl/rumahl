@@ -16,7 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     fs,
     io::Write,
@@ -35,6 +35,8 @@ const MAX_NAME: usize = 64;
 const MAX_URL: usize = 2048;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_INDEX_APPS: usize = 512;
+const MAX_INDEX_RELEASES: usize = 256;
+const MAX_INDEX_LINES: usize = 16;
 const MAX_POLICY_APPS: usize = 512;
 const MAX_INDEX_BYTES: usize = 2 * 1024 * 1024;
 /// The official rumahl store. It is present until the account saves its own
@@ -474,11 +476,154 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+#[derive(Clone)]
+struct IndexRelease {
+    version: String,
+    package_url: String,
+    line: String,
+    channel: String,
+}
+
+#[derive(Clone)]
+struct IndexLine {
+    id: String,
+    label: String,
+    channel: String,
+    version: String,
+    package_url: String,
+    status: String,
+    maintained: bool,
+    recommended: bool,
+}
+
 struct IndexApp {
     id: String,
     title: String,
     version: String,
-    package_url: String,
+    releases: Vec<IndexRelease>,
+    lines: Vec<IndexLine>,
+}
+
+/// Calendar versions such as `2026.12.2` share the `2026.12` line; every
+/// other scheme uses its major number.
+fn line_for_version(version: &str) -> String {
+    let parts = version_parts(version);
+    if parts.len() >= 2 && parts[0] >= 2000 {
+        return format!("{}.{}", parts[0], parts[1]);
+    }
+    parts.first().copied().unwrap_or(0).to_string()
+}
+
+fn bounded_text(value: Option<&Value>, max: usize) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && text.len() <= max)
+        .map(str::to_owned)
+}
+
+fn parse_releases(app: &Map<String, Value>, version: &str, package_url: &str) -> Vec<IndexRelease> {
+    let mut releases: Vec<IndexRelease> = Vec::new();
+    if let Some(items) = app.get("versionHistory").and_then(Value::as_array) {
+        for item in items.iter().take(MAX_INDEX_RELEASES) {
+            let Some(entry) = item.as_object() else {
+                continue;
+            };
+            let (Some(release_version), Some(release_url)) = (
+                bounded_text(entry.get("version"), 128),
+                bounded_text(entry.get("packageUrl"), MAX_URL),
+            ) else {
+                continue;
+            };
+            let line = bounded_text(entry.get("line"), 64)
+                .unwrap_or_else(|| line_for_version(&release_version));
+            let channel =
+                bounded_text(entry.get("channel"), 32).unwrap_or_else(|| "stable".to_owned());
+            releases.push(IndexRelease {
+                version: release_version,
+                package_url: release_url,
+                line,
+                channel,
+            });
+        }
+    }
+    if !releases.iter().any(|release| release.version == version) {
+        releases.push(IndexRelease {
+            version: version.to_owned(),
+            package_url: package_url.to_owned(),
+            line: line_for_version(version),
+            channel: "stable".to_owned(),
+        });
+    }
+    releases
+}
+
+fn parse_lines(app: &Map<String, Value>, releases: &[IndexRelease], version: &str) -> Vec<IndexLine> {
+    let mut lines = Vec::new();
+    let Some(items) = app.get("releaseLines").and_then(Value::as_array) else {
+        return derive_line(releases, version);
+    };
+    for item in items.iter().take(MAX_INDEX_LINES) {
+        let Some(entry) = item.as_object() else {
+            continue;
+        };
+        let (Some(id), Some(version)) = (
+            bounded_text(entry.get("id"), 64),
+            bounded_text(entry.get("version"), 128),
+        ) else {
+            continue;
+        };
+        let Some(package_url) = bounded_text(entry.get("packageUrl"), MAX_URL).or_else(|| {
+            releases
+                .iter()
+                .find(|release| release.version == version)
+                .map(|release| release.package_url.clone())
+        }) else {
+            continue;
+        };
+        lines.push(IndexLine {
+            id,
+            label: bounded_text(entry.get("label"), 64).unwrap_or_default(),
+            channel: bounded_text(entry.get("channel"), 32)
+                .unwrap_or_else(|| "stable".to_owned()),
+            version,
+            package_url,
+            status: bounded_text(entry.get("status"), 16)
+                .unwrap_or_else(|| "active".to_owned()),
+            maintained: entry
+                .get("maintained")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            recommended: entry
+                .get("recommended")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    if lines.is_empty() {
+        return derive_line(releases, version);
+    }
+    lines
+}
+
+/// Older indexes carry only the top-level version. Treat it as the single
+/// recommended line so those sources keep receiving updates.
+fn derive_line(releases: &[IndexRelease], version: &str) -> Vec<IndexLine> {
+    releases
+        .iter()
+        .find(|release| release.version == version)
+        .map(|release| IndexLine {
+            id: release.line.clone(),
+            label: String::new(),
+            channel: release.channel.clone(),
+            version: release.version.clone(),
+            package_url: release.package_url.clone(),
+            status: "active".to_owned(),
+            maintained: true,
+            recommended: true,
+        })
+        .into_iter()
+        .collect()
 }
 
 fn parse_index(bytes: &[u8]) -> Option<Vec<IndexApp>> {
@@ -507,14 +652,67 @@ fn parse_index(bytes: &[u8]) -> Option<Vec<IndexApp>> {
         {
             return None;
         }
+        let releases = parse_releases(app, version, package_url);
+        let lines = parse_lines(app, &releases, version);
         parsed.push(IndexApp {
             id: id.to_owned(),
             title: title.chars().take(256).collect(),
             version: version.chars().take(128).collect(),
-            package_url: package_url.to_owned(),
+            releases,
+            lines,
         });
     }
     Some(parsed)
+}
+
+fn update_kind(installed: &str, target: &str, installed_line: &str, target_line: &str) -> &'static str {
+    if installed_line != target_line {
+        return "major";
+    }
+    let a = version_parts(installed);
+    let b = version_parts(target);
+    if a.first() != b.first() {
+        return "major";
+    }
+    if a.get(1) != b.get(1) {
+        return "minor";
+    }
+    "patch"
+}
+
+/// Selects the newest release of the line the installation already follows.
+/// When that line is gone, the recommended line is the only offered upgrade.
+fn update_target<'a>(
+    app: &'a IndexApp,
+    installed_version: &str,
+) -> Option<(&'a IndexLine, &'static str)> {
+    let installed = app
+        .releases
+        .iter()
+        .find(|release| release.version == installed_version);
+    let installed_line = installed
+        .map(|release| release.line.clone())
+        .unwrap_or_else(|| line_for_version(installed_version));
+    let installed_channel = installed
+        .map(|release| release.channel.as_str())
+        .unwrap_or("stable");
+
+    let line = app
+        .lines
+        .iter()
+        .find(|line| {
+            line.id == installed_line
+                && line.channel == installed_channel
+                && line.status != "eol"
+                && line.maintained
+        })
+        .or_else(|| app.lines.iter().find(|line| line.recommended))
+        .or_else(|| app.lines.iter().find(|line| line.version == app.version))?;
+    if compare_versions(&line.version, installed_version) != std::cmp::Ordering::Greater {
+        return None;
+    }
+    let kind = update_kind(installed_version, &line.version, &installed_line, &line.id);
+    Some((line, kind))
 }
 
 /// Fetches every enabled source, compares it with the installed catalog and
@@ -567,16 +765,16 @@ pub(crate) async fn compute_updates(
             let Some(installed_app) = installed.iter().find(|item| item.id == app.id) else {
                 continue;
             };
-            if installed_app.revoked
-                || compare_versions(&app.version, &installed_app.version)
-                    != std::cmp::Ordering::Greater
-            {
+            if installed_app.revoked {
                 continue;
             }
+            let Some((line, kind)) = update_target(&app, &installed_app.version) else {
+                continue;
+            };
             // Indexes may publish package URLs relative to the source.
             let Some(package_url) = url::Url::parse(&source.url)
                 .ok()
-                .and_then(|base| base.join(&app.package_url).ok())
+                .and_then(|base| base.join(&line.package_url).ok())
                 .map(|url| url.to_string())
                 .filter(|url| crate::store::source_url(url, allow_http).is_some())
             else {
@@ -587,8 +785,13 @@ pub(crate) async fn compute_updates(
                 "title": app.title,
                 "sourceId": source.url,
                 "sourceName": source.name,
-                "version": app.version,
+                "version": line.version,
                 "installedVersion": installed_app.version,
+                "line": line.id,
+                "lineLabel": if line.label.is_empty() { line.id.clone() } else { line.label.clone() },
+                "channel": line.channel,
+                "lineStatus": line.status,
+                "updateKind": kind,
                 "packageUrl": package_url,
                 "runtime": installed_app.runtime,
             }));
@@ -724,6 +927,136 @@ mod tests {
             compare_versions("1.0.0-beta.2", "1.0.0"),
             std::cmp::Ordering::Equal
         );
+    }
+
+    #[test]
+    fn calendar_versions_use_the_month_as_line() {
+        assert_eq!(line_for_version("2026.12.2"), "2026.12");
+        assert_eq!(line_for_version("1.4.0"), "1");
+        assert_eq!(line_for_version("v2.0.0"), "2");
+    }
+
+    #[test]
+    fn update_kind_classifies_major_minor_patch() {
+        assert_eq!(update_kind("1.2.3", "1.2.4", "1", "1"), "patch");
+        assert_eq!(update_kind("1.2.3", "1.3.0", "1", "1"), "minor");
+        assert_eq!(update_kind("1.2.3", "2.0.0", "1", "2"), "major");
+        assert_eq!(
+            update_kind("2026.11.3", "2026.12.0", "2026.11", "2026.12"),
+            "major"
+        );
+    }
+
+    #[test]
+    fn parses_release_lines_and_version_history() {
+        let index = br#"{
+          "storeVersion": 1,
+          "apps": [{
+            "id": "app.example",
+            "title": "Example",
+            "version": "2.0.1",
+            "packageUrl": "https://example.com/2.0.1.json",
+            "versionHistory": [
+              {"version": "2.0.1", "packageUrl": "https://example.com/2.0.1.json", "line": "2", "channel": "stable"},
+              {"version": "1.9.4", "packageUrl": "https://example.com/1.9.4.json", "line": "1", "channel": "stable"}
+            ],
+            "releaseLines": [
+              {"id": "2", "label": "2.x", "channel": "stable", "version": "2.0.1", "packageUrl": "https://example.com/2.0.1.json", "recommended": true},
+              {"id": "1", "label": "1.x LTS", "channel": "stable", "version": "1.9.4", "packageUrl": "https://example.com/1.9.4.json", "status": "lts"}
+            ]
+          }]
+        }"#;
+        let parsed = parse_index(index).expect("index parses");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].releases.len(), 2);
+        assert_eq!(parsed[0].lines.len(), 2);
+        assert_eq!(parsed[0].lines[0].label, "2.x");
+        assert!(parsed[0].lines[0].recommended);
+        assert_eq!(parsed[0].lines[1].status, "lts");
+    }
+
+    #[test]
+    fn follows_the_installed_line_and_escalates_only_for_majors() {
+        let app = IndexApp {
+            id: "app.example".to_owned(),
+            title: "Example".to_owned(),
+            version: "2.0.1".to_owned(),
+            releases: vec![
+                IndexRelease {
+                    version: "2.0.1".to_owned(),
+                    package_url: "https://example.com/2.0.1.json".to_owned(),
+                    line: "2".to_owned(),
+                    channel: "stable".to_owned(),
+                },
+                IndexRelease {
+                    version: "1.9.4".to_owned(),
+                    package_url: "https://example.com/1.9.4.json".to_owned(),
+                    line: "1".to_owned(),
+                    channel: "stable".to_owned(),
+                },
+                IndexRelease {
+                    version: "0.9.0".to_owned(),
+                    package_url: "https://example.com/0.9.0.json".to_owned(),
+                    line: "0".to_owned(),
+                    channel: "stable".to_owned(),
+                },
+            ],
+            lines: vec![
+                IndexLine {
+                    id: "2".to_owned(),
+                    label: "2.x".to_owned(),
+                    channel: "stable".to_owned(),
+                    version: "2.0.1".to_owned(),
+                    package_url: "https://example.com/2.0.1.json".to_owned(),
+                    status: "active".to_owned(),
+                    maintained: true,
+                    recommended: true,
+                },
+                IndexLine {
+                    id: "1".to_owned(),
+                    label: "1.x LTS".to_owned(),
+                    channel: "stable".to_owned(),
+                    version: "1.9.5".to_owned(),
+                    package_url: "https://example.com/1.9.5.json".to_owned(),
+                    status: "lts".to_owned(),
+                    maintained: true,
+                    recommended: false,
+                },
+                IndexLine {
+                    id: "0".to_owned(),
+                    label: "0.x".to_owned(),
+                    channel: "stable".to_owned(),
+                    version: "0.9.0".to_owned(),
+                    package_url: "https://example.com/0.9.0.json".to_owned(),
+                    status: "eol".to_owned(),
+                    maintained: false,
+                    recommended: false,
+                },
+            ],
+        };
+        let (line, kind) = update_target(&app, "1.9.4").expect("line update");
+        assert_eq!(line.version, "1.9.5");
+        assert_eq!(kind, "patch");
+        let (line, kind) = update_target(&app, "0.9.0").expect("fallback to recommended");
+        assert_eq!(line.version, "2.0.1");
+        assert_eq!(kind, "major");
+    }
+
+    #[test]
+    fn derives_a_line_for_an_index_without_release_lines() {
+        let index = br#"{
+          "storeVersion": 1,
+          "apps": [{
+            "id": "app.example",
+            "title": "Example",
+            "version": "1.2.3",
+            "packageUrl": "https://example.com/1.2.3.json"
+          }]
+        }"#;
+        let parsed = parse_index(index).expect("index parses");
+        assert_eq!(parsed[0].lines.len(), 1);
+        assert!(parsed[0].lines[0].recommended);
+        assert_eq!(parsed[0].lines[0].version, "1.2.3");
     }
 
     #[test]
