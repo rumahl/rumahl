@@ -380,6 +380,7 @@
 .store-version-list__head time { margin-inline-start: auto; color: var(--store-muted); font-size: 10.5px; }
 .store-version-list__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .store-version-list__actions a { color: var(--accent); font-size: 11.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.store-version-list__notes { color: var(--accent); font-size: 11.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .store-version-list__actions > span { color: var(--store-muted); font-size: 11.5px; }
 .store-version-list__actions button { width: auto; }
 .store-version-list__more { margin-top: 10px; width: auto; justify-self: start; }

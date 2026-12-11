@@ -467,15 +467,19 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     const next = Math.round(track.scrollLeft / slide.offsetWidth);
     setShotSlide(Math.max(0, Math.min(next, entry.screenshots.length - 1)));
   };
-  const lineRelease = (line: StoreAppLine): StoreAppRelease => ({
-    version: line.version,
-    releaseNotes: entry.versionHistory.find((release) => release.version === line.version)?.releaseNotes ?? "",
-    ...(line.packageUrl ? {packageUrl: line.packageUrl} : {}),
-    ...(entry.signed === true ? {signed: true} : {}),
-    ...(line.security ? {security: line.security} : {}),
-    line: line.id,
-    channel: line.channel,
-  });
+  const lineRelease = (line: StoreAppLine): StoreAppRelease => {
+    const source = entry.versionHistory.find((release) => release.version === line.version);
+    return {
+      version: line.version,
+      releaseNotes: source?.releaseNotes ?? "",
+      ...(source?.releaseNotesUrl ? {releaseNotesUrl: source.releaseNotesUrl} : {}),
+      ...(line.packageUrl ? {packageUrl: line.packageUrl} : {}),
+      ...(entry.signed === true ? {signed: true} : {}),
+      ...(line.security ? {security: line.security} : {}),
+      line: line.id,
+      channel: line.channel,
+    };
+  };
   const maintainedLines = entry.releaseLines.filter((line) => line.maintained !== false);
   const versionLineLabels = new Map(entry.releaseLines.map((line) => [line.id, line.label]));
   const versionLineCounts = new Map<string, number>();
@@ -512,6 +516,9 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
     {release.releaseNotes
       ? <MarkdownDocument source={release.releaseNotes} className="store-markdown store-markdown--compact" />
       : <p>{t("store.versionNoNotes")}</p>}
+    {release.releaseNotesUrl
+      ? <a className="store-version-list__notes" href={release.releaseNotesUrl} target="_blank" rel="noreferrer">{t("store.versionFullNotes")}</a>
+      : null}
     <div className="store-version-list__actions">
       {demo
         ? <span>{t("store.demoOnly")}</span>
@@ -611,12 +618,6 @@ function StoreDetail({ entry, app, source, more, installing, busy, backLabel, in
               ? <MarkdownDocument source={entry.description} className="store-markdown" />
               : <p>{entry.summary || t("store.noDescription")}</p>}
           </section>
-
-          {entry.searchTags.length ? <section className="store-app-section">
-            <span className="store-kicker">{t("store.tags")}</span>
-            <h2>{t("store.tags")}</h2>
-            <div className="store-tag-list">{entry.searchTags.map((tag) => <span key={tag}>{tag}</span>)}</div>
-          </section> : null}
 
           <section className="store-app-section">
             <span className="store-kicker">{t("store.permissions")}</span>

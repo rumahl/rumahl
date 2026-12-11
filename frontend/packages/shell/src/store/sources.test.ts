@@ -22,7 +22,7 @@ describe("store source protocol", () => {
       apps: [{
         id: "com.example.notes", title: "Notes", version: "2.0.0", packageUrl: "packages/2.0.0.json",
         versionHistory: [
-          { version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json", signed: true },
+          { version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json", releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0", signed: true },
           { version: "1.0.0", releaseNotes: "old", packageUrl: "packages/1.0.0.json", signed: true },
           { version: "1.0.0", releaseNotes: "duplicate" },
           { version: "0.9.0", packageUrl: "http://store.example/unsafe.json" }
@@ -30,7 +30,7 @@ describe("store source protocol", () => {
       }]
     }, source);
     expect(index.apps[0]?.versionHistory).toEqual([
-      { version: "2.0.0", releaseNotes: "new", packageUrl: "https://store.example/packages/2.0.0.json", signed: true },
+      { version: "2.0.0", releaseNotes: "new", packageUrl: "https://store.example/packages/2.0.0.json", releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0", signed: true },
       { version: "1.0.0", releaseNotes: "old", packageUrl: "https://store.example/packages/1.0.0.json", signed: true },
       { version: "0.9.0", releaseNotes: "" }
     ]);

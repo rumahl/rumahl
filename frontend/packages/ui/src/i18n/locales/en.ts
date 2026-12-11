@@ -1181,6 +1181,7 @@ export const english = {
   "store.versionInstall": "Install v{version}",
   "store.versionDownload": "Download package",
   "store.versionUnavailable": "Package not archived",
+  "store.versionFullNotes": "Full release notes ↗",
   "store.versionNoNotes": "No release notes were supplied.",
   "store.versionHistoryHelp": "Every signed package stays available. Installing a different version keeps the app's private data; the OS asks for the usual install consent.",
   "store.versionInstallFailed": "{title} v{version} could not be installed. The OS may require a fresh installation to switch versions.",

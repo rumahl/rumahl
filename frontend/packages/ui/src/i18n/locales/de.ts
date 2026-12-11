@@ -1176,6 +1176,7 @@ export const german = {
   "store.versionInstall": "v{version} installieren",
   "store.versionDownload": "Paket herunterladen",
   "store.versionUnavailable": "Paket nicht archiviert",
+  "store.versionFullNotes": "Vollständige Release Notes ↗",
   "store.versionNoNotes": "Für diese Version wurden keine Versionshinweise hinterlegt.",
   "store.versionHistoryHelp": "Jedes signierte Paket bleibt verfügbar. Beim Installieren einer anderen Version bleiben die privaten App-Daten erhalten; das OS fragt wie gewohnt nach der Installation.",
   "store.versionInstallFailed": "{title} v{version} konnte nicht installiert werden. Das OS verlangt zum Versionswechsel möglicherweise eine Neuinstallation.",

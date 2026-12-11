@@ -117,6 +117,7 @@ export interface StoreAppRelease {
   releaseNotes: string;
   publishedAt?: string;
   packageUrl?: string;
+  releaseNotesUrl?: string;
   signed?: boolean;
   security?: StoreAppSecurity;
   line?: string;
@@ -432,6 +433,7 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
     if (typeof entry.version !== "string" || !entry.version.trim() || entry.version.length > 128 || seen.has(entry.version.trim())) return;
     const version = entry.version.trim();
     const packageUrl = storePackageUrl(entry.packageUrl, source.url);
+    const releaseNotesUrl = storePackageUrl(entry.releaseNotesUrl, source.url);
     const publishedAt = typeof entry.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.publishedAt)
       && !Number.isNaN(Date.parse(entry.publishedAt)) ? entry.publishedAt : undefined;
     const entrySecurity = security(entry.security);
@@ -442,6 +444,7 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
       version,
       releaseNotes: typeof entry.releaseNotes === "string" ? entry.releaseNotes.slice(0, 6000) : "",
       ...(packageUrl ? {packageUrl} : {}),
+      ...(releaseNotesUrl ? {releaseNotesUrl} : {}),
       ...(publishedAt ? {publishedAt} : {}),
       ...(entry.signed === true || entry.signed === false ? {signed: entry.signed} : {}),
       ...(entrySecurity ? {security: entrySecurity} : {}),
