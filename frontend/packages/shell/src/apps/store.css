@@ -2620,3 +2620,29 @@
   }
   .shell[data-mobile="true"] .store-app .store-banner__controls { max-width: calc(100% - 24px); }
 }
+
+.store-version-history { display: grid; gap: 10px; }
+.store-version-history .rumahl-group { margin-top: 2px; }
+.store-version-modal { width: min(860px, calc(100vw - 32px)); }
+.store-version-list { display: grid; gap: 10px; max-height: min(60vh, 520px); margin: 0; padding: 0 4px 0 0; overflow-y: auto; list-style: none; }
+.store-version-entry { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--surface-edge); border-radius: 12px; background: var(--control-fill); }
+.store-version-entry__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
+.store-version-entry__head strong { font-size: 12.5px; }
+.store-version-entry__head time { margin-inline-start: auto; color: var(--store-muted); font-size: 10.5px; }
+.store-version-entry__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.store-version-entry__actions a { color: var(--accent); font-size: 11.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.store-version-entry__actions button { width: auto; }
+.store-version-filters { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; margin-bottom: 10px; }
+.store-version-filter { display: grid; gap: 5px; min-width: 0; }
+.store-version-filter > span { color: var(--store-muted); font-size: 11px; font-weight: 650; }
+.store-version-filter input,
+.store-version-filter select {
+  width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--surface-edge);
+  border-radius: 10px; background: var(--control-fill); color: var(--foreground);
+  font: inherit; font-size: 12.5px;
+}
+.store-version-empty { padding: 14px; border-radius: 11px; background: var(--control-fill); color: var(--store-muted); font-size: 12.5px; text-align: center; }
+.store-tag--security { color: color-mix(in srgb, var(--amber, #c77d00) 82%, var(--foreground)); font-weight: 650; }
+@media (max-width: 640px) {
+  .store-version-filters { grid-template-columns: minmax(0, 1fr); }
+}
