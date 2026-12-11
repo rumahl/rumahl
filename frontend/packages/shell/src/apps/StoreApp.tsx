@@ -1284,7 +1284,8 @@ export function StoreApp() {
           <div className="store-sidebar__inner">
           <SidenavSection>
             <SidenavItem as="button" type="button" aria-current={view === "discover" ? "page" : undefined} onClick={discover} icon={<SparkIcon />}>{t("store.discover")}</SidenavItem>
-            <SidenavItem as="button" type="button" aria-current={view === "all" && sourceFilter === "all" ? "page" : undefined} onClick={browseAll} icon={<GridIcon />}>{t("store.allApps")}</SidenavItem>
+            <SidenavItem as="button" type="button" aria-current={view === "all" && sourceFilter === "all" && categoryFilter === null ? "page" : undefined} onClick={browseAll} icon={<GridIcon />}>{t("store.allApps")}</SidenavItem>
+            <SidenavItem as="button" type="button" aria-current={view === "all" && categoryFilter === "Services" ? "page" : undefined} onClick={() => selectCategory("Services")} icon={<WindowStackIcon />}>{t("store.services")}</SidenavItem>
             <SidenavItem as="button" type="button" current={view === "categories"} onClick={() => showOverview("categories")} icon={<GridIcon />}>{t("store.categories")}</SidenavItem>
           </SidenavSection>
           <SidenavSection title={t("store.onDevice")}>
