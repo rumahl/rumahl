@@ -36,6 +36,7 @@
 @import "./shell/mobile-system.css";
 @import "./shell/weather-warnings.css";
 @import "./shell/kinetics.css";
+@import "./shell/phone-layout.css";
 /* Keep last: the motion switch has to win over every component animation. */
 @import "./shell/motion.css";
 

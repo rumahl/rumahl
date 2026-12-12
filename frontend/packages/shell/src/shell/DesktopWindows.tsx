@@ -272,7 +272,7 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
   // hydrated tree, which left a newly focused window behind the old one.
   useLayoutEffect(() => { if (position.current) position.current.style.zIndex = String(zIndex); }, [zIndex]);
   const animate = motionEnabled && typeof window !== "undefined" && typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const enter = isLauncher ? { opacity: 0, y: 140, scale: 0.94 } : { opacity: 0, y: 10, scale: 0.985 };
+  const enter = isLauncher && !mobileShell ? { opacity: 0, y: 140, scale: 0.94 } : { opacity: 0, y: 10, scale: 0.985 };
   // The focus z-index lives on a plain wrapper: motion owns the inner element's
   // style for its entrance animation and drops foreign style props.
   return <div
@@ -285,7 +285,7 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
     className="window-motion"
     {...(animate ? { initial: enter, exit: enter } : { initial: false })}
     animate={{ opacity: 1, y: 0, scale: 1 }}
-    transition={isLauncher ? { type: "spring", stiffness: 320, damping: 30 } : { type: "spring", stiffness: 430, damping: 34, mass: 0.82 }}
+    transition={mobileShell ? { duration: 0.18, ease: "easeOut" } : isLauncher ? { type: "spring", stiffness: 320, damping: 30 } : { type: "spring", stiffness: 430, damping: 34, mass: 0.82 }}
     onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
     {snap ? <div aria-hidden="true" className={`snap-preview snap-preview--${snap}`} /> : null}
     <MobileNavSlotContext.Provider value={mobileShell ? mobileNavSlot : null}>
@@ -308,8 +308,17 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
     {isFullscreen ? <button type="button" className="window-exit-fullscreen" onClick={() => dispatch({ type: "set-window-fullscreen", id: item.id, fullscreen: false })} aria-label={t("window.exitFullscreen")}>
       <WindowExitFullscreenIcon aria-hidden="true" /><span>{t("window.exitFullscreen")}</span>
     </button> : null}
-    {mobileShell ? <MobileAppNav
+    {mobileShell && !hidden && !state.appSwitcherOpen ? <MobileAppNav
       model={mobileNav}
+      onHome={() => open("/")}
+      onStep={direction => {
+        const apps = state.windows.filter(window => window.location);
+        const index = apps.findIndex(window => window.id === item.id);
+        if (index < 0 || apps.length < 2) return;
+        const next = apps[(index + direction + apps.length) % apps.length]!;
+        open(next.location!);
+        dispatch({ type: "focus-window", id: next.id });
+      }}
       onSwitcher={() => dispatch({ type: "toggle-app-switcher" })}
     /> : null}
   </motion.div>

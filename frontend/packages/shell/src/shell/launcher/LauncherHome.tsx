@@ -60,7 +60,8 @@ function useShellMaterial(): "solid" | "translucent" {
  */
 export function LauncherHome() {
   const { t, locale } = useI18n();
-  const { open, snapshot, live, state } = useShell();
+  const { open, snapshot, live, state, mode } = useShell();
+  const phone = mode === "mobile";
   const allApps = useShellApps();
   const statusIndicators = useAppStatusIndicators();
   const safeMode = useSafeMode();
@@ -119,8 +120,14 @@ export function LauncherHome() {
   const size = useGridSize(board, !query.trim());
   const measured = size.width > 0 && size.height > 0;
   const compact = measured && size.width <= 560;
-  const unit = compact ? MOBILE_CELL : CELL;
-  const unitGap = compact ? MOBILE_GAP : GAP;
+  const unitGap = phone ? 4 : compact ? MOBILE_GAP : GAP;
+  // Use the same dimensions for layout, pagination and drop targets.
+  const phoneColumns = Math.max(4, Math.floor((size.width + unitGap) / 86));
+  const unit = phone && measured ? {
+    width: Math.floor((size.width + unitGap) / phoneColumns) - unitGap,
+    // Height must not depend on available rows. Page dots change that height.
+    height: size.width >= 500 ? 78 : size.width < 345 ? 88 : 96
+  } : compact ? MOBILE_CELL : CELL;
   const metrics = useMemo(
     () => (measured ? gridMetrics(size.width, size.height, unit.width, unit.height, unitGap) : UNMEASURED),
     [measured, size.width, size.height, unit.width, unit.height, unitGap]
@@ -132,9 +139,12 @@ export function LauncherHome() {
   // gesture (even outside the board) must clear that flag so the next click
   // is not swallowed.
   useEffect(() => {
-    const clear = () => { suppressClick.current = false; };
+    const clear = (event: PointerEvent) => { suppressClick.current = false; touch.current = event.pointerType === "touch"; };
     window.addEventListener("pointerdown", clear, true);
-    return () => window.removeEventListener("pointerdown", clear, true);
+    return () => {
+      window.removeEventListener("pointerdown", clear, true);
+      if (press.current) window.clearTimeout(press.current.timer);
+    };
   }, []);
 
   const byId = useMemo(() => new Map(apps.map((app) => [app.id, app])), [apps]);
@@ -183,6 +193,8 @@ export function LauncherHome() {
   useLayoutEffect(() => {
     const host = board.current;
     if (!host) return;
+    host.style.setProperty("--phone-cell-width", `${unit.width}px`);
+    host.style.setProperty("--phone-cell-height", `${unit.height}px`);
     for (const element of host.querySelectorAll<HTMLElement>("[data-grid-id]")) {
       const id = element.dataset.gridId;
       const cell: GridCell | undefined = id ? cellOf[id] : undefined;
@@ -193,7 +205,7 @@ export function LauncherHome() {
       element.style.top = `${row * stepY}px`;
       element.style.opacity = drag?.moved && drag.id === id ? "0" : "";
     }
-  }, [pageItems, cellOf, activePage, pageRows, drag, stepX, stepY, gridOffset]);
+  }, [pageItems, cellOf, activePage, pageRows, drag?.moved, drag?.id, stepX, stepY, gridOffset, unit.width, unit.height, normalized]);
 
   const clock = now ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now) : "";
   const date = now ? new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(now) : "";
@@ -239,17 +251,20 @@ export function LauncherHome() {
     setRenaming(null);
   }
   function beginOutDrag(folderId: string, appId: string, event: ReactPointerEvent<HTMLElement>) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || (phone && event.pointerType === "touch" && !editing)) return;
     const width = event.currentTarget.getBoundingClientRect().width || unit.width;
     outGesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width };
     outDragRef.current = { folderId, appId };
-    setOutDrag({ id: appId, x: event.clientX, y: event.clientY, width });
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const link = (event.target as Element).closest("a") ?? event.currentTarget;
+    link.setPointerCapture?.(event.pointerId);
   }
   function moveOutDrag(event: ReactPointerEvent) {
     const entry = outGesture.current;
     if (!entry || entry.pointer !== event.pointerId) return;
-    setOutDrag((previous) => previous ? { ...previous, x: event.clientX, y: event.clientY } : previous);
+    const target = outDragRef.current;
+    if (!target || Math.hypot(event.clientX - entry.x, event.clientY - entry.y) <= 6) return;
+    suppressClick.current = true;
+    setOutDrag({ id: target.appId, width: entry.width, x: event.clientX, y: event.clientY });
   }
   function endOutDrag(event: ReactPointerEvent) {
     const entry = outGesture.current;
@@ -335,6 +350,7 @@ export function LauncherHome() {
   function openMenu(event: ReactMouseEvent, extra: { appId?: string; folderId?: string } = {}) {
     event.preventDefault();
     event.stopPropagation();
+    if (phone && touch.current && !currentFolder && !editing) return;
     setMenu({ x: event.clientX, y: event.clientY, ...extra });
   }
   function folderPreview(folderItem: (typeof effective.folders)[number]) {
@@ -350,11 +366,16 @@ export function LauncherHome() {
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
-    selection.begin(event);
+    if (!phone || event.pointerType !== "touch") selection.begin(event);
     if (editing || event.pointerType !== "touch") return;
     swipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
     // iOS-style: a long press enters the jiggle/edit mode.
-    const timer = window.setTimeout(() => { press.current = null; setEditing(true); }, 480);
+    const timer = window.setTimeout(() => {
+      press.current = null;
+      swipe.current = null;
+      suppressClick.current = true;
+      setEditing(true);
+    }, phone ? 420 : 480);
     press.current = { timer, x: event.clientX, y: event.clientY };
   }
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -372,7 +393,7 @@ export function LauncherHome() {
     swipe.current = null;
     if (!start || start.pointer !== event.pointerId || editing) return;
     const dx = event.clientX - start.x, dy = event.clientY - start.y;
-    if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy)) {
+    if (Math.abs(dx) >= (phone ? 42 : 60) && Math.abs(dx) > Math.abs(dy)) {
       suppressClick.current = true;
       step(dx < 0 ? 1 : -1);
     }
@@ -442,11 +463,13 @@ export function LauncherHome() {
 
   return <main className={`launcher-home${currentFolder ? " is-folder-open" : ""}`}>
     <header className="launcher-top">
+      {phone && editing && !normalized ? <Button className="phone-new-folder" floating type="button" aria-label={t("launcher.newFolder")} onClick={newFolder}>+</Button> : null}
       <div className="launcher-heading" data-adaptive-text="">
         <h1 className="launcher-greeting">{t(greeting)}, <span>{snapshot.user.displayName}</span></h1>
         {now ? <div className="launcher-clock"><strong>{clock}</strong><span>{date}</span></div> : null}
       </div>
-      {editing && !normalized ? <Button className="launcher-done" floating type="button" aria-label={t("launcher.done")} title={t("launcher.done")} onClick={() => setEditing(false)}><CheckIcon aria-hidden="true" /></Button> : null}
+      {editing && !normalized ? <Button className="launcher-done" floating type="button" aria-label={t("launcher.done")}
+        onClick={() => { selection.setSelected(new Set()); setEditing(false); }}><CheckIcon aria-hidden="true" /></Button> : null}
     </header>
 
     {!currentFolder ? <div className="launcher-search">
@@ -495,7 +518,7 @@ export function LauncherHome() {
             onClickCapture={event => {
               if (renaming === token) return;
               const additive = event.ctrlKey || event.metaKey || event.shiftKey;
-              if (!suppressClick.current) selection.toggleSelected(token, additive);
+              if (!suppressClick.current && (!phone || !touch.current || editing)) selection.toggleSelected(token, additive);
               if (suppressClick.current || editing || additive || (event.detail === 1 && !touch.current)) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -504,7 +527,7 @@ export function LauncherHome() {
             }}>
             {app
               ? launcherTile(app)
-              : renaming === token
+              : renaming === token && !currentFolder
                 ? <input className="launcher-rename" autoFocus defaultValue={folderItem!.name} maxLength={128}
                     onClick={(event) => event.stopPropagation()}
                     onBlur={(event) => renameFolder(token, event.target.value)}
@@ -527,16 +550,18 @@ export function LauncherHome() {
     </nav> : null}
 
 
-    {currentFolder ? createPortal(<div className="launcher-folder-overlay" data-material={material} role="dialog" aria-label={currentFolder.name} onClick={(event) => { if (event.target === event.currentTarget) setFolder(null); }}>
+    {currentFolder ? createPortal(<div className="launcher-folder-overlay" data-phone={phone || undefined} data-editing={editing || undefined} data-material={material} role="dialog" aria-label={currentFolder.name} onClick={(event) => { if (event.target === event.currentTarget) setFolder(null); }}>
       <div className="launcher-folder">
         <header className="launcher-folder__header">
           {renaming === currentFolder.id
             ? <input className="launcher-rename" autoFocus defaultValue={currentFolder.name} maxLength={128}
                 onBlur={(event) => renameFolder(currentFolder.id, event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") setRenaming(null); }} />
-            : <h2>{currentFolder.name}</h2>}
+            : <h2>{phone && editing
+              ? <button className="phone-folder-name" type="button" aria-label={t("launcher.menu.renameFolder")} onClick={() => setRenaming(currentFolder.id)}>{currentFolder.name}</button>
+              : currentFolder.name}</h2>}
           <div className="launcher-folder__actions">
-            <Button className="launcher-edit" floating variant={editing ? "primary" : "secondary"} type="button" aria-pressed={editing} aria-label={t(editing ? "launcher.done" : "launcher.edit")} title={t(editing ? "launcher.done" : "launcher.edit")} onClick={() => setEditing((value) => !value)}>{editing ? <CheckIcon aria-hidden="true" /> : <EditIcon aria-hidden="true" />}</Button>
+            <Button className="launcher-edit" floating variant={editing ? "primary" : "secondary"} type="button" aria-pressed={editing} aria-label={t(editing ? "launcher.done" : "launcher.edit")} onClick={() => setEditing((value) => !value)}>{editing ? <CheckIcon aria-hidden="true" /> : <EditIcon aria-hidden="true" />}</Button>
             <button type="button" aria-label={t("launcher.closeFolder")} onClick={() => setFolder(null)}>×</button>
           </div>
         </header>
@@ -545,7 +570,7 @@ export function LauncherHome() {
             onContextMenu={(event) => openMenu(event, { appId: id })}
             onPointerDown={(event) => beginOutDrag(currentFolder.id, id, event)} onPointerMove={moveOutDrag} onPointerUp={endOutDrag} onPointerCancel={() => { outGesture.current = null; outDragRef.current = null; setOutDrag(null); }}
             onDragStart={(event) => event.preventDefault()}
-            onClickCapture={(event) => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}>
+            onClickCapture={(event) => { if (suppressClick.current || (phone && editing)) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}>
             {launcherTile(app)}</div> : null; })}
         </div>
         {currentFolder.apps.length === 0 ? <p role="status" className="launcher-empty">{t("launcher.folderEmpty")}</p> : null}

@@ -5,7 +5,7 @@ import { RumahlMark } from "../components/RumahlMark";
 import { useShellApps } from "../apps/useShellApps";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router";
-import { GridIcon, SettingsIcon, PulseIcon } from "../icons";
+import { GridIcon, SettingsIcon, PulseIcon, WindowStackIcon } from "../icons";
 import { ShellLink } from "../routing/ShellLink";
 import { describeRoute } from "../routing/routes";
 import { useI18n } from "../i18n";
@@ -123,6 +123,8 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
           onClick={event => { if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(item); } }}
           onPointerEnter={() => setHover(link.to)}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}</ShellLink>;
       })}
+      {mode === "mobile" && windows.length > 0 ? <button type="button" className="dock-item dock-icon phone-recent"
+        aria-label={t("switcher.title")} onClick={() => dispatch({ type: "toggle-app-switcher" })}><WindowStackIcon /></button> : null}
       {extraWindows.length > 0 ? <span className="dock-separator" aria-hidden="true" /> : null}
       {extraWindows.length > 0 ? <div className="dock-windows" aria-label={t("desktop.running")}>
         {extraWindows.map((item) => {

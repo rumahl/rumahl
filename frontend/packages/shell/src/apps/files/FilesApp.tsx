@@ -121,6 +121,7 @@ export function FilesApp() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const drop = useFileDrop(!!live && explorer.isWritable && !explorer.busy && !explorer.loading && !sidebarOpen, explorer.uploadMany);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobilePathOpen, setMobilePathOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
@@ -514,6 +515,7 @@ export function FilesApp() {
       ? explorer.nav.trail.length > 1 ? explorer.nav.trail.at(-1)!.name : t("files.root")
       : explorer.nav.segments.at(-1) ?? locationLabel;
   const mobileActions: MenuItem[] = [
+    { label: t("files.editPath"), icon: <FolderIcon />, onSelect: () => setMobilePathOpen(value => !value) },
     ...(explorer.isWritable ? [
       { label: t("files.newFolder"), icon: <PlusIcon />, disabled: explorer.busy, onSelect: newFolder },
       { label: t("files.newFile"), icon: <FilePlusIcon />, disabled: explorer.busy, onSelect: newFile },
@@ -595,10 +597,11 @@ export function FilesApp() {
           }}><MoreIcon /></button>
         </div>
         {mobileSearchOpen || search.trim() ? <SearchField className="files-search files-mobile-search" value={search} onChange={setSearch} autoFocus={mobileSearchOpen} /> : null}
-        <div className="files-address files-address--mobile">
+        {mobilePathOpen ? <div className="files-address files-address--mobile">
           <FolderIcon className="files-address__icon" />
           <PathBar path={addressPath} crumbs={crumbs} advanced={false} busy={explorer.busy} onNavigate={navigateCrumb} onOptions={crumbOptions} onSubmit={submitAddress} />
-        </div>
+          <button type="button" className="files-mobile-head__action" aria-label={t("emergency.close")} onClick={() => setMobilePathOpen(false)}>×</button>
+        </div> : null}
       </header> : fallbackChrome ? <>
         <div className="files-address">
           <button ref={sidebarToggle} className="files-sidebar-toggle" type="button" aria-label={t("files.locations")} aria-expanded={sidebarOpen} aria-controls="files-locations-drawer" onClick={() => setSidebarOpen(true)}>

@@ -9,7 +9,8 @@ import { resolveThemeScheme, useThemeTuning } from "../preferences/theme-tuning"
 import { useSystemMode } from "./system-scheme";
 
 /** Quick settings popover (dark mode, transparency, motion, performance). */
-export function ControlCenter({ protection, state, error, userName, windowCount, onOpenAccount, onOpenSettings, onOpenSwitcher, onOpenTour, onClose }: {
+export function ControlCenter({ protection, state, error, userName, windowCount, onOpenAccount, onOpenSettings, onOpenSwitcher, onOpenTour, onClose, inSheet = false }: {
+  inSheet?: boolean;
   protection: string;
   state: string;
   error?: string | null | undefined;
@@ -54,8 +55,8 @@ export function ControlCenter({ protection, state, error, userName, windowCount,
   const tile = (active: boolean, onClick: () => void, icon: ReactNode, label: string, disabled = false) =>
     <ToggleTile label={label} icon={icon} active={active} disabled={disabled} onClick={onClick} />;
 
-  return <div className="control-center" role="dialog" aria-label={t("controlCenter.label")}>
-    <button className="control-center__profile" type="button" onClick={onOpenAccount} aria-label={t("profile.open")} aria-haspopup="menu">
+  return <div className="control-center" role={inSheet ? undefined : "dialog"} aria-label={inSheet ? undefined : t("controlCenter.label")}>
+    <button className="control-center__profile" type="button" onClick={onOpenAccount} aria-label={t("profile.open")} aria-haspopup={inSheet ? undefined : "menu"}>
       <span className="control-center__avatar" aria-hidden="true"><ProfileImage /></span>
       <span className="control-center__identity">
         <strong>{userName}</strong>

@@ -283,7 +283,8 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   }, [workspace]);
   // SVG (`backdrop-filter: url()`) cannot sample a composited video layer, so a
   // video wallpaper uses WebGL, which reads the video texture directly.
-  const glassBackend = appearance.glassBackend ?? "auto";
+  const preferredBackend = appearance.glassBackend ?? "auto";
+  const glassBackend = mode === "mobile" && preferredBackend === "auto" ? "css" : preferredBackend;
   const glassQuality = appearance.glassQuality ?? "auto";
   // Automatically disabled at load when the browser is too weak for glass, and
   // offered via a toast when performance drops while running.

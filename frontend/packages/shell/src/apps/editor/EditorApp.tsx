@@ -72,7 +72,7 @@ type LoadState = "loading" | "ready" | "missing" | "binary" | "limit" | "unavail
 export function EditorApp() {
   const location = useWindowLocation() ?? "";
   const { t } = useI18n();
-  const { live, open } = useShell();
+  const { live, open, mode: shellMode } = useShell();
   const resolveFile = useFileOpener();
   const [openError, setOpenError] = useState<string>();
   const lastLocation = useRef(location);
@@ -427,7 +427,10 @@ export function EditorApp() {
         </span>
       </div>
       <div className="editor__actions" role="group" aria-label={t("editor.documentActions")}>
-        {markdown ? <RumahlButtonGroup className="editor__modes" label={t("editor.modeLabel")} value={mode} onChange={setMode}
+        {markdown && shellMode === "mobile" ? <select className="editor__modes" aria-label={t("editor.modeLabel")}
+          value={mode} onChange={event => setMode(event.target.value as EditorMode)}>
+          {(["edit", "split", "preview"] as const).map(value => <option key={value} value={value}>{t(`editor.mode.${value}`)}</option>)}
+        </select> : markdown ? <RumahlButtonGroup className="editor__modes" label={t("editor.modeLabel")} value={mode} onChange={setMode}
           options={(["edit", "split", "preview"] as const).map(value => ({ value, label: t(`editor.mode.${value}`) }))} /> : null}
         {markdown ? null : <label className="editor__toggle">
           <input type="checkbox" role="switch" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />

@@ -67,7 +67,10 @@ function readViewport(): DeviceViewport {
 export function useDeviceViewport(): DeviceViewport {
   const [viewport, setViewport] = useState<DeviceViewport>({ mobile: false, phone: false, landscape: true });
   useEffect(() => {
-    const update = () => setViewport(readViewport());
+    const update = () => {
+      const next = readViewport();
+      setViewport(prev => prev.mobile === next.mobile && prev.phone === next.phone && prev.landscape === next.landscape ? prev : next);
+    };
     update();
     window.addEventListener("resize", update);
     window.addEventListener("orientationchange", update);

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
+import { createPortal } from "react-dom";
+import { OPEN_MOBILE_CONTROLS } from "./MobileAppNav";
 import { RumahlMark } from "../components/RumahlMark";
 import { DesktopIcon, GridIcon, SearchIcon, SlidersIcon } from "../icons";
 import { useI18n } from "../i18n";
@@ -18,6 +20,35 @@ import { WeatherWarnings } from "./WeatherWarnings";
 
 type MenuId = "system" | "account" | "control";
 
+function ControlSheet({ children, close }: { children: ReactNode; close: () => void }) {
+  const { t } = useI18n();
+  const sheet = useRef<HTMLDialogElement>(null);
+  const start = useRef<number | null>(null);
+  useEffect(() => {
+    const dialog = sheet.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return createPortal(<dialog ref={sheet} className="phone-sheet" aria-label={t("controlCenter.label")}
+    onCancel={close} onClick={event => {
+      if (event.target !== event.currentTarget) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      if (event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right) close();
+    }}>
+    <button className="phone-sheet__handle" type="button" aria-label={t("emergency.close")} onClick={close}
+      onPointerDown={event => {
+        start.current = event.clientY;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      }}
+      onPointerCancel={() => { start.current = null; }}
+      onPointerUp={event => {
+        if (start.current !== null && event.clientY - start.current >= 36) close();
+        start.current = null;
+      }} />
+    {children}
+  </dialog>, document.body);
+}
+
 export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number }) {
   const { snapshot, state, dispatch, open, mode, setMode, live } = useShell();
   const location = useLocation();
@@ -29,6 +60,13 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   const now = useClock(1000);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const controlOpen = openMenu === "control";
+  const phone = mode === "mobile";
+  useEffect(() => {
+    if (!phone) return;
+    const show = () => setOpenMenu("control");
+    window.addEventListener(OPEN_MOBILE_CONTROLS, show);
+    return () => window.removeEventListener(OPEN_MOBILE_CONTROLS, show);
+  }, [phone]);
   const [topRevealed, setTopRevealed] = useState(false);
   const hideTop = useRef<number | undefined>(undefined);
   const [timeZone, setTimeZone] = useState("UTC");
@@ -80,7 +118,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
     };
   }, [autoHide]);
   useEffect(() => {
-    if (!openMenu || openMenu === "account") return;
+    if (!openMenu || openMenu === "account" || (phone && controlOpen)) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (bar.current?.contains(event.target as Node)) return;
@@ -95,7 +133,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openMenu]);
+  }, [openMenu, phone, controlOpen]);
   const formatter = useMemo(() => new Intl.DateTimeFormat(locale, {
     weekday: "short", hour: "2-digit", minute: "2-digit", timeZone
   }), [locale, timeZone]);
@@ -105,7 +143,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   // macOS-style: the focused app contributes its quick actions next to the
   // logo. An app without actions, an installed (iframe) app or no focused
   // window leaves the logo alone in its round island.
-  const quickActions = useTopbarActions(state.focusedWindowId);
+  const quickActions = useTopbarActions(phone && (atHome || state.appSwitcherOpen) ? null : state.focusedWindowId);
   const protection = snapshot.systemStatus.protection === "active" ? t("status.protection.value") : t("status.protection.attention");
   // Live clock after mount; falls back to the snapshot time for the first paint.
   const time = now ?? new Date(snapshot.systemStatus.observedAtUnixMs);
@@ -121,6 +159,13 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
     </div>;
   }
 
+  const controls = <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error}
+    userName={snapshot.user.displayName} windowCount={state.windows.length} inSheet={phone}
+    onOpenAccount={phone ? act(() => open("/settings/account")) : () => setOpenMenu("account")}
+    onOpenSettings={() => open("/settings")}
+    onOpenSwitcher={() => dispatch({ type: "toggle-app-switcher" })}
+    onOpenTour={(mode === "launcher" || phone) && viewport.phone ? openMobileTour : undefined}
+    onClose={close} />;
   return <header ref={bar} className={`menubar topbar${autoHide ? " is-auto-hide" : ""}${autoHide && topRevealedNow ? " is-revealed" : ""}`}>
     <div className="topbar__island topbar__island--left" data-quick={quickActions.length > 0 ? "" : undefined}>
       <nav className="menubar__menus" aria-label={t("menubar.label")}>
@@ -166,14 +211,10 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
       <div className="topbar__anchor" ref={(element) => { anchors.current.control = element; }}>
         <button className="topbar__button" type="button" aria-haspopup="dialog" aria-expanded={controlOpen}
           aria-label={t("controlCenter.label")} title={t("controlCenter.label")} onClick={() => setOpenMenu(controlOpen ? null : "control")}><SlidersIcon /></button>
-        <MenuDropdown anchor={{ current: anchors.current.control ?? null }} open={controlOpen} role="presentation" align="right" className="menubar__dropdown menubar__dropdown--control">
-          <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error}
-            userName={snapshot.user.displayName} windowCount={state.windows.length}
-            onOpenAccount={() => setOpenMenu("account")} onOpenSettings={() => open("/settings")}
-            onOpenSwitcher={() => dispatch({ type: "toggle-app-switcher" })}
-            onOpenTour={(mode === "launcher" || mode === "mobile") && viewport.phone ? openMobileTour : undefined}
-            onClose={close} />
-        </MenuDropdown>
+        {phone ? controlOpen && <ControlSheet close={close}>{controls}</ControlSheet> :
+          <MenuDropdown anchor={{ current: anchors.current.control ?? null }} open={controlOpen} role="presentation" align="right" className="menubar__dropdown menubar__dropdown--control">
+            {controls}
+          </MenuDropdown>}
       </div>
       <div className="topbar__mode" role="group" aria-label={t("mode.label")}>
         <button className="topbar__button" type="button" aria-pressed={mode === "desktop"} aria-label={t("mode.desktop")} title={t("mode.desktop")}
