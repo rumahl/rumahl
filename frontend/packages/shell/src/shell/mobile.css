@@ -43,9 +43,6 @@
 .shell[data-mobile="true"] .launcher-greeting > span {
   font-size: clamp(34px, 11vw, 52px);
 }
-.shell[data-mobile="true"] .launcher-footer {
-  gap: 8px;
-}
 .shell[data-mobile="true"] .launcher-search {
   width: 100%;
 }
@@ -255,9 +252,6 @@
 }
 
 /* iOS-like search: a compact pill that expands only while searching. */
-.shell[data-mobile="true"] .launcher-footer {
-  padding-bottom: 0;
-}
 .shell[data-mobile="true"] .launcher-search {
   width: min(50vw, 188px);
   transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -677,7 +671,6 @@
 .shell[data-mobile="true"] .launcher-clock span { font-size: 12px; }
 
 /* Put the compact search under the greeting; the board gets the bottom room. */
-.shell[data-mobile="true"] .launcher-footer { display: contents; }
 .shell[data-mobile="true"] .launcher-top { order: 1; }
 .shell[data-mobile="true"] .launcher-search {
   order: 2;

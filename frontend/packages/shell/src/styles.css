@@ -1365,13 +1365,16 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
 }
 .launcher-heading[data-adaptive-text] {
   color: var(--adaptive-ink, #ffffff);
+  /* Keep the sampled hue and push the display text towards the light or
+     dark end of its range, including when a light wallpaper is selected. */
+  color: oklch(from var(--adaptive-ink, white) clamp(.12, calc(2 * l - .5), .98) c h);
   text-shadow: var(--adaptive-shadow, 0 1px 1px rgba(0, 0, 0, 0.58));
   background: none;
 }
 .launcher-heading[data-adaptive-text] :is(h1, strong) {
   color: inherit;
 }
-.launcher-heading[data-adaptive-text] span {
+.launcher-heading[data-adaptive-text] .launcher-clock span {
   color: var(--adaptive-muted, currentColor);
 }
 

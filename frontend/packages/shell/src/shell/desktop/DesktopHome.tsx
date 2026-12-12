@@ -20,8 +20,6 @@ import { rectsIntersect, type SelectionRect } from "./geometry";
 /** Nominal grid cell (content + gap) used by the free desktop grid. */
 const CELL = { width: 96, height: 106 };
 const GAP = 6;
-/** Space reserved for the dock so app icons never sit at dock height. */
-const DOCK_RESERVE = 94;
 
 /** Grid cells of every desktop item; the layout adapts to the container size. */
 export const desktopCells = createCellStore("rumahl.desktop.cells");
@@ -49,10 +47,8 @@ export function DesktopHome() {
   const shortcuts = useRef<HTMLDivElement>(null);
   const marqueeStart = useRef<{ x: number; y: number; base: ReadonlySet<string> } | null>(null);
   const size = useGridSize(shortcuts);
-  // The selection surface reaches the bottom edge; only the icon grid keeps the
-  // dock reserve so shortcuts cannot be placed under the dock.
-  const availableHeight = Math.max(0, size.height - DOCK_RESERVE);
-  const cols = useMemo(() => gridMetrics(size.width, availableHeight, CELL.width, CELL.height, GAP).cols, [size.width, availableHeight]);
+  // The measured shortcuts area excludes the dock and the widget columns.
+  const { cols, rows: visibleRows } = gridMetrics(size.width, size.height, CELL.width, CELL.height, GAP);
 
   // A drag suppresses the click that follows its release; any *new* pointer
   // gesture (even outside an icon) must clear that flag so the next click is
@@ -78,7 +74,7 @@ export function DesktopHome() {
     return list;
   }, [workspace.effective.folders, visible, desktopFiles.files]);
   // Enough rows to hold every item (never overlap); grows/scrolls if needed.
-  const rows = useMemo(() => Math.max(gridMetrics(size.width, availableHeight, CELL.width, CELL.height, GAP).rows, Math.ceil(items.length / Math.max(1, cols))), [size.width, availableHeight, items.length, cols]);
+  const rows = Math.max(visibleRows, Math.ceil(items.length / cols));
   // Column-major like the macOS desktop: fill top-to-bottom, then the next column.
   const effective = useMemo(() => resolveCells(items.map((item) => item.id), storedCells, cols, rows, "column"), [items, storedCells, cols, rows]);
 
@@ -164,7 +160,7 @@ export function DesktopHome() {
     const width = Math.abs(event.clientX - start.x), height = Math.abs(event.clientY - start.y);
     if (width < 6 && height < 6) return;
     const rect: SelectionRect = { x: left - box.left, y: top - box.top, width, height };
-    setMarquee(rect);
+    setMarquee({ ...rect, y: rect.y + host.scrollTop });
     const next = new Set(start.base);
     host.querySelectorAll<HTMLElement>("[data-app-id]").forEach((element) => {
       const id = element.dataset.appId;

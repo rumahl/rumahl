@@ -22,6 +22,28 @@ describe("launcher shell", () => {
     expect(within(dialog).getByRole("link", { name: "Files" })).toBeInTheDocument();
   });
 
+  test("clears a search with Escape and keeps focus for a new query", async () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const search = await screen.findByRole("searchbox");
+    search.focus();
+    fireEvent.change(search, { target: { value: "store" } });
+    expect(screen.queryByRole("link", { name: "Files" })).toBeNull();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Files" })).toBeInTheDocument();
+  });
+
+  test("Enter opens a unique result only after composition ends", async () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const search = await screen.findByRole("searchbox");
+    fireEvent.change(search, { target: { value: "Text Editor" } });
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(search).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Text Editor" })).toBeInTheDocument();
+  });
+
   test("pages the springboard and switches pages with the dots", async () => {
     const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
     const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");

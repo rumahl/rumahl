@@ -4,6 +4,14 @@ import { App } from "../../App";
 import { demoSnapshot } from "../../demo/snapshot";
 
 describe("desktop shell", () => {
+  test("keeps the built-in app glyphs distinct in desktop shortcuts", () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const shortcuts = screen.getByRole("group", { name: "Desktop shortcuts" });
+    for (const id of ["editor", "store", "settings"]) {
+      expect(shortcuts.querySelector(`[data-app-id="${id}"] [data-glyph="${id}"] svg`)).toBeInTheDocument();
+    }
+  });
+
   test("opens the background context menu on right click", () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     fireEvent.contextMenu(document.querySelector(".desktop-shortcuts")!);

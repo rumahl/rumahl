@@ -8,6 +8,14 @@
   padding: clamp(16px, 4vh, 56px) clamp(16px, 4vw, 48px);
   overflow: auto;
 }
+.shell[data-shell-mode="launcher"] .launcher-workspace {
+  padding-block: clamp(68px, 10vh, 124px) 16px;
+}
+.shell[data-shell-mode="launcher"] .launcher-home {
+  width: min(100%, 680px);
+  padding: 0;
+  gap: clamp(12px, 3vh, 28px);
+}
 .launcher-home {
   width: min(100%, 960px);
   min-height: 100%;
@@ -25,6 +33,8 @@
   min-height: 52px;
 }
 .launcher-heading {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -41,6 +51,8 @@
   overflow: visible;
   clip-path: none;
   white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -51,10 +63,19 @@
   font-weight: 400;
   letter-spacing: -0.01em;
 }
-.launcher-greeting > span {
-  font-family: inherit;
-  font-size: clamp(40px, 6.4vw, 76px);
+.shell[data-shell-mode="launcher"] .launcher-heading .launcher-greeting {
+  font-size: calc(clamp(18px, 2vw, 26px) * var(--rumahl-ui-typography-scale, 1));
+  line-height: 1.2;
   font-weight: 500;
+}
+.launcher-greeting > span {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: clamp(36px, min(5.2vw, 8vh), 68px);
+  font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1.02;
 }
@@ -80,23 +101,21 @@
   top: 0;
   right: 0;
 }
-.launcher-footer {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  margin-top: auto;
-  padding-bottom: 4px;
-}
 /* The launcher search is a Floating rumahl/ui input over the wallpaper; this
    wrapper only centres and sizes it. */
 .launcher-search {
-  width: min(100%, 320px);
-  margin: 0 auto;
+  width: min(100%, 420px);
+  margin: 0 auto 6px;
 }
 .launcher-search .rumahl-input-group {
   width: 100%;
+  min-height: 44px;
 }
+.shell .start-menu__search .rumahl-input-group { width: 100%; }
+.shell .start-menu > header h2 { margin: 0; }
+.shell .start-menu > header button { padding: 0; }
+.shell .start-menu > header svg { width: 18px; height: 18px; }
+.shell .start-menu__section h3 { text-transform: none; letter-spacing: normal; font-size: 14px; }
 .launcher-board {
   flex: 1 1 auto;
   display: grid;
@@ -138,6 +157,9 @@
 }
 .launcher-section {
   display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
   gap: 12px;
 }
 .launcher-section > h2 {
@@ -212,7 +234,7 @@
     0 6px 16px rgba(0, 0, 0, 0.28),
     inset 0 1px 1px rgba(255, 255, 255, 0.34);
 }
-.launcher-home .folder-preview {
+:is(.launcher-home, .start-menu) .folder-preview {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
@@ -222,7 +244,7 @@
   background: rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(18px);
 }
-.launcher-home .folder-preview > span {
+:is(.launcher-home, .start-menu) .folder-preview > span {
   overflow: hidden;
 }
 .launcher-home .folder-preview .app-icon-glyph {
@@ -237,26 +259,37 @@
 }
 .launcher-pages {
   display: flex;
-  gap: 10px;
-  justify-content: center;
+  gap: 2px;
+  justify-content: safe center;
   margin: 0;
+  flex-shrink: 0;
+  overflow-x: auto;
 }
 .launcher-pages button {
-  width: 9px;
-  height: 9px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.34);
-  transition: background 0.15s ease, transform 0.15s ease;
+  background: transparent;
 }
-.launcher-pages button:hover {
-  background: rgba(255, 255, 255, 0.6);
+.launcher-pages button::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: inherit;
+  background: rgb(255 255 255 / .52);
+  box-shadow: 0 1px 5px #0005;
+  transition: background .15s ease, width .15s ease;
 }
-.launcher-pages button[aria-current="page"] {
+.launcher-pages button:hover::before,
+.launcher-pages button[aria-current="page"]::before {
   background: #fff;
-  transform: scale(1.15);
 }
+.launcher-pages button[aria-current="page"]::before { width: 22px; }
+.launcher-pages button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .app-icon-glyph {
   display: grid;
   place-items: center;
@@ -268,6 +301,27 @@
   font-weight: 700;
   line-height: 1;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: linear-gradient(155deg, var(--glyph-light), var(--glyph-dark));
+  box-shadow: inset 0 1px 2px #ffffff80, inset 0 -2px 6px #0002;
+}
+.app-icon-glyph[data-glyph="editor"], .app-icon-glyph[data-glyph="0"] { --glyph-light: #ffb64c; --glyph-dark: #d54d26; }
+.app-icon-glyph[data-glyph="store"], .app-icon-glyph[data-glyph="1"] { --glyph-light: #58c3fb; --glyph-dark: #2852c1; }
+.app-icon-glyph[data-glyph="settings"], .app-icon-glyph[data-glyph="2"] { --glyph-light: #91a6be; --glyph-dark: #394968; }
+.app-icon-glyph[data-glyph="3"] { --glyph-light: #56c5a1; --glyph-dark: #136755; }
+.app-icon-glyph[data-glyph="4"] { --glyph-light: #b38bf7; --glyph-dark: #6942b8; }
+.app-icon-glyph[data-glyph="5"] { --glyph-light: #ff8e9a; --glyph-dark: #b93764; }
+.app-icon-glyph[data-glyph="6"] { --glyph-light: #4bc7d7; --glyph-dark: #17668e; }
+.shell .app-icon-glyph[data-glyph] > svg { width: 54%; height: 54%; color: inherit; }
+.shell .folder-preview .app-icon-glyph[data-glyph] { border-radius: 26%; font-size: 9px; }
+.shell .dock-item:has(.app-icon-glyph) > span { width: 100%; height: 100%; border-radius: inherit; }
+.shell .desktop-icon__art > .app-icon-pets { width: 100%; height: 100%; border-radius: inherit; }
+.shell .springboard-grid[data-compact] .springboard-cell { width: 80px; }
+.shell .springboard-cell .app-tile-item { width: 100%; min-width: 0; }
+.shell .springboard-cell .app-tile > span:nth-child(2) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Only layout here: the button is a Floating rumahl/ui Button. */
 .launcher-edit {
@@ -426,13 +480,21 @@
   }
 }
 
-/* Fit the workspace to the viewport: never scroll, always reserve dock room. */
-.shell:is([data-shell-mode="launcher"], [data-shell-mode="mobile"]) .launcher-workspace {
+/* Mobile floats the dock over the board. Desktop reserves the dock outside it. */
+.shell[data-shell-mode="mobile"] .launcher-workspace {
   overflow: hidden;
   height: 100%;
   padding-bottom: calc(
     var(--rumahl-ui-layout-dock-offset, 12px) + 72px + env(safe-area-inset-bottom)
   );
+}
+.shell[data-shell-mode="launcher"] .launcher-workspace { height: 100%; overflow: hidden auto; }
+.shell[data-shell-mode="launcher"] .launcher-board { min-height: 106px; }
+@media (max-height: 600px) {
+  .shell[data-shell-mode="launcher"] .launcher-workspace { padding-block: 58px 8px; }
+  .shell[data-shell-mode="launcher"] .launcher-greeting { flex-direction: row; gap: .3em; }
+  .shell[data-shell-mode="launcher"] .launcher-greeting > span { font-size: inherit; }
+  .shell[data-shell-mode="launcher"] .launcher-clock { margin-top: 0 !important; }
 }
 .shell:is([data-shell-mode="launcher"], [data-shell-mode="mobile"]) .launcher-home {
   min-height: 0;

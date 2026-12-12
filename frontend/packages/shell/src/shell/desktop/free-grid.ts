@@ -120,17 +120,17 @@ export function createCellStore(storageKey: string): CellStore {
 }
 
 /** Measures an element's content box and keeps it in sync on resize. */
-export function useGridSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } {
+export function useGridSize(ref: RefObject<HTMLElement | null>, mounted = true): { width: number; height: number } {
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!mounted || !element) return;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, mounted]);
   return size;
 }

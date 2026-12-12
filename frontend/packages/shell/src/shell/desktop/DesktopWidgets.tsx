@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ShieldIcon, WarningTriangleIcon } from "../../icons";
 import type { ExtensionContribution, ShellSystemStatus } from "@rumahl/contracts";
 import { useI18n } from "../../i18n";
 import { useClock } from "../clock";
@@ -11,14 +12,9 @@ import { clampDesktopPosition, setDesktopPosition, useDesktopPositions } from ".
 import { useShell } from "../ShellContext";
 import { WidgetFrame } from "../../components/WidgetFrame";
 
-const WIDGET_GAP = 12;
-const EDGE = 16;
-/** Top inset so widgets clear the floating top bar. */
-const TOP_EDGE = 60;
-
 /**
- * Desktop widgets. They default to a column in the top-right corner but can be
- * dragged anywhere; the position is stored like a desktop icon's.
+ * Widgets use the right-hand grid by default. When the grid fits, each widget
+ * can be moved independently and remembers its position across sessions.
  */
 export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStatus }) {
   const { t, locale } = useI18n();
@@ -38,7 +34,6 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
   const statusRef = useRef<HTMLElement>(null);
   const extensionRefs = useRef(new Map<string, HTMLElement | null>());
   const positions = useDesktopPositions();
-  const [defaults, setDefaults] = useState<Record<string, { x: number; y: number }>>({});
   const [dragged, setDragged] = useState<null | { id: string; x: number; y: number }>(null);
   useGlassHost(clockRef, glassMaterialWithTint(GLASS_MATERIALS.widget, tint));
   useGlassHost(statusRef, glassMaterialWithTint(GLASS_MATERIALS.widget, tint));
@@ -55,68 +50,53 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
     else extensionRefs.current.delete(id);
   };
 
-  useEffect(() => {
-    const host = hostRef.current;
-    const clock = clockRef.current;
-    if (!host || !clock) return;
-    const measure = () => {
-      const width = host.clientWidth;
-      const clockWidth = clock.offsetWidth || 230;
-      const clockHeight = clock.offsetHeight || 120;
-      const statusWidth = statusRef.current?.offsetWidth || clockWidth;
-      const next: Record<string, { x: number; y: number }> = {
-        "widget:clock": { x: Math.max(EDGE, width - clockWidth - EDGE), y: TOP_EDGE },
-        "widget:status": { x: Math.max(EDGE, width - statusWidth - EDGE), y: TOP_EDGE + clockHeight + WIDGET_GAP }
-      };
-      // Extension widgets form a second right-hand column, left of the clock
-      // and status, so they are visible without overlapping the dock.
-      let y = TOP_EDGE;
-      for (const widget of extensions) {
-        const element = extensionRefs.current.get(widget.id);
-        const widgetWidth = element?.offsetWidth || clockWidth;
-        const widgetHeight = element?.offsetHeight || 230;
-        next[`widget:${widget.id}`] = {
-          x: Math.max(EDGE, width - clockWidth - EDGE - widgetWidth - WIDGET_GAP),
-          y
-        };
-        y += widgetHeight + WIDGET_GAP;
-      }
-      setDefaults(next);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    observer.observe(clock);
-    if (statusRef.current) observer.observe(statusRef.current);
-    for (const widget of extensions) {
-      const element = extensionRefs.current.get(widget.id);
-      if (element) observer.observe(element);
-    }
-    return () => observer.disconnect();
-  }, [extensions]);
-
-  const place = (id: string): { x: number; y: number } | undefined => dragged?.id === id ? dragged : positions[id] ?? defaults[id];
-  // Apply positions with CSSOM: the shell's strict style-src CSP blocks an
-  // inline `style` attribute, so a `style` prop would not take effect.
+  // CSS packs the default grid. Keep its cells reserved when moving widgets,
+  // so dragging one never makes its neighbours jump. On short screens the
+  // grid scrolls instead, without changing the saved desktop positions.
   useLayoutEffect(() => {
+    const host = hostRef.current;
+    const desktop = host?.parentElement;
+    if (!host || !desktop) return;
     const entries: [string, HTMLElement | null][] = [
       ["widget:clock", clockRef.current],
       ["widget:status", statusRef.current],
       ...extensions.map((widget) => [`widget:${widget.id}`, extensionRefs.current.get(widget.id) ?? null] as [string, HTMLElement | null])
     ];
-    for (const [id, element] of entries) {
-      const point = place(id);
-      if (!element || !point) continue;
-      element.style.position = "absolute";
-      element.style.left = `${point.x}px`;
-      element.style.top = `${point.y}px`;
-    }
-  }, [dragged, positions, defaults, extensions]);
+    const layout = () => {
+      const overflowing = entries.some(([, el]) => el && el.offsetTop + el.offsetHeight > host.clientHeight);
+      host.toggleAttribute("data-overflow", overflowing);
+      for (const [id, element] of entries) {
+        if (!element) continue;
+        const point = dragged?.id === id ? dragged : positions[id];
+        if (!point || overflowing) {
+          element.style.removeProperty("translate");
+          continue;
+        }
+        const target = clampDesktopPosition(point, {
+          width: desktop.clientWidth, height: desktop.clientHeight
+        }, { width: element.offsetWidth, height: element.offsetHeight });
+        const x = target.x - host.offsetLeft - element.offsetLeft;
+        const y = Math.max(host.offsetTop, target.y) - host.offsetTop - element.offsetTop;
+        element.style.translate = `${x}px ${y}px`;
+      }
+    };
+    layout();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(layout);
+    observer.observe(desktop);
+    observer.observe(host);
+    for (const [, element] of entries) if (element) observer.observe(element);
+    return () => observer.disconnect();
+  }, [dragged, positions, extensions]);
+
   function begin(id: string, event: ReactPointerEvent<HTMLElement>) {
-    if (event.button !== 0) return;
+    const host = hostRef.current;
+    const desktop = host?.parentElement;
+    if (event.button !== 0 || !host || !desktop || host.hasAttribute("data-overflow")) return;
     const element = event.currentTarget;
-    const current = positions[id] ?? defaults[id] ?? { x: element.offsetLeft, y: element.offsetTop };
+    const rect = element.getBoundingClientRect();
+    const parent = desktop.getBoundingClientRect();
+    const current = { x: rect.left - parent.left, y: rect.top - parent.top };
     const startX = event.clientX, startY = event.clientY;
     let moved = false;
     setDragged({ id, x: current.x, y: current.y });
@@ -135,8 +115,7 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
       window.removeEventListener("pointercancel", onUp);
       element.classList.remove("is-dragging");
       if (moved) {
-        const host = hostRef.current;
-        const bounds = { width: host?.clientWidth ?? 0, height: host?.clientHeight ?? 0 };
+        const bounds = { width: desktop.clientWidth, height: desktop.clientHeight };
         const footprint = { width: element.offsetWidth, height: element.offsetHeight };
         const { clientX, clientY } = up as unknown as { clientX: number; clientY: number };
         const dx = clientX - startX, dy = clientY - startY;
@@ -166,7 +145,10 @@ export function DesktopWidgets({ systemStatus }: { systemStatus: ShellSystemStat
       data-adaptive-text=""
       data-adaptive-glass="true"
       className="desktop-widget widget true-glass rumahl-glass-host desktop-widget--status">
-      <p className="desktop-widget__eyebrow">{t("status.title")}</p>
+      <p className="desktop-widget__eyebrow">
+        {systemStatus.protection === "active" ? <ShieldIcon aria-hidden="true" /> : <WarningTriangleIcon aria-hidden="true" />}
+        {t("status.title")}
+      </p>
       <strong>{protection}</strong>
       <span>{t("status.apps.value", { count: systemStatus.installedAppCount })}</span>
       {systemStatus.protection !== "active" ? <button

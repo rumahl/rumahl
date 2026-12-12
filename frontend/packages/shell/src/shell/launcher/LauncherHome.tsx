@@ -58,7 +58,7 @@ function useShellMaterial(): "solid" | "translucent" {
  */
 export function LauncherHome() {
   const { t, locale } = useI18n();
-  const { open, snapshot, live, state, mode } = useShell();
+  const { open, snapshot, live, state } = useShell();
   const allApps = useShellApps();
   const statusIndicators = useAppStatusIndicators();
   const safeMode = useSafeMode();
@@ -111,10 +111,10 @@ export function LauncherHome() {
   const board = useRef<HTMLDivElement>(null);
   const suppressClick = useRef(false);
   const gesture = useRef<null | { pointer: number; x: number; y: number; folder: string | null }>(null);
-  const size = useGridSize(board);
+  // The results replace the board. Observe its new element after a search.
+  const size = useGridSize(board, !query.trim());
   const measured = size.width > 0 && size.height > 0;
   const compact = measured && size.width <= 560;
-  const mobileShell = mode === "mobile";
   const unit = compact ? MOBILE_CELL : CELL;
   const unitGap = compact ? MOBILE_GAP : GAP;
   const metrics = useMemo(
@@ -166,14 +166,14 @@ export function LauncherHome() {
   }, [page, pageCount]);
 
   // Position items with CSSOM (the strict style-src CSP blocks a `style` prop).
-  // On phones the grid is centred in the available width, and a row that is
+  // The grid is centred in the available width, and a row that is
   // not full is centred inside the grid so both margins stay equal. While
   // rearranging, items keep their raw cells so drag targets stay exact.
   useLayoutEffect(() => {
     const host = board.current;
     if (!host) return;
     const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
-    const centred = (compact || mobileShell) && !editing;
+    const centred = !editing;
     const gridSpan = (cols - 1) * stepX + unit.width;
     const gridOffset = centred ? Math.max(0, (size.width - gridSpan) / 2) : 0;
     const rowOffsets = new Map<number, number>();
@@ -205,7 +205,7 @@ export function LauncherHome() {
       element.style.top = `${row * stepY}px`;
       element.style.opacity = drag?.moved && drag.id === id ? "0" : "";
     }
-  }, [pageItems, cellOf, activePage, pageRows, drag, unit.width, unit.height, unitGap, compact, mobileShell, editing, cols, size.width]);
+  }, [pageItems, cellOf, activePage, pageRows, drag, unit.width, unit.height, unitGap, editing, cols, size.width]);
 
   const clock = now ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now) : "";
   const date = now ? new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(now) : "";
@@ -446,6 +446,30 @@ export function LauncherHome() {
       {editing && !normalized ? <Button className="launcher-done" floating type="button" aria-label={t("launcher.done")} title={t("launcher.done")} onClick={() => setEditing(false)}><CheckIcon aria-hidden="true" /></Button> : null}
     </header>
 
+    {!currentFolder ? <div className="launcher-search">
+      <RumahlInputGroup
+        floating
+        type="search"
+        data-launcher-search="true"
+        aria-label={t("launcher.search")}
+        placeholder={t("launcher.searchPlaceholder")}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || !query) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery("");
+          } else if (event.key === "Enter" && results.length === 1 && results[0]?.launchable) {
+            event.preventDefault();
+            open(results[0].path);
+          }
+        }}
+        prefix={<SearchIcon aria-hidden="true" />}
+      />
+    </div> : null}
+
     {normalized ? <section className="launcher-section">
       <h2>{t("launcher.searchResults")}</h2>
       <div className="app-grid">{results.map((app) => launcherTile(app, app.id))}</div>
@@ -486,20 +510,6 @@ export function LauncherHome() {
         onClick={() => setPage(index)} />)}
     </nav> : null}
 
-    <footer className="launcher-footer">
-      {!currentFolder ? <div className="launcher-search">
-        <RumahlInputGroup
-          floating
-          type="search"
-          data-launcher-search="true"
-          aria-label={t("launcher.search")}
-          placeholder={t("launcher.searchPlaceholder")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          prefix={<SearchIcon aria-hidden="true" />}
-        />
-      </div> : null}
-    </footer>
 
     {currentFolder ? createPortal(<div className="launcher-folder-overlay" data-material={material} role="dialog" aria-label={currentFolder.name} onClick={(event) => { if (event.target === event.currentTarget) setFolder(null); }}>
       <div className="launcher-folder">
