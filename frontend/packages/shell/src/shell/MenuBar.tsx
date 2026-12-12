@@ -13,10 +13,10 @@ import { ControlCenter } from "./ControlCenter";
 import { openMobileTour } from "./MobileTutorial";
 import { MenuDropdown } from "./MenuDropdown";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
-import { flushSessionSnapshot } from "./session-snapshot";
+import { AccountMenu } from "./AccountMenu";
 import { WeatherWarnings } from "./WeatherWarnings";
 
-type MenuId = "system" | "go" | "view" | "window";
+type MenuId = "system" | "account" | "control";
 
 export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number }) {
   const { snapshot, state, dispatch, open, mode, setMode, live } = useShell();
@@ -28,13 +28,12 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   const { t, locale } = useI18n();
   const now = useClock(1000);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
-  const [controlOpen, setControlOpen] = useState(false);
+  const controlOpen = openMenu === "control";
   const [topRevealed, setTopRevealed] = useState(false);
   const hideTop = useRef<number | undefined>(undefined);
   const [timeZone, setTimeZone] = useState("UTC");
   const bar = useRef<HTMLElement>(null);
   const anchors = useRef<{ [key: string]: HTMLElement | null }>({});
-  const signingOut = useRef(false);
   useEffect(() => {
     document.documentElement.lang = locale;
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -81,23 +80,22 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
     };
   }, [autoHide]);
   useEffect(() => {
-    if (!openMenu && !controlOpen) return;
+    if (!openMenu || openMenu === "account") return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (bar.current?.contains(event.target as Node)) return;
       if (target?.closest(".menubar__dropdown")) return;
       if (target?.closest(".control-center")) return;
       setOpenMenu(null);
-      setControlOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpenMenu(null); setControlOpen(false); } };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpenMenu(null); anchors.current[openMenu]?.querySelector("button")?.focus(); } };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openMenu, controlOpen]);
+  }, [openMenu]);
   const formatter = useMemo(() => new Intl.DateTimeFormat(locale, {
     weekday: "short", hour: "2-digit", minute: "2-digit", timeZone
   }), [locale, timeZone]);
@@ -112,13 +110,12 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   // Live clock after mount; falls back to the snapshot time for the first paint.
   const time = now ?? new Date(snapshot.systemStatus.observedAtUnixMs);
 
-  const topRevealedNow = topRevealed || openMenu !== null || controlOpen;
+  const topRevealedNow = topRevealed || openMenu !== null;
 
   function menu(id: MenuId, label: ReactNode, entries: ReactNode) {
     const expanded = openMenu === id;
     return <div className="menubar__menu" key={id} ref={(element) => { anchors.current[id] = element; }}>
       <button className="menubar__item" type="button" aria-haspopup="menu" aria-expanded={expanded}
-        onPointerEnter={() => { if (openMenu) setOpenMenu(id); }}
         onClick={() => setOpenMenu(expanded ? null : id)}>{label}</button>
       <MenuDropdown anchor={{ current: anchors.current[id] ?? null }} open={expanded} className="menubar__dropdown">{entries}</MenuDropdown>
     </div>;
@@ -168,9 +165,14 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
         aria-expanded={state.commandPaletteOpen} onClick={() => dispatch({ type: "toggle-command-palette" })}><SearchIcon /></button>
       <div className="topbar__anchor" ref={(element) => { anchors.current.control = element; }}>
         <button className="topbar__button" type="button" aria-haspopup="dialog" aria-expanded={controlOpen}
-          aria-label={t("controlCenter.label")} title={t("controlCenter.label")} onClick={() => setControlOpen((value) => !value)}><SlidersIcon /></button>
-        <MenuDropdown anchor={{ current: anchors.current.control ?? null }} open={controlOpen} align="right" className="menubar__dropdown menubar__dropdown--right menubar__dropdown--control">
-          <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error} userName={snapshot.user.displayName} windowCount={state.windows.length} onOpenSettings={act(() => open("/settings"))} onOpenSwitcher={() => { setControlOpen(false); dispatch({ type: "toggle-app-switcher" }); }} onOpenTour={(mode === "launcher" || mode === "mobile") && viewport.phone ? () => { setControlOpen(false); openMobileTour(); } : undefined} onClose={() => setControlOpen(false)} />
+          aria-label={t("controlCenter.label")} title={t("controlCenter.label")} onClick={() => setOpenMenu(controlOpen ? null : "control")}><SlidersIcon /></button>
+        <MenuDropdown anchor={{ current: anchors.current.control ?? null }} open={controlOpen} role="presentation" align="right" className="menubar__dropdown menubar__dropdown--control">
+          <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error}
+            userName={snapshot.user.displayName} windowCount={state.windows.length}
+            onOpenAccount={() => setOpenMenu("account")} onOpenSettings={() => open("/settings")}
+            onOpenSwitcher={() => dispatch({ type: "toggle-app-switcher" })}
+            onOpenTour={(mode === "launcher" || mode === "mobile") && viewport.phone ? openMobileTour : undefined}
+            onClose={close} />
         </MenuDropdown>
       </div>
       <div className="topbar__mode" role="group" aria-label={t("mode.label")}>
@@ -181,19 +183,9 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
       </div>
       <time className="menubar__clock" dateTime={time.toISOString()}>{formatter.format(time)}</time>
       <div className="menubar__menu">
-        <button className="menubar__item menubar__user" type="button"
-          aria-label={t("profile.open")} title={t("profile.open")} onClick={act(() => open("/settings/account"))}>
-          {snapshot.user.displayName.slice(0, 1).toUpperCase()}
-        </button>
+        <AccountMenu className="menubar__item menubar__user" expanded={openMenu === "account"}
+          onChange={value => setOpenMenu(value ? "account" : null)} />
       </div>
     </div>
-    <form action="/logout" id="rumahl-sign-out" method="post" hidden onSubmit={(event) => {
-      if (signingOut.current) return;
-      event.preventDefault();
-      signingOut.current = true;
-      const form = event.currentTarget;
-      const timeout = new Promise((resolve) => window.setTimeout(resolve, 600));
-      void Promise.race([flushSessionSnapshot(), timeout]).finally(() => form.submit());
-    }} />
   </header>;
 }

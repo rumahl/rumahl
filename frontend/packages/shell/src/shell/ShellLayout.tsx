@@ -1,3 +1,5 @@
+import { SessionForm } from "./AccountMenu";
+import { ProfileEditor } from "../preferences/AccountProfile";
 import { isInternalTarget, shellLocation } from "../routing/internal";
 import { readInternalWindows, writeInternalWindows } from "./internal-windows";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -146,10 +148,11 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
     }
   }, [mode, routedWindow, route.presentation]);
   // The encrypted browser snapshot is the last live desktop, not the older
-  // server workspace. It restores even after logout/session expiry.
+  // server workspace. Renaming a profile must not restore windows again.
+  const initialDisplayName = useRef(snapshot.user.displayName);
   useEffect(() => {
     let cancelled = false;
-    void loadSessionSnapshot(snapshot.user.displayName).then((saved) => {
+    void loadSessionSnapshot(initialDisplayName.current).then((saved) => {
       if (cancelled) return;
       if (saved) {
         sessionRestored.current = true;
@@ -172,7 +175,7 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       setSessionSnapshotReady(true);
     });
     return () => { cancelled = true; };
-  }, [snapshot.user.displayName]);
+  }, []);
   useEffect(() => {
     if (!sessionSnapshotReady) return;
     const focused = state.focusedWindowId ? state.windows.find((window) => window.id === state.focusedWindowId) : undefined;
@@ -514,6 +517,8 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       <MobileOrientationHint open={desktopHint} onDismiss={() => { setDesktopHint(false); setHintDismissed(true); }} />
       <FrontendUpdateNotice />
       <div className="shell__workspace">
+        <SessionForm />
+        <ProfileEditor />
         {theme.slots?.menubar ? <SlotRegion name="menubar" /> : <MenuBar warningsRevision={warningsRevision} />}
         <div className="workspace-surfaces">
           {mode === "desktop"

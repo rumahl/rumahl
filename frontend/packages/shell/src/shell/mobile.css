@@ -553,7 +553,7 @@
     min-height: 48px;
     font-size: 16px;
   }
-  .control-center__tile {
+  .control-center .rumahl-toggle-tile {
     min-height: 64px;
     font-size: 13px;
   }
@@ -1077,7 +1077,7 @@
   font-size: 14px;
   font-weight: 750;
 }
-.control-center__identity { display: grid; gap: 2px; min-width: 0; }
+.control-center__identity { flex: 1; text-align: left; overflow-wrap: anywhere; display: grid; gap: 2px; min-width: 0; }
 .control-center__identity strong { font-size: 13px; font-weight: 650; }
 .control-center__identity small {
   color: var(--rumahl-ui-color-text-muted, #888);
@@ -1090,10 +1090,10 @@
   height: 6px;
   margin-right: 5px;
   border-radius: 50%;
-  background: #47c884;
+  background: var(--rumahl-ui-color-accent);
   vertical-align: 1px;
 }
-.control-center__identity small[data-online="false"]::before { background: #d68a3a; }
+.control-center__identity small[data-online="false"]::before { background: var(--rumahl-ui-color-text-muted); }
 .control-center__windows {
   display: flex;
   align-items: center;

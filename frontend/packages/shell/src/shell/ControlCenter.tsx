@@ -1,3 +1,5 @@
+import { ToggleTile } from "@rumahl/ui/components";
+import { ProfileImage } from "../preferences/AccountProfile";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTheme } from "@rumahl/ui";
 import { BoltIcon, MoonIcon, PulseIcon, SettingsIcon, SparkIcon, WindowStackIcon } from "../icons";
@@ -7,12 +9,13 @@ import { resolveThemeScheme, useThemeTuning } from "../preferences/theme-tuning"
 import { useSystemMode } from "./system-scheme";
 
 /** Quick settings popover (dark mode, transparency, motion, performance). */
-export function ControlCenter({ protection, state, error, userName, windowCount, onOpenSettings, onOpenSwitcher, onOpenTour, onClose }: {
+export function ControlCenter({ protection, state, error, userName, windowCount, onOpenAccount, onOpenSettings, onOpenSwitcher, onOpenTour, onClose }: {
   protection: string;
   state: string;
   error?: string | null | undefined;
   userName: string;
   windowCount: number;
+  onOpenAccount: () => void;
   onOpenSettings: () => void;
   onOpenSwitcher?: (() => void) | undefined;
   onOpenTour?: (() => void) | undefined;
@@ -49,19 +52,17 @@ export function ControlCenter({ protection, state, error, userName, windowCount,
     Number(tokens["material.opacity"]) < 1 && Number(tokens["material.morphism"]) > 0;
 
   const tile = (active: boolean, onClick: () => void, icon: ReactNode, label: string, disabled = false) =>
-    <button type="button" className={`control-center__tile${active ? " is-on" : ""}`} aria-pressed={active}
-      disabled={disabled} aria-disabled={disabled || undefined} onClick={onClick}>
-      {icon}<span>{label}</span>
-    </button>;
+    <ToggleTile label={label} icon={icon} active={active} disabled={disabled} onClick={onClick} />;
 
   return <div className="control-center" role="dialog" aria-label={t("controlCenter.label")}>
-    <div className="control-center__profile">
-      <span className="control-center__avatar" aria-hidden="true">{userName.slice(0, 1).toUpperCase()}</span>
-      <div className="control-center__identity">
+    <button className="control-center__profile" type="button" onClick={onOpenAccount} aria-label={t("profile.open")} aria-haspopup="menu">
+      <span className="control-center__avatar" aria-hidden="true"><ProfileImage /></span>
+      <span className="control-center__identity">
         <strong>{userName}</strong>
         <small data-online={online ? "true" : "false"}>{t(online ? "controlCenter.online" : "controlCenter.offline")}</small>
-      </div>
-    </div>
+      </span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+    </button>
     {onOpenSwitcher ? <button type="button" className="control-center__windows" onClick={() => { onOpenSwitcher(); onClose(); }}>
       <WindowStackIcon aria-hidden="true" /><span>{t("controlCenter.windows")}</span><b>{windowCount}</b>
     </button> : null}

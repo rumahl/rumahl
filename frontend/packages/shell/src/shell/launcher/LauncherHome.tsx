@@ -1,3 +1,5 @@
+import { useGridSelection } from "../desktop/useGridSelection";
+import { windowBelongsToLink } from "../dock-model";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon, AppTile } from "../../apps/AppTile";
@@ -13,7 +15,7 @@ import { useShell } from "../ShellContext";
 import { useClock } from "../clock";
 import { CheckIcon, EditIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, WarningTriangleIcon } from "../../icons";
 import { Button, RumahlInputGroup } from "@rumahl/ui/components";
-import { createCellStore, gridMetrics, nearestFreeCell, resolveCells, useGridSize, type GridCell } from "../desktop/free-grid";
+import { createCellStore, gridMetrics, moveCells, nearestFreeCell, resolveCells, useGridSize, type GridCell } from "../desktop/free-grid";
 import { applyOrder, useLauncherOrder } from "./launcher-order";
 import { LauncherMenu, type LauncherMenuItem } from "./LauncherMenu";
 
@@ -53,7 +55,7 @@ function useShellMaterial(): "solid" | "translucent" {
  * The launcher springboard: a free grid of apps and folders across pages.
  * Items are laid out on responsive cells (never overlapping); pages are the
  * rows that fit the board, so overflow continues on the next page. Rearranging
- * happens only in edit mode (long-press to enter) — drag onto a cell to move,
+ * works directly with a mouse or after a long press on touch — drag onto a cell to move,
  * onto a folder to file the app in. Folders open in an overlay.
  */
 export function LauncherHome() {
@@ -82,7 +84,7 @@ export function LauncherHome() {
   }, [apps, live, statusIndicators]);
   const statusFor = (app: ShellApp): "running" | "stopped" | "unknown" => {
     if (app.runtime === "container") return runtimeStates[app.id] ?? "unknown";
-    const openWindow = state.windows.some((item) => !item.minimized && (item.location === app.path || item.location?.startsWith(`${app.path}/`)));
+    const openWindow = state.windows.some((item) => !item.minimized && windowBelongsToLink(item, app.path));
     return openWindow ? "running" : "stopped";
   };
   const launcherTile = (app: ShellApp, key?: string) => <AppTile key={key} app={app} minimal {...(statusIndicators ? { status: statusFor(app) } : {})} />;
@@ -110,7 +112,9 @@ export function LauncherHome() {
   const material = useShellMaterial();
   const board = useRef<HTMLDivElement>(null);
   const suppressClick = useRef(false);
-  const gesture = useRef<null | { pointer: number; x: number; y: number; folder: string | null }>(null);
+  const selection = useGridSelection();
+  const touch = useRef(false);
+  const gesture = useRef<null | { id: string; group: Set<string>; moved: boolean; pointer: number; x: number; y: number; folder: string | null }>(null);
   // The results replace the board. Observe its new element after a search.
   const size = useGridSize(board, !query.trim());
   const measured = size.width > 0 && size.height > 0;
@@ -150,7 +154,17 @@ export function LauncherHome() {
   const pageCount = useMemo(() => Math.max(1, Math.ceil(items.length / Math.max(1, pageSize))), [items.length, pageSize]);
   const rows = pageCount * pageRows;
   const activePage = Math.min(page, pageCount - 1);
-  const cellOf = useMemo(() => resolveCells(items, storedCells, cols, rows, "row"), [items, storedCells, cols, rows]);
+  const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
+  const gridOffset = Math.max(0, (size.width - (cols * stepX - unitGap)) / 2);
+  const cellOf = useMemo(() => {
+    const cells = resolveCells(items, storedCells, cols, rows, "row");
+    // Centre a short last row on whole cells so the first drag doesn't shift its neighbours.
+    const remainder = items.length % cols;
+    if (remainder && !items.some(id => storedCells[id])) {
+      for (const id of items.slice(-remainder)) cells[id]!.col += Math.floor((cols - remainder) / 2);
+    }
+    return cells;
+  }, [items, storedCells, cols, rows]);
   const pageItems = useMemo(
     () => items.filter((token) => {
       const cell = cellOf[token];
@@ -166,46 +180,20 @@ export function LauncherHome() {
   }, [page, pageCount]);
 
   // Position items with CSSOM (the strict style-src CSP blocks a `style` prop).
-  // The grid is centred in the available width, and a row that is
-  // not full is centred inside the grid so both margins stay equal. While
-  // rearranging, items keep their raw cells so drag targets stay exact.
   useLayoutEffect(() => {
     const host = board.current;
     if (!host) return;
-    const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
-    const centred = !editing;
-    const gridSpan = (cols - 1) * stepX + unit.width;
-    const gridOffset = centred ? Math.max(0, (size.width - gridSpan) / 2) : 0;
-    const rowOffsets = new Map<number, number>();
-    if (centred) {
-      const rowColumns = new Map<number, number[]>();
-      for (const token of pageItems) {
-        const cell = cellOf[token];
-        if (!cell) continue;
-        const row = cell.row - activePage * pageRows;
-        const columns = rowColumns.get(row) ?? [];
-        columns.push(cell.col);
-        rowColumns.set(row, columns);
-      }
-      for (const [row, columns] of rowColumns) {
-        columns.sort((a, b) => a - b);
-        const packed = columns.every((col, index) => col === index);
-        const slack = packed ? (cols - columns.length) * stepX : 0;
-        rowOffsets.set(row, gridOffset + slack / 2);
-      }
-    }
     for (const element of host.querySelectorAll<HTMLElement>("[data-grid-id]")) {
       const id = element.dataset.gridId;
       const cell: GridCell | undefined = id ? cellOf[id] : undefined;
       if (!id || !cell) continue;
       const row = cell.row - activePage * pageRows;
-      const offset = centred ? rowOffsets.get(row) ?? gridOffset : 0;
       element.style.position = "absolute";
-      element.style.left = `${cell.col * stepX + offset}px`;
+      element.style.left = `${cell.col * stepX + gridOffset}px`;
       element.style.top = `${row * stepY}px`;
       element.style.opacity = drag?.moved && drag.id === id ? "0" : "";
     }
-  }, [pageItems, cellOf, activePage, pageRows, drag, unit.width, unit.height, unitGap, editing, cols, size.width]);
+  }, [pageItems, cellOf, activePage, pageRows, drag, stepX, stepY, gridOffset]);
 
   const clock = now ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now) : "";
   const date = now ? new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(now) : "";
@@ -219,6 +207,7 @@ export function LauncherHome() {
     : "launcher.greetingLateEvening";
 
   function step(delta: number) {
+    selection.setSelected(new Set());
     setPage((value) => Math.min(Math.max(value + delta, 0), pageCount - 1));
   }
 
@@ -269,16 +258,15 @@ export function LauncherHome() {
     const dx = event.clientX - entry.x, dy = event.clientY - entry.y;
     outGesture.current = null;
     outDragRef.current = null;
-    const inside = document.elementFromPoint(event.clientX, event.clientY)?.closest(".launcher-folder");
+    const inside = document.elementFromPoint?.(event.clientX, event.clientY)?.closest(".launcher-folder");
     if (Math.abs(dx) + Math.abs(dy) > 6 && !inside) {
       // Dropped into the background: place the app on the launcher grid and
       // close the folder so it can be positioned freely.
       suppressClick.current = true;
       const box = board.current?.getBoundingClientRect();
-      const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
-      const point = { col: Math.round((event.clientX - (box?.left ?? 0)) / stepX), row: Math.round((event.clientY - (box?.top ?? 0)) / stepY) + activePage * pageRows };
+      const point = { col: Math.floor((event.clientX - (box?.left ?? 0) - gridOffset) / stepX), row: Math.floor((event.clientY - (box?.top ?? 0)) / stepY) + activePage * pageRows };
       const taken = items.map((token) => cellOf[token]).filter((value): value is GridCell => value !== undefined);
-      launcherCells.set(target.appId, nearestFreeCell(point, taken, cols, rows));
+      launcherCells.setMany({ ...cellOf, [target.appId]: nearestFreeCell(point, taken, cols, Math.ceil((items.length + 1) / pageSize) * pageRows) });
       removeFromFolder(target.folderId, target.appId);
       setFolder(null);
     }
@@ -360,15 +348,17 @@ export function LauncherHome() {
     return folderItem ? <span className="app-tile">{folderPreview(folderItem)}<span>{folderItem.name}</span></span> : null;
   }
 
-  function onPointerDown(event: ReactPointerEvent) {
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
-    if (editing) return;
+    selection.begin(event);
+    if (editing || event.pointerType !== "touch") return;
     swipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
     // iOS-style: a long press enters the jiggle/edit mode.
     const timer = window.setTimeout(() => { press.current = null; setEditing(true); }, 480);
     press.current = { timer, x: event.clientX, y: event.clientY };
   }
-  function onPointerMove(event: ReactPointerEvent) {
+  function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    selection.move(event);
     const active = press.current;
     if (active && Math.abs(event.clientX - active.x) + Math.abs(event.clientY - active.y) > 8) {
       window.clearTimeout(active.timer);
@@ -376,6 +366,7 @@ export function LauncherHome() {
     }
   }
   function onPointerUp(event: ReactPointerEvent) {
+    selection.end();
     if (press.current) { window.clearTimeout(press.current.timer); press.current = null; }
     const start = swipe.current;
     swipe.current = null;
@@ -387,30 +378,41 @@ export function LauncherHome() {
     }
   }
   function onPointerCancel() {
+    selection.end();
+    gesture.current = null;
+    setDrag(null);
+    setDropFolder(null);
     if (press.current) { window.clearTimeout(press.current.timer); press.current = null; }
     swipe.current = null;
   }
   function onKeyDown(event: ReactKeyboardEvent) {
     if ((event.target as HTMLElement).closest("input, textarea, select")) return;
     if (event.key === "Escape" && currentFolder) { event.preventDefault(); setFolder(null); }
+    else if (event.key === "Escape") { selection.setSelected(new Set()); setEditing(false); onPointerCancel(); }
     else if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
   }
 
   function beginDrag(token: string, event: ReactPointerEvent<HTMLElement>) {
-    if (!editing || event.button !== 0) return;
+    touch.current = event.pointerType === "touch";
+    if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || renaming === token) return;
+    const group = selection.selected.has(token) ? new Set(pageItems.filter(id => selection.selected.has(id))) : new Set([token]);
     const width = event.currentTarget.closest<HTMLElement>(".springboard-cell")?.getBoundingClientRect().width ?? unit.width;
-    gesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, folder: null };
+    gesture.current = { id: token, moved: false, group, pointer: event.pointerId, x: event.clientX, y: event.clientY, folder: null };
     setDrag({ id: token, x: event.clientX, y: event.clientY, moved: false, width });
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const button = (event.target as Element).closest("a, button") ?? event.currentTarget;
+    button.setPointerCapture?.(event.pointerId);
   }
   function moveDrag(event: ReactPointerEvent) {
     const entry = gesture.current;
     if (!entry || entry.pointer !== event.pointerId) return;
     const dx = event.clientX - entry.x, dy = event.clientY - entry.y;
-    if (Math.abs(dx) + Math.abs(dy) > 6) {
-      const element = document.elementFromPoint(event.clientX, event.clientY);
-      const folderEl = drag && byId.has(drag.id) ? element?.closest<HTMLElement>("[data-folder-id]") : null;
+    if (touch.current && !editing) return;
+    if (entry.moved || Math.abs(dx) + Math.abs(dy) > 6) {
+      entry.moved = true;
+      selection.setSelected(entry.group);
+      const element = document.elementFromPoint?.(event.clientX, event.clientY);
+      const folderEl = entry.group.size === 1 && byId.has(entry.id) ? element?.closest<HTMLElement>("[data-folder-id]") : null;
       entry.folder = folderEl?.dataset.folderId ?? null;
       setDropFolder(entry.folder);
       setDrag((previous) => previous ? { ...previous, moved: true, x: event.clientX, y: event.clientY } : previous);
@@ -422,15 +424,16 @@ export function LauncherHome() {
     const entry = gesture.current;
     if (!entry || entry.pointer !== event.pointerId) return;
     gesture.current = null;
-    if (drag?.moved) {
+    if (entry.moved) {
       suppressClick.current = true;
-      if (entry.folder && byId.has(drag.id)) fileIntoFolder(entry.folder, drag.id);
-      else {
-        const box = board.current?.getBoundingClientRect();
-        const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
-        const target = { col: Math.round((event.clientX - (box?.left ?? 0)) / stepX), row: Math.round((event.clientY - (box?.top ?? 0)) / stepY) + activePage * pageRows };
-        const taken = items.filter((token) => token !== drag.id).map((token) => cellOf[token]).filter((value): value is GridCell => value !== undefined);
-        launcherCells.set(drag.id, nearestFreeCell(target, taken, cols, rows));
+      if (entry.folder && byId.has(entry.id)) fileIntoFolder(entry.folder, entry.id);
+      else if (cellOf[entry.id]) {
+        const origin = cellOf[entry.id]!;
+        const target = {
+          col: origin.col + Math.round((event.clientX - entry.x) / stepX),
+          row: origin.row + Math.round((event.clientY - entry.y) / stepY)
+        };
+        launcherCells.setMany(moveCells(cellOf, entry.group, entry.id, target, cols, pageRows, activePage * pageRows));
       }
     }
     setDrag(null);
@@ -482,11 +485,23 @@ export function LauncherHome() {
           const folderItem = app ? undefined : effective.folders.find((item) => item.id === token);
           if (!app && !folderItem) return null;
           return <div key={token} data-grid-id={token} data-folder-id={folderItem?.id}
-            className="springboard-cell"
-            onPointerDown={(event) => beginDrag(token, event)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+            className={`springboard-cell${selection.selected.has(token) ? " is-selected" : ""}`}
+            onPointerDown={(event) => beginDrag(token, event)} onPointerMove={moveDrag} onPointerUp={endDrag}
             onDragStart={(event) => event.preventDefault()}
-            onContextMenu={(event) => openMenu(event, app ? { appId: token } : { folderId: token })}
-            onClickCapture={(event) => { if (suppressClick.current || editing) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}>
+            onContextMenu={event => {
+              if (!selection.selected.has(token)) selection.setSelected(new Set([token]));
+              openMenu(event, app ? { appId: token } : { folderId: token });
+            }}
+            onClickCapture={event => {
+              if (renaming === token) return;
+              const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+              if (!suppressClick.current) selection.toggleSelected(token, additive);
+              if (suppressClick.current || editing || additive || (event.detail === 1 && !touch.current)) {
+                event.preventDefault();
+                event.stopPropagation();
+                suppressClick.current = false;
+              }
+            }}>
             {app
               ? launcherTile(app)
               : renaming === token
@@ -501,13 +516,14 @@ export function LauncherHome() {
           </div>;
         })}
       </div>
+      {selection.marquee}
     </div>}
 
     {!normalized && pageCount > 1 ? <nav className="launcher-pages" aria-label={t("launcher.pages")}>
       {Array.from({ length: pageCount }, (_, index) => <button key={index} type="button"
         aria-current={index === activePage ? "page" : undefined}
         aria-label={t("launcher.page", { page: index + 1 })}
-        onClick={() => setPage(index)} />)}
+        onClick={() => { selection.setSelected(new Set()); setPage(index); }} />)}
     </nav> : null}
 
 
@@ -527,7 +543,7 @@ export function LauncherHome() {
         <div className="app-grid">
           {currentFolder.apps.map((id) => { const app = byId.get(id); return app ? <div key={id}
             onContextMenu={(event) => openMenu(event, { appId: id })}
-            onPointerDown={(event) => beginOutDrag(currentFolder.id, id, event)} onPointerMove={moveOutDrag} onPointerUp={endOutDrag} onPointerCancel={endOutDrag}
+            onPointerDown={(event) => beginOutDrag(currentFolder.id, id, event)} onPointerMove={moveOutDrag} onPointerUp={endOutDrag} onPointerCancel={() => { outGesture.current = null; outDragRef.current = null; setOutDrag(null); }}
             onDragStart={(event) => event.preventDefault()}
             onClickCapture={(event) => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}>
             {launcherTile(app)}</div> : null; })}

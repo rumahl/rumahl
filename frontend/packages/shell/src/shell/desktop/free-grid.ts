@@ -60,7 +60,8 @@ export function resolveCells(
     }
     return best;
   };
-  for (const id of ids) {
+  // Reserve saved positions before filling gaps, including lazily loaded files.
+  for (const id of [...ids.filter(id => stored[id]), ...ids.filter(id => !stored[id])]) {
     const cell = stored[id] ? nearestFree(stored[id]) : nextFree();
     occupied.add(key(cell));
     result[id] = cell;
@@ -84,12 +85,44 @@ export function nearestFreeCell(target: GridCell, taken: readonly GridCell[], co
   return best;
 }
 
+/** Translate a selection together. Displaced items occupy the vacated cells,
+ * even when a page is full. Unrelated tiles never get repacked on a drop. */
+export function moveCells(cells: Record<string, GridCell>, ids: ReadonlySet<string>, anchor: string,
+  target: GridCell, cols: number, rows: number, firstRow = 0): Record<string, GridCell> {
+  const origin = cells[anchor];
+  if (!origin) return cells;
+  const moving = Object.keys(cells).filter(id => ids.has(id) || id === anchor);
+  let dx = target.col - origin.col, dy = target.row - origin.row;
+  for (const id of moving) {
+    const cell = cells[id]!;
+    dx = Math.max(-cell.col, Math.min(dx, cols - 1 - cell.col));
+    dy = Math.max(firstRow - cell.row, Math.min(dy, firstRow + rows - 1 - cell.row));
+  }
+  if (!dx && !dy) return cells;
+  const result = { ...cells };
+  const key = (cell: GridCell) => cell.col + ":" + cell.row;
+  const reserved = new Set<string>();
+  for (const id of moving) {
+    const cell = cells[id]!;
+    const shifted = { col: cell.col + dx, row: cell.row + dy };
+    result[id] = shifted;
+    reserved.add(key(shifted));
+  }
+  const vacated = moving.map(id => cells[id]!).filter(cell => !reserved.has(key(cell)));
+  for (const [id, cell] of Object.entries(cells)) {
+    if (result[id] === cell && reserved.has(key(cell))) result[id] = vacated.shift()!;
+  }
+  return result;
+}
+
 const EMPTY: Record<string, GridCell> = {};
 
 export interface CellStore {
   get: () => Record<string, GridCell>;
   subscribe: (listener: () => void) => () => void;
   use: () => Record<string, GridCell>;
+  clear: () => void;
+  setMany: (positions: Record<string, GridCell>) => void;
   set: (id: string, cell: GridCell | null) => void;
 }
 
@@ -105,16 +138,21 @@ export function createCellStore(storageKey: string): CellStore {
     } catch { return {}; }
   })();
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+  function persist(next: Record<string, GridCell>) {
+    cells = next;
+    if (typeof localStorage !== "undefined") { try { localStorage.setItem(storageKey, JSON.stringify(cells)); } catch { /* ignore */ } }
+    for (const listener of listeners) listener();
+  }
   return {
     get: () => cells,
+    clear: () => persist({}),
+    setMany: positions => persist({ ...cells, ...positions }),
     subscribe,
     use: () => useSyncExternalStore(subscribe, () => cells, () => EMPTY),
     set: (id, cell) => {
       const next = { ...cells };
       if (cell) next[id] = cell; else delete next[id];
-      cells = next;
-      if (typeof localStorage !== "undefined") { try { localStorage.setItem(storageKey, JSON.stringify(cells)); } catch { /* ignore */ } }
-      for (const listener of listeners) listener();
+      persist(next);
     }
   };
 }

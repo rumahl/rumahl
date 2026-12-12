@@ -117,6 +117,82 @@ async fn login(app: &Router, username: &str, password: &str) -> String {
 }
 
 #[tokio::test]
+async fn profile_round_trip_is_private_and_updates_the_next_snapshot() {
+    const PATH: &str = "/api/v1/shell/profile";
+    // A transparent 128 x 128 PNG.
+    const AVATAR: &str = "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAAVklEQVR4Ae3BMQEAAADCIPunXg0PYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAgAI8AAYHUSOsAAAAASUVORK5CYII=";
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("accounts.sqlite");
+    let secret = password();
+    for name in ["alice", "bob"] {
+        provision(
+            &db,
+            name,
+            name,
+            secret.clone(),
+            LocalPasswordBlocklist::default(),
+        )
+        .unwrap();
+    }
+    let first = app(dir.path());
+    assert_eq!(
+        call(&first, "GET", PATH, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let alice = login(&first, "alice", &secret).await;
+    let bob = login(&first, "bob", &secret).await;
+    let (status, mut profile) = call(&first, "GET", PATH, Some(&bob), None).await;
+    assert_eq!(status, StatusCode::OK);
+    profile["displayName"] = "Robert".into();
+    profile["locale"] = "de-DE".into();
+    profile["avatar"] = AVATAR.into();
+    assert_eq!(
+        call(&first, "PUT", PATH, Some(&alice), Some(profile.clone()))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&first, "PUT", PATH, Some(&bob), Some(profile.clone()))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    drop(first);
+    let restarted = app(dir.path());
+    assert_eq!(
+        call(&restarted, "GET", PATH, Some(&bob), None).await.1,
+        profile
+    );
+    let (_, snapshot) = call(
+        &restarted,
+        "GET",
+        "/api/v1/shell/snapshot",
+        Some(&bob),
+        None,
+    )
+    .await;
+    assert_eq!(snapshot["user"]["displayName"], "Robert");
+    assert_eq!(snapshot["user"]["locale"], "de-DE");
+    assert_eq!(snapshot["user"]["role"], "user");
+    assert_eq!(
+        call(&restarted, "GET", PATH, Some(&alice), None).await.1["avatar"],
+        ""
+    );
+    profile["avatar"] = "".into();
+    assert_eq!(
+        call(&restarted, "PUT", PATH, Some(&bob), Some(profile.clone()))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&restarted, "GET", PATH, Some(&bob), None).await.1,
+        profile
+    );
+}
+
+#[tokio::test]
 async fn administrators_manage_users_roles_sessions_and_audit() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

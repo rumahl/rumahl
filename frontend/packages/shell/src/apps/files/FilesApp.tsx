@@ -15,15 +15,17 @@ import { useWorkspace } from "../../preferences/Workspace";
 import { PathBar, type PathCrumb, type PathOption } from "./PathBar";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { FileGrid, FileList, type ViewProps } from "./FileViews";
+import { ExplorerDialog } from "./ExplorerDialog";
 import { SearchField } from "./SearchField";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { Topbar } from "./Topbar";
 import { AlertIcon, ArrowLeftIcon, DesktopArtwork, DownloadIcon, FilePlusIcon, FolderArtwork, FolderIcon, GridViewIcon, ListViewIcon, MoreIcon, MoveIcon, OpenIcon, PencilIcon, PlusIcon, TrashIcon, UploadIcon } from "./icons";
 import { freshDesktop, freshHost, freshStore, placeLabelKey, ROOT, type Item } from "./types";
-import { extensionOf, fileAssociation } from "./fileTypes";
+import { fileOpenMessage, useFileOpener } from "./openFile";
 import { fetchHostList, parseRumahlPath, PathResolutionError, resolveRumahlPath, type PathResolutionReason } from "../fsClient";
 import { useExplorer } from "./useExplorer";
+import { useFileDrop } from "./useFileDrop";
 import { useMarquee } from "./useMarquee";
 import { useSelection } from "./useSelection";
 import "./files.css";
@@ -51,6 +53,7 @@ export function FilesApp() {
   const { live, mode, open: openPath } = useShell();
   const { t } = useI18n();
   const mobile = mode === "mobile";
+  const resolveFile = useFileOpener();
   const topbarHost = useAppTopbarHost();
   const { advancedSettings } = useOsModePolicy();
   const apps = useShellApps();
@@ -111,10 +114,12 @@ export function FilesApp() {
   const surface = useRef<HTMLDivElement>(null);
   const marquee = useMarquee(surface, selected, setSelection);
   const [renameKey, setRenameKey] = useState<string | null>(null);
+  const [moving, setMoving] = useState<Item | null>(null);
   const [clipboard, setClipboard] = useState<{ id: string; name: string } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [deleteKeys, setDeleteKeys] = useState<string[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const drop = useFileDrop(!!live && explorer.isWritable && !explorer.busy && !explorer.loading && !sidebarOpen, explorer.uploadMany);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
@@ -283,28 +288,17 @@ export function FilesApp() {
         }
         return;
       }
-      if (target.area === "home" && target.id) {
-        // Personal files open by their stable id, exactly like the list does.
-        explorer.open({ key: target.id, name: target.name, directory: false, size: 0, modified: 0, host: false });
-        return;
-      }
-      const extension = extensionOf(target.name);
-      const handler = fileAssociation(target.name);
-      if (!handler) {
-        explorer.reportOpenError({ name: target.name, extension });
-        return;
-      }
-      if (!handler.installed || !handler.appPath) {
-        explorer.reportOpenError({ name: target.name, extension, program: handler.label });
-        return;
-      }
-      const params = new URLSearchParams({ name: target.name, source: "host", area: target.area, path: target.relative });
-      openPath(`${handler.appPath}?${params.toString()}`);
+      if (target.area === "desktop") { setAddressError("invalid"); return; }
+      const result = resolveFile(target.area === "home" && target.id
+        ? { name: target.name, id: target.id }
+        : { name: target.name, area: target.area, path: target.relative });
+      explorer.reportOpenError("error" in result ? result.error : null);
+      if ("path" in result) openPath(result.path);
     } catch (cause) {
       if (generation !== addressGeneration.current) return;
       setAddressError(cause instanceof PathResolutionError ? cause.reason : "unavailable");
     }
-  }, [live, device, explorer, openPath]);
+  }, [live, device, explorer, openPath, resolveFile]);
 
   // A deep link (`/app/files?path=rumahl://home/Documents`) opens once, after
   // the live request exists, and never fights later navigation.
@@ -476,7 +470,10 @@ export function FilesApp() {
         ...(explorer.isWritable && !item.appPath && !item.appFolder
           ? [
               { label: t("files.rename"), icon: <PencilIcon />, disabled: explorer.busy, onSelect: () => setRenameKey(item.key) },
-              ...(explorer.canMove ? [{ label: t("files.move"), icon: <MoveIcon />, disabled: explorer.busy, onSelect: () => setClipboard({ id: item.key, name: item.name }) }] : []),
+              ...(explorer.canMove ? [
+                { label: t("files.move"), icon: <MoveIcon />, disabled: explorer.busy, onSelect: () => setMoving(item) },
+                { label: t("files.cut"), disabled: explorer.busy, onSelect: () => setClipboard({ id: item.key, name: item.name }) }
+              ] : []),
               {
                 label: t("files.delete"),
                 icon: <TrashIcon />,
@@ -541,7 +538,7 @@ export function FilesApp() {
     // Form fields and item/action widgets own their keyboard input. File items
     // run the listbox keyboard model in FileViews; buttons keep native Enter /
     // Space activation instead of opening the selected file.
-    if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (target.closest("dialog, input, textarea, select, [contenteditable='true']")) return;
     if (target.closest("[data-file-key]")) return;
     if (target.closest("button, a, label, [role='menuitem'], [role='button'], [role='option'], [role='row']")) return;
     const single = selected.size === 1 ? explorer.entries.find((item) => selected.has(item.key)) : undefined;
@@ -570,13 +567,14 @@ export function FilesApp() {
     onNavigate={explorer.navigate} onAddress={submitAddress} onNavigateCrumb={navigateCrumb} onCrumbOptions={crumbOptions}
     onBack={explorer.back} onForward={explorer.forward} onUp={explorer.up}
     onView={chooseView} onSearch={setSearch}
-    onNewFolder={newFolder} onNewFile={newFile} onUpload={explorer.upload}
+    onNewFolder={newFolder} onNewFile={newFile} onUpload={() => uploadInput.current?.click()}
     onPaste={paste}
   />;
   const fallbackChrome = compact || !topbarHost;
 
-  return <section ref={root} className="files-app" data-view={view} data-mobile={mobile ? "true" : undefined} tabIndex={-1} onKeyDown={handleKeys}
-    onPointerDown={(event) => { if (!(event.target as HTMLElement).closest("[data-file-key], input, textarea, button, label, .files-menu")) root.current?.focus(); }}>
+  return <section ref={root} className="files-app" {...drop.handlers} data-view={view} data-mobile={mobile ? "true" : undefined} tabIndex={-1} onKeyDown={handleKeys}
+    onPointerDown={(event) => { if (!(event.target as HTMLElement).closest("dialog, [data-file-key], input, textarea, button, label, .files-menu")) root.current?.focus(); }}>
+    {drop.overlay}
     {mobile ? null : <h1 className="visually-hidden">{t(placeLabelKey(explorer.nav.place))}</h1>}
     <Sidebar nav={explorer.nav} advanced={advancedSettings} onNavigate={explorer.navigate} onOpenDesktop={openDesktop} inert={sidebarOpen} />
     <div className="files-app__main" inert={sidebarOpen}>
@@ -615,7 +613,7 @@ export function FilesApp() {
           canPaste={!!clipboard} view={view} search={search}
           onBack={explorer.back} onForward={explorer.forward} onUp={explorer.up}
           onView={chooseView} onSearch={setSearch}
-          onNewFolder={newFolder} onNewFile={newFile} onUpload={explorer.upload}
+          onNewFolder={newFolder} onNewFile={newFile} onUpload={() => uploadInput.current?.click()}
           onPaste={paste}
         />
       </> : null}
@@ -632,9 +630,7 @@ export function FilesApp() {
       {explorer.openError ? <div className="files-alert" role="alert">
         <AlertIcon className="files-alert__icon" />
         <span className="files-alert__text">
-          {explorer.openError.program
-            ? t("files.programMissing", { name: explorer.openError.name, program: explorer.openError.program })
-            : t("files.noAssociation", { name: explorer.openError.name, type: explorer.openError.extension ? `.${explorer.openError.extension}` : t("files.noExtension") })}
+          {fileOpenMessage(explorer.openError, t)}
         </span>
         <button type="button" className="files-alert__close" aria-label={t("files.dismiss")} onClick={explorer.clearOpenError}>×</button>
       </div> : null}
@@ -645,7 +641,10 @@ export function FilesApp() {
           event.preventDefault();
           setMenu({ x: event.clientX, y: event.clientY, item: null, anchor: root.current });
         }}>
-        <input ref={uploadInput} type="file" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) explorer.upload(file); }} />
+        <input ref={uploadInput} type="file" multiple hidden onChange={event => {
+          void explorer.uploadMany(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }} />
         {marquee.rect ? <span className="files-marquee" aria-hidden="true" style={{ left: marquee.rect.x, top: marquee.rect.y, width: marquee.rect.width, height: marquee.rect.height }} /> : null}
         {mounted && !live ? <p className="files-demo" role="status">{t("files.demo")}</p> : null}
         {explorer.loading
@@ -664,7 +663,7 @@ export function FilesApp() {
         {explorer.loading
           ? <span className="files-status__count">{t("files.loading")}</span>
           : <>
-              <span className="files-status__count">{t("files.items", { count: explorer.total })}</span>
+              <span className="files-status__count">{explorer.total === 1 ? t("files.oneItem") : t("files.items", { count: explorer.total })}</span>
               {selected.size ? <>
                 <span className="files-status__sep">·</span>
                 <span className="files-status__selection">{t("files.selectedCount", { count: selected.size })}</span>
@@ -688,6 +687,11 @@ export function FilesApp() {
     </div> : null}
     {menu ? <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.item)} label={t("files.actions")} restoreFocus={menu.anchor} onClose={() => setMenu(null)} /> : null}
     {mobileMenu ? <ContextMenu x={mobileMenu.x} y={mobileMenu.y} items={mobileActions} label={t("files.actions")} restoreFocus={mobileMenu.anchor} onClose={() => setMobileMenu(null)} /> : null}
+    {moving ? <ExplorerDialog mode="folder" title={t("files.moveTo", { name: moving.name })} application={t("files.title")}
+      exclude={moving.key} onClose={() => setMoving(null)} onChoose={folder => {
+        setMoving(null);
+        void explorer.relocate(moving.key, moving.name, folder.id);
+      }} /> : null}
     {deleteKeys ? <div className="files-delete-confirm" onKeyDown={(event) => event.stopPropagation()}>
       <RumahlDialog
         open

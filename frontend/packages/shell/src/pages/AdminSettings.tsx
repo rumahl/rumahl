@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { ShellUserRole } from "@rumahl/contracts";
-import { RumahlDialog, RumahlInput, RumahlModal, RumahlSelect } from "@rumahl/ui/components";
+import { DefaultAvatar, RumahlDialog, RumahlInput, RumahlModal, RumahlSelect } from "@rumahl/ui/components";
 import { SettingsHeading } from "../components/SettingsHeading";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button } from "../components/Button";
@@ -228,7 +228,7 @@ export function AdminUsersSettings() {
 
     <div className="user-list">
       {users.error ? <RequestError error={users.error} /> : users.value === null ? <LoadingStatus className="loading-status--inline user-settings__lead" label={t("admin.loading")} /> : users.value.length === 0 ? <p className="user-settings__lead">{t("admin.users.empty")}</p> : users.value.map((user) => <ShellLink className="user-row" key={user.id} to={`/settings/admin/users/${user.id}`}>
-        <span className={`user-avatar user-avatar--${user.role}`} aria-hidden="true">{user.displayName.slice(0, 1).toUpperCase()}</span>
+        <span className={`user-avatar user-avatar--${user.role}`} aria-hidden="true"><DefaultAvatar /></span>
         <span className="user-row__identity">
           <strong>{user.displayName}</strong>
           <small>@{user.username} · {t(`admin.role.${user.role}`)} · {t("admin.users.localAccount")}</small>
@@ -298,7 +298,7 @@ export function AdminUserDetailSettings() {
     <SettingsHeading title={user?.displayName ?? t("admin.users.detailTitle")} help={t("admin.users.detailHelp")} back="/settings/admin/users" />
     {users.error ? <RequestError error={users.error} /> : users.value === null ? <LoadingStatus className="loading-status--inline user-settings__lead" label={t("admin.loading")} /> : !user ? <p className="settings-footnote" role="alert">{t("admin.users.notFound")}</p> : <>
       <div className="user-detail__hero">
-        <span className={`user-detail__avatar user-avatar--${user.role}`} aria-hidden="true">{user.displayName.slice(0, 1).toUpperCase()}</span>
+        <span className={`user-detail__avatar user-avatar--${user.role}`} aria-hidden="true"><DefaultAvatar /></span>
         <div>
           <h3>{user.displayName}</h3>
           <p>@{user.username} · {t("admin.users.localAccount")}</p>

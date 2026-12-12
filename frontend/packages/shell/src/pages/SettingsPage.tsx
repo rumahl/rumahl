@@ -1,3 +1,6 @@
+import { AccountMenu } from "../shell/AccountMenu";
+import { useAccount } from "../preferences/AccountProfile";
+import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { AppIcon } from "../apps/AppTile";
 import { CATALOG_REFRESH_EVENT, useAppCatalog } from "../apps/AppCatalog";
 import { controlAppRuntime, fetchAppRuntime, fetchAppSettings, uninstallApp, type AppRuntime, type InstalledApp } from "../apps/client";
@@ -19,7 +22,7 @@ import { useShellPreferences } from "../preferences/ShellPreferences";
 import { WorkspaceSettings } from "../preferences/WorkspaceSettings";
 import { FullscreenChromeSettings } from "../preferences/FullscreenChromeSettings";
 import { Navigate, useLocation, useParams, useRoutes } from "react-router";
-import { DisplayOverview, DisplaySettings } from "./DisplaySettings";
+import { DisplayOverview, DisplaySettings, displayOverviewRows } from "./DisplaySettings";
 import { ThemeManager } from "./ThemeManager";
 import { ThemeSettings } from "./ThemeSettings";
 import { AdminAuditSettings, AdminSessionsSettings, AdminUserDetailSettings, AdminUsersSettings, isAdministrator } from "./AdminSettings";
@@ -32,7 +35,7 @@ import { SettingsHeading } from "../components/SettingsHeading";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button, ButtonLink } from "../components/Button";
 import { RumahlButtonGroup } from "../components/RumahlButtonGroup";
-import { HomeIcon, SettingsIcon, DesktopIcon, GridIcon, PulseIcon, ShieldIcon, InfoIcon, DocumentIcon, ExternalLinkIcon, PhoneIcon, StoreIcon, PlayIcon, StopIcon, RefreshIcon, UserIcon } from "../icons";
+import { SearchIcon, HomeIcon, SettingsIcon, DesktopIcon, GridIcon, PulseIcon, ShieldIcon, InfoIcon, DocumentIcon, ExternalLinkIcon, PhoneIcon, StoreIcon, PlayIcon, StopIcon, RefreshIcon, UserIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { UnavailablePage } from "./UnavailablePage";
@@ -149,7 +152,7 @@ export function SettingsPage() {
   const layoutStyle = navWidth === null ? undefined : ({ "--settings-nav-width": `${navWidth}px` } as CSSProperties);
   return <div className="window-body settings-layout" data-resizing={resizing ? "true" : undefined} style={layoutStyle}><aside className="sidebar settings-sidebar">
     <div className="side-profile settings-identity">
-      <span className="settings-avatar" aria-hidden="true">{snapshot.user.displayName.slice(0, 1).toUpperCase()}</span>
+      <AccountMenu className="settings-avatar" align="left" />
       <div><strong>{snapshot.user.displayName}</strong><div className="small">{t(`mode.${preferences.mode}`)} · {themes.find(item => item.id === theme.id)?.name ?? theme.name}</div></div>
     </div>
     <nav aria-label={t("nav.settings")}>
@@ -184,62 +187,100 @@ export function SettingsPage() {
   <div className="content settings-content" key={pathname}>{content}</div></div>;
 }
 
+function useSystemRows() {
+  const { t } = useI18n();
+  return [
+    { to: "/settings/system/device", icon: <DesktopIcon />, title: t("device.title"), subtitle: t("device.help") },
+    { to: "/settings/system/version", icon: <InfoIcon />, title: t("settings.system.version"), subtitle: t("settings.system.versionHelp") },
+    { to: "/settings/system/about", icon: <InfoIcon />, title: t("settings.system.about"), subtitle: t("settings.system.aboutHelp") },
+    { to: "/settings/system/licenses", icon: <DocumentIcon />, title: t("settings.system.licenses"), subtitle: t("settings.system.licensesHelp") }
+  ];
+}
+
 function SettingsOverview() {
   const { t } = useI18n();
   const settings = useShellPreferences();
   const { mode, snapshot } = useShell();
   const { theme } = useTheme();
-  return <section className="display-settings">
+  const [query, setQuery] = useState("");
+  const systemRows = useSystemRows();
+  const needle = query.trim().toLocaleLowerCase();
+  const groups = [
+    { key: "personal", title: t("settings.group.personal"), rows: [
+      { to: "/settings/account", icon: <UserIcon />, title: t("settings.account"), subtitle: t("settings.accountHelp") },
+      { to: "/settings/display", icon: <DesktopIcon />, title: t("settings.personalization"), subtitle: `${t(`mode.${settings.mode}`)} · ${themes.find(item => item.id === theme.id)?.name ?? theme.name}` },
+      { to: "/settings/workspace", icon: <GridIcon />, title: t("workspace.title"), subtitle: t("settings.workspaceHelp") },
+      { to: "/settings/accessibility", icon: <PulseIcon />, title: t("settings.accessibility"), subtitle: t("settings.accessibilityHelp") },
+      ...(mode === "mobile" ? [{ to: "/settings/mobile", icon: <PhoneIcon />, title: t("settings.mobile"), subtitle: t("mobile.help") }] : []),
+      ...(needle ? displayOverviewRows.map(row => ({
+        to: row.to, title: t(row.title), subtitle: t(row.help), icon: <DesktopIcon />
+      })) : [])
+    ] },
+    { key: "apps", title: t("settings.group.apps"), rows: [
+      { to: "/settings/store", icon: <StoreIcon />, title: t("storeSources.title"), subtitle: t("storeSources.overviewHelp") },
+      { to: "/settings/apps", icon: <GridIcon />, title: t("settings.apps"), subtitle: t("settings.appsHelp") }
+    ] },
+    { key: "system", title: t("settings.group.system"), rows: [
+      { to: "/settings/os", icon: <ShieldIcon />, title: t("settings.osMode"), subtitle: t("settings.osModeHelp") },
+      { to: "/settings/system", icon: <ShieldIcon />, title: t("settings.system"), subtitle: t("settings.systemHelp") },
+      ...(needle ? systemRows : [])
+    ] },
+    { key: "admin", title: t("settings.group.admin"), rows: isAdministrator(snapshot.user.role) ? [
+      { to: "/settings/admin/users", icon: <UserIcon />, title: t("settings.admin.users"), subtitle: t("settings.admin.usersHelp") },
+      { to: "/settings/admin/sessions", icon: <PulseIcon />, title: t("settings.admin.sessions"), subtitle: t("settings.admin.sessionsHelp") },
+      { to: "/settings/admin/policies", icon: <ShieldIcon />, title: t("settings.admin.policies"), subtitle: t("settings.admin.policiesHelp") },
+      { to: "/settings/admin/groups", icon: <UserIcon />, title: t("settings.admin.groups"), subtitle: t("settings.admin.groupsHelp") },
+      { to: "/settings/admin/audit", icon: <DocumentIcon />, title: t("settings.admin.audit"), subtitle: t("settings.admin.auditHelp") }
+    ] : [] }
+  ].map(group => ({
+    ...group,
+    rows: group.rows.filter(row => [group.title, row.title, row.subtitle].some(value => value.toLocaleLowerCase().includes(needle)))
+  })).filter(group => group.rows.length);
+
+  return <section className="display-settings settings-overview">
     <SettingsHeading title={t("settings.start")} help={t("settings.overviewHelp")} />
-    <h3 className="section-title">{t("settings.group.personal")}</h3>
-    <div className="settings-group settings-nav">
-      <NavRow to="/settings/account" icon={<UserIcon />} title={t("settings.account")} subtitle={t("settings.accountHelp")} />
-      <NavRow to="/settings/display" icon={<DesktopIcon />} title={t("settings.personalization")} subtitle={`${t(`mode.${settings.mode}`)} · ${themes.find(item => item.id === theme.id)?.name ?? theme.name}`} />
-      <NavRow to="/settings/workspace" icon={<GridIcon />} title={t("workspace.title")} subtitle={t("settings.workspaceHelp")} />
-      <NavRow to="/settings/accessibility" icon={<PulseIcon />} title={t("settings.accessibility")} subtitle={t("settings.accessibilityHelp")} />
-      {mode === "mobile" ? <NavRow to="/settings/mobile" icon={<PhoneIcon />} title={t("settings.mobile")} subtitle={t("mobile.help")} /> : null}
-    </div>
-    <h3 className="section-title">{t("settings.group.apps")}</h3>
-    <div className="settings-group settings-nav">
-      <NavRow to="/settings/store" icon={<StoreIcon />} title={t("storeSources.title")} subtitle={t("storeSources.overviewHelp")} />
-      <NavRow to="/settings/apps" icon={<GridIcon />} title={t("settings.apps")} subtitle={t("settings.appsHelp")} />
-    </div>
-    <h3 className="section-title">{t("settings.group.system")}</h3>
-    <div className="settings-group settings-nav">
-      <NavRow to="/settings/os" icon={<ShieldIcon />} title={t("settings.osMode")} subtitle={t("settings.osModeHelp")} />
-      <NavRow to="/settings/system" icon={<ShieldIcon />} title={t("settings.system")} subtitle={t("settings.systemHelp")} />
-    </div>
-    {isAdministrator(snapshot.user.role) ? <>
-      <h3 className="section-title">{t("settings.group.admin")}</h3>
+    <label className="settings-find">
+      <SearchIcon />
+      <input type="search" aria-label={t("settings.search")} placeholder={t("settings.search")} value={query}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+          if (event.key === "Escape" && query) { event.stopPropagation(); event.preventDefault(); setQuery(""); }
+        }} />
+    </label>
+    {groups.length === 0 ? <p role="status">{t("settings.noResults")}</p> : null}
+    {groups.map(group => <section key={group.key} data-category={group.key}>
+      <h3 className="section-title">{group.title}</h3>
       <div className="settings-group settings-nav">
-        <NavRow to="/settings/admin/users" icon={<UserIcon />} title={t("settings.admin.users")} subtitle={t("settings.admin.usersHelp")} />
-        <NavRow to="/settings/admin/sessions" icon={<PulseIcon />} title={t("settings.admin.sessions")} subtitle={t("settings.admin.sessionsHelp")} />
-        <NavRow to="/settings/admin/policies" icon={<ShieldIcon />} title={t("settings.admin.policies")} subtitle={t("settings.admin.policiesHelp")} />
-        <NavRow to="/settings/admin/groups" icon={<UserIcon />} title={t("settings.admin.groups")} subtitle={t("settings.admin.groupsHelp")} />
-        <NavRow to="/settings/admin/audit" icon={<DocumentIcon />} title={t("settings.admin.audit")} subtitle={t("settings.admin.auditHelp")} />
+        {group.rows.map(row => <NavRow key={row.to} {...row} />)}
       </div>
-    </> : null}
+    </section>)}
   </section>;
 }
 
 function AccountSettings() {
+  const account = useAccount();
+  const canSignOut = featureReady(useFeatures()["session.signOut"]);
   const { t } = useI18n();
   const { snapshot } = useShell();
-  const initial = snapshot.user.displayName.slice(0, 1).toUpperCase();
   return <section className="display-settings">
     <SettingsHeading title={t("settings.account")} help={t("settings.accountHelp")} back="/settings" />
     <h3 className="section-title">{t("settings.account.profile")}</h3>
     <GroupContainer>
       <GroupRow title={t("settings.account.displayName")} description={snapshot.user.displayName}>
-        <span className="settings-account-avatar" aria-hidden="true">{initial}</span>
+        <div className="settings-profile-actions">
+          {account?.failed
+            ? <Button onClick={account.retry}>{t("route.retry")}</Button>
+            : <Button onClick={account?.edit} disabled={!account?.canEdit}>{t("profile.edit")}</Button>}
+          <AccountMenu className="settings-account-avatar" />
+        </div>
       </GroupRow>
       <GroupRow title={t("settings.account.locale")} value={snapshot.user.locale} />
       <GroupRow title={t("settings.account.role")} value={t(`admin.role.${snapshot.user.role ?? "user"}`)} />
     </GroupContainer>
+    {account?.failed && <p role="alert">{t("profile.loadFailed")}</p>}
     <h3 className="section-title">{t("settings.account.session")}</h3>
     <GroupContainer>
       <GroupRow title={t("settings.account.signOut")} description={t("settings.account.signOutHelp")}>
-        <Button variant="danger" type="submit" form="rumahl-sign-out">{t("settings.account.signOut")}</Button>
+        <Button variant="danger" type="submit" form="rumahl-sign-out" disabled={!canSignOut}>{t("settings.account.signOut")}</Button>
       </GroupRow>
     </GroupContainer>
   </section>;
@@ -504,7 +545,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
                 <p><span className={`app-management__status app-management__status--${runtime ?? "unknown"}`}><i aria-hidden="true" />{runtime ? t(`settings.appRuntime.${runtime}`) : t("settings.appRuntime.unavailable")}</span></p>
               </div>
               <div className="visual app-management__actions">
-                <Button size="sm" variant="primary" backgroundColor="#2f9e68" leftIcon={<PlayIcon />} disabled={runtimeBusy || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
+                <Button size="sm" variant="primary" leftIcon={<PlayIcon />} disabled={runtimeBusy || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
                 <Button size="sm" variant="danger" leftIcon={<StopIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("stop")}>{t("settings.appStop")}</Button>
                 <Button size="sm" variant="danger" leftIcon={<RefreshIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("restart")}>{t("settings.appRestart")}</Button>
               </div>
@@ -674,16 +715,14 @@ function AccessibilitySettings() {
 }
 
 function SystemSettings() {
+  const rows = useSystemRows();
   const { t } = useI18n();
   return <section className="display-settings">
     <SettingsHeading title={t("settings.system")} help={t("settings.systemHelp")} back="/settings" />
     <SystemInfo />
     <h3 className="section-title">{t("settings.system.sections")}</h3>
     <div className="settings-group settings-nav">
-      <NavRow to="/settings/system/device" icon={<DesktopIcon />} title={t("device.title")} subtitle={t("device.help")} />
-      <NavRow to="/settings/system/version" icon={<InfoIcon />} title={t("settings.system.version")} subtitle={t("settings.system.versionHelp")} />
-      <NavRow to="/settings/system/about" icon={<InfoIcon />} title={t("settings.system.about")} subtitle={t("settings.system.aboutHelp")} />
-      <NavRow to="/settings/system/licenses" icon={<DocumentIcon />} title={t("settings.system.licenses")} subtitle={t("settings.system.licensesHelp")} />
+      {rows.map(row => <NavRow key={row.to} {...row} />)}
     </div>
   </section>;
 }

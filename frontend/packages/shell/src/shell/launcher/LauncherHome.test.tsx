@@ -6,6 +6,19 @@ import { demoSnapshot } from "../../demo/snapshot";
 beforeEach(() => localStorage.setItem("rumahl.demo.shell-mode", "launcher"));
 
 describe("launcher shell", () => {
+  test("one click selects apps and folders, Escape clears the selection", async () => {
+    localStorage.setItem("rumahl.demo.workspace", JSON.stringify({ version: 1, windows: [], folders: [{ id: "work", name: "Work", apps: [] }] }));
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const files = await screen.findByRole("link", { name: "Files" });
+    const work = await screen.findByRole("button", { name: "Work" });
+    fireEvent.click(files, { detail: 1 });
+    fireEvent.click(work, { detail: 1, ctrlKey: true });
+    expect(files.closest("[data-grid-id]")).toHaveClass("is-selected");
+    expect(work.closest("[data-grid-id]")).toHaveClass("is-selected");
+    fireEvent.keyDown(work, { key: "Escape" });
+    expect(document.querySelector(".springboard-cell.is-selected")).toBeNull();
+  });
+
   test("shows a greeting and the app grid", async () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     expect(await screen.findByRole("searchbox")).toBeInTheDocument();
@@ -41,7 +54,7 @@ describe("launcher shell", () => {
     fireEvent.keyDown(search, { key: "Enter", isComposing: true });
     expect(search).toBeInTheDocument();
     fireEvent.keyDown(search, { key: "Enter" });
-    expect(await screen.findByRole("heading", { name: "Text Editor" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Text of Untitled" })).toHaveValue("");
   });
 
   test("pages the springboard and switches pages with the dots", async () => {

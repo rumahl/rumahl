@@ -65,6 +65,8 @@ pub use app_channel::{
 };
 
 mod preferences;
+mod profile;
+pub use profile::BrowserProfile;
 
 mod host_files;
 pub use host_files::{HostArea, HostEntry, HostError, HostFiles};

@@ -17,6 +17,8 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
+const DEFAULT_AVATAR: &str =
+    include_str!("../../frontend/packages/ui/src/components/RumahlProfile/default-avatar.svg");
 
 /// Keep the slot in the worker even if the request is cancelled during hashing.
 pub(crate) async fn password_work<T: Send + 'static>(
@@ -65,6 +67,20 @@ pub struct LoginAccount {
 /// Implementations persist and revoke both OS sessions and opaque credentials.
 /// Secrets must never appear in Debug, logs, URLs or renderer payloads.
 pub trait BrowserSessions: Send + Sync + 'static {
+    fn profile(&self, _user: UserId) -> Result<crate::BrowserProfile, ShellBackendError> {
+        Err(ShellBackendError::Unavailable)
+    }
+
+    fn save_profile(
+        &self,
+        _user: UserId,
+        _name: &str,
+        _locale: &str,
+        _avatar: Option<&[u8]>,
+    ) -> Result<(), ShellBackendError> {
+        Err(ShellBackendError::Unavailable)
+    }
+
     fn login_accounts(&self) -> Result<Vec<LoginAccount>, ShellBackendError> {
         Ok(Vec::new())
     }
@@ -425,9 +441,8 @@ fn render_page(
     let content = if !logout && selected.is_none() && !accounts.is_empty() {
         let tiles = accounts.iter().map(|account| {
             let name = escape(&account.display_name);
-            let initial = escape(&account.display_name.chars().next().unwrap_or('?').to_uppercase().to_string());
             let href = query(Some(&account.username));
-            format!(r#"<a class="account" href="{href}"><span class="rumahl-avatar rumahl-avatar--lg" data-material="theme" aria-hidden="true"><span>{initial}</span></span><span>{name}</span><small>@{username}</small></a>"#, username = escape(&account.username))
+            format!(r#"<a class="account" href="{href}"><span class="rumahl-avatar rumahl-avatar--lg" data-material="theme" aria-hidden="true">{DEFAULT_AVATAR}</span><span>{name}</span><small>@{username}</small></a>"#, username = escape(&account.username))
         }).collect::<String>();
         format!(
             r#"<h1 class="visually-hidden">{choose}</h1><div class="account-slider"><nav id="login-accounts" class="accounts" aria-label="{choose}">{tiles}</nav><div class="slider-controls" hidden><button type="button" class="btn btn--secondary slider-step" data-step="-1" aria-label="{previous}" aria-controls="login-accounts"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6" /></svg></button><span class="slider-position" aria-hidden="true"></span><button type="button" class="btn btn--secondary slider-step" data-step="1" aria-label="{following}" aria-controls="login-accounts"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></button></div></div><a class="btn btn--secondary login-action" href="{other_url}">{other}</a>"#,
@@ -443,11 +458,6 @@ fn render_page(
             other
         } else {
             name
-        };
-        let initial = if name.is_empty() {
-            "◎".to_owned()
-        } else {
-            name.chars().next().unwrap().to_uppercase().to_string()
         };
         let fields = if logout {
             String::new()
@@ -488,8 +498,7 @@ fn render_page(
             )
         };
         format!(
-            r#"<div class="rumahl-avatar rumahl-avatar--lg selected-avatar" data-material="theme" aria-hidden="true"><span>{initial}</span></div><h1>{heading}</h1>{error}<form method="post" action="{action}" data-login-form><input type="hidden" name="next" value="{next}">{fields}{submit}</form>{back}"#,
-            initial = escape(&initial),
+            r#"<div class="rumahl-avatar rumahl-avatar--lg selected-avatar" data-material="theme" aria-hidden="true">{DEFAULT_AVATAR}</div><h1>{heading}</h1>{error}<form method="post" action="{action}" data-login-form><input type="hidden" name="next" value="{next}">{fields}{submit}</form>{back}"#,
             heading = escape(heading),
             action = if logout { "/logout" } else { "/login" },
             next = escape(next)
@@ -558,6 +567,7 @@ mod tests {
         ))
         .await;
         assert!(body.contains("&lt;Alice &amp; Bob&gt;"));
+        assert!(body.contains(DEFAULT_AVATAR));
         assert!(!body.contains("<Alice & Bob>"));
         assert!(body.contains("next=%2Fapp%2Fnotes&amp;user=alice"));
         assert!(body.contains("Other user"));

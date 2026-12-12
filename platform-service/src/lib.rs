@@ -316,6 +316,33 @@ impl LocalBrowserSessions {
     }
 }
 impl BrowserSessions for LocalBrowserSessions {
+    fn profile(
+        &self,
+        user: UserId,
+    ) -> Result<rumahl_platform_web::BrowserProfile, ShellBackendError> {
+        let profile = self
+            .accounts
+            .profile(user)
+            .map_err(|_| ShellBackendError::Unavailable)?;
+        Ok(rumahl_platform_web::BrowserProfile {
+            display_name: profile.display_name,
+            locale: profile.locale,
+            avatar_png: profile.avatar_png,
+        })
+    }
+
+    fn save_profile(
+        &self,
+        user: UserId,
+        name: &str,
+        locale: &str,
+        avatar: Option<&[u8]>,
+    ) -> Result<(), ShellBackendError> {
+        self.accounts
+            .save_profile(user, name, locale, avatar)
+            .map_err(|_| ShellBackendError::Unavailable)
+    }
+
     fn login_accounts(&self) -> Result<Vec<rumahl_platform_web::LoginAccount>, ShellBackendError> {
         let state = self
             .accounts
@@ -772,10 +799,12 @@ impl PersistentShellSnapshots {
         let theme = self.resolve_theme(user_id, device);
         let mode = self.resolve_mode(user_id, device);
         let workspace = self.resolve_workspace(user_id, device);
+        let preferred_locale = self.accounts.profile_locale(*user_id)?;
+        let locale = preferred_locale.as_deref().unwrap_or(&self.locale);
         let revision = sha256_hex(&serde_json::to_vec(&(
             user_id.to_string(),
             user.display_name(),
-            &self.locale,
+            locale,
             role.as_str(),
             &self.build_id,
             &catalog_revision,
@@ -787,7 +816,7 @@ impl PersistentShellSnapshots {
         Ok(ShellSnapshot::new(
             &self.build_id,
             revision,
-            ShellUser::new(user.display_name(), &self.locale)?.with_role(shell_role(role)),
+            ShellUser::new(user.display_name(), locale)?.with_role(shell_role(role)),
             ShellTheme::from_theme(theme_stylesheet(theme.id()).0, &theme)?,
             shell_apps,
             workspace,

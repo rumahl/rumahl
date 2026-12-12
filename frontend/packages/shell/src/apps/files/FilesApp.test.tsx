@@ -100,6 +100,41 @@ test("browses personal files and hides host roots below advanced mode", async ()
   expect(await screen.findByText("files.empty")).toBeInTheDocument();
 });
 
+test("shows the drop target for external files and uploads them in order", async () => {
+  render(<FilesApp />);
+  const surface = await screen.findByText("files.empty");
+  const files = [new File(["one"], "one.txt"), new File(["two"], "two.txt")];
+  const dataTransfer = { types: ["Files"], files, dropEffect: "none" };
+  fireEvent.dragEnter(surface, { dataTransfer: { types: ["text/plain"] } });
+  expect(screen.queryByText("files.dropHere")).toBeNull();
+  fireEvent.dragEnter(surface, { dataTransfer });
+  expect(screen.getByText("files.dropHere")).toBeInTheDocument();
+  fireEvent.dragLeave(surface, { dataTransfer });
+  expect(screen.queryByText("files.dropHere")).toBeNull();
+  fireEvent.dragEnter(surface, { dataTransfer });
+  fireEvent.dragOver(surface, { dataTransfer });
+  expect(dataTransfer.dropEffect).toBe("copy");
+  fireEvent.drop(surface, { dataTransfer });
+  expect(screen.queryByText("files.dropHere")).toBeNull();
+  await waitFor(() => {
+    const uploads = state.live.request.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(uploads.map(([, init]) => init?.body)).toEqual(files);
+    expect(uploads[0]?.[0]).toContain("parent=root&name=one.txt");
+  });
+});
+
+test("does not accept files in a read-only host directory", async () => {
+  state.advanced = true;
+  render(<FilesApp />);
+  fireEvent.click(screen.getByRole("button", { name: "files.applications" }));
+  const surface = await screen.findByText("files.empty");
+  const dataTransfer = { types: ["Files"], files: [new File(["hello"], "note.txt")] };
+  fireEvent.dragEnter(surface, { dataTransfer });
+  expect(screen.queryByText("files.dropHere")).toBeNull();
+  fireEvent.drop(surface, { dataTransfer });
+  expect(state.live.request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
 test("browses host roots in advanced mode", async () => {
   state.advanced = true;
   render(<FilesApp />);
@@ -326,7 +361,7 @@ test("announces loading instead of zero items and marks the surface busy", async
   expect(surface).toHaveAttribute("aria-busy", "true");
 
   await act(async () => { release([{ id: "one", name: "one.txt", directory: false, size: 1 }]); });
-  await waitFor(() => expect(status).toHaveTextContent("files.items"));
+  await waitFor(() => expect(status).toHaveTextContent("files.oneItem"));
   expect(surface).toHaveAttribute("aria-busy", "false");
 });
 
@@ -550,4 +585,24 @@ test("guided mode keeps the plain address input", async () => {
   render(<FilesApp />);
   expect(screen.getByRole("textbox", { name: "files.address" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "files.editPath" })).toBeNull();
+});
+
+test("moving an entry offers only other folders and waits for confirmation", async () => {
+  listing([
+    { id: "docs", name: "Documents", directory: true, size: 0 },
+    { id: "target", name: "Projects", directory: true, size: 0 },
+    { id: "note", name: "Notes.txt", directory: false, size: 4 }
+  ]);
+  render(<FilesApp />);
+  fireEvent.contextMenu(await screen.findByText("Documents"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "files.move" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(await dialog.findByRole("row", { name: /Projects/ }));
+  expect(dialog.queryByText("Notes.txt")).toBeNull();
+  expect(dialog.queryByText("Documents")).toBeNull();
+  expect(state.live.request.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  fireEvent.click(dialog.getByRole("button", { name: "files.chooseFolder" }));
+  await waitFor(() => expect(state.live.request).toHaveBeenCalledWith(
+    "/api/v1/files?id=docs&parent=target&name=Documents", expect.objectContaining({ method: "PUT" })
+  ));
 });

@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
-import { EditIcon, SettingsIcon, StoreIcon } from "../icons";
+import { SettingsIcon, StoreIcon } from "../icons";
 import filesAppIcon from "./files/folder-icons/folder-app.svg";
 import petsAppIcon from "./pets/pet-icon.svg";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { rememberRecent } from "./recents";
 import type { ShellApp } from "./useShellApps";
+
+function DocumentIcon() {
+  return <svg viewBox="0 0 40 40" aria-hidden="true">
+    <path fill="white" d="M8 3h13l9 9v20a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z" />
+    <path fill="var(--glyph-dark)" opacity=".32" d="M21 3v6a3 3 0 0 0 3 3h6Z" />
+    <path stroke="var(--glyph-dark)" strokeWidth="2.4" strokeLinecap="round" fill="none" d="M10 15h12M10 21h8M10 27h4" />
+    <path fill="var(--glyph-dark)" stroke="white" strokeWidth="1.8" strokeLinejoin="round" d="m18 35 1.6-7.5L32 15a3 3 0 0 1 4 0l1.5 1.5a3 3 0 0 1 0 4L25 33Z" />
+    <path stroke="white" strokeWidth="1.7" d="m30 17 5.5 5.5" />
+  </svg>;
+}
 
 export function AppIcon({ app }: { app: ShellApp }) {
   const [failed, setFailed] = useState(false);
@@ -14,7 +24,7 @@ export function AppIcon({ app }: { app: ShellApp }) {
   if (app.system) {
     if (app.id === "files") return <span className="app-icon-folder" aria-hidden="true"><img className="app-icon-folder__art" src={filesAppIcon} alt="" draggable={false} /></span>;
     if (app.id === "pets") return <img className="app-icon-pets" src={petsAppIcon} alt="" draggable={false} />;
-    const Icon = app.id === "editor" ? EditIcon : app.id === "store" ? StoreIcon : app.id === "settings" ? SettingsIcon : null;
+    const Icon = app.id === "editor" ? DocumentIcon : app.id === "store" ? StoreIcon : app.id === "settings" ? SettingsIcon : null;
     if (Icon) return <span className="app-icon-glyph" data-glyph={app.id} aria-hidden="true"><Icon /></span>;
   }
   // Keep the colour stable across languages and title changes. Installed

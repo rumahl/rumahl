@@ -18,6 +18,7 @@ beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
 });
 beforeEach(() => {
+  state.open.mockClear();
   state.host?.remove(); state.host = null;
   state.location = "/app/editor?id=notes&name=notes.txt";
   state.live.request.mockReset().mockImplementation(async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("Original text").buffer }));
@@ -165,4 +166,110 @@ test("Markdown format commands go through the editor command API", async () => {
   expect(exec).toHaveBeenCalledWith("insertUnorderedList", false, undefined);
   fireEvent.click(screen.getByRole("button", { name: "editor.format.rule" }));
   expect(exec).toHaveBeenCalledWith("insertHorizontalRule", false, undefined);
+});
+
+test("opening the editor starts with an editable draft and first save creates the file in the chosen folder", async () => {
+  state.location = "/app/editor";
+  render(<EditorApp />);
+  const area = screen.getByRole("textbox");
+  expect(area).toHaveFocus();
+  expect(area).toHaveValue("");
+  expect(state.live.request).not.toHaveBeenCalled();
+  fireEvent.change(area, { target: { value: "Hello" } });
+  state.live.request.mockResolvedValueOnce(Response.json([{ id: "docs", name: "Documents", directory: true, size: 0 }]))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json([{ id: "file-1", name: "Draft.txt", directory: false, size: 5 }]));
+  fireEvent.keyDown(area, { ctrlKey: true, key: "s" });
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.doubleClick(await within(dialog).findByRole("row", { name: /Documents/ }));
+  await within(dialog).findByText("files.empty");
+  fireEvent.change(within(dialog).getByLabelText("files.name"), { target: { value: "Draft.txt" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "files.save" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(state.live.request).toHaveBeenCalledWith("/api/v1/files?parent=docs&name=Draft.txt&directory=false",
+    expect.objectContaining({ method: "POST", body: "Hello" }));
+  expect(area).toHaveValue("Hello");
+  fireEvent.change(area, { target: { value: "Updated" } });
+  fireEvent.keyDown(area, { metaKey: true, key: "s" });
+  await screen.findByText("editor.saved");
+  expect(state.live.request).toHaveBeenLastCalledWith("/api/v1/files/content?id=file-1", expect.objectContaining({ method: "PUT", body: "Updated" }));
+});
+
+test("canceling a name conflict leaves the untitled draft intact", async () => {
+  state.location = "/app/editor";
+  state.live.request.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(new Response(null, { status: 409 }));
+  render(<EditorApp />);
+  const area = screen.getByRole("textbox");
+  fireEvent.change(area, { target: { value: "Preserve me" } });
+  fireEvent.click(screen.getByRole("button", { name: "editor.save" }));
+  await screen.findByText("files.empty");
+  fireEvent.click(screen.getByRole("button", { name: "files.save" }));
+  await screen.findByText("editor.nameTaken");
+  fireEvent.click(screen.getByRole("button", { name: "files.cancel" }));
+  expect(area).toHaveValue("Preserve me");
+  expect(state.live.request).toHaveBeenCalledTimes(2);
+});
+
+test("opening from the picker asks before replacing an unsaved draft", async () => {
+  state.location = "/app/editor";
+  state.live.request.mockResolvedValueOnce(Response.json([{ id: "one", name: "notes.txt", directory: false, size: 9 }]));
+  render(<EditorApp />);
+  const area = screen.getByRole("textbox");
+  fireEvent.change(area, { target: { value: "Work in progress" } });
+  fireEvent.keyDown(area, { ctrlKey: true, key: "o" });
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("button", { name: "files.open" })).toBeDisabled();
+  fireEvent.click(await within(dialog).findByRole("row", { name: /notes.txt/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "files.open" }));
+  fireEvent.click(await screen.findByRole("button", { name: "editor.keepEditing" }));
+  expect(area).toHaveValue("Work in progress");
+  expect(state.live.request).toHaveBeenCalledTimes(1);
+});
+
+test("opening an existing file in the blank editor loads that document and keeps save bound to its id", async () => {
+  state.location = "/app/editor";
+  state.live.request.mockResolvedValueOnce(Response.json([{ id: "two", name: "notes.txt", directory: false, size: 13 }]));
+  render(<EditorApp />);
+  fireEvent.click(screen.getByRole("button", { name: "editor.openFile" }));
+  fireEvent.doubleClick(await screen.findByRole("row", { name: /notes.txt/ }));
+  const area = await screen.findByDisplayValue("Original text");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(state.open).toHaveBeenCalledWith("/app/editor?name=notes.txt&id=two");
+  expect(state.live.request).toHaveBeenLastCalledWith("/api/v1/files/content?id=two", expect.any(Object));
+  fireEvent.change(area, { target: { value: "Hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "editor.save" }));
+  await screen.findByText("editor.saved");
+  expect(state.live.request).toHaveBeenLastCalledWith("/api/v1/files/content?id=two", expect.objectContaining({ method: "PUT", body: "Hello" }));
+});
+
+test("opening another file from the shell preserves a draft until confirmed", async () => {
+  state.location = "/app/editor";
+  const view = render(<EditorApp />);
+  const area = screen.getByRole("textbox", { name: "editor.textArea" });
+  fireEvent.change(area, { target: { value: "Keep me" } });
+  state.location = "/app/editor?name=main.ts&id=main";
+  view.rerender(<EditorApp />);
+  fireEvent.click(await screen.findByRole("button", { name: "editor.keepEditing" }));
+  expect(area).toHaveValue("Keep me");
+  expect(state.live.request).not.toHaveBeenCalled();
+  expect(state.open).toHaveBeenCalledWith("/app/editor");
+  state.location = "/app/editor";
+  view.rerender(<EditorApp />);
+  state.location = "/app/editor?name=main.ts&id=main";
+  view.rerender(<EditorApp />);
+  fireEvent.click(await screen.findByRole("button", { name: "files.open" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "editor.textArea" })).toHaveValue("Original text"));
+  expect(screen.getByRole("textbox", { name: "editor.textArea" })).toHaveAttribute("data-code", "true");
+});
+
+test("the open dialog keeps unsupported files in the explorer and explains why", async () => {
+  state.location = "/app/editor";
+  state.live.request.mockResolvedValueOnce(Response.json([{ id: "x", name: "unknown.xyz", directory: false, size: 2 }]));
+  render(<EditorApp />);
+  fireEvent.click(screen.getByRole("button", { name: "editor.openFile" }));
+  fireEvent.doubleClick(await screen.findByRole("row", { name: /unknown.xyz/ }));
+  expect(within(screen.getByRole("dialog")).getByText("files.noAssociation")).toBeVisible();
+  expect(state.open).not.toHaveBeenCalled();
+  expect(state.live.request).toHaveBeenCalledTimes(1);
 });

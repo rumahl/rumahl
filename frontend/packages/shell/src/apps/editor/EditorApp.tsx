@@ -11,6 +11,9 @@ import { browserProfile } from "../../preferences/storage";
 import { useWindowLocation } from "../../routing/window-location";
 import { useShell } from "../../shell/ShellContext";
 import { hostContentUrl, writeHostFile } from "../fsClient";
+import { fileOpenMessage, useFileOpener } from "../files/openFile";
+import { ExplorerDialog } from "../files/ExplorerDialog";
+import { FolderIcon } from "../files/icons";
 import { MarkdownDocument, htmlToMarkdown, isMarkdownFile, markdownToHtml } from "./markdown";
 import "./editor.css";
 
@@ -20,7 +23,7 @@ import "./editor.css";
  * Markdown files open in a Word-like rich surface: headings, bold, lists and
  * quotes appear formatted while writing, so the author never types `#`, `**` or
  * `---`. The file stays Markdown on disk; the rich DOM is serialized back on
- * save. Plain files keep a monospace textarea. Host files are read-only.
+ * save. Source files use a monospace textarea.
  */
 const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -31,6 +34,13 @@ interface EditorTarget {
   name: string;
   id?: string;
   host?: { area: "apps" | "system" | "home"; path: string };
+}
+
+interface OpenRequest {
+  file: EditorTarget;
+  // The shell navigates before asking for confirmation. The picker navigates after it.
+  returnTo?: string;
+  navigateTo?: string;
 }
 
 function readTarget(search: string): EditorTarget | null {
@@ -60,13 +70,21 @@ function decodeText(buffer: ArrayBuffer): string | null {
 type LoadState = "loading" | "ready" | "missing" | "binary" | "limit" | "unavailable";
 
 export function EditorApp() {
+  const location = useWindowLocation() ?? "";
   const { t } = useI18n();
   const { live, open } = useShell();
+  const resolveFile = useFileOpener();
+  const [openError, setOpenError] = useState<string>();
+  const lastLocation = useRef(location);
   const topbarHost = useAppTopbarHost();
-  const location = useWindowLocation();
-  const target = useMemo(() => readTarget((location ?? "").split("?")[1] ?? ""), [location]);
+  const [target, setTarget] = useState(() => readTarget(location.split("?")[1] ?? ""));
+  const [picker, setPicker] = useState<"open" | "save" | null>(null);
+  const [pending, setPending] = useState<OpenRequest | null>(null);
+  const [createError, setCreateError] = useState<string>();
+  const justCreated = useRef<EditorTarget | null>(null);
+  const name = target?.name ?? t("editor.untitled");
   const markdown = target ? isMarkdownFile(target.name) : false;
-  const [state, setState] = useState<LoadState>("loading");
+  const [state, setState] = useState<LoadState>(target ? "loading" : "ready");
   const [text, setText] = useState("");
   const [savedText, setSavedText] = useState("");
   const [wrap, setWrap] = useState(true);
@@ -87,7 +105,7 @@ export function EditorApp() {
 
   // The user's own home is writable; installed apps and the system tree stay
   // read-only, exactly as in the file explorer.
-  const readOnly = (target?.host !== undefined && target.host.area !== "home") || target?.id === undefined && target?.host === undefined;
+  const readOnly = target?.host !== undefined && target.host.area !== "home";
   const dirty = !readOnly && text !== savedText;
   const words = useMemo(() => (text.trim() ? text.trim().split(/\s+/).length : 0), [text]);
   const showWrite = mode !== "preview";
@@ -127,7 +145,82 @@ export function EditorApp() {
     }
   }, [live, target, readOnly]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!target || target === justCreated.current) return;
+    void load();
+    return () => { generation.current++; };
+  }, [load, target]);
+
+  function openDocument({ file, navigateTo }: OpenRequest) {
+    setPending(null);
+    setLinkOpen(false);
+    setMode("edit");
+    setState("loading");
+    setTarget(file);
+    if (navigateTo) open(navigateTo);
+  }
+
+  function cancelOpen() {
+    setPending(null);
+    if (pending?.returnTo) {
+      // Roll back the window route too, so another click on this file retries it.
+      open(pending.returnTo);
+    }
+  }
+
+  // The desktop reuses this window. Never replace an unsaved draft just
+  // because Files or a desktop shortcut sent another document to the editor.
+  useEffect(() => {
+    if (saving || location === lastLocation.current) return;
+    const returnTo = lastLocation.current;
+    lastLocation.current = location;
+    const file = readTarget(location.split("?")[1] ?? "");
+    if (!file || (file.id && target?.id === file.id)) return;
+    if (file.host && file.host.area === target?.host?.area && file.host.path === target.host.path) return;
+    setPicker(null);
+    setReloadConfirm(false);
+    if (dirty) setPending({ file, returnTo });
+    else openDocument({ file });
+  }, [location, saving, dirty, target]);
+
+  async function createDocument(parent: string, filename: string) {
+    if (!live || saving) return;
+    if (new TextEncoder().encode(text).length > MAX_EDIT_BYTES) {
+      setCreateError(t("files.limit"));
+      return;
+    }
+    setSaving(true);
+    setCreateError(undefined);
+    let created = false;
+    try {
+      const params = new URLSearchParams({ parent, name: filename, directory: "false" });
+      const response = await live.request(`/api/v1/files?${params}`, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: text
+      });
+      if (!response.ok) {
+        setCreateError(t(response.status === 409 ? "editor.nameTaken" : response.status === 413 ? "files.limit" : "editor.saveFailed"));
+        return;
+      }
+      created = true;
+      // The gateway acknowledges creation with 204. Resolve the new file's ID
+      // before enabling subsequent saves. Never overwrite a same-name conflict.
+      const query = new URLSearchParams({ parent, q: filename, limit: "1000", offset: "0" });
+      const listing = await live.request(`/api/v1/files?${query}`, { credentials: "same-origin", cache: "no-store" });
+      if (!listing.ok) throw new Error("unavailable");
+      const entries: unknown = await listing.json();
+      const file = Array.isArray(entries) && entries.find(item => item?.name === filename && item.directory === false);
+      if (!file || typeof file.id !== "string" || !/^[a-zA-Z0-9._-]{1,255}$/.test(file.id)) throw new Error("missing");
+      const next = { id: file.id, name: filename };
+      justCreated.current = next;
+      setTarget(next);
+      setSavedText(text);
+      setPicker(null);
+    } catch {
+      setCreateError(t(created ? "editor.created" : "editor.saveFailed"));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   // Load the rich surface once per file (or when returning from preview). Never
   // while typing: resetting innerHTML would move the caret.
@@ -142,7 +235,9 @@ export function EditorApp() {
 
   const save = useCallback(async () => {
     const request = live?.request;
-    if ((!target?.id && !target?.host) || readOnly || saving || !request) return;
+    if (readOnly || saving || state !== "ready") return;
+    if (!target) { setCreateError(undefined); setPicker("save"); return; }
+    if (!request || !dirty) return;
     setSaving(true);
     setSaveError(false);
     try {
@@ -162,7 +257,7 @@ export function EditorApp() {
     } finally {
       setSaving(false);
     }
-  }, [live, readOnly, saving, target, text]);
+  }, [live, readOnly, saving, target, text, state, dirty]);
 
   const syncRich = useCallback(() => {
     const element = rich.current;
@@ -170,11 +265,11 @@ export function EditorApp() {
     setText(htmlToMarkdown(element));
   }, []);
 
-  // The OS topbar carries the focused app's quick actions, macOS-style: for
-  // the editor that is exactly one thing, Save.
-  useRegisterTopbarActions(target ? [
-    { id: "save", label: t("editor.save"), disabled: readOnly || !dirty || saving, onSelect: () => void save() }
-  ] : null);
+  const cannotSave = readOnly || (!!target && !dirty) || saving || state !== "ready";
+  useRegisterTopbarActions([
+    { id: "open", label: t("editor.openFile"), disabled: saving, onSelect: () => setPicker("open") },
+    { id: "save", label: t("editor.save"), disabled: cannotSave, onSelect: () => void save() }
+  ]);
 
   const updateFormat = useCallback(() => {
     if (!rich.current || !rich.current.contains(document.activeElement)) return;
@@ -312,15 +407,6 @@ export function EditorApp() {
     setCursor({ line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 });
   };
 
-  if (!target) {
-    return <section className="editor editor--empty">
-      <span className="editor__empty-mark" aria-hidden="true"><DocumentIcon /></span>
-      <h1>{t("editor.emptyTitle")}</h1>
-      <p>{t("editor.emptyHelp")}</p>
-      <Button onClick={() => open("/app/files")}>{t("editor.openFiles")}</Button>
-    </section>;
-  }
-
   const status = state === "loading"
     ? t("editor.loading")
     : state !== "ready" ? t("editor.errorTitle")
@@ -330,14 +416,14 @@ export function EditorApp() {
       : readOnly ? t("editor.readOnly")
       : dirty
         ? t("editor.dirty")
-        : t("editor.saved");
+        : target ? t("editor.saved") : t("editor.untitled");
 
   const header = <header className={`editor__bar${topbarHost ? " editor__bar--hosted" : ""}`}>
       <div className="editor__identity">
         <span className="editor__glyph" aria-hidden="true"><DocumentIcon /></span>
         <span className="editor__titles">
-          <strong title={target.name}>{target.name}</strong>
-          <small>{markdown ? t("editor.markdown") : t("editor.plain")}{readOnly ? ` · ${t("editor.readOnly")}` : dirty ? ` · ${t("editor.dirty")}` : ` · ${t("editor.saved")}`}</small>
+          <strong title={name}>{name}</strong>
+          <small>{markdown ? t("editor.markdown") : t("editor.plain")}{readOnly ? ` · ${t("editor.readOnly")}` : dirty ? ` · ${t("editor.dirty")}` : target ? ` · ${t("editor.saved")}` : ""}</small>
         </span>
       </div>
       <div className="editor__actions" role="group" aria-label={t("editor.documentActions")}>
@@ -347,9 +433,11 @@ export function EditorApp() {
           <input type="checkbox" role="switch" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />
           {t("editor.wrap")}
         </label>}
-        <Button className="editor__reload" size="sm" variant="secondary" leftIcon={<RefreshIcon />} aria-label={t("editor.reload")}
-          onClick={() => { if (dirty) setReloadConfirm(true); else void load(); }} disabled={state === "loading" || saving}><span className="editor__reload-label">{t("editor.reload")}</span></Button>
-        <Button size="sm" variant="primary" onClick={() => void save()} loading={saving} disabled={readOnly || !dirty}>
+        <Button className="editor__open" size="sm" variant="secondary" leftIcon={<FolderIcon />} aria-label={t("editor.openFile")}
+          title={t("editor.openFile")} onClick={() => setPicker("open")} disabled={saving}><span className="editor__reload-label">{t("files.open")}</span></Button>
+        {target ? <Button className="editor__reload" size="sm" variant="secondary" leftIcon={<RefreshIcon />} aria-label={t("editor.reload")}
+          onClick={() => { if (dirty) setReloadConfirm(true); else void load(); }} disabled={state === "loading" || saving}><span className="editor__reload-label">{t("editor.reload")}</span></Button> : null}
+        <Button size="sm" variant="primary" onClick={() => void save()} loading={saving} disabled={cannotSave}>
           {t("editor.save")}
         </Button>
       </div>
@@ -360,7 +448,13 @@ export function EditorApp() {
     <EditorToolIcon tool={icon} />
   </Button>;
 
-  return <section className="editor" aria-label={t("editor.title")}>
+  return <section className="editor" aria-label={t("editor.title")} onKeyDown={event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!saving && !picker && !pending && !reloadConfirm) setPicker("open");
+    }
+  }}>
     {topbarHost ? createPortal(header, topbarHost) : header}
 
     {markdown && showWrite && state === "ready" ? <div className="editor__format" role="toolbar" aria-label={t("editor.format")}>
@@ -421,7 +515,7 @@ export function EditorApp() {
           role="textbox"
            aria-multiline="true"
            aria-readonly={readOnly}
-          aria-label={t("editor.textArea", { name: target.name })}
+          aria-label={t("editor.textArea", { name })}
           data-placeholder={t("editor.placeholder")}
           onInput={syncRich}
           onClick={onRichClick}
@@ -430,6 +524,9 @@ export function EditorApp() {
           onBlur={syncRich}
         /> : <textarea
           ref={area}
+          data-code={!!target && !/\.(txt|text|rst|adoc)$/i.test(name)}
+          autoFocus
+          placeholder={t("editor.placeholder")}
           className={`editor__area${wrap ? " is-wrapped" : ""}`}
           value={text}
           onChange={(event) => { setText(event.target.value); updateCursor(); }}
@@ -441,7 +538,7 @@ export function EditorApp() {
           autoCorrect="off"
           autoComplete="off"
           readOnly={readOnly}
-          aria-label={t("editor.textArea", { name: target.name })}
+          aria-label={t("editor.textArea", { name })}
         />}
       </div> : null}
       {showPreview ? <div className="editor__pane editor__pane--preview">
@@ -464,8 +561,27 @@ export function EditorApp() {
         <span>{t("editor.characters", { count: text.length })}</span>
       </>}
       <span className="editor__save-state" data-state={saveError ? "error" : saving ? "saving" : dirty ? "dirty" : "saved"} aria-live="polite">{status}</span>
-      <span className="editor__path" title={target.host?.path ?? target.name}>{target.host ? target.host.path : t("editor.personal")}</span>
+      <span className="editor__path" title={target?.host?.path ?? name}>{target?.host ? target.host.path : target ? t("editor.personal") : ""}</span>
     </footer>
+    {picker === "save" ? <ExplorerDialog mode="save" application={t("editor.title")} title={t("editor.saveAs")}
+      defaultName={name + ".txt"} busy={saving} error={createError}
+      onClose={() => setPicker(null)} onSave={(parent, filename) => void createDocument(parent, filename)} /> : null}
+    {picker === "open" ? <ExplorerDialog mode="open" application={t("editor.title")} title={t("editor.openFile")}
+      error={openError} onClose={() => { setOpenError(undefined); setPicker(null); }} onOpen={item => {
+        const file = { id: item.key, name: item.name };
+        const result = resolveFile(file);
+        if ("error" in result) { setOpenError(fileOpenMessage(result.error, t)); return; }
+        setOpenError(undefined);
+        setPicker(null);
+        if (result.program !== "text") { open(result.path); return; }
+        const request = { file, navigateTo: result.path };
+        if (dirty) setPending(request);
+        else openDocument(request);
+      }} /> : null}
+    <RumahlDialog open={!!pending} onClose={cancelOpen} title={t("editor.discard")}
+      description={t("editor.discardHelp")} application={t("editor.title")} destructive
+      confirmLabel={t("files.open")} cancelLabel={t("editor.keepEditing")}
+      onConfirm={() => { if (pending) openDocument(pending); }} />
     <RumahlDialog open={reloadConfirm} onClose={() => setReloadConfirm(false)}
       title={t("editor.reloadConfirm")} description={t("editor.reloadConfirmHelp")} application={t("editor.title")}
       confirmLabel={t("editor.reload")} cancelLabel={t("editor.keepEditing")} destructive

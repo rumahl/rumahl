@@ -6,7 +6,10 @@ const state = vi.hoisted(() => ({
   request: vi.fn()
 }));
 
-vi.mock("../../shell/desktop-files", () => ({ ensureDesktopFolder: state.ensureDesktopFolder }));
+vi.mock("../../shell/desktop-files", async importOriginal => ({
+  ...await importOriginal<typeof import("../../shell/desktop-files")>(),
+  ensureDesktopFolder: state.ensureDesktopFolder
+}));
 const fs = vi.hoisted(() => ({
   createHostEntry: vi.fn(async () => {}),
   removeHostEntry: vi.fn(async () => {}),
