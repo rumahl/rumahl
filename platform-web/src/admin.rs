@@ -337,7 +337,7 @@ async fn create(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    match tokio::task::spawn_blocking(move || {
+    match crate::browser_auth::password_work(&state, move || {
         admin.create_user(
             actor,
             &input.username,
@@ -350,7 +350,7 @@ async fn create(
     {
         Ok(Ok(user)) => json(user),
         Ok(Err(error_value)) => admin_error(error_value),
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Err(status) => error(status),
     }
 }
 
@@ -446,12 +446,14 @@ async fn password(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    match tokio::task::spawn_blocking(move || admin.reset_password(actor, user_id, input.password))
-        .await
+    match crate::browser_auth::password_work(&state, move || {
+        admin.reset_password(actor, user_id, input.password)
+    })
+    .await
     {
         Ok(Ok(())) => json(serde_json::json!({ "ok": true })),
         Ok(Err(error_value)) => admin_error(error_value),
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Err(status) => error(status),
     }
 }
 

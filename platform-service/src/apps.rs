@@ -454,8 +454,8 @@ impl PersistentApps {
 }
 
 /// Measures the bytes below one app's data directory without following
-/// symlinks. The walk is bounded; a tree larger than the bound reports at
-/// least what was seen rather than stalling the request.
+/// symlinks. The walk is bounded; an incomplete measurement is an error so a
+/// large or unreadable tree cannot be mistaken for an app below quota.
 pub(crate) fn app_storage_usage_at(root: &Path, app_id: &str) -> Result<u64, AppAccessError> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
     let root_fd = open(root, flags, Mode::empty()).map_err(|_| AppAccessError::Denied)?;
@@ -463,33 +463,36 @@ pub(crate) fn app_storage_usage_at(root: &Path, app_id: &str) -> Result<u64, App
         openat(&root_fd, app_id, flags, Mode::empty()).map_err(|_| AppAccessError::Denied)?;
     let mut total = 0_u64;
     let mut seen = 0_usize;
-    fn walk(fd: &rustix::fd::OwnedFd, depth: usize, total: &mut u64, seen: &mut usize) {
-        if depth > MAX_USAGE_DEPTH || *seen > MAX_USAGE_INODES {
-            return;
+    fn walk(
+        fd: &rustix::fd::OwnedFd,
+        depth: usize,
+        total: &mut u64,
+        seen: &mut usize,
+    ) -> Result<(), AppAccessError> {
+        if depth > MAX_USAGE_DEPTH {
+            return Err(AppAccessError::Unavailable);
         }
-        let Ok(entries) = Dir::read_from(fd) else {
-            return;
-        };
+        let entries = Dir::read_from(fd).map_err(|_| AppAccessError::Unavailable)?;
         for entry in entries {
-            let Ok(entry) = entry else { continue };
-            if *seen > MAX_USAGE_INODES {
-                return;
-            }
-            *seen += 1;
+            let entry = entry.map_err(|_| AppAccessError::Unavailable)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == "." || name == ".." {
                 continue;
             }
+            if *seen >= MAX_USAGE_INODES {
+                return Err(AppAccessError::Unavailable);
+            }
+            *seen += 1;
             match entry.file_type() {
                 FileType::Directory => {
-                    if let Ok(child) = openat(
+                    let child = openat(
                         fd,
                         name.as_str(),
                         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY,
                         Mode::empty(),
-                    ) {
-                        walk(&child, depth + 1, total, seen);
-                    }
+                    )
+                    .map_err(|_| AppAccessError::Unavailable)?;
+                    walk(&child, depth + 1, total, seen)?;
                 }
                 FileType::RegularFile => {
                     let child = openat(
@@ -498,18 +501,20 @@ pub(crate) fn app_storage_usage_at(root: &Path, app_id: &str) -> Result<u64, App
                         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
                         Mode::empty(),
                     );
-                    let Ok(child) = child else { continue };
-                    let Ok(stat) = fstat(&child) else { continue };
-                    if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
-                        *total =
-                            total.saturating_add(u64::try_from(stat.st_size.max(0)).unwrap_or(0));
+                    let child = child.map_err(|_| AppAccessError::Unavailable)?;
+                    let stat = fstat(&child).map_err(|_| AppAccessError::Unavailable)?;
+                    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                        return Err(AppAccessError::Unavailable);
                     }
+                    *total = total.saturating_add(u64::try_from(stat.st_size.max(0)).unwrap_or(0));
                 }
+                FileType::Unknown => return Err(AppAccessError::Unavailable),
                 _ => {}
             }
         }
+        Ok(())
     }
-    walk(&directory, 0, &mut total, &mut seen);
+    walk(&directory, 0, &mut total, &mut seen)?;
     Ok(total)
 }
 
@@ -1068,6 +1073,18 @@ mod tests {
         assert_eq!(used, 5 + 8);
         // Unknown installations are not measurements.
         assert!(app_storage_usage_at(temp.path(), "com.rumahl.unknown").is_err());
+    }
+
+    #[test]
+    fn rejects_a_storage_tree_too_deep_to_measure() {
+        let temp = setup();
+        let mut path = temp.path().join("com.rumahl.notes");
+        for _ in 0..=MAX_USAGE_DEPTH {
+            path = path.join("nested");
+            std::fs::create_dir(&path).unwrap();
+        }
+        std::fs::write(path.join("hidden.bin"), vec![0_u8; 4096]).unwrap();
+        assert!(app_storage_usage_at(temp.path(), "com.rumahl.notes").is_err());
     }
 
     #[test]

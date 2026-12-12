@@ -5,7 +5,7 @@
 //! account password (re-authentication); lowering it or removing an override
 //! does not. The JSON body is an allow-listed, bounded field set.
 use crate::{
-    GatewayState, ShellBackendError,
+    GatewayState,
     preferences::{error, profile, user},
     server::secure_headers,
 };
@@ -19,7 +19,6 @@ use axum::{
 };
 use rumahl_core::{OsMode, OsModeSettings, OsModeStoreError, PreferenceScope, UserId};
 use std::{collections::HashMap, sync::Arc};
-use zeroize::Zeroizing;
 
 const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -158,24 +157,14 @@ async fn save(
         return error(StatusCode::BAD_REQUEST);
     }
     if raising {
-        let Some(sessions) = state.browser_sessions.clone() else {
-            return error(StatusCode::SERVICE_UNAVAILABLE);
-        };
         let Some(password) = value["password"].as_str() else {
             return error(StatusCode::BAD_REQUEST);
         };
         if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
             return error(StatusCode::BAD_REQUEST);
         }
-        let mut password = Zeroizing::new(password.to_owned());
-        let verified = tokio::task::spawn_blocking(move || {
-            sessions.reauthenticate(user, std::mem::take(&mut *password))
-        })
-        .await;
-        match verified {
-            Ok(Ok(())) => {}
-            Ok(Err(ShellBackendError::Unauthorized)) => return error(StatusCode::FORBIDDEN),
-            _ => return error(StatusCode::SERVICE_UNAVAILABLE),
+        if let Err(status) = crate::browser_auth::reauthenticate(&state, user, password).await {
+            return error(status);
         }
     }
 

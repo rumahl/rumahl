@@ -109,6 +109,7 @@ pub enum DockerRuntimeTargetError<E> {
         actual: u32,
     },
     RuntimeRootPermissions(u32),
+    InvalidNetworkIsolation,
     Namespace(io::Error),
     NamespaceIsNotDirectory,
     NamespaceOwnerMismatch {
@@ -367,6 +368,24 @@ where
                 self.config.network.as_str(),
             ],
         )?;
+        // `none` has no network interface. Every named app network must be an
+        // internal bridge with peer traffic disabled, including networks left
+        // over from an older image or recreated by an operator.
+        if self.config.network != "none" {
+            let properties = self.run_checked(
+                "network isolation probe",
+                [
+                    "network",
+                    "inspect",
+                    "--format",
+                    "{{.Driver}}|{{.Internal}}|{{index .Options \"com.docker.network.bridge.enable_icc\"}}",
+                    self.config.network.as_str(),
+                ],
+            )?;
+            if properties != "bridge|true|false" {
+                return Err(DockerRuntimeTargetError::InvalidNetworkIsolation);
+            }
+        }
         Ok(())
     }
 
@@ -722,6 +741,11 @@ where
             "--read-only".to_owned(),
             "--network".to_owned(),
             self.config.network.clone(),
+            // A custom resolver keeps older Moby releases from forwarding
+            // DNS queries from an internal network through the host resolver.
+            // Apps use the platform's broker for external HTTP(S) requests.
+            "--dns".to_owned(),
+            "127.0.0.1".to_owned(),
             "--cap-drop".to_owned(),
             "ALL".to_owned(),
             "--security-opt".to_owned(),
@@ -1087,6 +1111,12 @@ where
                     "runtime root permissions {mode:o} allow non-owner writes"
                 )
             }
+            Self::InvalidNetworkIsolation => {
+                write!(
+                    f,
+                    "app Docker network must be internal with inter-container communication disabled"
+                )
+            }
             Self::Namespace(_) => write!(f, "runtime namespace operation failed"),
             Self::NamespaceIsNotDirectory => {
                 write!(f, "runtime namespace is not a non-symlink directory")
@@ -1330,6 +1360,34 @@ mod tests {
             .unwrap_err(),
             DockerRuntimeTargetConfigError::InvalidNetwork
         );
+    }
+
+    #[test]
+    fn probe_rejects_an_existing_network_that_bypasses_the_app_broker() {
+        let _spawn_guard = crate::test_support::process_spawn_guard();
+        let root = unique_test_root('n');
+        let executable = root.join("docker");
+        fs::write(
+            &executable,
+            "#!/bin/sh\nroot=${0%/*}\ncase \"$*\" in\n  'version --format {{.Server.Version}}') echo 28.0 ;;\n  'network inspect --format {{.Id}} rumahl-apps') echo test-network ;;\n  'network inspect --format '* ) IFS= read -r properties < \"$root/properties\"; printf '%s\\n' \"$properties\" ;;\n  *) exit 1 ;;\nesac\n",
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let target = DockerRuntimeTarget::new(
+            DockerRuntimeTargetConfig::new(&executable, &root, "rumahl-apps", "system").unwrap(),
+            UnusedImageResolver,
+        );
+
+        // A preexisting, default bridge must not silently open direct app
+        // traffic or bypass the HTTP(S) network broker.
+        fs::write(root.join("properties"), "bridge|false|<no value>\n").unwrap();
+        assert!(matches!(
+            target.probe(),
+            Err(DockerRuntimeTargetError::InvalidNetworkIsolation)
+        ));
+        fs::write(root.join("properties"), "bridge|true|false\n").unwrap();
+        assert!(target.probe().is_ok());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

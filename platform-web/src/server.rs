@@ -313,7 +313,11 @@ pub fn router(state: GatewayState) -> Router {
         .route("/api/v1/recovery/self-heal", post(recovery_self_heal))
         .route(
             "/api/v1/shell/report",
-            post(shell_report).layer(axum::extract::DefaultBodyLimit::max(4096)),
+            post(shell_report)
+                .layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(4096))
+                .layer(axum::Extension(Arc::new(
+                    crate::repair_limiter::RepairLimiter::default(),
+                ))),
         )
         .merge(oidc::routes())
         .merge(crate::preferences::routes())
@@ -2394,15 +2398,12 @@ async fn recovery_quarantine(
     let Some(disabled) = value.get("disabled").and_then(serde_json::Value::as_bool) else {
         return error(StatusCode::BAD_REQUEST);
     };
-    let mut settings = crate::recovery_settings::load(state.state_dir.as_deref());
-    settings.disabled_apps.retain(|entry| entry != &app_id);
-    if disabled {
-        settings.disabled_apps.push(app_id.clone());
-        if settings.disabled_apps.len() > 64 {
-            settings.disabled_apps.remove(0);
-        }
-    }
-    if !crate::recovery_settings::save(state.state_dir.as_deref(), &settings) {
+    let target = app_id.clone();
+    if !crate::recovery_settings::update(state.state_dir.as_deref(), move |settings| {
+        settings.set_disabled(target, disabled)
+    })
+    .await
+    {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     }
     if disabled
@@ -2414,7 +2415,7 @@ async fn recovery_quarantine(
         && let Some(apps) = state.apps.clone()
     {
         let audit_id = app_id.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let stopped = tokio::task::spawn_blocking(move || {
             apps.runtime(
                 identity,
                 &app_id,
@@ -2427,7 +2428,11 @@ async fn recovery_quarantine(
             &state,
             rumahl_core::AuditActor::Os,
             rumahl_core::AuditAction::AppRuntimeStopped,
-            rumahl_core::AuditOutcome::Success,
+            if matches!(stopped, Ok(Ok(_))) {
+                rumahl_core::AuditOutcome::Success
+            } else {
+                rumahl_core::AuditOutcome::Failure
+            },
             Some(audit_id.as_str()),
         );
     }
@@ -2551,11 +2556,27 @@ async fn recovery_settings_put(
         Ok(identity) => identity,
         Err(response) => return response,
     };
-    let Ok(settings) = serde_json::from_slice::<crate::recovery_settings::RecoverySettings>(&body)
-    else {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct RepairPreference {
+        auto_repair: bool,
+        // Older clients echoed the entire settings document.
+        #[serde(rename = "safeMode")]
+        _safe_mode: Option<bool>,
+        #[serde(rename = "disabledApps")]
+        _disabled_apps: Option<Vec<String>>,
+    }
+    let Ok(settings) = serde_json::from_slice::<RepairPreference>(&body) else {
         return error(StatusCode::BAD_REQUEST);
     };
-    if !crate::recovery_settings::save(state.state_dir.as_deref(), &settings) {
+    // Quarantine and boot mode have separate operations. A stale copy from
+    // the settings page must never undo a quarantine or change the boot mode.
+    if !crate::recovery_settings::update(state.state_dir.as_deref(), move |current| {
+        current.auto_repair = settings.auto_repair;
+        Ok(())
+    })
+    .await
+    {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     }
     record_audit(
@@ -2968,6 +2989,7 @@ async fn recovery_self_heal(
 /// unresponsiveness, stops). The record lands in the central audit log.
 async fn shell_report(
     State(state): State<Arc<GatewayState>>,
+    axum::Extension(repairs): axum::Extension<Arc<crate::repair_limiter::RepairLimiter>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -3053,30 +3075,48 @@ async fn shell_report(
     );
     // Self-healing: a crashed or unresponsive app runtime is restarted for the
     // user, and the recovery is recorded as a rumahl OS action.
-    let auto_repair_settings = crate::recovery_settings::load(state.state_dir.as_deref());
     if matches!(
         action,
         rumahl_core::AuditAction::AppCrashed | rumahl_core::AuditAction::AppUnresponsive
-    ) && auto_repair_settings.auto_repair
-        && !auto_repair_settings.safe_mode
-        && !crate::recovery_settings::is_disabled(&auto_repair_settings, &app_id)
-        && let Some(installation_id) = value
-            .get("installationId")
-            .and_then(|v| v.as_str())
-            .filter(|value| !value.is_empty() && value.len() <= 200)
-            .map(str::to_owned)
+    ) && let Some(installation_id) = value
+        .get("installationId")
+        .and_then(|v| v.as_str())
+        .filter(|value| !value.is_empty() && value.len() <= 200)
+        .map(str::to_owned)
         && let Some(apps) = state.apps.clone()
+        && let Ok(id) = InstallationId::parse(&installation_id)
+        && let Some(mut repair) = repairs.begin(id)
     {
         let user = identity.user_id;
         let session = identity.session_id;
         let audit_id = app_id.clone();
+        let directory = state.state_dir.clone();
         let recovered = tokio::task::spawn_blocking(move || {
-            apps.runtime(
+            let allowed = || {
+                let settings = crate::recovery_settings::load(directory.as_deref());
+                settings.auto_repair
+                    && !settings.safe_mode
+                    && !crate::recovery_settings::is_disabled(&settings, &app_id)
+            };
+            if !allowed() {
+                repair.denied();
+                return Ok(None);
+            }
+            if let Err(err) = apps.runtime(
                 identity,
                 &app_id,
                 &installation_id,
                 crate::RuntimeAction::Stop,
-            )?;
+            ) {
+                if matches!(err, crate::AppAccessError::Denied) {
+                    repair.denied();
+                }
+                return Err(err);
+            }
+            // A quarantine may have been set while the runtime was stopping.
+            if !allowed() {
+                return Ok(None);
+            }
             apps.runtime(
                 ShellIdentity {
                     user_id: user,
@@ -3086,10 +3126,16 @@ async fn shell_report(
                 &installation_id,
                 crate::RuntimeAction::Start,
             )
+            .map(Some)
         })
         .await;
         let (heal_action, heal_outcome) = match recovered {
-            Ok(Ok(_)) => (
+            Ok(Ok(None)) => {
+                let mut response = StatusCode::NO_CONTENT.into_response();
+                secure_headers(&mut response);
+                return response;
+            }
+            Ok(Ok(Some(crate::RuntimeState::Running))) => (
                 rumahl_core::AuditAction::ServiceRecovered,
                 rumahl_core::AuditOutcome::Success,
             ),
@@ -3376,9 +3422,28 @@ mod tests {
         }
     }
 
-    struct TestApps(InstallationId);
+    type RuntimeLog = Arc<std::sync::Mutex<Vec<&'static str>>>;
+    struct TestApps(InstallationId, RuntimeLog);
 
     impl crate::AppProvider for TestApps {
+        fn start_runtime(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+        ) -> Result<crate::RuntimeState, crate::AppAccessError> {
+            self.1.lock().unwrap().push("start");
+            Ok(crate::RuntimeState::Running)
+        }
+
+        fn stop_runtime(
+            &self,
+            _: ShellIdentity,
+            _: InstallationId,
+        ) -> Result<crate::RuntimeState, crate::AppAccessError> {
+            self.1.lock().unwrap().push("stop");
+            Ok(crate::RuntimeState::Stopped)
+        }
+
         fn catalog(
             &self,
             _: ShellIdentity,
@@ -3443,9 +3508,16 @@ mod tests {
     }
 
     fn surface_state(safe_mode: bool) -> (GatewayState, InstallationId, tempfile::TempDir) {
+        runtime_state(safe_mode, RuntimeLog::default())
+    }
+
+    fn runtime_state(
+        safe_mode: bool,
+        log: RuntimeLog,
+    ) -> (GatewayState, InstallationId, tempfile::TempDir) {
         let installation = InstallationId::new();
         let access = crate::AppAccess::new(
-            Arc::new(TestApps(installation)),
+            Arc::new(TestApps(installation, log)),
             &Url::parse("https://rumahl.dev").unwrap(),
             &[Url::parse("https://rumahl.dev").unwrap()],
             &["apps.rumahl.dev".to_owned()],
@@ -4032,16 +4104,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeated_crash_reports_restart_once_and_respect_recovery_settings() {
+        let log = RuntimeLog::default();
+        let (gateway, installation, directory) = runtime_state(false, log.clone());
+        let app = router(gateway);
+        let report = |event: &str| {
+            Request::builder().method("POST").uri("/api/v1/shell/report")
+                .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+                .header(ORIGIN, "https://rumahl.dev")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::json!({
+                    "appId": "com.rumahl.weather", "installationId": installation.to_string(), "event": event
+                }).to_string())).unwrap()
+        };
+        let path = directory.path().join("recovery-settings.json");
+        for data in [
+            r#"{"safeMode":true}"#,
+            r#"{"autoRepair":false}"#,
+            r#"{"disabledApps":["com.rumahl.weather"]}"#,
+            "{",
+        ] {
+            std::fs::write(&path, data).unwrap();
+            let response = app.clone().oneshot(report("crashed")).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            assert!(log.lock().unwrap().is_empty());
+        }
+        std::fs::write(&path, "{}").unwrap();
+        for event in ["crashed", "unresponsive", "crashed"] {
+            let response = app.clone().oneshot(report(event)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(*log.lock().unwrap(), ["stop", "start"]);
+    }
+
+    #[tokio::test]
+    async fn editing_auto_repair_preserves_boot_mode_and_quarantine() {
+        let (gateway, _, directory) = surface_state(true);
+        let state = Some(directory.path());
+        assert!(
+            crate::recovery_settings::update(state, |s| s.set_disabled("notes".into(), true)).await
+        );
+        let app = router(gateway);
+        for (body, expected) in [
+            (r#"{"safeMode":false}"#, StatusCode::BAD_REQUEST),
+            (
+                r#"{"safeMode":false,"autoRepair":false,"disabledApps":[]}"#,
+                StatusCode::NO_CONTENT,
+            ),
+        ] {
+            let request = Request::builder()
+                .method("PUT")
+                .uri("/api/v1/recovery/settings")
+                .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+                .header(ORIGIN, "https://rumahl.dev")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            assert_eq!(
+                app.clone().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
+        let settings = crate::recovery_settings::load(state);
+        assert!(!settings.auto_repair);
+        assert!(settings.safe_mode);
+        assert_eq!(settings.disabled_apps, ["notes"]);
+    }
+
+    #[tokio::test]
     async fn safe_mode_rejects_restarts_before_touching_runtime() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(crate::recovery_settings::save(
-            Some(directory.path()),
-            &crate::recovery_settings::RecoverySettings {
-                auto_repair: true,
-                safe_mode: true,
-                disabled_apps: Vec::new(),
-            },
-        ));
+        assert!(
+            crate::recovery_settings::update(Some(directory.path()), |s| {
+                s.safe_mode = true;
+                Ok(())
+            })
+            .await
+        );
         let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
         gateway.state_dir = Some(directory.path().to_path_buf());
         let app = router(gateway);

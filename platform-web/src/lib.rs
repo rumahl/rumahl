@@ -21,6 +21,7 @@ pub use sensors::{
 };
 
 mod recovery_settings;
+mod repair_limiter;
 pub use recovery_settings::RecoverySettings;
 
 mod theme_policy;
