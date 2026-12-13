@@ -19,18 +19,31 @@ describe("launcher shell", () => {
     expect(document.querySelector(".springboard-cell.is-selected")).toBeNull();
   });
 
+  test("a single mouse click selects an app and a double click opens it", async () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const files = await screen.findByRole("link", { name: "Files" });
+    fireEvent.click(files, { detail: 1 });
+    expect(files.closest("[data-grid-id]")).toHaveClass("is-selected");
+    expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
+    fireEvent.click(files, { detail: 2 });
+    expect(await screen.findByRole("region", { name: "Files" })).toBeInTheDocument();
+  });
+
   test("shows a greeting and the app grid", async () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     expect(await screen.findByRole("searchbox")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: /Files/ })).toBeInTheDocument();
   });
 
-  test("shows workspace folders and opens them", async () => {
+  test("shows workspace folders and opens them on a double click", async () => {
     localStorage.setItem("rumahl.demo.workspace", JSON.stringify({ version: 1, windows: [], folders: [{ id: "tools", name: "Tools", apps: ["files"] }] }));
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
-    await screen.findByRole("button", { name: "Tools" });
+    const tools = await screen.findByRole("button", { name: "Tools" });
     expect(screen.queryByRole("link", { name: "Files" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    fireEvent.click(tools, { detail: 1 });
+    expect(tools.closest("[data-grid-id]")).toHaveClass("is-selected");
+    expect(screen.queryByRole("dialog", { name: "Tools" })).toBeNull();
+    fireEvent.click(tools, { detail: 2 });
     const dialog = await screen.findByRole("dialog", { name: "Tools" });
     expect(within(dialog).getByRole("link", { name: "Files" })).toBeInTheDocument();
   });

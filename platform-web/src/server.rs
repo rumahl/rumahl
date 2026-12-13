@@ -3591,6 +3591,81 @@ mod tests {
             .unwrap()
     }
 
+    type SavedProfile = (String, String, Option<Vec<u8>>);
+
+    struct TestSessions(std::sync::Mutex<Option<SavedProfile>>);
+
+    impl crate::BrowserSessions for TestSessions {
+        fn profile(&self, _user: UserId) -> Result<crate::BrowserProfile, ShellBackendError> {
+            Ok(crate::BrowserProfile {
+                display_name: "Example User".to_owned(),
+                locale: Some("en-US".to_owned()),
+                avatar_png: None,
+            })
+        }
+
+        fn save_profile(
+            &self,
+            _user: UserId,
+            name: &str,
+            locale: &str,
+            avatar: Option<&[u8]>,
+        ) -> Result<(), ShellBackendError> {
+            *self.0.lock().unwrap() = Some((
+                name.to_owned(),
+                locale.to_owned(),
+                avatar.map(<[u8]>::to_vec),
+            ));
+            Ok(())
+        }
+
+        fn login(
+            &self,
+            _username: &str,
+            _password: String,
+        ) -> Result<Zeroizing<String>, ShellBackendError> {
+            Err(ShellBackendError::Unavailable)
+        }
+
+        fn reauthenticate(
+            &self,
+            _user_id: UserId,
+            _password: String,
+        ) -> Result<(), ShellBackendError> {
+            Err(ShellBackendError::Unavailable)
+        }
+
+        fn logout(&self, _credential: &str) -> Result<(), ShellBackendError> {
+            Err(ShellBackendError::Unavailable)
+        }
+    }
+
+    fn profile_state(sessions: Option<Arc<TestSessions>>) -> (GatewayState, UserId) {
+        let owner = UserId::new();
+        let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
+        gateway.backend = Arc::new(TestBackend {
+            identity: ShellIdentity {
+                user_id: owner,
+                session_id: SessionId::new(),
+            },
+            available: true,
+        });
+        gateway.browser_sessions =
+            sessions.map(|sessions| sessions as Arc<dyn crate::BrowserSessions>);
+        (gateway, owner)
+    }
+
+    fn profile_request(method: &str, body: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri("/api/v1/shell/profile")
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn surface_frame_requires_origin_cookie_and_a_declared_surface() {
         let (state, installation, _directory) = surface_state(false);
@@ -4310,5 +4385,172 @@ mod tests {
         ] {
             assert!(safe_frame_url(&shell, url).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn profile_route_reads_and_validates_editable_presentation() {
+        use base64::engine::general_purpose::STANDARD;
+        let avatar = {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x80\0\0\0\x80".to_vec();
+            png.extend_from_slice(&[0; 16]);
+            png.extend_from_slice(b"\0\0\0\0IEND\xaeB\x60\x82");
+            base64::Engine::encode(&STANDARD, &png)
+        };
+
+        let sessions = Arc::new(TestSessions(std::sync::Mutex::new(None)));
+        let (gateway, owner) = profile_state(Some(sessions.clone()));
+        let app = router(gateway);
+
+        let anonymous = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/shell/profile")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let loaded = app
+            .clone()
+            .oneshot(profile_request("GET", ""))
+            .await
+            .unwrap();
+        assert_eq!(loaded.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(loaded.into_body(), 4096)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["ownerId"], owner.to_string());
+        assert_eq!(value["displayName"], "Example User");
+        assert_eq!(value["locale"], "en-US");
+        assert_eq!(value["avatar"], "");
+
+        let valid = serde_json::json!({
+            "ownerId": owner.to_string(),
+            "displayName": "  Alicia  ",
+            "locale": "de-DE",
+            "avatar": avatar
+        })
+        .to_string();
+        assert_eq!(
+            app.clone()
+                .oneshot(profile_request("PUT", &valid))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let (name, locale, saved) = sessions.0.lock().unwrap().clone().unwrap();
+        assert_eq!(name, "Alicia");
+        assert_eq!(locale, "de-DE");
+        assert_eq!(
+            saved.as_deref(),
+            Some(
+                base64::Engine::decode(&STANDARD, &avatar)
+                    .unwrap()
+                    .as_slice()
+            )
+        );
+
+        for (mutation, expected) in [
+            (
+                serde_json::json!({"ownerId": "someone-else"}),
+                StatusCode::CONFLICT,
+            ),
+            (
+                serde_json::json!({"locale": "fr-FR"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                serde_json::json!({"avatar": "not-an-image"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                serde_json::json!({"role": "owner"}),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let mut body = serde_json::json!({
+                "ownerId": owner.to_string(),
+                "displayName": "Alicia",
+                "locale": "en-US",
+                "avatar": ""
+            });
+            let object = body.as_object_mut().unwrap();
+            for (key, value) in mutation.as_object().unwrap() {
+                object.insert(key.clone(), value.clone());
+            }
+            assert_eq!(
+                app.clone()
+                    .oneshot(profile_request("PUT", &body.to_string()))
+                    .await
+                    .unwrap()
+                    .status(),
+                expected
+            );
+        }
+
+        let wrong_type = Request::builder()
+            .method("PUT")
+            .uri("/api/v1/shell/profile")
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "text/plain")
+            .body(Body::from(valid))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(wrong_type).await.unwrap().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let foreign = Request::builder()
+            .method("PUT")
+            .uri("/api/v1/shell/profile")
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+            .header(ORIGIN, "https://attacker.example")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "ownerId": owner.to_string(),
+                    "displayName": "Alicia",
+                    "locale": "en-US",
+                    "avatar": ""
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(foreign).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let (without_sessions, other_owner) = profile_state(None);
+        let app = router(without_sessions);
+        assert_eq!(
+            app.clone()
+                .oneshot(profile_request("GET", ""))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let other_valid = serde_json::json!({
+            "ownerId": other_owner.to_string(),
+            "displayName": "Alicia",
+            "locale": "en-US",
+            "avatar": ""
+        })
+        .to_string();
+        assert_eq!(
+            app.clone()
+                .oneshot(profile_request("PUT", &other_valid))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 }

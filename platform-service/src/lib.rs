@@ -969,3 +969,39 @@ mod surface_tests {
         assert_eq!(json["entrypoint"], "main");
     }
 }
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use rumahl_core::AccountState;
+
+    #[test]
+    fn browser_sessions_store_presentation_for_the_owner_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let sessions =
+            LocalBrowserSessions::open(&directory.path().join("accounts.sqlite")).unwrap();
+        let mut state = AccountState::new();
+        let alice = state.create_account("alice", "Alice").unwrap();
+        let bob = state.create_account("bob", "Bob").unwrap();
+        sessions.accounts.store(&state).unwrap();
+
+        sessions
+            .save_profile(alice, "Alicia", "de-DE", Some(&[1, 2, 3]))
+            .unwrap();
+        assert_eq!(
+            sessions.accounts.profile_locale(alice).unwrap().as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(sessions.accounts.profile_locale(bob).unwrap(), None);
+        let profile = sessions.profile(alice).unwrap();
+        assert_eq!(profile.display_name, "Alicia");
+        assert_eq!(profile.locale.as_deref(), Some("de-DE"));
+        assert_eq!(profile.avatar_png.as_deref(), Some(&[1, 2, 3][..]));
+
+        let other = sessions.profile(bob).unwrap();
+        assert_eq!(other.display_name, "Bob");
+        assert_eq!(other.locale, None);
+        assert_eq!(other.avatar_png, None);
+        assert!(sessions.save_profile(alice, " ", "en-US", None).is_err());
+    }
+}
