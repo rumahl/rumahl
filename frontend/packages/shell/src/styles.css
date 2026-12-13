@@ -1541,3 +1541,9 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+/* Open apps show the window menu on hover; never fall back to the old
+   aria-label tooltip, which is the browser/native white label. */
+.os-dock .dock-item:not([data-dock-label])::after {
+  content: none;
+}

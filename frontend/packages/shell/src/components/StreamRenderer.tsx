@@ -7,6 +7,7 @@ import {
   fetchStreamWindows,
   grantStreamSession,
   parseStreamWindowEventsPayload,
+  sendStreamWindowAction,
   StreamSessionGoneError,
   streamFramePath,
   streamIntentPath,
@@ -94,7 +95,7 @@ function waitForStreamClaim(key: string, waiter: () => void): () => void {
   };
 }
 
-export function StreamRenderer({ id, title, request, appId, runtime, guestChrome = false, windowBridge = false, display = 0, onRelaunch }: {
+export function StreamRenderer({ id, title, request, appId, runtime, guestChrome = false, windowBridge = false, display = 0, onRelaunch, loadingIcon }: {
   id: string;
   title: string;
   request: ShellRequest | undefined;
@@ -110,6 +111,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   display?: number;
   /** Ask the app host to start a fresh session for a stale window. */
   onRelaunch?: (() => void) | undefined;
+  loadingIcon?: ReactNode;
 }) {
   const { t } = useI18n();
   const connectingLabel = runtime === "container"
@@ -138,6 +140,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   // Decoded pixels, not the transport handshake: a socket opens well before the
   // engine paints its first Chrome frame, and a black stage is not "live".
   const [framePainted, setFramePainted] = useState(false);
+  const [firstFrameTimedOut, setFirstFrameTimedOut] = useState(false);
   const [connectionNotice, setConnectionNotice] = useState<"connected" | "reconnecting" | null>(null);
   const everLiveRef = useRef(false);
   const connectionNoticeTimerRef = useRef<number | null>(null);
@@ -174,14 +177,25 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   const shellWindow = shell?.state.windows.find((window) => window.id === windowId)
     ?? shell?.state.windows.find((window) =>
       streamWindowMatches(window, id, windowLocation, appId));
+  const [guestWindows, setGuestWindows] = useState<readonly StreamWindowInfo[]>([]);
+  // Bring the guest toplevel up once the session is live. Without it the first
+  // click on the guest's own titlebar can be spent focusing the guest window,
+  // which made the maximize control look unresponsive on the first press.
+  const guestFocusRef = useRef(false);
   // The primary window's chrome is the app's own. A companion is frameless only
   // when its guest toplevel draws client-side decorations (Chrome); a utility
   // toplevel such as DevTools gets the native rumahl titlebar and its buttons.
-  const windowChrome = display > 0 ? shellWindow?.frameless === true : guestChrome;
+  // The guest's reported decoration mode wins for the primary window too: an
+  // XWayland toplevel has server-side decorations, and app-only capture never
+  // includes them, so hiding the Shell titlebar would leave no controls at all.
+  const primaryGuest = guestWindows.find((guest) => guest.display === display);
+  const windowChrome = display > 0
+    ? shellWindow?.frameless === true
+    : guestChrome && primaryGuest?.csd === true;
+  const guestChromeVisible = windowChrome && (display > 0 || framePainted || everLiveRef.current);
   const fullscreen = shellWindow ? shellWindow.fullscreen === true : domFullscreen;
   const shellWindowRef = useRef(shellWindow);
   shellWindowRef.current = shellWindow;
-  const [guestWindows, setGuestWindows] = useState<readonly StreamWindowInfo[]>([]);
   const dialogRectRef = useRef<{
     rect: { x: number; y: number; width: number; height: number };
     placement: "floating" | "maximized" | "left" | "right";
@@ -205,6 +219,22 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const claimKey = `${id}:${display}`;
   const active = claim?.id === claimKey;
+
+  useEffect(() => {
+    if (guestFocusRef.current || !active || !windowBridge) return;
+    const request = requestRef.current;
+    const guest = guestWindows.find((item) => item.display === display);
+    if (!request || !guest) return;
+    guestFocusRef.current = true;
+    void sendStreamWindowAction(request, id, "focus", guest.id).catch(() => { guestFocusRef.current = false; });
+  }, [active, display, guestWindows, id, windowBridge]);
+
+  useEffect(() => {
+    setFirstFrameTimedOut(false);
+    if (!active || !frameUrl || framePainted || everLiveRef.current) return;
+    const timer = window.setTimeout(() => setFirstFrameTimedOut(true), 45_000);
+    return () => window.clearTimeout(timer);
+  }, [active, frameUrl, framePainted, generation]);
 
   useEffect(() => {
     const token = Symbol();
@@ -691,7 +721,9 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
           window.clearInterval(timer);
           const shell = shellRef.current;
           const windowId = shellWindowRef.current?.id;
-          if (shell && windowId) {
+          if (!everLiveRef.current && onRelaunch) {
+            setConnection("lost");
+          } else if (shell && windowId) {
             shell.dispatch({ type: "close-window", id: windowId });
             shell.open("/");
           }
@@ -704,19 +736,18 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [active, hasRequest, id]);
+  }, [active, hasRequest, id, onRelaunch]);
 
-  // Guest-owned chrome: the guest compositor draws the titlebar, so the Shell
-  // hides its own and applies the gesture events it receives.
+  // Keep the host frame usable until the guest can draw its own controls.
   useEffect(() => {
     const shell = shellRef.current;
     const windowId = shellWindowRef.current?.id;
     if (!shell || !windowId) return;
-    shell.dispatch({ type: "set-window-chrome", id: windowId, frameless: windowChrome });
+    shell.dispatch({ type: "set-window-chrome", id: windowId, frameless: guestChromeVisible });
     // No reset on unmount: the next stream content (or the closing OS window)
     // owns the flag. A transient unmount during a snapshot renewal must not
     // put a host titlebar back over a guest that draws its own buttons.
-  }, [windowChrome, shellWindow?.id]);
+  }, [guestChromeVisible, shellWindow?.id]);
 
   useEffect(() => {
     if (!windowMenu) return;
@@ -739,6 +770,14 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     const doc = frameRef.current?.contentDocument;
     if (!doc) return;
     const down = (event: PointerEvent) => {
+      // A click inside the stream is outside every Shell titlebar menu. The
+      // event never bubbles out of the iframe, so ask the parent window to
+      // dismiss an open window-state menu explicitly.
+      try {
+        frameRef.current?.contentWindow?.parent?.dispatchEvent(new CustomEvent("rumahl:dismiss-window-menus"));
+      } catch {
+        // A cross-origin frame cannot reach the parent; no shell menu to close.
+      }
       pointerDownRef.current = { screenX: event.screenX, screenY: event.screenY };
       pointerLastRef.current = { screenX: event.screenX, screenY: event.screenY };
       // Clicks inside the iframe do not bubble to the window section, so the
@@ -908,8 +947,27 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     const apply = (event: StreamWindowEvent) => {
       if (event.kind === "window_menu" && event.x !== undefined && event.y !== undefined) {
         // The guest intercepts its own maximize/state control and reports the
-        // normalized position. Show the host menu over the stream at that
-        // point, including for guest-chrome apps such as Chrome and Edge.
+        // normalized position. A browser's native middle control is its
+        // maximize button, so toggle the OS window directly on the first
+        // press. Other guest topbars still get the full state menu here.
+        if (/chrome|chromium|edge|brave/i.test(appId ?? "")) {
+          const shell = shellRef.current;
+          const window = shellWindowRef.current;
+          if (shell && window) {
+            setWindowMenu(null);
+            if (window.fullscreen) {
+              shell.dispatch({ type: "set-window-fullscreen", id: window.id, fullscreen: false });
+              shell.dispatch({ type: "set-window-placement", id: window.id, placement: "floating" });
+            } else {
+              shell.dispatch({
+                type: "set-window-placement",
+                id: window.id,
+                placement: window.placement === "maximized" ? "floating" : "maximized"
+              });
+            }
+            return;
+          }
+        }
         openWindowMenu(event.x, event.y);
       }
       if (event.kind === "focus_changed") void syncFocusedWindow(event.id);
@@ -988,7 +1046,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       source.close();
       endDrag();
     };
-  }, [active, closeOwnWindowIfGuestGone, hasRequest, id, windowBridge, windowChrome, startDrag, endDrag, openWindowMenu, syncFocusedWindow]);
+  }, [active, appId, closeOwnWindowIfGuestGone, hasRequest, id, windowBridge, windowChrome, startDrag, endDrag, openWindowMenu, syncFocusedWindow]);
 
   useEffect(() => {
     const update = () => setDomFullscreen(document.fullscreenElement === surfaceRef.current);
@@ -1090,7 +1148,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
         <Button variant="primary" onClick={reconnect}>{t("stream.reconnect")}</Button>
       </StreamState>;
     }
-    return <StreamLoading title={title} label={connectingLabel} {...(connectingDetail ? { detail: connectingDetail } : {})} />;
+    return <StreamLoading title={title} icon={loadingIcon} label={connectingLabel} detail={connectingDetail} />;
   }
 
   return <div className={fullscreen ? "stream-surface is-fullscreen" : "stream-surface"} ref={surfaceRef}>
@@ -1108,14 +1166,18 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     />
 
     {!framePainted ? <div className="stream-veil">
-      <StreamLoading title={title} label={connectingLabel} {...(connectingDetail ? { detail: connectingDetail } : {})} />
+      {connection === "lost" || firstFrameTimedOut
+        ? <StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle")} body={t("stream.lostHelp")}>
+            <Button onClick={onRelaunch ?? reconnect}>{t(onRelaunch ? "apps.retry" : "stream.reconnect")}</Button>
+          </StreamState>
+        : <StreamLoading title={title} icon={loadingIcon} label={connectingLabel} detail={connectingDetail} />}
     </div> : null}
 
     {debugOpen ? <StreamDebug frameRef={frameRef} session={id} display={display} connection={connection}
       frameUrl={frameUrl} windows={guestWindows} shellWindow={shellWindow}
       onReconnect={reconnect} onClose={() => setDebugOpen(false)} /> : null}
 
-    {connection === "lost" ? <div className="stream-connection stream-connection--lost" role="alert">
+    {connection === "lost" && framePainted ? <div className="stream-connection stream-connection--lost" role="alert">
       <span className="stream-connection__icon" aria-hidden="true"><WarningTriangleIcon /></span>
       <div className="stream-connection__copy">
         <strong>{t("stream.lostTitle")}</strong>
@@ -1171,20 +1233,17 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   </div>;
 }
 
-export function StreamLoading({ title, label, status, detail }: { title: string; label: string; status?: string | undefined; detail?: string | undefined }) {
-  return <div className="stream-surface stream-surface--loading" role="status" aria-live="polite">
-    <section className="route-failure stream-loading" aria-label={label}>
-      <div className="route-failure__content">
-        <div className="route-failure__icon" aria-hidden="true"><DesktopIcon /></div>
-        <div>
-          <h2>{title}</h2>
-          <p>{label}</p>
-          {status ? <small className="stream-loading__status" aria-live="polite">{status}</small> : null}
-          {detail ? <small className="stream-loading__detail">{detail}</small> : null}
-        </div>
-        <span className="stream-loading__bar" aria-hidden="true" />
+export function StreamLoading({ title, icon, label, detail }: { title: string; icon?: ReactNode; label: string; detail?: string | undefined }) {
+  return <div className="stream-surface stream-surface--loading">
+    <div className="stream-loading">
+      <div className="stream-loading__icon" data-app-icon aria-hidden="true">{icon ?? <DesktopIcon />}</div>
+      <h2>{title}</h2>
+      <div role="status">
+        <p>{label}</p>
+        {detail ? <p className="stream-loading__detail">{detail}</p> : null}
       </div>
-    </section>
+      <span className="stream-loading__bar" aria-hidden="true" />
+    </div>
   </div>;
 }
 

@@ -46,10 +46,32 @@ export function SettingsHeading({ title, help, back }: { title: string; help?: s
     const header = wrapper.current?.querySelector<HTMLElement>(".settings-page-heading");
     const scroller = wrapper.current?.closest<HTMLElement>(".settings-content");
     if (!header) return;
-    const update = () => header.toggleAttribute("data-stuck", (scroller?.scrollTop ?? 0) > 1);
+    let stuck = false;
+    const update = () => {
+      const top = scroller?.scrollTop ?? 0;
+      // A viewport that cannot scroll (or only by a few pixels) must never
+      // toggle the sticky treatment; otherwise the header flickers in place.
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 4) {
+        stuck = false;
+        header.removeAttribute("data-stuck");
+        return;
+      }
+      if (!stuck && top > 8) {
+        stuck = true;
+        header.setAttribute("data-stuck", "");
+      } else if (stuck && top < 3) {
+        stuck = false;
+        header.removeAttribute("data-stuck");
+      }
+    };
     update();
     scroller?.addEventListener("scroll", update, { passive: true });
-    return () => scroller?.removeEventListener("scroll", update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(scroller as HTMLElement);
+    return () => {
+      scroller?.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
   }, []);
   const root = !back && pathname === "/settings";
   return <div ref={wrapper} className="settings-heading-wrap">

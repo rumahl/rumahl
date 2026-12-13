@@ -14,7 +14,7 @@ import { hostContentUrl, writeHostFile } from "../fsClient";
 import { fileOpenMessage, useFileOpener } from "../files/openFile";
 import { ExplorerDialog } from "../files/ExplorerDialog";
 import { FolderIcon } from "../files/icons";
-import { MarkdownDocument, htmlToMarkdown, isMarkdownFile, markdownToHtml } from "./markdown";
+import { MarkdownDocument, htmlToMarkdown, isMarkdownFile, markdownToHtml, type MarkdownFont } from "./markdown";
 import "./editor.css";
 
 /**
@@ -25,6 +25,14 @@ import "./editor.css";
  * `---`. The file stays Markdown on disk; the rich DOM is serialized back on
  * save. Source files use a monospace textarea.
  */
+// execCommand fontName wants one family name; the markdown token carries the
+// full RUI stack back into the editor and preview on reload.
+const FONT_STACKS: Record<MarkdownFont, string> = {
+  sans: "Manrope Variable",
+  serif: "Georgia",
+  mono: "Menlo",
+  display: "Manrope Variable"
+};
 const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 type EditorMode = "edit" | "split" | "preview";
@@ -77,13 +85,15 @@ export function EditorApp() {
   const [openError, setOpenError] = useState<string>();
   const lastLocation = useRef(location);
   const topbarHost = useAppTopbarHost();
+  const [draftMarkdown, setDraftMarkdown] = useState(false);
   const [target, setTarget] = useState(() => readTarget(location.split("?")[1] ?? ""));
   const [picker, setPicker] = useState<"open" | "save" | null>(null);
   const [pending, setPending] = useState<OpenRequest | null>(null);
   const [createError, setCreateError] = useState<string>();
   const justCreated = useRef<EditorTarget | null>(null);
   const name = target?.name ?? t("editor.untitled");
-  const markdown = target ? isMarkdownFile(target.name) : false;
+  const markdown = target ? isMarkdownFile(target.name) : draftMarkdown;
+  const defaultSaveName = target ? name : `${t("editor.untitled")}.${draftMarkdown ? "md" : "txt"}`;
   const [state, setState] = useState<LoadState>(target ? "loading" : "ready");
   const [text, setText] = useState("");
   const [savedText, setSavedText] = useState("");
@@ -96,7 +106,17 @@ export function EditorApp() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
+  const [newConfirm, setNewConfirm] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
+  const [imageValue, setImageValue] = useState("https://");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const [fontToken, setFontToken] = useState<MarkdownFont>("serif");
+  const [fontSize, setFontSize] = useState("3");
+  const [textColor, setTextColor] = useState("#28694c");
+  const [highlightColor, setHighlightColor] = useState("#f2d675");
+  const formatRange = useRef<Range | null>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const rich = useRef<HTMLDivElement>(null);
   const savedRange = useRef<Range | null>(null);
@@ -112,7 +132,7 @@ export function EditorApp() {
   const showPreview = markdown && mode !== "edit";
   const richVisible = markdown && showWrite;
 
-  useEffect(() => { setMode("edit"); }, [target?.name]);
+  useEffect(() => { setMode("edit"); }, [target?.name, draftMarkdown]);
 
   const load = useCallback(async () => {
     if (!target) return;
@@ -166,6 +186,36 @@ export function EditorApp() {
       // Roll back the window route too, so another click on this file retries it.
       open(pending.returnTo);
     }
+  }
+
+  function resetDocument() {
+    loaded.current = null;
+    justCreated.current = null;
+    generation.current += 1;
+    setTarget(null);
+    setText("");
+    setSavedText("");
+    setState("ready");
+    setPicker(null);
+    setPending(null);
+    setCreateError(undefined);
+    setSaveError(false);
+    setReloadConfirm(false);
+    setNewConfirm(false);
+    setLinkOpen(false);
+    setImageOpen(false);
+    setMode("edit");
+    setBlock("p");
+    setFormat({ bold: false, italic: false, strike: false });
+    setCursor({ line: 1, column: 1 });
+    setDraftMarkdown(true);
+    open("/app/editor");
+  }
+
+  function newDocument() {
+    if (saving) return;
+    if (dirty) { setNewConfirm(true); return; }
+    resetDocument();
   }
 
   // The desktop reuses this window. Never replace an unsaved draft just
@@ -259,6 +309,12 @@ export function EditorApp() {
     }
   }, [live, readOnly, saving, target, text, state, dirty]);
 
+  const saveAs = () => {
+    if (readOnly || saving || state !== "ready") return;
+    setCreateError(undefined);
+    setPicker("save");
+  };
+
   const syncRich = useCallback(() => {
     const element = rich.current;
     if (!element) return;
@@ -267,7 +323,9 @@ export function EditorApp() {
 
   const cannotSave = readOnly || (!!target && !dirty) || saving || state !== "ready";
   useRegisterTopbarActions([
+    { id: "new", label: t("editor.new"), disabled: saving, onSelect: newDocument },
     { id: "open", label: t("editor.openFile"), disabled: saving, onSelect: () => setPicker("open") },
+    { id: "save-as", label: t("editor.saveAs"), disabled: saving || state !== "ready", onSelect: saveAs },
     { id: "save", label: t("editor.save"), disabled: cannotSave, onSelect: () => void save() }
   ]);
 
@@ -286,6 +344,21 @@ export function EditorApp() {
     document.addEventListener("selectionchange", updateFormat);
     return () => document.removeEventListener("selectionchange", updateFormat);
   }, [updateFormat]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const down = (event: globalThis.PointerEvent) => {
+      if (moreRef.current?.contains(event.target as Node)) return;
+      setMoreOpen(false);
+    };
+    const key = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") setMoreOpen(false); };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [moreOpen]);
 
   const exec = (command: string, value?: string) => {
     rich.current?.focus();
@@ -361,6 +434,119 @@ export function EditorApp() {
     syncRich();
   };
 
+  const insertTable = () => {
+    rich.current?.focus();
+    document.execCommand("insertHTML", false,
+      "<table><thead><tr><th>Column</th><th>Column</th><th>Column</th></tr></thead>" +
+      "<tbody><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></tbody></table><p><br></p>");
+    syncRich();
+  };
+
+  const insertCodeBlock = () => {
+    rich.current?.focus();
+    document.execCommand("insertHTML", false, "<pre><code>code</code></pre><p><br></p>");
+    syncRich();
+  };
+
+  const openImage = () => {
+    const selection = window.getSelection();
+    savedRange.current = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    setImageValue("https://");
+    setImageOpen(true);
+  };
+
+  const applyImage = () => {
+    if (!imageOpen) return;
+    const url = imageValue.trim();
+    const valid = /^(?:https?:\/\/|data:image\/)/i.test(url);
+    rich.current?.focus();
+    if (valid) {
+      const selection = window.getSelection();
+      if (savedRange.current && selection) {
+        selection.removeAllRanges();
+        selection.addRange(savedRange.current);
+      }
+      const image = document.createElement("img");
+      image.src = url;
+      image.alt = "";
+      insertNode(image);
+    }
+    setImageOpen(false);
+  };
+
+  const rememberFormatSelection = () => {
+    const selection = window.getSelection();
+    formatRange.current = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  };
+
+  const applyInlineFormat = (command: string, value: string) => {
+    if (readOnly) return;
+    rich.current?.focus();
+    const selection = window.getSelection();
+    if (formatRange.current && selection) {
+      selection.removeAllRanges();
+      selection.addRange(formatRange.current);
+    }
+    document.execCommand("styleWithCSS", false, "true");
+    document.execCommand(command, false, value);
+    syncRich();
+    updateFormat();
+  };
+
+  const applyFont = (token: MarkdownFont) => {
+    setFontToken(token);
+    applyInlineFormat("fontName", FONT_STACKS[token]);
+  };
+
+  const applyFontSize = (value: string) => {
+    setFontSize(value);
+    applyInlineFormat("fontSize", value);
+  };
+
+  const applyTextColor = (value: string) => {
+    setTextColor(value);
+    applyInlineFormat("foreColor", value);
+  };
+
+  const applyHighlight = (value: string) => {
+    setHighlightColor(value);
+    applyInlineFormat("hiliteColor", value);
+  };
+
+  /** The block around the caret, for markdown-style autoformatting. */
+  const richBlock = () => {
+    const selection = window.getSelection();
+    const anchor = selection?.anchorNode;
+    if (!anchor || !rich.current?.contains(anchor)) return null;
+    const element = anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : anchor as HTMLElement;
+    const block = element?.closest<HTMLElement>("p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre");
+    if (!block || block === rich.current) return null;
+    return { block, selection };
+  };
+
+  /** Turn a line that only contains `#`, `-`, `1.`, `>` or ``` into a block. */
+  const applyBlockPrefix = (prefix: string) => {
+    const current = richBlock();
+    if (!current?.selection?.isCollapsed) return false;
+    const block = current.block;
+    if (block.tagName === "LI" || block.tagName === "PRE") return false;
+    if ((block.textContent ?? "").trim() !== prefix) return false;
+    block.textContent = "";
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    range.collapse(false);
+    current.selection.removeAllRanges();
+    current.selection.addRange(range);
+    if (prefix === "-" || prefix === "*") document.execCommand("insertUnorderedList");
+    else if (prefix === "1.") document.execCommand("insertOrderedList");
+    else if (prefix === ">") document.execCommand("formatBlock", false, "blockquote");
+    else if (/^#{1,3}$/.test(prefix)) document.execCommand("formatBlock", false, `h${prefix.length}`);
+    else if (prefix === "```") document.execCommand("formatBlock", false, "pre");
+    syncRich();
+    updateFormat();
+    return true;
+  };
+
   const onRichClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const input = (event.target as HTMLElement).closest('input[type="checkbox"]') as HTMLInputElement | null;
     if (input) {
@@ -380,6 +566,21 @@ export function EditorApp() {
   };
 
   const onRichKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!readOnly && event.key === " " && !event.metaKey && !event.ctrlKey && !event.altKey &&
+        !(window.getSelection()?.toString() ?? "")) {
+      for (const prefix of ["```", "###", "##", "#", ">", "1.", "-", "*"]) {
+        if (applyBlockPrefix(prefix)) {
+          event.preventDefault();
+          return;
+        }
+      }
+    }
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      event.stopPropagation();
+      saveAs();
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       event.stopPropagation();
@@ -393,6 +594,11 @@ export function EditorApp() {
   };
 
   const onPlainKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      saveAs();
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       void save();
@@ -427,6 +633,10 @@ export function EditorApp() {
         </span>
       </div>
       <div className="editor__actions" role="group" aria-label={t("editor.documentActions")}>
+        {!target ? <label className="editor__toggle">
+          <input type="checkbox" role="switch" checked={draftMarkdown} onChange={(event) => setDraftMarkdown(event.target.checked)} />
+          {t("editor.markdown")}
+        </label> : null}
         {markdown && shellMode === "mobile" ? <select className="editor__modes" aria-label={t("editor.modeLabel")}
           value={mode} onChange={event => setMode(event.target.value as EditorMode)}>
           {(["edit", "split", "preview"] as const).map(value => <option key={value} value={value}>{t(`editor.mode.${value}`)}</option>)}
@@ -436,8 +646,10 @@ export function EditorApp() {
           <input type="checkbox" role="switch" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />
           {t("editor.wrap")}
         </label>}
+        <Button className="editor__new" size="sm" variant="secondary" onClick={newDocument} disabled={saving}>{t("editor.new")}</Button>
         <Button className="editor__open" size="sm" variant="secondary" leftIcon={<FolderIcon />} aria-label={t("editor.openFile")}
           title={t("editor.openFile")} onClick={() => setPicker("open")} disabled={saving}><span className="editor__reload-label">{t("files.open")}</span></Button>
+        <Button className="editor__save-as" size="sm" variant="secondary" onClick={saveAs} disabled={saving || state !== "ready"}>{t("editor.saveAs")}</Button>
         {target ? <Button className="editor__reload" size="sm" variant="secondary" leftIcon={<RefreshIcon />} aria-label={t("editor.reload")}
           onClick={() => { if (dirty) setReloadConfirm(true); else void load(); }} disabled={state === "loading" || saving}><span className="editor__reload-label">{t("editor.reload")}</span></Button> : null}
         <Button size="sm" variant="primary" onClick={() => void save()} loading={saving} disabled={cannotSave}>
@@ -446,10 +658,15 @@ export function EditorApp() {
       </div>
     </header>;
   const tool = (icon: EditorTool, label: string, action: () => void, active?: boolean) => <Button
-    className="editor__tool" variant="ghost" size="sm" title={label} aria-label={label} aria-pressed={active}
+    className="editor__tool" variant="ghost" size="sm" aria-label={label} aria-pressed={active}
     disabled={readOnly} onMouseDown={event => event.preventDefault()} onClick={action}>
     <EditorToolIcon tool={icon} />
   </Button>;
+  const moreItem = (icon: EditorTool, label: string, action: () => void) => <button
+    type="button" role="menuitem" className="editor__more-item" onMouseDown={event => event.preventDefault()}
+    onClick={() => { setMoreOpen(false); action(); }}>
+    <EditorToolIcon tool={icon} /> <span>{label}</span>
+  </button>;
 
   return <section className="editor" aria-label={t("editor.title")} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
@@ -475,24 +692,60 @@ export function EditorApp() {
         <option value="blockquote">{t("editor.format.quoteBlock")}</option>
       </select>
       <span className="editor__tool-sep" aria-hidden="true" />
+      <div className="editor__format-group editor__format-group--type" role="group" aria-label={t("editor.format.typeGroup")}>
+        <select className="editor__select editor__font" aria-label={t("editor.format.font")} value={fontToken}
+          disabled={readOnly} onPointerDown={rememberFormatSelection}
+          onChange={(event) => applyFont(event.target.value as MarkdownFont)}>
+          <option value="sans">{t("editor.font.sans")}</option>
+          <option value="serif">{t("editor.font.serif")}</option>
+          <option value="mono">{t("editor.font.mono")}</option>
+        </select>
+        <select className="editor__select editor__size" aria-label={t("editor.format.size")} value={fontSize}
+          disabled={readOnly} onPointerDown={rememberFormatSelection}
+          onChange={(event) => applyFontSize(event.target.value)}>
+          <option value="2">{t("editor.size.small")}</option>
+          <option value="3">{t("editor.size.normal")}</option>
+          <option value="4">{t("editor.size.large")}</option>
+          <option value="5">{t("editor.size.huge")}</option>
+        </select>
+        <label className="editor__color">
+          <span className="editor__color-swatch" style={{ background: textColor }} aria-hidden="true" />
+          <input type="color" aria-label={t("editor.format.color")} value={textColor} disabled={readOnly}
+            onPointerDown={rememberFormatSelection} onChange={(event) => applyTextColor(event.target.value)} />
+        </label>
+        <label className="editor__color">
+          <span className="editor__color-swatch editor__color-swatch--highlight" style={{ background: highlightColor }} aria-hidden="true" />
+          <input type="color" aria-label={t("editor.format.highlight")} value={highlightColor} disabled={readOnly}
+            onPointerDown={rememberFormatSelection} onChange={(event) => applyHighlight(event.target.value)} />
+        </label>
+      </div>
+      <span className="editor__tool-sep" aria-hidden="true" />
       <div className="editor__format-group" role="group" aria-label={t("editor.format.textGroup")}>
         {tool("bold", t("editor.format.bold"), () => exec("bold"), format.bold)}
         {tool("italic", t("editor.format.italic"), () => exec("italic"), format.italic)}
-        {tool("strike", t("editor.format.strike"), () => exec("strikeThrough"), format.strike)}
-        {tool("code", t("editor.format.code"), insertInlineCode)}
         {tool("link", t("editor.format.link"), openLink)}
       </div>
       <span className="editor__tool-sep" aria-hidden="true" />
       <div className="editor__format-group" role="group" aria-label={t("editor.format.blockGroup")}>
         {tool("list", t("editor.format.list"), () => exec("insertUnorderedList"))}
         {tool("numbered", t("editor.format.numbered"), () => exec("insertOrderedList"))}
-        {tool("task", t("editor.format.task"), insertTask)}
-        {tool("rule", t("editor.format.rule"), () => exec("insertHorizontalRule"))}
       </div>
-      <span className="editor__tool-sep" aria-hidden="true" />
-      <div className="editor__format-group" role="group" aria-label={t("editor.format.historyGroup")}>
-        {tool("undo", t("editor.format.undo"), () => exec("undo"))}
-        {tool("redo", t("editor.format.redo"), () => exec("redo"))}
+      <div className="editor__more" ref={moreRef}>
+        <Button className="editor__tool editor__more-button" variant="ghost" size="sm"
+          aria-label={t("editor.format.more")} aria-haspopup="menu"
+          aria-expanded={moreOpen} disabled={readOnly} onMouseDown={event => event.preventDefault()}
+          onClick={() => setMoreOpen(open => !open)}><span aria-hidden="true">⋯</span></Button>
+        {moreOpen ? <div className="editor__more-menu" role="menu">
+          {moreItem("strike", t("editor.format.strike"), () => exec("strikeThrough"))}
+          {moreItem("code", t("editor.format.code"), insertInlineCode)}
+          {moreItem("task", t("editor.format.task"), insertTask)}
+          {moreItem("rule", t("editor.format.rule"), () => exec("insertHorizontalRule"))}
+          {moreItem("table", t("editor.format.table"), insertTable)}
+          {moreItem("image", t("editor.format.image"), openImage)}
+          {moreItem("codeblock", t("editor.format.codeblock"), insertCodeBlock)}
+          {moreItem("undo", t("editor.format.undo"), () => exec("undo"))}
+          {moreItem("redo", t("editor.format.redo"), () => exec("redo"))}
+        </div> : null}
       </div>
       {linkOpen ? <form className="editor__link" onSubmit={(event) => { event.preventDefault(); applyLink(); }}>
         <input
@@ -505,6 +758,18 @@ export function EditorApp() {
         />
         <Button size="sm" variant="primary" type="submit">{t("editor.linkApply")}</Button>
         <Button size="sm" variant="ghost" type="button" onClick={() => setLinkOpen(false)}>{t("editor.linkCancel")}</Button>
+      </form> : null}
+      {imageOpen ? <form className="editor__link" onSubmit={(event) => { event.preventDefault(); applyImage(); }}>
+        <input
+          autoFocus
+          type="url"
+          value={imageValue}
+          aria-label={t("editor.imageUrl")}
+          onChange={(event) => setImageValue(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") setImageOpen(false); }}
+        />
+        <Button size="sm" variant="primary" type="submit">{t("editor.imageApply")}</Button>
+        <Button size="sm" variant="ghost" type="button" onClick={() => setImageOpen(false)}>{t("editor.imageCancel")}</Button>
       </form> : null}
     </div> : null}
 
@@ -567,7 +832,7 @@ export function EditorApp() {
       <span className="editor__path" title={target?.host?.path ?? name}>{target?.host ? target.host.path : target ? t("editor.personal") : ""}</span>
     </footer>
     {picker === "save" ? <ExplorerDialog mode="save" application={t("editor.title")} title={t("editor.saveAs")}
-      defaultName={name + ".txt"} busy={saving} error={createError}
+      defaultName={defaultSaveName} busy={saving} error={createError}
       onClose={() => setPicker(null)} onSave={(parent, filename) => void createDocument(parent, filename)} /> : null}
     {picker === "open" ? <ExplorerDialog mode="open" application={t("editor.title")} title={t("editor.openFile")}
       error={openError} onClose={() => { setOpenError(undefined); setPicker(null); }} onOpen={item => {
@@ -589,5 +854,9 @@ export function EditorApp() {
       title={t("editor.reloadConfirm")} description={t("editor.reloadConfirmHelp")} application={t("editor.title")}
       confirmLabel={t("editor.reload")} cancelLabel={t("editor.keepEditing")} destructive
       onConfirm={() => { setReloadConfirm(false); void load(); }} />
+    <RumahlDialog open={newConfirm} onClose={() => setNewConfirm(false)}
+      title={t("editor.discard")} description={t("editor.discardHelp")} application={t("editor.title")} destructive
+      confirmLabel={t("editor.new")} cancelLabel={t("editor.keepEditing")}
+      onConfirm={resetDocument} />
   </section>;
 }

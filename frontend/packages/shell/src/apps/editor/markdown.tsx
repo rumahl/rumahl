@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { nameToEmoji } from "gemoji";
 
 /**
@@ -24,6 +24,86 @@ function safeUrl(raw: string): string | null {
   return SAFE_URL.test(url) ? url : null;
 }
 
+const SAFE_COLOR = /^(?:#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\))$/i;
+const NAMED_FONT_SIZES: Record<string, string> = {
+  "xx-small": "10px", "x-small": "11px", small: "13px", medium: "16px",
+  large: "18px", "x-large": "24px", "xx-large": "32px", "xxx-large": "48px"
+};
+const FONT_TAG_SIZES: Record<string, string> = {
+  "1": "12px", "2": "14px", "3": "16px", "4": "18px", "5": "24px", "6": "32px", "7": "48px"
+};
+
+/** Only the inline styles the editor itself writes survive a markdown round trip. */
+export function safeInlineColor(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || value === "transparent") return null;
+  return SAFE_COLOR.test(value) ? value : null;
+}
+
+export function inlineFontSize(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (NAMED_FONT_SIZES[value]) return NAMED_FONT_SIZES[value]!;
+  if (FONT_TAG_SIZES[value]) return FONT_TAG_SIZES[value]!;
+  if (/^\d{1,2}px$/.test(value)) {
+    const size = Number.parseInt(value, 10);
+    return size >= 8 && size <= 96 ? `${size}px` : null;
+  }
+  return null;
+}
+
+export function inlineFontToken(raw: string | null | undefined): MarkdownFont | null {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (value === "sans" || value === "serif" || value === "mono" || value === "display") return value;
+  if (value.includes("sans")) return "sans";
+  if (value.includes("serif") || value.includes("georgia") || value.includes("times")) return "serif";
+  if (value.includes("mono") || value.includes("menlo") || value.includes("consolas") || value.includes("courier")) return "mono";
+  if (value.includes("display")) return "display";
+  return null;
+}
+
+function parseInlineStyles(raw: string): InlineStyles {
+  const styles: InlineStyles = {};
+  for (const declaration of raw.split(";")) {
+    const split = declaration.indexOf(":");
+    if (split < 0) continue;
+    const property = declaration.slice(0, split).trim().toLowerCase();
+    const value = declaration.slice(split + 1).trim();
+    if (property === "color") {
+      const color = safeInlineColor(value);
+      if (color) styles.color = color;
+    } else if (property === "background-color") {
+      const color = safeInlineColor(value);
+      if (color) styles.backgroundColor = color;
+    } else if (property === "font-size") {
+      const size = inlineFontSize(value);
+      if (size) styles.fontSize = size;
+    } else if (property === "font-family") {
+      const font = inlineFontToken(value);
+      if (font) styles.font = font;
+    }
+  }
+  return styles;
+}
+
+function parseSpanStyles(attributes: string): InlineStyles {
+  const styles = parseInlineStyles(/\bstyle="([^"]*)"/i.exec(attributes)?.[1] ?? "");
+  const font = inlineFontToken(/\bdata-font="([^"]*)"/i.exec(attributes)?.[1]);
+  if (font) styles.font = font;
+  return styles;
+}
+
+function inlineStyleAttributes(styles: InlineStyles): string {
+  const declarations: string[] = [];
+  if (styles.color) declarations.push(`color:${styles.color}`);
+  if (styles.backgroundColor) declarations.push(`background-color:${styles.backgroundColor}`);
+  if (styles.fontSize) declarations.push(`font-size:${styles.fontSize}`);
+  const font = styles.font ? ` data-font="${styles.font}"` : "";
+  const style = declarations.length ? ` style="${escapeHtml(declarations.join(";"))}"` : "";
+  return `${style}${font}`;
+}
+
 type Inline =
   | { type: "text"; value: string }
   | { type: "strong"; children: Inline[] }
@@ -31,7 +111,16 @@ type Inline =
   | { type: "del"; children: Inline[] }
   | { type: "code"; value: string }
   | { type: "link"; href: string; children: Inline[] }
-  | { type: "image"; src: string; alt: string };
+  | { type: "image"; src: string; alt: string }
+  | { type: "styled"; styles: InlineStyles; children: Inline[] };
+
+export type MarkdownFont = "sans" | "serif" | "mono" | "display";
+export interface InlineStyles {
+  color?: string;
+  backgroundColor?: string;
+  fontSize?: string;
+  font?: MarkdownFont;
+}
 
 type Block =
   | { type: "heading"; level: number; children: Inline[] }
@@ -54,12 +143,61 @@ function text(value: string): Inline {
   return { type: "text", value: emojiText(value) };
 }
 
+function parseSpanAt(source: string, start: number): { node: Inline; end: number } | null {
+  const lower = source.toLocaleLowerCase();
+  if (lower.slice(start, start + 5) !== "<span") return null;
+  const openEnd = source.indexOf(">", start);
+  if (openEnd < 0) return null;
+  const attributes = source.slice(start + 5, openEnd);
+  const contentStart = openEnd + 1;
+  let depth = 1;
+  let index = contentStart;
+  while (index < source.length) {
+    const nextOpen = lower.indexOf("<span", index);
+    const nextClose = lower.indexOf("</span>", index);
+    if (nextClose < 0) return null;
+    if (nextOpen !== -1 && nextOpen < nextClose) {
+      depth += 1;
+      index = nextOpen + 5;
+      continue;
+    }
+    depth -= 1;
+    if (depth === 0) {
+      return {
+        node: { type: "styled", styles: parseSpanStyles(attributes), children: parseInline(source.slice(contentStart, nextClose)) },
+        end: nextClose + 7
+      };
+    }
+    index = nextClose + 7;
+  }
+  return null;
+}
+
 function parseInline(source: string): Inline[] {
   const nodes: Inline[] = [];
-  let last = 0;
-  for (const match of source.matchAll(INLINE)) {
-    const at = match.index ?? 0;
-    if (at > last) nodes.push(text(source.slice(last, at)));
+  let cursor = 0;
+  const pattern = new RegExp(INLINE.source, "g");
+  while (cursor < source.length) {
+    const spanAt = source.toLocaleLowerCase().indexOf("<span", cursor);
+    pattern.lastIndex = cursor;
+    const match = pattern.exec(source);
+    if (spanAt !== -1 && (!match || spanAt < match.index)) {
+      if (spanAt > cursor) nodes.push(text(source.slice(cursor, spanAt)));
+      const parsed = parseSpanAt(source, spanAt);
+      if (!parsed) {
+        nodes.push(text(source.slice(spanAt, spanAt + 5)));
+        cursor = spanAt + 5;
+      } else {
+        nodes.push(parsed.node);
+        cursor = parsed.end;
+      }
+      continue;
+    }
+    if (!match) {
+      if (cursor < source.length) nodes.push(text(source.slice(cursor)));
+      break;
+    }
+    if (match.index > cursor) nodes.push(text(source.slice(cursor, match.index)));
     if (match[1] !== undefined) {
       const src = safeUrl(match[2] ?? "");
       if (src) nodes.push({ type: "image", src, alt: match[1] });
@@ -79,9 +217,8 @@ function parseInline(source: string): Inline[] {
     } else if (match[11] !== undefined) {
       nodes.push({ type: "text", value: nameToEmoji[match[11].toLowerCase()] ?? match[0] });
     }
-    last = at + match[0].length;
+    cursor = match.index + match[0].length;
   }
-  if (last < source.length) nodes.push(text(source.slice(last)));
   return nodes;
 }
 
@@ -196,6 +333,7 @@ function inlineToHtml(nodes: Inline[]): string {
       case "code": return `<code>${escapeHtml(node.value)}</code>`;
       case "link": return `<a href="${escapeHtml(node.href)}" rel="noreferrer noopener">${inlineToHtml(node.children)}</a>`;
       case "image": return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
+      case "styled": return `<span${inlineStyleAttributes(node.styles)}>${inlineToHtml(node.children)}</span>`;
     }
   }).join("");
 }
@@ -235,6 +373,13 @@ function inlineToReact(nodes: Inline[], key: string): ReactNode[] {
       case "code": return <code key={keyFor}>{node.value}</code>;
       case "link": return <a key={keyFor} href={node.href} target="_blank" rel="noreferrer noopener">{inlineToReact(node.children, keyFor)}</a>;
       case "image": return <img key={keyFor} src={node.src} alt={node.alt} loading="lazy" />;
+      case "styled": {
+        const style: CSSProperties = {};
+        if (node.styles.color) style.color = node.styles.color;
+        if (node.styles.backgroundColor) style.backgroundColor = node.styles.backgroundColor;
+        if (node.styles.fontSize) style.fontSize = node.styles.fontSize;
+        return <span key={keyFor} data-font={node.styles.font} style={style}>{inlineToReact(node.children, keyFor)}</span>;
+      }
     }
   });
 }
@@ -306,16 +451,41 @@ function inlineFromDom(node: Node): string {
     case "br": return "  \n";
     case "input": return "";
     case "span": {
-      const text = inner();
       const style = element.style;
       const bold = /bold|[6-9]00/.test(style.fontWeight);
       const italic = style.fontStyle === "italic";
       const strike = style.textDecoration.includes("line-through");
-      let value = text;
+      let value = inner();
       if (italic) value = `_${value}_`;
       if (bold) value = `**${value}**`;
       if (strike) value = `~~${value}~~`;
-      return value;
+      const background = style.backgroundColor && style.backgroundColor !== "rgba(0, 0, 0, 0)"
+        ? safeInlineColor(style.backgroundColor)
+        : null;
+      const custom: InlineStyles = {};
+      const color = safeInlineColor(style.color);
+      const size = inlineFontSize(style.fontSize);
+      const font = inlineFontToken(element.dataset.font) ?? inlineFontToken(style.fontFamily);
+      if (color) custom.color = color;
+      if (background) custom.backgroundColor = background;
+      if (size) custom.fontSize = size;
+      if (font) custom.font = font;
+      return custom.color || custom.backgroundColor || custom.fontSize || custom.font
+        ? `<span${inlineStyleAttributes(custom)}>${value}</span>`
+        : value;
+    }
+    case "font": {
+      const custom: InlineStyles = {};
+      const color = safeInlineColor(element.getAttribute("color"));
+      const size = inlineFontSize(element.getAttribute("size"));
+      const font = inlineFontToken(element.getAttribute("face"));
+      if (color) custom.color = color;
+      if (size) custom.fontSize = size;
+      if (font) custom.font = font;
+      const value = inner();
+      return custom.color || custom.fontSize || custom.font
+        ? `<span${inlineStyleAttributes(custom)}>${value}</span>`
+        : value;
     }
     default: return inner();
   }

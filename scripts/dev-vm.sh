@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Run the developer shell with the VM streaming adapter, using the guest
-# compositor and the image's Chrome. This is the configuration validated on
-# 2026-12-12: app-only capture, native Chrome chrome and one guest window per
-# Shell window.
+# compositor for app-only capture and one guest window per Shell window.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +14,12 @@ export RUMAHL_VM_IMAGE="${RUMAHL_VM_IMAGE:-rumahl/streaming-engine:dev}"
 export RUMAHL_VM_NETWORK="${RUMAHL_VM_NETWORK:-host}"
 export RUMAHL_STREAM_TURN="${RUMAHL_STREAM_TURN:-adapter}"
 export RUMAHL_STREAM_HOST_DISPLAY="${RUMAHL_STREAM_HOST_DISPLAY:-wayland-2}"
+# The validated 2026-12-12 launch: the distro browser runs on the guest
+# compositor's Wayland socket, so Chrome draws its own titlebar and controls.
+# Keep app-run.sh for the store install, but let this override win for the
+# developer VM.
 export RUMAHL_VM_SESSION_COMMAND="${RUMAHL_VM_SESSION_COMMAND:-/opt/rumahl-compositor/run.sh -- /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage --start-maximized --restore-last-session}"
+export RUMAHL_VM_FALLBACK_SESSION_COMMAND="${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-/opt/rumahl-compositor/run.sh -- /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage --start-maximized --restore-last-session}"
 
 exec node frontend/packages/ssr/dev/start.js \
   --port "${RUMAHL_DEV_PORT:-8443}" \

@@ -69,7 +69,7 @@ test("host Markdown remains read-only, including every formatting action", async
   const area = await screen.findByRole("textbox", { name: "editor.textArea" });
   expect(area).toHaveAttribute("aria-readonly", "true");
   for (const button of within(screen.getByRole("toolbar")).getAllByRole("button")) expect(button).toBeDisabled();
-  expect(screen.getByRole("combobox")).toBeDisabled();
+  for (const combo of screen.getAllByRole("combobox")) expect(combo).toBeDisabled();
   expect(screen.getByRole("button", { name: "editor.save" })).toBeDisabled();
 });
 
@@ -131,7 +131,8 @@ test("Markdown links and inline code are inserted as nodes with the editor comma
     selection.addRange(range);
   };
   selectAll();
-  fireEvent.click(screen.getByRole("button", { name: "editor.format.code" }));
+  fireEvent.click(screen.getByRole("button", { name: "editor.format.more" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "editor.format.code" }));
   expect(rich.querySelector("code")?.textContent).toBe("Notes");
   expect(rich.innerHTML).not.toContain("insertHTML");
   // Link without a selection: the address is inserted as text and linked by the
@@ -164,7 +165,8 @@ test("Markdown format commands go through the editor command API", async () => {
   expect(exec).toHaveBeenCalledWith("bold", false, undefined);
   fireEvent.click(screen.getByRole("button", { name: "editor.format.list" }));
   expect(exec).toHaveBeenCalledWith("insertUnorderedList", false, undefined);
-  fireEvent.click(screen.getByRole("button", { name: "editor.format.rule" }));
+  fireEvent.click(screen.getByRole("button", { name: "editor.format.more" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "editor.format.rule" }));
   expect(exec).toHaveBeenCalledWith("insertHorizontalRule", false, undefined);
 });
 

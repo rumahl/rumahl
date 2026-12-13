@@ -8,7 +8,6 @@
 #
 #   RUMAHL_STREAM_ENGINE=$PWD/scripts/rumahl-vm-engine.sh \
 #   RUMAHL_VM_SSH=kaimdt@100.123.35.1 \
-#   RUMAHL_VM_SESSION_COMMAND='google-chrome --no-sandbox --kiosk about:blank' \
 #     node frontend/packages/ssr/dev/start.js --port 8450
 #
 # The target app, its display stack and the engine all live in the container.
@@ -27,7 +26,7 @@ if [[ -n "${RUMAHL_VM_DOCKER_ARGS:-}" ]]; then
   read -r -a docker_extra <<< "${RUMAHL_VM_DOCKER_ARGS}"
 fi
 entrypoint="${RUMAHL_VM_ENTRYPOINT:-/usr/local/bin/selkies}"
-session_command="${RUMAHL_VM_SESSION_COMMAND:-google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session}"
+session_command="${RUMAHL_VM_SESSION_COMMAND:-${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session}}"
 # Development target mapping: the "default" entrypoint is the demo whose app
 # has no client-side topbar; the streaming host draws the rumahl default one.
 if [[ "${RUMAHL_STREAM_APP_ENTRYPOINT:-}" == "default" ]]; then
@@ -114,10 +113,13 @@ if [[ -n "$app_id" && -n "$user_id" && -n "$apps_root" ]]; then
   chmod 700 "$apps_root/$app_id" "$host_app_data" "$host_app_data/config" "$host_app_data/local-share"
 fi
 profile_ssh="ssh -i $(printf '%q' "$key") -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+# Chromium's profile singleton refers to a process and socket in one container.
+# The rest of the profile can travel between the host and VM.
+profile_lock_excludes=(--exclude=SingletonLock --exclude=SingletonSocket --exclude=SingletonCookie)
 sync_profile_from_host() {
   [[ -n "$host_app_data" ]] || return 0
   if [[ -n "$(find "$host_app_data/config" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-    rsync -a --delete -e "$profile_ssh" "$host_app_data/config/" "$remote:$remote_state/config/"
+    rsync -a --delete "${profile_lock_excludes[@]}" -e "$profile_ssh" "$host_app_data/config/" "$remote:$remote_state/config/"
   fi
   if [[ -n "$(find "$host_app_data/local-share" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
     rsync -a --delete -e "$profile_ssh" "$host_app_data/local-share/" "$remote:$remote_state/local-share/"
@@ -125,12 +127,17 @@ sync_profile_from_host() {
 }
 sync_profile_to_host() {
   [[ -n "$host_app_data" ]] || return 0
-  rsync -a --delete -e "$profile_ssh" "$remote:$remote_state/config/" "$host_app_data/config/"
+  rsync -a --delete "${profile_lock_excludes[@]}" -e "$profile_ssh" "$remote:$remote_state/config/" "$host_app_data/config/"
   rsync -a --delete -e "$profile_ssh" "$remote:$remote_state/local-share/" "$host_app_data/local-share/"
 }
 
 bridge_ssh=""
 forward_ssh=""
+container_started=0
+container_owned=0
+# A retry may replace this container with a newer engine for the same session.
+# Only the engine that created the current container may stop and remove it.
+engine_token="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s%N)"
 cleanup() {
   for pid in "$bridge_ssh" "$forward_ssh"; do
     if [[ -n "$pid" ]]; then
@@ -142,13 +149,30 @@ cleanup() {
     kill "$profile_sync_pid" 2>/dev/null || true
     wait "$profile_sync_pid" 2>/dev/null || true
   fi
+  if [[ -n "$watchdog_pid" ]]; then
+    kill "$watchdog_pid" 2>/dev/null || true
+    wait "$watchdog_pid" 2>/dev/null || true
+  fi
+  if [[ "$container_owned" != 1 ]]; then
+    return 0
+  fi
+  owner="$("${ssh_base[@]}" "docker inspect -f '{{index .Config.Labels \"rumahl.engine\"}}' '$name' 2>/dev/null" || true)"
+  if [[ "$owner" != "$engine_token" ]]; then
+    # A newer launch took over this session; leave its container and runtime
+    # directory untouched.
+    return 0
+  fi
   # Stop first so the app and browser can persist their session; only then
   # mirror the profile back and remove the container. The remote state is kept.
   timeout 30 "${ssh_base[@]}" "docker stop -t 5 '$name' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
-  sync_profile_to_host >/dev/null 2>&1 || true
+  if [[ "$container_started" == 1 ]]; then
+    sync_profile_to_host >/dev/null 2>&1 || true
+  fi
   timeout 30 "${ssh_base[@]}" "docker rm -f '$name' >/dev/null 2>&1 || true; rm -rf '$remote_dir' '$remote_bridge_dir'" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 "${ssh_base[@]}" "mkdir -p '$remote_dir' '$remote_bridge_dir' && chmod 700 '$remote_dir' '$remote_bridge_dir'"
 
@@ -163,8 +187,16 @@ if [[ -n "$bridge_local" ]]; then
     if "${ssh_base[@]}" "test -S '$remote_bridge'" >/dev/null 2>&1; then
       break
     fi
+    if ! kill -0 "$bridge_ssh" 2>/dev/null; then
+      echo "rumahl-vm-engine: SSH bridge forward exited before opening its socket" >&2
+      exit 1
+    fi
     sleep 0.1
   done
+  if ! "${ssh_base[@]}" "test -S '$remote_bridge'" >/dev/null 2>&1; then
+    echo "rumahl-vm-engine: remote bridge socket did not appear" >&2
+    exit 1
+  fi
 fi
 
 # The rumahl OS home is the app's real file system: standard subdirectories
@@ -225,24 +257,6 @@ container_args=(
 # Run as the image's unprivileged user so the bind-mounted runtime stays
 # writable by the SSH user that forwards the socket.
 container_user="${RUMAHL_VM_CONTAINER_USER:-1000:1000}"
-# A killed container leaves Chrome's profile singleton behind. Containers
-# start identically, so the browser finds its own pid in the stale lock and
-# refuses the profile ("Profile error occurred"). Remove the lock only when no
-# other running session already mounts this state directory.
-if [[ -n "${remote_state:-}" ]]; then
-  profile="$remote_state/config"
-  inuse=0
-  for container in $("${ssh_base[@]}" "docker ps -q --filter name=rumahl-s-"); do
-    mounts="$("${ssh_base[@]}" "docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' '$container'" 2>/dev/null || true)"
-    case " $mounts " in
-      *" $profile "*) inuse=1 ;;
-    esac
-  done
-  if [[ "$inuse" = 0 ]]; then
-    "${ssh_base[@]}" "rm -f '$profile/google-chrome/SingletonLock' '$profile/google-chrome/SingletonSocket' '$profile/google-chrome/SingletonCookie'" >/dev/null 2>&1 || true
-  fi
-fi
-
 # Only one container may serve an installation. A previous launch whose SSH
 # forward died leaves the container running but its stream socket unreachable;
 # starting another one would duplicate Chrome and keep the old memory/CPU use.
@@ -360,6 +374,11 @@ create=(
   -e "SELKIES_MASTER_TOKEN=${SELKIES_MASTER_TOKEN:-}"
   -e "SELKIES_WAYLAND=true"
   -e "SELKIES_ENABLE_HTTPS=false"
+  # The image enables TCP 8080 by default. The Shell already uses the private
+  # Unix socket, so concurrent host-network sessions need no TCP listener.
+  -e "SELKIES_PORT="
+  -e "SELKIES_HTTPS_PORT="
+  -e "CUSTOM_WS_PORT="
   -e "SELKIES_VIDEO_ON_START=${SELKIES_VIDEO_ON_START:-true}"
   -e "RUMAHL_BRIDGE_SOCKET=$remote_bridge"
   -e "RUMAHL_BRIDGE_TOKEN=${RUMAHL_BRIDGE_TOKEN:-}"
@@ -384,23 +403,41 @@ if [[ -n "$bridge_local" ]]; then
   # empties), so mount its directory explicitly.
   create+=(-v "$remote_bridge_dir:$remote_bridge_dir")
 fi
-create+=(--entrypoint "$entrypoint" "$image" "${container_args[@]}")
+create+=(--label "rumahl.engine=$engine_token" --entrypoint "$entrypoint" "$image" "${container_args[@]}")
 
 remote_command=""
 for argument in "${create[@]}"; do
   remote_command+=" $(printf '%q' "$argument")"
 done
 "${ssh_base[@]}" "$remote_command" >/dev/null
+container_owned=1
 
-sync_profile_from_host >/dev/null 2>&1 || true
+# Clear stale Chromium IPC links after retiring the old container and syncing
+# the saved profile. A running session using the profile must keep its links.
+if [[ -n "${remote_state:-}" ]]; then
+  profile="$remote_state/config"
+  running="$("${ssh_base[@]}" "docker ps -q --filter name=rumahl-s-")"
+  for container in $running; do
+    mounts="$("${ssh_base[@]}" "docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $(printf '%q' "$container")")"
+    if grep -Fxq -- "$profile" <<< "$mounts"; then
+      echo "rumahl-vm-engine: browser profile is already mounted by a running session" >&2
+      exit 1
+    fi
+  done
+  sync_profile_from_host >/dev/null 2>&1 || true
+  "${ssh_base[@]}" "find $(printf '%q' "$profile") -mindepth 1 -maxdepth 3 -type l \( -name SingletonLock -o -name SingletonSocket -o -name SingletonCookie \) -delete"
+fi
+
 "${ssh_base[@]}" "docker start '$name'" >/dev/null
+container_started=1
 
 for _ in $(seq 1 600); do
   if "${ssh_base[@]}" "test -S '$remote_socket'" >/dev/null 2>&1; then
     break
   fi
-  if ! "${ssh_base[@]}" "docker inspect '$name' >/dev/null 2>&1"; then
+  if [[ "$("${ssh_base[@]}" "docker inspect -f '{{.State.Running}}' '$name' 2>/dev/null")" != true ]]; then
     echo "rumahl-vm-engine: container exited before opening its socket" >&2
+    "${ssh_base[@]}" "docker logs --tail 30 '$name'" >&2 || true
     exit 1
   fi
   sleep 0.2
@@ -415,16 +452,38 @@ fi
 
 if [[ -n "$host_app_data" ]]; then
   (
-    while sleep 60; do
-      sync_profile_to_host >/dev/null 2>&1 || true
+    timer=""
+    trap 'if [[ -n "$timer" ]]; then kill "$timer" 2>/dev/null || true; fi' EXIT
+    trap 'exit 143' TERM
+    while true; do
+      sleep 60 &
+      timer=$!
+      wait "$timer"
+      timer=""
+      sync_profile_to_host || true
     done
-  ) &
+  ) >/dev/null 2>&1 &
   profile_sync_pid=$!
 fi
 
 "${ssh_base[@]}" -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 \
   -L "$socket:$remote_socket" &
 forward_ssh=$!
+# A newer launch replaces the container for the same session by name. Without a
+# check the previous engine would keep a dead SSH forward and leak forever.
+if [[ -n "$name" ]]; then
+  (
+    while sleep 15; do
+      state="$("${ssh_base[@]}" "docker inspect -f '{{.State.Running}} {{index .Config.Labels \"rumahl.engine\"}}' '$name' 2>/dev/null" || true)"
+      if [[ "$state" != "true $engine_token" ]]; then
+        kill -TERM "$$" 2>/dev/null || true
+        exit 0
+      fi
+    done
+  ) &
+  watchdog_pid=$!
+fi
+
 # `wait` is interrupted by a signal, so the cleanup trap runs on SIGTERM
 # instead of being deferred behind a foreground ssh child.
-wait "$forward_ssh" || true
+wait "$forward_ssh"

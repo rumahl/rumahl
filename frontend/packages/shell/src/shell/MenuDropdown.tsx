@@ -39,7 +39,7 @@ export function MenuDropdown({ anchor, open, align = "left", role = "menu", clas
   }, [open, align, anchor]);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div ref={popup} className={className} role={role} data-align={align} style={{ position: "fixed", ...position, zIndex: 120 }}>{children}</div>,
+    <div ref={popup} className={className} role={role} data-align={align} style={{ position: "fixed", ...position, right: "auto", width: "max-content", maxWidth: "calc(100vw - 16px)", zIndex: 120 }}>{children}</div>,
     document.body
   );
 }

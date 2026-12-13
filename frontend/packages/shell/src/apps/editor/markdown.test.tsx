@@ -143,6 +143,26 @@ describe("rich editor projections", () => {
     expect(htmlToMarkdown(root)).toBe("```ts\nconst a = 1;\n```");
   });
 
+
+  test("keeps inline color, font and size through the rich surface", () => {
+    const source = '<span data-font="serif" style="color:#c73545;background-color:#f2d675;font-size:18px">Styled</span>';
+    const markup = html(source);
+    expect(markup).toContain('data-font="serif"');
+    expect(markup).toContain('font-size:18px');
+    const round = htmlToMarkdown(rootOf(source));
+    expect(round).toContain('data-font="serif"');
+    expect(round).toContain('font-size:18px');
+    expect(round).toContain('Styled');
+  });
+
+  test("keeps nested styled spans", () => {
+    const source = '<span data-font="serif" style="color:#c73545">A <span style="background-color:#f2d675">B</span></span>';
+    const markup = html(source);
+    expect(markup).toContain('data-font="serif"');
+    expect(markup).toContain('background-color:#f2d675');
+    expect(markup).toContain('</span></span>');
+  });
+
   test("drops unsafe links while serializing", () => {
     const root = document.createElement("div");
     root.innerHTML = '<p><a href="javascript:alert(1)">bad</a></p>';

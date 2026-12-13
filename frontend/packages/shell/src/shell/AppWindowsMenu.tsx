@@ -312,7 +312,7 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
 
   return <div
     ref={root}
-    className={`desktop-menu window-menu${windows.length === 1 ? " window-menu--single" : ""}${guestWindows.length > 1 ? " window-menu--has-guests" : ""}${hover ? " window-menu--hover" : ""}`}
+    className={`window-menu${windows.length === 1 ? " window-menu--single" : ""}${guestWindows.length > 1 ? " window-menu--has-guests" : ""}${hover ? " window-menu--hover" : ""}`}
     role="dialog"
     aria-label={title}
     style={pos ? { left: `${pos.left}px`, top: `${pos.top}px`, position: "fixed" } : { left: "-10000px", top: "-10000px", position: "fixed" }}

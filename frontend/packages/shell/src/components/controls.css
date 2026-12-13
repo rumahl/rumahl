@@ -51,3 +51,11 @@
 .window-state-menu button:focus-visible {
   background: #ffffff14;
 }
+
+/* A close control is destructive everywhere in the Shell. Streaming windows
+   keep their guest chrome, so only the Shell-owned windows take this state. */
+.shell .shell-window:not(.shell-window--stream) .window-control--close:hover,
+.shell .shell-window:not(.shell-window--stream) .window-control--close:focus-visible {
+  color: #fff;
+  background: #c73545;
+}

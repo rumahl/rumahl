@@ -3331,7 +3331,7 @@ button.store-requirement-card:hover {
 .store-requirement-card__more { flex: none; align-self: center; color: var(--store-muted); }
 .store-requirement-card__more svg { width: 14px; height: 14px; }
 
-.store-runtime-services h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.store-runtime-services h2 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .store-service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .store-service-count {
   display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
@@ -3356,7 +3356,7 @@ button.store-requirement-card:hover {
 }
 .store-service-card__sharing[data-shareable="true"] { border-color: color-mix(in srgb, var(--store-accent-ink) 28%, var(--store-border)); color: var(--store-accent-ink); background: color-mix(in srgb, var(--store-accent-ink) 7%, var(--store-surface)); }
 .store-service-card__body strong { font-size: 14px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
-.store-service-card__body code { overflow: hidden; color: var(--store-muted); font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.store-service-card__body code { color: var(--store-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; white-space: normal; }
 .store-service-card__body small { color: var(--store-muted); font-size: 11.5px; line-height: 1.4; }
 
 .store-component { display: grid; gap: 10px; }

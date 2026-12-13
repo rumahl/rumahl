@@ -1,8 +1,9 @@
 /** A still of a stream window's current video frame, for the dock/overview.
  * The stream iframe is same-origin and its video is not cross-origin, so the
  * frame can be drawn into a local canvas without leaking the stream into the
- * shell DOM. A frame that is not decodable yet falls back to the icon. */
-export function streamWindowPreview(source: HTMLElement): HTMLElement | null {
+ * shell DOM. A frame that is not decodable yet returns null, which lets the
+ * caller reuse the last good still or fall back to the icon. */
+export function captureStreamStill(source: HTMLElement): string | null {
   const frame = source.querySelector("iframe");
   let video: HTMLVideoElement | null;
   try {
@@ -21,8 +22,13 @@ export function streamWindowPreview(source: HTMLElement): HTMLElement | null {
   } catch {
     return null;
   }
+  return canvas.toDataURL("image/png");
+}
+
+/** Mount a captured stream frame as the preview image. */
+export function streamStillPreview(src: string): HTMLElement {
   const image = document.createElement("img");
-  image.src = canvas.toDataURL("image/png");
+  image.src = src;
   image.alt = "";
   image.draggable = false;
   image.style.width = "100%";

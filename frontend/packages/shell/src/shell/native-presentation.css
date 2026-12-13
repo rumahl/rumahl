@@ -180,31 +180,6 @@
 .os-dock--desktop .dock-item.is-neighbor {
   transform: translateY(-4px) scale(1.12);
 }
-.os-dock .dock-item::after {
-  content: attr(aria-label);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 12px);
-  z-index: 5;
-  transform: translateX(-50%) translateY(4px);
-  padding: 5px 10px;
-  border: 1px solid #ffffff40;
-  border-radius: 8px;
-  color: #fff;
-  background: #14201ccc;
-  backdrop-filter: blur(12px);
-  font-size: 12px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 120ms,
-    transform 120ms;
-}
-.os-dock .dock-item:hover::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
 .os-dock .dock-item[data-dock-app="home"] {
   color: #d99b52;
 }

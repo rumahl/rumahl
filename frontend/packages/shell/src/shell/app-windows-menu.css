@@ -1,8 +1,10 @@
 /* Window card shared by the dock, launcher and Start menu. A running app
    reveals its windows on hover, right click or a touch long press. */
 .window-menu {
-  width: min(330px, calc(100vw - 16px));
-  max-width: min(330px, calc(100vw - 16px));
+  position: fixed;
+  z-index: 90;
+  width: min(380px, calc(100vw - 16px));
+  max-width: min(380px, calc(100vw - 16px));
   max-height: min(70vh, 460px);
   overflow: auto;
   padding: 8px;
@@ -75,8 +77,8 @@
 
 .window-menu__thumb {
   flex: none;
-  width: 64px;
-  height: 44px;
+  width: 96px;
+  height: 62px;
   overflow: hidden;
   border-radius: 6px;
   background: #0004;
@@ -116,27 +118,29 @@
   display: grid;
   flex: none;
   align-self: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   margin-inline-end: 4px;
   place-items: center;
   border: 0;
-  border-radius: 7px;
-  background: transparent;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 7%, transparent);
   color: inherit;
-  opacity: 0.5;
+  opacity: 0.72;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
 .window-menu__close:hover,
 .window-menu__close:focus-visible {
-  color: #f0a08a;
-  background: #e39a8c1f;
+  color: #fff;
+  background: #d9534f;
   opacity: 1;
+  outline: none;
 }
 
 .window-menu__close svg {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
 }
 
 .window-menu__foot {

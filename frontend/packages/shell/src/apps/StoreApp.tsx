@@ -727,12 +727,16 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
           {entry.services?.length ? <section className="store-app-section store-runtime-services">
             <span className="store-kicker">{t("store.whatItInstalls")}</span>
             <h2>{t("store.whatItInstalls")} <span className="store-service-count">{t(entry.services.length === 1 ? "store.containersOne" : "store.containersMany", { count: entry.services.length })}</span></h2>
-            <p>{t("store.whatItInstallsHelp")}</p>
+            <p>{t(entry.services.length === 1 ? "store.whatItInstallsHelp" : "store.whatItInstallsHelpMany", { count: entry.services.length })}</p>
             <div className="store-service-grid">
               {entry.services.map((service) => {
                 const role = serviceRole(service);
                 return <article className="store-service-card" key={service.id}>
-                  <span className="store-service-card__logo"><ContainerGlyph /></span>
+                  <span className="store-service-card__logo">
+                    {role === "app"
+                      ? <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
+                      : <ContainerGlyph />}
+                  </span>
                   <span className="store-service-card__body">
                     <span className="store-service-card__eyebrow">
                       <span className="store-service-card__role">{t(`store.serviceRole.${role}`)}</span>

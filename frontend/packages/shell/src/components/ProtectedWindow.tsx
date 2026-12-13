@@ -80,6 +80,14 @@ export function ProtectedWindow({
     return () => observer.disconnect();
   }, [customTopbar, topbarHost]);
   useEffect(() => {
+    if (!focused) setStateMenu(false);
+  }, [focused]);
+  useEffect(() => {
+    const dismiss = () => setStateMenu(false);
+    window.addEventListener("rumahl:dismiss-window-menus", dismiss);
+    return () => window.removeEventListener("rumahl:dismiss-window-menus", dismiss);
+  }, []);
+  useEffect(() => {
     if (!stateMenu) return;
     const down = (event: globalThis.PointerEvent) => {
       if (stateGroup.current?.contains(event.target as Node)) return;
