@@ -78,6 +78,40 @@ test("declining resolves as null, and no grant is issued", async () => {
   view.unmount();
 });
 
+test("multi-select is limited to sixteen personal files, never a folder", async () => {
+  state.files = [state.files[1]!, ...Array.from({ length: 17 }, (_, i) =>
+    ({ id: String(i), name: `file-${i}.txt`, directory: false, size: 9 }))];
+  picker("read");
+  fireEvent.click(await screen.findByRole("row", { name: /archive/ }));
+  expect(screen.getByRole("button", { name: "filesBridge.grant" })).toBeDisabled();
+  const checks = screen.getAllByRole("checkbox");
+  for (const checkbox of checks.slice(0, 16)) fireEvent.click(checkbox);
+  expect(checks[16]).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "filesBridge.grant" }));
+  await waitFor(() => expect(issueAppGrant).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(issueAppGrant).mock.calls[0]?.[2].resources).toEqual(Array.from({ length: 16 }, (_, i) => String(i)));
+});
+
+test("switching the view keeps the selection and changing a search clears consent", async () => {
+  picker("read");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "notes.txt" }));
+  fireEvent.click(screen.getByRole("radio", { name: "files.gridView" }));
+  expect(screen.getByRole("checkbox", { name: "notes.txt" })).toBeChecked();
+  fireEvent.doubleClick(screen.getByRole("button", { name: /notes.txt/ }));
+  expect(issueAppGrant).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "notes" } });
+  expect(await screen.findByRole("checkbox", { name: "notes.txt" })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "filesBridge.grant" })).toBeDisabled();
+});
+
+test("a malformed listing cannot produce a grant", async () => {
+  live.request.mockResolvedValueOnce(Response.json([{ id: "one", name: "invalid" }]));
+  picker("read");
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", { name: "filesBridge.grant" })).toBeDisabled();
+  expect(issueAppGrant).not.toHaveBeenCalled();
+});
+
 test("a durable write consent requires the account password", async () => {
   const { view } = picker("write");
   expect(await screen.findByRole("dialog", { name: "filesBridge.pickWrite" })).toBeInTheDocument();

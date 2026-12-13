@@ -216,91 +216,6 @@
   pointer-events: auto;
 }
 
-.shell[data-mobile="true"] .mobile-app-nav__system {
-  display: flex;
-  flex: 0 0 var(--mobile-touch-target);
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  width: var(--mobile-touch-target);
-  min-width: var(--mobile-touch-target);
-  height: var(--mobile-tabbar-height);
-  min-height: var(--mobile-tabbar-height);
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--rumahl-ui-color-text-muted);
-  font: inherit;
-  font-size: var(--mobile-tab-label-size);
-  font-weight: 500;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav__system svg {
-  width: var(--mobile-tab-icon-size);
-  height: var(--mobile-tab-icon-size);
-}
-
-.shell[data-mobile="true"] .mobile-app-nav__system:active {
-  opacity: 0.55;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav--with-items .mobile-app-nav__system {
-  width: var(--mobile-touch-target);
-  min-width: var(--mobile-touch-target);
-  padding: 0;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav--with-items .mobile-app-nav__system span {
-  display: none;
-}
-
-/* With no app tabs, the bar collapses to one round Open windows button at the
-   trailing edge instead of showing an empty full-width tab bar. */
-.shell[data-mobile="true"] .mobile-app-nav:not(.mobile-app-nav--with-items) {
-  justify-content: flex-end;
-  align-items: center;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  pointer-events: none;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav:not(.mobile-app-nav--with-items) .mobile-app-nav__system {
-  flex: 0 0 52px;
-  align-self: center;
-  width: 52px;
-  min-width: 52px;
-  height: 52px;
-  min-height: 52px;
-  flex-direction: column;
-  gap: 0;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 16%, transparent);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f8faf7) 38%, transparent);
-  color: var(--rumahl-ui-color-text-primary);
-  box-shadow:
-    0 12px 28px color-mix(in srgb, var(--rumahl-ui-color-shadow, #000) 30%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-on-wallpaper, #fff) 40%, transparent);
-  backdrop-filter: blur(var(--mobile-tabbar-blur)) saturate(var(--mobile-tabbar-saturation));
-  -webkit-backdrop-filter: blur(var(--mobile-tabbar-blur)) saturate(var(--mobile-tabbar-saturation));
-  pointer-events: auto;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav:not(.mobile-app-nav--with-items) .mobile-app-nav__system span {
-  display: none;
-}
-
-.shell[data-mobile="true"] .mobile-app-nav:not(.mobile-app-nav--with-items) .mobile-app-nav__spacer {
-  display: none;
-}
-
 .shell[data-mobile="true"] .mobile-app-nav__island {
   display: flex;
   flex: 1 1 auto;
@@ -364,10 +279,6 @@
   display: none !important;
 }
 
-.shell[data-mobile="true"] .mobile-app-nav__spacer {
-  flex: 1;
-}
-
 .shell[data-mobile="true"] .mobile-app-nav :is(button, a):focus-visible,
 .shell[data-mobile="true"] .mobile-nav-bar :is(button, a):focus-visible {
   outline: 2px solid var(--rumahl-ui-color-accent);
@@ -377,18 +288,6 @@
 /* Solid themes keep the same geometry but drop the glass from the phone chrome. */
 .shell[data-mobile="true"][data-material="solid"] .mobile-nav-bar,
 .shell[data-mobile="true"][data-material="solid"] .mobile-app-nav {
-  background: var(--rumahl-ui-color-panel-background, #f8faf7);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.shell[data-mobile="true"][data-material="solid"] .mobile-app-nav:not(.mobile-app-nav--with-items) {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.shell[data-mobile="true"][data-material="solid"] .mobile-app-nav:not(.mobile-app-nav--with-items) .mobile-app-nav__system {
   background: var(--rumahl-ui-color-panel-background, #f8faf7);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -414,23 +313,6 @@
   -webkit-backdrop-filter: none;
 }
 
-.shell[data-mobile="true"][data-material] .mobile-app-nav:not(.mobile-app-nav--with-items)[data-engine-glass="true"] {
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.shell[data-mobile="true"][data-material] .mobile-app-nav[data-engine-glass="true"] .mobile-app-nav__system {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-/* Apps without their own tabs still get a full-width system tab bar. */
-.shell[data-mobile="true"][data-launcher="app"] .mobile-app-nav:not(.mobile-app-nav--with-items) {
-  width: auto;
-  max-width: none;
-}
 
 /* --------------------------------------------------------------------------
  * Shared page rhythm
@@ -777,7 +659,7 @@
   font-size: 12px;
 }
 
-/* The launcher keeps its own dock, but it spans the phone edge to edge. */
+/* Base layout for touch devices. Phone-specific sizing lives in phone-layout.css. */
 .shell[data-mobile="true"] .os-dock {
   --dock-fit: 1;
   --dock-unit: 1;

@@ -17,6 +17,7 @@ import struct
 import sys
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -30,20 +31,27 @@ CONFIG = Path('/etc/rumahl/recovery.json')
 UNITS = ['rumahl-platform.service', 'rumahl-shell.service', 'rumahl-runtime-supervisor.service', 'docker.service', 'docker.socket']
 ID = re.compile(r'[0-9a-f]{32}')
 LOCK = threading.Lock()
+MAX_SETTINGS_BYTES = 256 * 1024
 
 
 def command(args, timeout=300):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout).stdout
 
 
-def atomic_json(path, value):
-    temporary = path.with_suffix('.new')
-    with temporary.open('w', encoding='utf-8') as stream:
-        os.chmod(temporary, 0o600)
-        json.dump(value, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+def atomic_write(path, data, mode=0o600, owner=None):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            if owner is not None:
+                os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
     descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(descriptor)
@@ -51,17 +59,14 @@ def atomic_json(path, value):
         os.close(descriptor)
 
 
+def atomic_json(path, value):
+    atomic_write(path, json.dumps(value).encode('utf-8'))
+
+
 def write_lifecycle(intent):
     """Record why writers are being stopped so the platform can tell every
     client whether the whole system restarts or powers off."""
-    path = ROOTS['state'] / 'lifecycle'
-    temporary = path.with_suffix('.new')
-    with temporary.open('w', encoding='utf-8') as stream:
-        os.chmod(temporary, 0o644)
-        stream.write(intent)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    atomic_write(ROOTS['state'] / 'lifecycle', intent.encode('utf-8'), mode=0o644)
 
 
 def digest(path):
@@ -202,10 +207,7 @@ def restore_snapshot(identifier, current_binding):
         command(['/bin/tar', '--extract', '--file', str(directory / f'{name}.tar'), '--xattrs', '--xattrs-include=*', '--acls', '--numeric-owner', '--same-owner', '--directory', str(stage)], timeout=86400)
         stages[name] = stage
     invalidate_sessions(stages['state'])
-    settings = stages['state'] / 'recovery-settings.json'
-    if settings.is_symlink():
-        raise ValueError('invalid recovery settings')
-    atomic_json(settings, {'safeMode': True, 'autoRepair': False})
+    write_mode(stages['state'], True, restoring=True)
     # Pending marker gates all writers across reboot. Never restart after a partial
     # replacement. The pre-restore snapshot and old data remain for operator recovery.
     atomic_json(STORE / 'restore-pending.json', {'backupId': identifier, 'at': int(time.time())})
@@ -230,19 +232,44 @@ def restore_snapshot(identifier, current_binding):
     os.sync()
 
 
-def persist_mode(safe):
-    path = ROOTS['state'] / 'recovery-settings.json'
-    if path.is_symlink():
-        raise ValueError('invalid recovery settings')
+def write_mode(directory, safe, restoring=False):
+    """Keep quarantine across reboots and restores while writers are stopped."""
+    path = directory / 'recovery-settings.json'
     try:
-        previous = json.loads(path.read_text())
-        auto_repair = previous.get('autoRepair', False) is True
-    except (OSError, ValueError, AttributeError):
-        auto_repair = False
-    atomic_json(path, {'safeMode': safe, 'autoRepair': auto_repair})
-    # Atomic replacement runs as root; the platform must retain ownership.
-    owner = ROOTS['state'].stat()
-    os.chown(path, owner.st_uid, owner.st_gid)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        previous = {}
+    else:
+        with os.fdopen(descriptor, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError('invalid recovery settings file')
+            raw = stream.read(MAX_SETTINGS_BYTES + 1)
+        if len(raw) > MAX_SETTINGS_BYTES:
+            raise ValueError('recovery settings too large')
+        previous = json.loads(raw.decode('utf-8'))
+        if (not isinstance(previous, dict)
+                or set(previous) - {'safeMode', 'autoRepair', 'disabledApps'}
+                or type(previous.get('safeMode', False)) is not bool
+                or type(previous.get('autoRepair', False)) is not bool
+                or not isinstance(previous.get('disabledApps', []), list)
+                or not all(isinstance(app, str) for app in previous.get('disabledApps', []))):
+            raise ValueError('invalid recovery settings')
+    previous['safeMode'] = safe
+    previous['autoRepair'] = not restoring and previous.get('autoRepair', False)
+    data = json.dumps(previous, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(data) > MAX_SETTINGS_BYTES:
+        raise ValueError('recovery settings too large')
+    atomic_write(path, data, owner=ROOTS['state'].stat())
+
+
+def persist_mode(safe):
+    try:
+        write_mode(ROOTS['state'], safe)
+    except (ValueError, RecursionError):
+        # The gateway treats damaged settings as safe mode. Keep the original
+        # file for recovery and permit only an explicit protected reboot.
+        if not safe:
+            raise
     marker = STORE / 'safe-mode'
     if safe:
         atomic_json(marker, {'enabled': True})
@@ -355,8 +382,18 @@ def reset_volumes():
 
 def load_schedule():
     try:
-        return json.loads((STORE / 'schedule.json').read_text())
-    except (OSError, ValueError):
+        with (STORE / 'schedule.json').open('rb') as stream:
+            data = stream.read(4097)
+        if len(data) > 4096:
+            raise ValueError('schedule too large')
+        config = json.loads(data)
+        if (not isinstance(config, dict) or type(config.get('enabled')) is not bool
+                or type(config.get('intervalHours')) is not int or not 1 <= config['intervalHours'] <= 720
+                or type(config.get('keep')) is not int or not 1 <= config['keep'] <= 30
+                or type(config.get('lastRun', 0)) is not int or config.get('lastRun', 0) < 0):
+            raise ValueError('invalid schedule')
+        return config
+    except (OSError, ValueError, RecursionError):
         return {'enabled': False, 'intervalHours': 24, 'keep': 3, 'lastRun': 0}
 
 
@@ -366,24 +403,41 @@ def save_schedule(value):
 
 def scheduler_loop():
     """Create automatic backups when due. Runs as a daemon inside the broker."""
+    last_attempt = 0
     while True:
         time.sleep(60)
         config = load_schedule()
         if not config.get('enabled'):
             continue
-        if time.time() < config.get('lastRun', 0) + config['intervalHours'] * 3600:
+        if time.time() < max(last_attempt, config.get('lastRun', 0)) + config['intervalHours'] * 3600:
             continue
         if (STORE / 'restore-pending.json').exists() or LOCK.locked():
             continue
         if not LOCK.acquire(blocking=False):
             continue
-        # job() releases the lock in its finally block.
         job({'action': 'backup'})
-        config['lastRun'] = int(time.time())
-        save_schedule(config)
+        last_attempt = int(time.time())
+        if load_schedule() != config:
+            # An operator may have changed the schedule while the job ran.
+            continue
+        config['lastRun'] = last_attempt
+        try:
+            save_schedule(config)
+        except OSError:
+            print('Failed to persist backup schedule', file=sys.stderr)
 
 
 def job(request):
+    """Always release the maintenance slot, even if status storage fails."""
+    try:
+        run_job(request)
+    except OSError:
+        print('Failed to persist maintenance status', file=sys.stderr)
+    finally:
+        LOCK.release()
+
+
+def run_job(request):
     status = {'action': request['action'], 'state': 'running', 'at': int(time.time())}
     atomic_json(STORE / 'job.json', status)
     stopped = False
@@ -452,7 +506,6 @@ def job(request):
                 status['state'] = 'failed'
                 status['error'] = 'ServiceStartFailed'
                 atomic_json(STORE / 'job.json', status)
-        LOCK.release()
 
 
 def handle(request, operators):
@@ -504,8 +557,12 @@ def handle(request, operators):
     if (STORE / 'restore-pending.json').exists() or not LOCK.acquire(blocking=False):
         return {'status': 409, 'error': 'maintenance in progress or interrupted restore'}
     # Acknowledge before shutting down the gateway. All requests are serialized.
-    timer = threading.Timer(2, job, args=(request,))
-    timer.start()
+    try:
+        timer = threading.Timer(2, job, args=(request,))
+        timer.start()
+    except (OSError, RuntimeError):
+        LOCK.release()
+        return {'status': 503, 'error': 'maintenance worker unavailable'}
     return {'status': 202, 'accepted': True}
 
 

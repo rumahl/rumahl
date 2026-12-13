@@ -17,6 +17,33 @@ beforeEach(() => {
 });
 afterEach(() => { document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
+it("only shows account pagination when the row actually overflows", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  document.body.innerHTML = `<section class="account-slider">
+    <nav id="login-accounts"><a href="#" class="account">A</a><a href="#" class="account">B</a></nav>
+    <div class="slider-controls" hidden><button data-step="-1"></button><span class="slider-position"></span><button data-step="1"></button></div>
+  </section>`;
+  const track = document.querySelector<HTMLElement>("#login-accounts")!;
+  const controls = document.querySelector<HTMLElement>(".slider-controls")!;
+  let width = 540;
+  Object.defineProperties(track, {
+    clientWidth: { get: () => width }, scrollWidth: { get: () => Math.max(width, 324) },
+    scrollBy: { value: vi.fn() }
+  });
+  document.dispatchEvent(new Event("login:view"));
+  expect(controls.hidden).toBe(true);
+  width = 300;
+  window.dispatchEvent(new Event("resize"));
+  expect(track).toHaveAttribute("data-overflow");
+  expect(controls.hidden).toBe(false);
+  width = 540;
+  window.dispatchEvent(new Event("resize"));
+  expect(controls.hidden).toBe(true);
+  expect(track).not.toHaveAttribute("data-overflow");
+  document.body.innerHTML = "";
+  document.dispatchEvent(new Event("login:view"));
+});
+
 it("switches views without replacing the clock, clears passwords and preserves native POST", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(response(form("alice"))).mockResolvedValueOnce(response(picker));
   vi.stubGlobal("fetch", fetch);

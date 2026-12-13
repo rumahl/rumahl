@@ -3,15 +3,14 @@ import type { ShellRequest } from "../../snapshot-client";
 import type { ShellApp } from "../../apps/useShellApps";
 import { AppIcon } from "../../apps/AppTile";
 import type { AppFolder } from "../../preferences/Workspace";
-import { ensureDesktopFolder } from "../../shell/desktop-files";
+import { ensureDesktopFolder, PERSONAL_FILES_CHANGED } from "../../shell/desktop-files";
 import {
   createHostEntry, fetchHostList, hostContentUrl, removeHostEntry, renameHostEntry, writeHostFile
 } from "../fsClient";
-import { extensionOf, fileAssociation } from "./fileTypes";
+import { useFileOpener, type OpenError } from "./openFile";
 import { freshStore, ROOT, type Item, type Nav } from "./types";
 
 export type ExplorerError = "conflict" | "folderNotEmpty" | "limit" | "missing" | "unavailable";
-export interface OpenError { name: string; extension: string; program?: string }
 export type FileOperationKind = "createFolder" | "createFile" | "upload" | "rename" | "move" | "remove";
 export interface FileOperation {
   kind: FileOperationKind;
@@ -28,6 +27,8 @@ export interface ExplorerOptions {
   /** Zero-based page for the personal store (server-side) and local fallbacks. */
   page?: number;
   pageSize?: number;
+  /** Enforce a bounded response when listing files in a modal. */
+  strictPage?: boolean;
   /** Name filter; the personal store applies it server-side. */
   search?: string;
 }
@@ -48,9 +49,11 @@ function mapError(cause: unknown): ExplorerError {
  */
 export function useExplorer(request: ShellRequest | null, device: string, advanced: boolean, options: ExplorerOptions = {}) {
   const { desktop, openApp, desktopKey } = options;
+  const resolveFile = useFileOpener();
   const page = options.page ?? 0;
   const pageSize = options.pageSize ?? 200;
   const search = options.search ?? "";
+  const strictPage = options.strictPage;
   // The desktop sources are read through a ref so the listing effect can key on
   // the stable `desktopKey` string instead of the object identity (avoids loops).
   const desktopRef = useRef(desktop);
@@ -145,13 +148,18 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
         .then(async (response) => {
           if (!response.ok) throw new Error(fail(response.status));
           const value = (await response.json()) as { id: string; name: string; directory: boolean; size: number; children?: number }[];
-          if (!Array.isArray(value)) throw new Error("unavailable");
+          if (!Array.isArray(value) || (strictPage && value.length > pageSize) || value.some(file =>
+            !file || typeof file.id !== "string" || !file.id || typeof file.name !== "string" ||
+            file.name.length > 512 || typeof file.directory !== "boolean" ||
+            !Number.isSafeInteger(file.size) || file.size < 0 ||
+            (file.children != null && !Number.isSafeInteger(file.children))
+          )) throw new Error("unavailable");
           if (!controller.signal.aborted) {
             loadedView.current = view;
             const header = response.headers?.get("x-total-count") ?? null;
             const parsed = header === null ? Number.NaN : Number(header);
             setTotal(Number.isFinite(parsed) ? parsed : page * pageSize + value.length);
-            setEntries(value.map((file) => ({ key: file.id, name: file.name, directory: file.directory, size: file.size, children: file.children ?? 0, modified: 0, host: false })));
+            setEntries(value.map((file) => ({ key: file.id, name: file.name, directory: file.directory, size: file.size, ...(file.children == null ? {} : { children: file.children }), modified: 0, host: false })));
           }
         })
         .catch((cause) => { if (!controller.signal.aborted) setError(mapError(cause)); })
@@ -238,7 +246,7 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
       }
     }
     return () => controller.abort();
-  }, [request, nav, advanced, device, revision, desktopKey, page, pageSize, search]);
+  }, [request, nav, advanced, device, revision, desktopKey, page, pageSize, search, strictPage]);
 
   // Keep the real desktop files in sync while the desktop place is open.
   useEffect(() => {
@@ -294,6 +302,7 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
     try {
       const response = await request(`/api/v1/files?${new URLSearchParams(query)}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, ...(body ? { body } : {}) });
       if (!response.ok) throw new Error(fail(response.status));
+      window.dispatchEvent(new Event(PERSONAL_FILES_CHANGED));
       setRevision((value) => value + 1);
       setOperation({ ...action, phase: "complete" });
       return true;
@@ -318,30 +327,12 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
       else go({ ...nav, segments: [...nav.segments, item.name] });
       return;
     }
-    // Opening never downloads. The extension decides which installed program
-    // handles the file; unknown or unavailable programs produce a shell message.
-    const extension = extensionOf(item.name);
-    const handler = fileAssociation(item.name);
-    if (!handler) {
-      setOpenError({ name: item.name, extension });
-      return;
-    }
-    if (!handler.installed || !handler.appPath) {
-      setOpenError({ name: item.name, extension, program: handler.label });
-      return;
-    }
-    // Tell the handler which file to open. Personal files are addressed by id;
-    // host files by their read-only root, area and path.
-    const params = new URLSearchParams({ name: item.name });
-    if (item.host && nav.place.kind === "host") {
-      params.set("source", "host");
-      params.set("area", nav.place.area);
-      params.set("path", item.key);
-    } else {
-      params.set("id", item.key);
-    }
-    openApp?.(`${handler.appPath}?${params.toString()}`);
-  }, [nav, go, openApp]);
+    const result = resolveFile(item.host && nav.place.kind === "host"
+      ? { name: item.name, area: nav.place.area, path: item.key }
+      : { name: item.name, id: item.key });
+    if ("error" in result) setOpenError(result.error);
+    else openApp?.(result.path);
+  }, [nav, go, openApp, resolveFile]);
 
   const download = useCallback((item: Item) => {
     const link = document.createElement("a");
@@ -388,11 +379,28 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
       setOperation(null);
       return false;
     } finally {
-      if (removed > 0) setRevision((value) => value + 1);
+      if (removed > 0) {
+        window.dispatchEvent(new Event(PERSONAL_FILES_CHANGED));
+        setRevision((value) => value + 1);
+      }
       setBusy(false);
       mutationLock.current = false;
     }
   }, [request, entries, isWritable]);
+
+  async function upload(file: File) {
+    if (file.size > 16 * 1024 * 1024) { setError("limit"); return false; }
+    if (isHome) {
+      const target = [homePath, file.name].filter(Boolean).join("/");
+      return mutateHome({ kind: "upload", name: file.name, count: 1 }, async (signal) => {
+        await createHostEntry(request!, homePath ?? "", file.name, false, device, signal);
+        await writeHostFile(request!, target, file, device, signal);
+      });
+    }
+    const parent = await writeParent();
+    if (!parent) { setError("unavailable"); return false; }
+    return mutate("POST", { parent, name: file.name, directory: "false" }, file, "upload");
+  }
 
   return {
     nav,
@@ -439,19 +447,11 @@ export function useExplorer(request: ShellRequest | null, device: string, advanc
       if (!parent) { setError("unavailable"); return false; }
       return mutate("POST", { parent, name, directory: "false" }, undefined, "createFile");
     },
-    upload: async (file: File) => {
-      if (file.size > 16 * 1024 * 1024) return setError("limit");
-      if (isHome) {
-        const target = [homePath, file.name].filter(Boolean).join("/");
-        await mutateHome({ kind: "upload", name: file.name, count: 1 }, async (signal) => {
-          await createHostEntry(request!, homePath ?? "", file.name, false, device, signal);
-          await writeHostFile(request!, target, file, device, signal);
-        });
-        return;
+    upload,
+    uploadMany: async (files: readonly File[]) => {
+      for (const file of files) {
+        if (!await upload(file)) break;
       }
-      const parent = await writeParent();
-      if (!parent) return setError("unavailable");
-      await mutate("POST", { parent, name: file.name, directory: "false" }, file, "upload");
     },
     rename: async (id: string, name: string) => {
       if (isHome) {

@@ -7,6 +7,7 @@ import type { ShellRequest } from "../snapshot-client";
  * desktop always show the same contents.
  */
 export const DESKTOP_FOLDER_NAME = "Desktop";
+export const PERSONAL_FILES_CHANGED = "rumahl:personal-files-changed";
 
 export interface DesktopFile { id: string; name: string; directory: boolean; size: number; children: number }
 
@@ -70,6 +71,19 @@ export function useDesktopFiles(request: ShellRequest | null | undefined) {
   }, [request, revision]);
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => {
+    if (!request) return;
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 120);
+    };
+    window.addEventListener(PERSONAL_FILES_CHANGED, schedule);
+    return () => {
+      window.removeEventListener(PERSONAL_FILES_CHANGED, schedule);
+      window.clearTimeout(timer);
+    };
+  }, [refresh, request]);
   const upload = useCallback(async (file: File): Promise<boolean> => {
     if (!request || !folderId) return false;
     const response = await call(request, `/api/v1/files?parent=${folderId}&name=${encodeURIComponent(file.name)}&directory=false`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
@@ -81,7 +95,6 @@ export function useDesktopFiles(request: ShellRequest | null | undefined) {
     await call(request, `/api/v1/files?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     refresh();
   }, [request, refresh]);
-  const contentUrl = useCallback((id: string) => `/api/v1/files/content?id=${encodeURIComponent(id)}`, []);
 
-  return { folderId, files, upload, remove, refresh, contentUrl };
+  return { folderId, files, upload, remove, refresh };
 }

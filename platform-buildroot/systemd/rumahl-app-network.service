@@ -8,9 +8,9 @@ Before=rumahl-runtime-supervisor.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# The network lives under /var/lib/docker and survives reboots, so only create
-# it when it is absent. Paths are fixed; the unit takes no client input.
-ExecStart=/bin/sh -c '/usr/bin/docker network inspect rumahl-apps >/dev/null 2>&1 || /usr/bin/docker network create rumahl-apps'
+# The network lives under /var/lib/docker and survives reboots. The helper
+# refuses an existing network without both egress and peer isolation.
+ExecStart=/usr/libexec/rumahl-app-network.sh /usr/bin/docker
 TimeoutStartSec=60s
 
 [Install]

@@ -159,10 +159,21 @@ impl PlatformRuntimeProvider {
             return Ok(());
         };
         let quota = quota.resolve();
+        if quota == 0 {
+            return Err(PlatformRuntimeError::QuotaExceeded);
+        }
+        let directory = root.join(app.identity().app_id().as_str());
+        // A new installation has no directory yet. Every other measurement
+        // failure must block startup, including an unreadable or oversized tree.
+        match std::fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(PlatformRuntimeError::QuotaExceeded),
+            Ok(_) => {}
+        }
         match crate::apps::app_storage_usage_at(root, app.identity().app_id().as_str()) {
-            // A missing directory is empty, not over quota.
             Ok(used) if used >= quota => Err(PlatformRuntimeError::QuotaExceeded),
-            _ => Ok(()),
+            Ok(_) => Ok(()),
+            Err(_) => Err(PlatformRuntimeError::QuotaExceeded),
         }
     }
 }
@@ -1024,6 +1035,37 @@ mod tests {
         ))
         .with_storage_quota(storage.path().to_path_buf(), 16);
         assert!(web.prepare_installation(&installed_app()).is_ok());
+    }
+
+    #[test]
+    fn refuses_to_start_when_storage_usage_cannot_be_measured() {
+        let storage = tempfile::tempdir().unwrap();
+        let app = container_app();
+        let mut path = storage.path().join(app.identity().app_id().as_str());
+        std::fs::create_dir(&path).unwrap();
+        for _ in 0..18 {
+            path = path.join("nested");
+            std::fs::create_dir(&path).unwrap();
+        }
+        std::fs::write(path.join("hidden.bin"), vec![0_u8; 64]).unwrap();
+        let config = UnixAppRuntimeProviderConfig::new("/run/rumahl/control.sock", 0).unwrap();
+        let provider = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(config))
+            .with_storage_quota(storage.path().to_path_buf(), 1024);
+        assert!(matches!(
+            provider.prepare_installation(&app),
+            Err(PlatformRuntimeError::QuotaExceeded)
+        ));
+
+        // A failed policy lookup resolves to zero and also blocks a fresh app.
+        let empty = tempfile::tempdir().unwrap();
+        let blocked = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(
+            UnixAppRuntimeProviderConfig::new("/run/rumahl/control.sock", 0).unwrap(),
+        ))
+        .with_storage_quota(empty.path().to_path_buf(), 0);
+        assert!(matches!(
+            blocked.prepare_installation(&app),
+            Err(PlatformRuntimeError::QuotaExceeded)
+        ));
     }
 
     #[test]

@@ -9,6 +9,7 @@ vi.mock("../components/LoadingStatus", () => ({ LoadingStatus: () => <p>loading<
 vi.mock("../components/Button", () => ({ Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) => <button type={props.type ?? "button"} disabled={props.disabled || props.loading} onClick={props.onClick}>{props.children}</button> }));
 vi.mock("../routing/ShellLink", () => ({ ShellLink: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={props.href ?? "#"}>{props.children}</a> }));
 vi.mock("@rumahl/ui/components", () => ({
+  DefaultAvatar: () => <img alt="" />,
   RumahlInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   RumahlModal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="dialog">{children}</div> : null,
 }));

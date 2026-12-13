@@ -19,7 +19,7 @@ export interface ToolbarProps {
   onSearch: (value: string) => void;
   onNewFolder: () => void;
   onNewFile: () => void;
-  onUpload: (file: File) => void;
+  onUpload: () => void;
   onPaste: () => void;
 }
 
@@ -35,10 +35,10 @@ export function Toolbar(props: ToolbarProps) {
       ? <div className="files-toolbar__group files-toolbar__group--actions">
           <button className="btn files-icon-btn files-action-btn" type="button" disabled={props.busy} onClick={props.onNewFolder} aria-label={t("files.newFolder")} title={t("files.newFolder")}><PlusIcon /><span className="files-action-label">{t("files.newFolder")}</span></button>
           <button className="btn files-icon-btn files-action-btn" type="button" disabled={props.busy} onClick={props.onNewFile} aria-label={t("files.newFile")} title={t("files.newFile")}><FilePlusIcon /><span className="files-action-label">{t("files.newFile")}</span></button>
-          <label className="btn files-icon-btn files-action-btn files-upload" title={t("files.upload")}>
-            <UploadIcon /><span className="files-action-label">{t("files.upload")}</span>
-            <input aria-label={t("files.upload")} disabled={props.busy} type="file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) props.onUpload(file); }} />
-          </label>
+          <button type="button" className="btn files-icon-btn files-action-btn files-upload" title={t("files.upload")}
+            aria-label={t("files.uploadAction")} disabled={props.busy} onClick={props.onUpload}>
+            <UploadIcon /><span className="files-action-label">{t("files.uploadAction")}</span>
+          </button>
           {props.canPaste ? <button className="btn files-icon-btn files-action-btn" type="button" disabled={props.busy} onClick={props.onPaste} aria-label={t("files.moveHere")} title={t("files.moveHere")}><MoveIcon /><span className="files-action-label">{t("files.moveHere")}</span></button> : null}
         </div>
       : <span className="files-readonly">{t("files.readOnly")}</span>}

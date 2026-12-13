@@ -224,11 +224,19 @@
   outline: 0;
   background: transparent;
   color: inherit;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.7;
   tab-size: 2;
   resize: none;
+}
+
+.editor__area, .editor__rich, .editor__sheet .markdown {
+  font-family: "Manrope Variable", var(--rumahl-ui-typography-family, system-ui), sans-serif;
+  font-size: calc(16px * var(--rumahl-ui-typography-scale, 1));
+  line-height: 1.65;
+}
+
+.editor__area[data-code="true"] {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: calc(14px * var(--rumahl-ui-typography-scale, 1));
 }
 
 .editor__area.is-wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -413,42 +421,7 @@
   line-height: 1.55;
 }
 
-.editor--empty {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  height: 100%;
-  padding: 32px;
-  text-align: center;
-}
-
-.editor__empty-mark {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 15%, transparent);
-  color: var(--rumahl-ui-color-accent, #28694c);
-  font-family: inherit;
-  font-size: 21px;
-}
-
-.editor--empty h1 {
-  margin: 0;
-  font-family: inherit;
-  font-size: 24px;
-  font-weight: 560;
-}
-
-.editor--empty p {
-  max-width: 48ch;
-  margin: 0;
-  color: var(--rumahl-ui-color-text-muted, #6b6b70);
-  font-size: 13px;
-  line-height: 1.55;
-}
+.editor__area::placeholder { color: var(--rumahl-ui-color-text-muted); }
 
 /* Status ------------------------------------------------------------------- */
 .editor__status {

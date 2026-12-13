@@ -69,6 +69,13 @@ try {
     const revision = Number(await source.locator(".shell").getAttribute("data-preferences-revision"));
     await target.waitForFunction((revision) => Number(globalThis.document.querySelector(".shell")?.dataset.preferencesRevision) >= revision, revision);
   }
+  // The dock no longer pins Home; the system menu keeps "Go to Home". With a
+  // launcher window open the menu bar auto-hides, so approach the top edge first.
+  async function goHome(target = page) {
+    await target.mouse.move(8, 2);
+    await target.getByRole("navigation", { name: "Menu bar" }).locator("button.menubar__item").first().click();
+    await target.getByRole("menu").getByRole("menuitem", { name: "Home", exact: true }).click();
+  }
   // The sign-in screen first lists account tiles; pick the test account to
   // reveal its password form (the username is then carried in a hidden field).
   async function chooseAccount(target) {
@@ -152,15 +159,17 @@ try {
   await setMode("desktop");
   await page.getByRole("region", { name: "Settings", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close Settings", exact: true }).click();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+  await goHome();
   // Launch a real authorized installation, including an app-local deep route.
   const appCookies = [];
   page.on("request", (request) => {
     if (new URL(request.url()).hostname.endsWith(".apps.localhost")) appCookies.push(request.headers().cookie);
   });
   await setMode("launcher");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
-  await page.getByRole("link", { name: "Isolated test app", exact: true }).click();
+  await goHome();
+  // Launcher tiles select on the first mouse click and open on the second,
+  // mirroring desktop icons (touch opens on the first tap).
+  await page.getByRole("link", { name: "Isolated test app", exact: true }).dblclick();
   const iframe = page.locator('iframe[title="Isolated test app"]');
   await page.frameLocator('iframe[title="Isolated test app"]').getByText("Isolated app ready", { exact: true }).waitFor();
   const assetUrl = await iframe.getAttribute("src");
@@ -174,7 +183,7 @@ try {
   assert.equal(await iframe.contentFrame().locator("body").getAttribute("data-persistence-probe"), "preserved");
   await setMode("launcher");
   if (process.env.RUMAHL_SCREENSHOT_DIR) {
-    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+    await goHome();
     await page.getByRole("heading", { name: "Your apps. Your space.", exact: true }).waitFor();
     await page.screenshot({ path: join(process.env.RUMAHL_SCREENSHOT_DIR, "launcher.png") });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -200,7 +209,7 @@ try {
   assert.equal(oldAsset, 404, "revoked lease still served app assets");
   await page.locator('iframe[title="Isolated test app"]').waitFor({ state: "detached", timeout: 35_000 });
   await setMode("launcher");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+  await goHome();
   await page.locator(".launcher-home").waitFor();
   assert.equal(await page.getByRole("link", { name: "Isolated test app", exact: true }).count(), 0);
   assert.equal(await page.locator('iframe[title="Isolated test app"]').count(), 0);
@@ -280,16 +289,27 @@ try {
   await page.getByRole("region", { name: "Files", exact: true }).waitFor();
   assert(Math.abs((await page.getByRole("region", { name: "Files", exact: true }).boundingBox()).width - snapped.width) < 2);
   const files = page.getByRole("region", { name: "Files", exact: true });
-  // New folder through the explorer toolbar, then open it.
+  // New folder through the explorer toolbar, then open it. The new folder is
+  // created immediately and renamed inline, so wait for both API calls.
+  const createdFolder = page.waitForResponse(response => response.url().includes("/api/v1/files?") && response.request().method() === "POST");
   await files.getByRole("button", { name: "New folder", exact: true }).click();
+  const created = await createdFolder;
+  assert(created.ok(), `create folder failed with ${created.status()}`);
   const folderName = files.locator(".files-rename");
   await folderName.waitFor();
   // Accounts start with the standard home folders (Desktop, Documents, ...),
   // so the test folder needs a name outside that set.
   await folderName.fill("Projects");
+  const renamedFolder = page.waitForResponse(response => response.url().includes("/api/v1/files?") && response.request().method() === "PUT");
   await folderName.press("Enter");
-  await files.locator("[data-file-key]", { hasText: "Projects" }).dblclick();
-  await files.getByLabel("Upload file").setInputFiles({ name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("workspace upload") });
+  const renamed = await renamedFolder;
+  assert(renamed.ok(), `rename folder failed with ${renamed.status()}`);
+  const projects = files.locator("[data-file-key]", { hasText: "Projects" });
+  await projects.waitFor();
+  await projects.dblclick();
+  const uploadChooser = page.waitForEvent("filechooser");
+  await files.getByRole("button", { name: "Upload", exact: true }).click();
+  await (await uploadChooser).setFiles({ name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("workspace upload") });
   await files.getByText("hello.txt", { exact: true }).waitFor();
   // Download the uploaded file through the explicit context-menu action.
   await files.getByText("hello.txt", { exact: true }).click({ button: "right" });
@@ -308,12 +328,18 @@ try {
   await rename.fill("renamed.txt");
   await rename.press("Enter");
   await files.getByText("renamed.txt", { exact: true }).waitFor();
-  // Move back to the root through the context menus.
+  // Move back to the root through the shared explorer dialog. Its title uses
+  // typographic punctuation and is locale-dependent, so anchor on the dialog.
   await files.getByText("renamed.txt", { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move", exact: true }).click();
-  await page.getByRole("button", { name: "Up", exact: true }).click();
-  await files.locator(".files-surface").click({ button: "right", position: { x: 4, y: 4 } });
-  await page.getByRole("menuitem", { name: "Move here", exact: true }).click();
+  const moveDialog = page.locator("dialog.explorer-dialog");
+  await moveDialog.waitFor();
+  const [moved] = await Promise.all([
+    page.waitForResponse(response => response.url().includes("/api/v1/files?") && response.request().method() === "PUT"),
+    moveDialog.getByRole("button", { name: "Select folder", exact: true }).click()
+  ]);
+  assert(moved.ok(), `move failed with ${moved.status()}`);
+  await files.getByRole("button", { name: "Up", exact: true }).click();
   await files.getByText("renamed.txt", { exact: true }).waitFor();
   // Delete through the context menu, then confirm in the native dialog.
   await files.getByText("renamed.txt", { exact: true }).click({ button: "right" });
@@ -338,7 +364,7 @@ try {
       await workspacePage.locator(".shell").waitFor();
       await workspacePage.locator(".topbar__mode").getByRole("button", { name: "Launcher", exact: true }).click();
       await workspacePage.getByRole("button", { name: "Tools", exact: true }).waitFor({ timeout: 15000 });
-      await workspacePage.getByRole("button", { name: "Tools", exact: true }).click();
+      await workspacePage.getByRole("button", { name: "Tools", exact: true }).dblclick();
       await workspacePage.getByRole("link", { name: "Files", exact: true }).waitFor({ timeout: 15000 });
       folderDelivered = true;
     } catch {

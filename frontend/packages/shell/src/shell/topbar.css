@@ -175,7 +175,7 @@
   background: color-mix(in srgb, currentColor 15%, transparent);
 }
 .topbar__mode .topbar__button[aria-pressed="true"] {
-  background: var(--rumahl-ui-color-accent, #4f8f78);
+  background: var(--rumahl-ui-color-accent);
   color: var(--rumahl-ui-color-on-accent, #fff);
 }
 .topbar__button:disabled {
@@ -189,9 +189,12 @@
   opacity: 0.92;
 }
 
+.menubar__dropdown[data-align="right"] { --menu-origin: top right; }
+
 /* Control center popover */
 .menubar__dropdown--control {
-  min-width: 264px;
+  width: min(328px, calc(100vw - 16px));
+  min-width: 0;
   padding: 12px;
 }
 .control-center {
@@ -200,39 +203,11 @@
 }
 .control-center__grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.control-center__tile {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-  color: inherit;
-  font-size: 12px;
-  text-align: left;
-}
-.control-center__tile svg {
-  width: 20px;
-  height: 20px;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-}
-.control-center__tile:hover {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-.control-center__tile.is-on {
-  background: var(--rumahl-ui-color-accent, #4f8f78);
-  border-color: transparent;
-  color: var(--rumahl-ui-color-on-accent, #fff);
-}
+.control-center__grid .rumahl-toggle-tile { min-width: 0; overflow-wrap: anywhere; }
+.control-center__grid .rumahl-toggle-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .control-center__status {
   display: flex;
   align-items: center;
@@ -243,7 +218,7 @@
 }
 .control-center__error {
   margin: 0;
-  color: #a64335;
+  color: var(--rumahl-ui-color-danger);
   font-size: 12px;
 }
 .control-center__settings {
@@ -276,4 +251,66 @@
   .menubar__menus > .menubar__menu:not(:first-child) {
     display: none;
   }
+}
+
+.menubar__dropdown.menubar__dropdown--control, .menubar__dropdown.menubar__dropdown--account {
+  min-width: 0;
+  padding: clamp(8px, 0.8vw, 12px);
+  max-height: calc(100dvh - 82px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  color: var(--rumahl-ui-color-text-primary);
+  font-family: var(--rumahl-ui-typography-family, system-ui);
+}
+.menubar__dropdown--account {
+  width: min(272px, calc(100vw - 16px));
+  min-width: 0;
+  padding: 8px;
+}
+.account-menu__header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 10px 12px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.menubar__dropdown--account button, .control-center__profile {
+  justify-content: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  min-height: 38px;
+}
+.menubar__dropdown--account button svg, .control-center__profile svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.menubar__dropdown--account button:disabled { opacity: .58; cursor: default; }
+.menubar__dropdown--account .account-menu__header { padding-inline: 8px; }
+.control-center .control-center__settings { justify-content: center; min-height: 38px; border-radius: 12px; }
+.account-menu__hint {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  margin: 6px 10px;
+  white-space: normal;
+}
+.menubar__dropdown--account button:enabled:is(:hover, :focus-visible),
+.control-center :is(.control-center__windows, .control-center__profile, .control-center__settings):hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent);
+}
+.control-center button:focus-visible, .menubar__dropdown--account button:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: -2px;
+}
+.control-center .rumahl-toggle-tile[data-active="true"]:focus-visible {
+  outline-color: var(--rumahl-ui-color-on-accent);
+  outline-offset: -4px;
 }

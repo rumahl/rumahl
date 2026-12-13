@@ -26,7 +26,7 @@
 .menubar__dot { width: 7px; height: 7px; border-radius: 50%; background: #36a56e; box-shadow: 0 0 0 3px rgba(54, 165, 110, .16); }
 .menubar__protection[data-state="attention"] .menubar__dot { background: #d08a3a; box-shadow: 0 0 0 3px rgba(208, 138, 58, .18); }
 .menubar__clock { color: inherit; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.menubar__user, .menubar__user:hover, .menubar__user[aria-expanded="true"] { width: 26px; height: 26px; padding: 0; justify-content: center; border-radius: 50%; color: #fff; background: #b66f49; font-weight: 760; }
+.menubar__user, .menubar__user:hover, .menubar__user[aria-expanded="true"] { width: 26px; height: 26px; padding: 0; justify-content: center; border-radius: 50%; color: var(--rumahl-ui-color-on-accent); background: var(--rumahl-ui-color-accent); font-weight: 760; }
 .menubar__user:hover { filter: brightness(1.08); }
 .menubar__error { color: #a64335; font-size: 12px; }
 .workspace-surfaces { position: relative; flex: 1; min-height: 0; margin: 12px 16px 94px; isolation: isolate; }

@@ -5,6 +5,35 @@ import { demoSnapshot } from "../demo/snapshot";
 
 describe("menu bar", () => {
 
+  test("opens the account menu from quick settings and returns focus on Escape", () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    fireEvent.click(screen.getByRole("button", { name: "Control centre" }));
+    const control = screen.getByRole("dialog", { name: "Control centre" });
+    fireEvent.click(within(control).getByRole("button", { name: "Open account menu" }));
+    expect(control).not.toBeInTheDocument();
+    const account = screen.getByRole("menuitem", { name: "Account" });
+    expect(account).toHaveFocus();
+    fireEvent.keyDown(account, { key: "ArrowDown" });
+    expect(screen.getByRole("menuitem", { name: "Settings" })).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open account menu" })).toHaveFocus();
+  });
+
+  test("switching users confirms before submitting the existing logout form", () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const form = document.querySelector<HTMLFormElement>("#rumahl-sign-out")!;
+    expect(form).toHaveAttribute("action", "/logout");
+    expect(form.method).toBe("post");
+    const submit = vi.spyOn(form, "requestSubmit").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Open account menu" }));
+    expect(screen.getByRole("menuitem", { name: "Sign out" })).toHaveAttribute("form", form.id);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Switch user" }));
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Switch user" }));
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   test("opens the system menu and closes it with Escape", () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     fireEvent.click(screen.getByRole("button", { name: "rumahl OS" }));

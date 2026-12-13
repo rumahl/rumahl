@@ -1,11 +1,11 @@
-import { windowBelongsToLink } from "./dock-model";
+import { appForWindow, windowBelongsToLink } from "./dock-model";
 import { AppIcon } from "../apps/AppTile";
 import { isLaunching, useLaunching } from "../apps/launching";
 import { RumahlMark } from "../components/RumahlMark";
 import { useShellApps } from "../apps/useShellApps";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router";
-import { HomeIcon, GridIcon, SettingsIcon, PulseIcon } from "../icons";
+import { GridIcon, SettingsIcon, PulseIcon, WindowStackIcon } from "../icons";
 import { ShellLink } from "../routing/ShellLink";
 import { describeRoute } from "../routing/routes";
 import { useI18n } from "../i18n";
@@ -93,7 +93,6 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
     return () => { observer?.disconnect(); window.removeEventListener("resize", update); };
   }, [windows.length, apps.length, mode]);
   const links = [
-    { to: "/", id: "home", label: t("nav.home"), icon: <HomeIcon /> },
     { to: "/activity", id: "activity", label: t("nav.activity"), icon: <PulseIcon /> },
     { to: "/settings", id: "settings", label: t("nav.settings"), icon: <SettingsIcon /> }
   ];
@@ -124,15 +123,19 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
           onClick={event => { if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(item); } }}
           onPointerEnter={() => setHover(link.to)}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}</ShellLink>;
       })}
+      {mode === "mobile" && windows.length > 0 ? <button type="button" className="dock-item dock-icon phone-recent"
+        aria-label={t("switcher.title")} onClick={() => dispatch({ type: "toggle-app-switcher" })}><WindowStackIcon /></button> : null}
       {extraWindows.length > 0 ? <span className="dock-separator" aria-hidden="true" /> : null}
       {extraWindows.length > 0 ? <div className="dock-windows" aria-label={t("desktop.running")}>
         {extraWindows.map((item) => {
-          const appId = item.id.startsWith("app:") ? item.id.slice("app:".length) : undefined;
+          const app = appForWindow(item, apps);
+          const appId = app?.id;
+          const systemLink = links.find(link => windowBelongsToLink(item, link.to));
           const bouncing = appId !== undefined && isLaunching(appId);
           return <button key={item.id} type="button" aria-label={item.title} title={item.title} data-dock-app={appId}
             data-open="true" data-focused={!item.minimized && state.focusedWindowId === item.id || undefined} aria-pressed={!item.minimized && state.focusedWindowId === item.id} className={`dock-item dock-icon${magnify(item.id)}${item.minimized ? " is-minimized" : " is-running"}${bouncing ? " is-launching" : ""}`}
             onPointerEnter={() => setHover(item.id)}
-            onClick={() => activate(item)}><span aria-hidden="true">{(() => { const app = apps.find(app => item.id === `app:${app.id}` || item.id === app.path || item.location === app.path); const systemLink = links.find(link => item.location === link.to || (link.to !== "/" && item.location?.startsWith(`${link.to}/`))); return app ? <AppIcon app={app}/> : systemLink?.icon ?? <GridIcon/>; })()}</span><i className={`dock-dot${item.minimized ? " is-minimized" : ""}`} aria-hidden="true" /></button>;
+            onClick={() => activate(item)}><span aria-hidden="true">{app ? <AppIcon app={app} /> : systemLink?.icon ?? <GridIcon />}</span><i className={`dock-dot${item.minimized ? " is-minimized" : ""}`} aria-hidden="true" /></button>;
         })}
       </div> : null}
     </nav>

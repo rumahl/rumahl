@@ -7,6 +7,7 @@ import type { MessageKey } from "../i18n/locales/en";
 import { ShellLink } from "../routing/ShellLink";
 import { MobileLargeTitle, MobileNavBar } from "./MobileNavBar";
 import { useOptionalShell } from "../shell/ShellContext";
+import { AccountMenu } from "../shell/AccountMenu";
 
 /** Back affordance shown before the title on settings sub-pages. */
 export function BackLink({ to }: { to: string }) {
@@ -54,6 +55,7 @@ export function SettingsHeading({ title, help, back }: { title: string; help?: s
   return <div ref={wrapper} className="settings-heading-wrap">
     {mobile ? <MobileNavBar
       title={root ? t("nav.settings") : title}
+      actions={root ? <AccountMenu className="settings-avatar" /> : null}
       back={back ? <BackLink to={back} /> : undefined}
       heading={Boolean(back)}
     /> : null}

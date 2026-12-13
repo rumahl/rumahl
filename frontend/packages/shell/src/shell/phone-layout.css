@@ -1,0 +1,298 @@
+/* The desktop opt-in keeps its own layout on rotation. */
+.shell[data-shell-mode="mobile"] {
+  --phone-bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+  --mobile-dock-item: 54px;
+  --mobile-dock-height: 74px;
+  --mobile-dock-gap: 16px;
+  --mobile-dock-item-radius: 17px;
+}
+.shell[data-shell-mode="mobile"] .topbar__island--left:not([data-quick]) {
+  width: 52px;
+  padding: 3px;
+}
+.shell[data-shell-mode="mobile"] .menubar__item.menubar__user {
+  display: grid;
+  place-items: center;
+  padding: 0 !important;
+  background: transparent;
+  border-radius: 50%;
+}
+.shell[data-shell-mode="mobile"] .menubar__user > * { width: 34px; height: 34px; border-radius: 50%; }
+.shell[data-shell-mode="mobile"] .os-dock {
+  width: max-content !important;
+  margin-inline: auto;
+  padding: 9px 16px !important;
+  border-radius: 28px !important;
+}
+.shell[data-shell-mode="mobile"] .os-dock .phone-recent {
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+}
+.shell[data-shell-mode="mobile"] .launcher-heading { padding-block: clamp(4px, 1.6dvh, 18px); }
+.shell[data-shell-mode="mobile"] .launcher-clock span { opacity: .94; color: inherit; }
+.shell[data-shell-mode="mobile"] .launcher-search { margin-block: 0 6px; }
+.shell[data-shell-mode="mobile"] .launcher-home:has(.launcher-section) .launcher-top { display: none; }
+.shell[data-shell-mode="mobile"] .launcher-section { overflow-y: auto; min-height: 0; }
+.shell[data-shell-mode="mobile"] .launcher-section .app-grid {
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 8px;
+}
+.shell[data-shell-mode="mobile"] .launcher-board {
+  min-height: 0;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.shell[data-shell-mode="mobile"] .springboard-grid .springboard-cell {
+  width: var(--phone-cell-width);
+  min-width: 0;
+  height: var(--phone-cell-height);
+  min-height: 0;
+}
+.shell[data-shell-mode="mobile"] .springboard-cell .app-tile {
+  min-width: 0;
+  width: 100%;
+  padding: 3px 1px;
+  gap: 6px;
+}
+.shell[data-shell-mode="mobile"] .springboard-cell .app-tile__icon {
+  width: min(60px, calc(var(--phone-cell-width) - 8px), calc(var(--phone-cell-height) - 30px));
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 29%;
+}
+@media (max-width: 359px) {
+  .shell[data-shell-mode="mobile"] .springboard-cell .app-tile > span:nth-child(2) { font-size: .86em; }
+}
+.shell[data-shell-mode="mobile"] .launcher-pages {
+  padding: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  flex: 0 0 44px;
+  margin: -6px auto;
+}
+.shell[data-shell-mode="mobile"] .launcher-pages button { flex: 0 0 40px; }
+.shell[data-shell-mode="mobile"] .phone-new-folder {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 24px;
+}
+.shell[data-shell-mode="mobile"] .launcher-top:has(.launcher-done) { padding-inline: 46px; }
+.launcher-folder-overlay[data-phone] .launcher-folder {
+  max-height: calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.launcher-folder-overlay[data-phone] .app-grid {
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 8px;
+}
+.launcher-folder-overlay[data-phone][data-editing] .app-grid { touch-action: none; }
+.launcher-folder-overlay[data-phone] .launcher-folder__actions button { width: 44px; height: 44px; }
+.launcher-folder-overlay[data-phone] .phone-folder-name {
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-bottom: 1px dashed;
+  font: inherit;
+  text-align: start;
+  padding: 0;
+  min-height: 44px;
+}
+
+@media (max-height: 720px) {
+  .shell[data-shell-mode="mobile"] .launcher-heading { padding: 0; gap: 4px; }
+  .shell[data-shell-mode="mobile"] .launcher-greeting {
+    flex-direction: row;
+    white-space: nowrap;
+    font-size: 19px;
+  }
+  .shell[data-shell-mode="mobile"] .launcher-greeting > span { font-size: inherit; }
+  .shell[data-shell-mode="mobile"] .launcher-search { margin-block: 0; }
+  .shell[data-shell-mode="mobile"] .launcher-home { gap: 8px; }
+}
+@media (max-height: 520px) {
+  .shell[data-shell-mode="mobile"] {
+    --mobile-dock-item: 44px;
+    --mobile-dock-item-radius: 14px;
+    --mobile-dock-height: 58px;
+    --mobile-tabbar-height: 48px;
+  }
+  .shell[data-shell-mode="mobile"] .os-dock { padding: 6px 12px !important; border-radius: 22px !important; }
+  .shell[data-shell-mode="mobile"] .launcher-top:not(:has(.launcher-done)),
+  .shell[data-shell-mode="mobile"] .launcher-heading,
+  .shell[data-shell-mode="mobile"] .launcher-home:has(.launcher-board) .launcher-search:not(:focus-within) { display: none; }
+  .shell[data-shell-mode="mobile"]:has(.launcher-done) .menubar.topbar { visibility: hidden; }
+  .shell[data-shell-mode="mobile"] .launcher-top:has(.launcher-done) {
+    position: absolute;
+    inset: calc(6px + env(safe-area-inset-top)) 16px auto;
+    min-height: 44px;
+  }
+  .shell[data-shell-mode="mobile"] .launcher-home { padding: 0; gap: 4px; }
+}
+
+/* Keep the bottom controls outside the app's scroll and text selection area. */
+.shell[data-shell-mode="mobile"][data-launcher="app"]::before { content: none; }
+.shell[data-shell-mode="mobile"] .mobile-app-nav__island .rumahl-island__item[aria-current="page"] {
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 60%, var(--rumahl-ui-color-accent));
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 15%, transparent);
+  border-radius: var(--mobile-tabbar-radius);
+  font-weight: 650;
+}
+.shell[data-shell-mode="mobile"][data-launcher="app"] .window-position > .window-motion > .shell-window {
+  padding-bottom: var(--phone-bottom);
+}
+.shell[data-shell-mode="mobile"][data-launcher="app"] .mobile-app-nav {
+  bottom: calc(var(--phone-bottom) + 6px);
+  max-width: 480px;
+  margin-inline: auto;
+}
+@media (max-height: 520px) {
+  .shell[data-shell-mode="mobile"][data-launcher="app"] .window-position > .window-motion:has(.mobile-app-nav) > .shell-window {
+    --mobile-bottom-space: 10px;
+    padding-bottom: calc(var(--phone-bottom) + var(--mobile-tabbar-height) + 10px);
+  }
+  .shell[data-shell-mode="mobile"] .files-surface { padding-bottom: 8px; }
+  .shell[data-shell-mode="mobile"] .files-pager { margin-bottom: 4px; }
+}
+.phone-controls {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 31;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left));
+  pointer-events: auto;
+  background: var(--rumahl-ui-color-panel-background, #f8faf7);
+  color: var(--rumahl-ui-color-text-primary);
+}
+.phone-controls button, .phone-sheet__handle {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  touch-action: manipulation;
+}
+.phone-controls svg { width: 21px; height: 21px; }
+.phone-controls .phone-home, .phone-sheet__handle {
+  width: min(48vw, 210px);
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.phone-home::after, .phone-sheet__handle::after {
+  content: "";
+  width: 62%;
+  height: 5px;
+  border-radius: 6px;
+  background: currentColor;
+  opacity: .72;
+}
+.phone-controls button:active { color: var(--rumahl-ui-color-accent); }
+.phone-sheet {
+  position: fixed;
+  inset: auto 0 max(8px, env(safe-area-inset-bottom));
+  margin: 0 auto;
+  width: min(420px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 22px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 0 14px 14px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 28px;
+  color: var(--rumahl-ui-color-text-primary);
+  background: var(--rumahl-ui-color-panel-background, #f8faf7);
+  font: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.phone-sheet::backdrop { background: rgb(0 0 0 / 38%); }
+.phone-sheet__handle {
+  margin: auto;
+  width: 100%;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: inherit;
+}
+.phone-sheet__handle::after { width: 46px; opacity: .35; }
+.phone-sheet .control-center__profile {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  padding-inline: 6px;
+}
+.phone-sheet .control-center__identity strong { font-size: 16px; }
+.phone-sheet .control-center__links button { min-height: 44px; font: inherit; color: inherit; border: 0; }
+.phone-sheet .rumahl-toggle-tile { min-height: 76px; }
+.phone-sheet .rumahl-toggle-tile[data-active="true"] {
+  background: var(--rumahl-ui-color-accent, #28694c);
+  color: var(--rumahl-ui-color-on-accent, white);
+}
+@media (orientation: landscape) and (min-width: 600px) {
+  .phone-sheet { width: min(660px, calc(100vw - 48px)); }
+  .phone-sheet .control-center { grid-template-columns: 2fr 3fr; align-items: center; }
+  .phone-sheet .control-center__grid { grid-area: 1 / 2 / span 4; }
+  .phone-sheet .rumahl-toggle-tile { min-height: 62px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:has(.shell:not([data-animations="off"])) .phone-sheet[open] { animation: phone-rise .18s ease-out; }
+}
+@keyframes phone-rise { from { transform: translateY(28px); opacity: 0; } }
+
+.shell[data-shell-mode="mobile"] .mobile-nav-bar .settings-avatar,
+.shell[data-shell-mode="mobile"] button.settings-account-avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  overflow: hidden;
+  aspect-ratio: 1;
+}
+.shell[data-shell-mode="mobile"] .mobile-nav-bar .settings-avatar { border: 5px solid transparent; background-clip: padding-box; }
+.shell[data-shell-mode="mobile"] .settings-profile-actions { gap: 8px; }
+.shell[data-shell-mode="mobile"] .settings-content .mobile-nav-bar { margin-bottom: 10px; }
+.shell[data-shell-mode="mobile"] .files-mobile-head__context { display: none; }
+.shell[data-shell-mode="mobile"] .files-mobile-head__title { font-size: 22px; }
+.shell[data-shell-mode="mobile"] .files-address--mobile { margin-top: 6px; }
+.shell[data-shell-mode="mobile"] .files-app .files-row .files-item-menu {
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--rumahl-ui-color-text-muted);
+  opacity: 1;
+  transform: none;
+}
+.shell[data-shell-mode="mobile"] .files-row .files-item-menu::before { content: none; }
+.shell[data-shell-mode="mobile"] .files-address--mobile button { min-height: 44px; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__identity { display: flex; min-width: 0; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__actions { width: auto; }
+.shell[data-shell-mode="mobile"] .editor__actions button,
+.shell[data-shell-mode="mobile"] .editor__tool { min-height: 44px; min-width: 44px; }
+.shell[data-shell-mode="mobile"] .editor__format {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px 8px;
+}
+.shell[data-shell-mode="mobile"] .editor__format > * { flex: none; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__titles strong { max-width: 100%; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted:has(.editor__modes) .editor__identity { display: none; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__actions:has(.editor__modes) { width: 100%; }
+.shell[data-shell-mode="mobile"] .editor__actions > * { flex-shrink: 0; }
+.shell[data-shell-mode="mobile"] .editor__actions select.editor__modes {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: inherit;
+  background-color: var(--rumahl-ui-color-panel-background);
+  border: 1px solid var(--rumahl-ui-color-outline);
+  border-radius: 14px;
+  font-size: 16px;
+}
+.shell[data-shell-mode="mobile"] .editor textarea { padding: 16px; font-size: 16px; }

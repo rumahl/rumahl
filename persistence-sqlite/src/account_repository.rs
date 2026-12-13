@@ -9,9 +9,15 @@ use rumahl_core::{
     AccountUsername, LocalAccount, SessionId, UnixTimestamp, UserId,
 };
 use rumahl_oidc_provider::{OidcPublicClaims, OidcUserSource};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::identity_schema;
+
+pub struct AccountProfile {
+    pub display_name: String,
+    pub locale: Option<String>,
+    pub avatar_png: Option<Vec<u8>>,
+}
 
 #[derive(Debug)]
 pub struct SqliteAccountStateRepository {
@@ -52,6 +58,89 @@ impl SqliteAccountStateRepository {
 
     fn database_error(error: rusqlite::Error) -> SqliteAccountStateRepositoryError {
         SqliteAccountStateRepositoryError::Database(error)
+    }
+
+    /// Snapshot requests only need the locale. Keep the image out of this query.
+    pub fn profile_locale(
+        &self,
+        user: UserId,
+    ) -> Result<Option<String>, SqliteAccountStateRepositoryError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SqliteAccountStateRepositoryError::LockPoisoned)?;
+        connection
+            .query_row(
+                "SELECT locale FROM account_profile WHERE user_id = ?1",
+                [user.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Self::database_error)
+    }
+
+    pub fn profile(
+        &self,
+        user: UserId,
+    ) -> Result<AccountProfile, SqliteAccountStateRepositoryError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SqliteAccountStateRepositoryError::LockPoisoned)?;
+        connection
+            .query_row(
+                "SELECT a.display_name, p.locale, p.avatar_png FROM local_account a
+             LEFT JOIN account_profile p ON a.user_id = p.user_id
+             WHERE a.user_id = ?1 AND a.status = 'active'",
+                [user.to_string()],
+                |row| {
+                    Ok(AccountProfile {
+                        display_name: row.get(0)?,
+                        locale: row.get(1)?,
+                        avatar_png: row.get(2)?,
+                    })
+                },
+            )
+            .map_err(Self::database_error)
+    }
+
+    /// Update presentation fields only. Never rewrite another user's account,
+    /// credentials or sessions when changing a name.
+    pub fn save_profile(
+        &self,
+        user: UserId,
+        display_name: &str,
+        locale: &str,
+        avatar: Option<&[u8]>,
+    ) -> Result<(), SqliteAccountStateRepositoryError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| SqliteAccountStateRepositoryError::LockPoisoned)?;
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(Self::database_error)?;
+        let id = user.to_string();
+        let username: String = tx
+            .query_row(
+                "SELECT username FROM local_account WHERE user_id = ?1 AND status = 'active'",
+                [&id],
+                |row| row.get(0),
+            )
+            .map_err(Self::database_error)?;
+        let username = AccountUsername::parse(&username)
+            .map_err(|e| SqliteAccountStateRepositoryError::InvalidAccount(e.to_string()))?;
+        let profile = LocalAccount::restore(user, username, display_name, AccountStatus::Active)
+            .map_err(|e| SqliteAccountStateRepositoryError::InvalidAccount(e.to_string()))?;
+        tx.execute(
+            "UPDATE local_account SET display_name = ?2 WHERE user_id = ?1",
+            params![id, profile.display_name()],
+        )
+        .map_err(Self::database_error)?;
+        tx.execute("INSERT INTO account_profile (user_id, locale, avatar_png) VALUES (?1, ?2, ?3)
+             ON CONFLICT(user_id) DO UPDATE SET locale = excluded.locale, avatar_png = excluded.avatar_png",
+             params![id, locale, avatar]).map_err(Self::database_error)?;
+        tx.commit().map_err(Self::database_error)
     }
 
     fn load_accounts(
@@ -197,6 +286,9 @@ impl SqliteAccountStateRepository {
                 params![&user_id],
             )
             .map_err(Self::database_error)?;
+        transaction
+            .execute("DELETE FROM account_profile WHERE user_id = ?1", [&user_id])
+            .map_err(Self::database_error)?;
         let removed = transaction
             .execute(
                 "DELETE FROM local_account WHERE user_id = ?1",
@@ -288,6 +380,7 @@ impl AccountStateRepository for SqliteAccountStateRepository {
             Self::store_account(&transaction, account)?;
         }
 
+        transaction.execute("DELETE FROM account_profile WHERE user_id NOT IN (SELECT user_id FROM local_account)", []).map_err(Self::database_error)?;
         for session in state.sessions().sessions() {
             Self::store_session(&transaction, session)?;
         }
@@ -428,6 +521,31 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn profile_updates_are_scoped_atomic_and_survive_state_rewrites() {
+        let repo = SqliteAccountStateRepository::open_in_memory().unwrap();
+        let mut state = AccountState::new();
+        let a = state.create_account("alice", "Alice").unwrap();
+        let b = state.create_account("bob", "Bob").unwrap();
+        repo.store(&state).unwrap();
+        repo.save_profile(a, " Alicia ", "de-DE", Some(&[1, 2]))
+            .unwrap();
+        repo.store(&repo.load().unwrap()).unwrap();
+        assert!(
+            repo.save_profile(a, "Invalid", "en-US", Some(&vec![0; 98305]))
+                .is_err()
+        );
+        assert!(repo.save_profile(a, " ", "en-US", None).is_err());
+        let profile = repo.profile(a).unwrap();
+        assert_eq!(profile.display_name, "Alicia");
+        assert_eq!(profile.locale.as_deref(), Some("de-DE"));
+        assert_eq!(profile.avatar_png, Some(vec![1, 2]));
+        assert_eq!(repo.profile(b).unwrap().display_name, "Bob");
+        assert_eq!(repo.profile(b).unwrap().avatar_png, None);
+        repo.save_profile(a, "Alice", "en-US", None).unwrap();
+        assert_eq!(repo.profile(a).unwrap().avatar_png, None);
+    }
 
     fn database_path(test_name: &str) -> std::path::PathBuf {
         let nonce = SystemTime::now()

@@ -316,6 +316,33 @@ impl LocalBrowserSessions {
     }
 }
 impl BrowserSessions for LocalBrowserSessions {
+    fn profile(
+        &self,
+        user: UserId,
+    ) -> Result<rumahl_platform_web::BrowserProfile, ShellBackendError> {
+        let profile = self
+            .accounts
+            .profile(user)
+            .map_err(|_| ShellBackendError::Unavailable)?;
+        Ok(rumahl_platform_web::BrowserProfile {
+            display_name: profile.display_name,
+            locale: profile.locale,
+            avatar_png: profile.avatar_png,
+        })
+    }
+
+    fn save_profile(
+        &self,
+        user: UserId,
+        name: &str,
+        locale: &str,
+        avatar: Option<&[u8]>,
+    ) -> Result<(), ShellBackendError> {
+        self.accounts
+            .save_profile(user, name, locale, avatar)
+            .map_err(|_| ShellBackendError::Unavailable)
+    }
+
     fn login_accounts(&self) -> Result<Vec<rumahl_platform_web::LoginAccount>, ShellBackendError> {
         let state = self
             .accounts
@@ -772,10 +799,12 @@ impl PersistentShellSnapshots {
         let theme = self.resolve_theme(user_id, device);
         let mode = self.resolve_mode(user_id, device);
         let workspace = self.resolve_workspace(user_id, device);
+        let preferred_locale = self.accounts.profile_locale(*user_id)?;
+        let locale = preferred_locale.as_deref().unwrap_or(&self.locale);
         let revision = sha256_hex(&serde_json::to_vec(&(
             user_id.to_string(),
             user.display_name(),
-            &self.locale,
+            locale,
             role.as_str(),
             &self.build_id,
             &catalog_revision,
@@ -787,7 +816,7 @@ impl PersistentShellSnapshots {
         Ok(ShellSnapshot::new(
             &self.build_id,
             revision,
-            ShellUser::new(user.display_name(), &self.locale)?.with_role(shell_role(role)),
+            ShellUser::new(user.display_name(), locale)?.with_role(shell_role(role)),
             ShellTheme::from_theme(theme_stylesheet(theme.id()).0, &theme)?,
             shell_apps,
             workspace,
@@ -938,5 +967,41 @@ mod surface_tests {
         let json = serde_json::to_value(contribution).unwrap();
         assert_eq!(json["app"], "com.example.clock");
         assert_eq!(json["entrypoint"], "main");
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use rumahl_core::AccountState;
+
+    #[test]
+    fn browser_sessions_store_presentation_for_the_owner_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let sessions =
+            LocalBrowserSessions::open(&directory.path().join("accounts.sqlite")).unwrap();
+        let mut state = AccountState::new();
+        let alice = state.create_account("alice", "Alice").unwrap();
+        let bob = state.create_account("bob", "Bob").unwrap();
+        sessions.accounts.store(&state).unwrap();
+
+        sessions
+            .save_profile(alice, "Alicia", "de-DE", Some(&[1, 2, 3]))
+            .unwrap();
+        assert_eq!(
+            sessions.accounts.profile_locale(alice).unwrap().as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(sessions.accounts.profile_locale(bob).unwrap(), None);
+        let profile = sessions.profile(alice).unwrap();
+        assert_eq!(profile.display_name, "Alicia");
+        assert_eq!(profile.locale.as_deref(), Some("de-DE"));
+        assert_eq!(profile.avatar_png.as_deref(), Some(&[1, 2, 3][..]));
+
+        let other = sessions.profile(bob).unwrap();
+        assert_eq!(other.display_name, "Bob");
+        assert_eq!(other.locale, None);
+        assert_eq!(other.avatar_png, None);
+        assert!(sessions.save_profile(alice, " ", "en-US", None).is_err());
     }
 }

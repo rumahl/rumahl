@@ -4,6 +4,7 @@ import { ThemeProvider } from "@rumahl/ui";
 import { WCAG, ensureContrast } from "@rumahl/ui/color";
 import { type Theme } from "@rumahl/ui/themes";
 import { I18nProvider } from "./i18n";
+import { AccountContext, useAccountProfile } from "./preferences/AccountProfile";
 import { watchShellUpdates, type ShellLiveSource } from "./live-updates";
 import { ShellRouter, type ShellRouterOptions } from "./routing/ShellRouter";
 import { ShellPreferencesProvider, useShellPreferences } from "./preferences/ShellPreferences";
@@ -47,7 +48,13 @@ export function App({ snapshot, live, theme, ...routing }: ShellRouterOptions & 
   // The platform resolves the account theme and ships its tokens and variants.
   // Device overrides are resolved from the local theme registry.
   const serverTheme = useMemo(() => buildSnapshotTheme(current), [current]);
-  return <I18nProvider locale={current.user.locale}>
+  const account = useAccountProfile(live, current.user.locale);
+  const personalized = useMemo(() => {
+    if (!account.profile) return current;
+    const { displayName, locale } = account.profile;
+    return { ...current, user: { ...current.user, displayName, locale } };
+  }, [current, account.profile]);
+  return <I18nProvider locale={personalized.user.locale}>
     <ShellFeatureProvider demo={Boolean(live?.demo)}>
       <ShellRouter {...routing}>
         <ShellPreferencesProvider live={live} initial={{ mode: current.mode, theme: current.theme.id }}>
@@ -55,7 +62,9 @@ export function App({ snapshot, live, theme, ...routing }: ShellRouterOptions & 
             <AppCatalog live={live} revision={current.revision} initial={current.apps}>
               <WorkspaceProvider live={live} initial={current.workspace}>
                 <ShellThemeGate override={theme} serverTheme={serverTheme}>
-                  <ShellLayout snapshot={current} live={live} warningsRevision={warningsRevision} />
+                  <AccountContext value={account}>
+                    <ShellLayout snapshot={personalized} live={live} warningsRevision={warningsRevision} />
+                  </AccountContext>
                 </ShellThemeGate>
               </WorkspaceProvider>
             </AppCatalog>
