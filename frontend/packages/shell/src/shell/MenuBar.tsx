@@ -90,12 +90,20 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
     const reveal = () => { if (hideTop.current) window.clearTimeout(hideTop.current); setTopRevealed(true); };
     const scheduleHide = () => {
       if (hideTop.current) window.clearTimeout(hideTop.current);
-      hideTop.current = window.setTimeout(() => setTopRevealed(false), 550);
+      hideTop.current = window.setTimeout(() => setTopRevealed(false), 320);
     };
     const onMove = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      if (event.clientY <= 26) reveal();
-      else if (event.clientY > 70) scheduleHide();
+      if (event.clientY <= 26) {
+        reveal();
+        return;
+      }
+      // The top bar reveals from a thin strip at the very edge. Once the
+      // pointer moves below the bar, the intent is the maximized window's
+      // titlebar, not the bar; tuck the bar away again. This keeps the titlebar
+      // reachable without changing what a click on the bar does.
+      const barHeight = bar.current?.offsetHeight ?? 54;
+      if (event.clientY > Math.max(54, barHeight) + 6) scheduleHide();
     };
     let startY: number | null = null;
     const onTouchStart = (event: TouchEvent) => {
@@ -108,10 +116,12 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
       if (startY !== null && startY <= 26 && y - startY > 18) reveal();
     };
     window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerleave", scheduleHide);
     window.addEventListener("touchstart", onTouchStart, { passive: true });
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     return () => {
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerleave", scheduleHide);
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
       if (hideTop.current) window.clearTimeout(hideTop.current);

@@ -4,6 +4,7 @@ use super::{PackagePath, RuntimeEndpointId, RuntimeEntrypointId};
 pub enum RuntimeEntrypointKind {
     WebAsset,
     ContainerArtifact,
+    NativeArtifact,
     Endpoint,
 }
 
@@ -11,6 +12,7 @@ pub enum RuntimeEntrypointKind {
 pub enum RuntimeEntrypointTarget {
     WebAsset(PackagePath),
     ContainerArtifact(PackagePath),
+    NativeArtifact(PackagePath),
     Endpoint(RuntimeEndpointId),
 }
 
@@ -32,6 +34,13 @@ impl RuntimeEntrypoint {
         Self {
             id,
             target: RuntimeEntrypointTarget::ContainerArtifact(artifact),
+        }
+    }
+
+    pub fn native_artifact(id: RuntimeEntrypointId, artifact: PackagePath) -> Self {
+        Self {
+            id,
+            target: RuntimeEntrypointTarget::NativeArtifact(artifact),
         }
     }
 
@@ -60,13 +69,16 @@ impl RuntimeEntrypointTarget {
         match self {
             Self::WebAsset(_) => RuntimeEntrypointKind::WebAsset,
             Self::ContainerArtifact(_) => RuntimeEntrypointKind::ContainerArtifact,
+            Self::NativeArtifact(_) => RuntimeEntrypointKind::NativeArtifact,
             Self::Endpoint(_) => RuntimeEntrypointKind::Endpoint,
         }
     }
 
     pub fn package_path(&self) -> Option<&PackagePath> {
         match self {
-            Self::WebAsset(path) | Self::ContainerArtifact(path) => Some(path),
+            Self::WebAsset(path) | Self::ContainerArtifact(path) | Self::NativeArtifact(path) => {
+                Some(path)
+            }
             Self::Endpoint(_) => None,
         }
     }
@@ -74,7 +86,7 @@ impl RuntimeEntrypointTarget {
     pub fn endpoint_id(&self) -> Option<&RuntimeEndpointId> {
         match self {
             Self::Endpoint(endpoint) => Some(endpoint),
-            Self::WebAsset(_) | Self::ContainerArtifact(_) => None,
+            Self::WebAsset(_) | Self::ContainerArtifact(_) | Self::NativeArtifact(_) => None,
         }
     }
 }

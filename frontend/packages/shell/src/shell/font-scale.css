@@ -272,5 +272,7 @@
    which pushes the dock below the viewport. The shell must always fit. */
 .shell.scene { height: 100dvh; min-height: 320px; }
 .shell .desktop-icon__art.is-file :is(.folder-artwork, .desktop-file-art) { width: calc(54px * var(--rumahl-ui-typography-scale, 1)); height: calc(54px * var(--rumahl-ui-typography-scale, 1)); }
-.shell .desktop-icon__art > :is(.app-icon-default, img.icon),
+.shell .desktop-icon__art > :is(.app-icon-default, .app-icon-vendor, img.icon),
 .shell .desktop-icon__art .app-icon-folder__art { width: 100% !important; height: 100% !important; }
+.shell .app-tile__icon > :is(.app-icon-default, .app-icon-vendor),
+.shell .dock-item .app-icon-vendor { width: 100% !important; height: 100% !important; }

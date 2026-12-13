@@ -640,6 +640,7 @@ enum WireRuntimeKind {
     Web,
     Container,
     Native,
+    Upstream,
 }
 
 impl From<RuntimeKind> for WireRuntimeKind {
@@ -648,6 +649,7 @@ impl From<RuntimeKind> for WireRuntimeKind {
             RuntimeKind::Web => Self::Web,
             RuntimeKind::Container => Self::Container,
             RuntimeKind::Native => Self::Native,
+            RuntimeKind::Upstream => Self::Upstream,
         }
     }
 }
@@ -658,6 +660,7 @@ impl From<WireRuntimeKind> for RuntimeKind {
             WireRuntimeKind::Web => Self::Web,
             WireRuntimeKind::Container => Self::Container,
             WireRuntimeKind::Native => Self::Native,
+            WireRuntimeKind::Upstream => Self::Upstream,
         }
     }
 }
@@ -667,6 +670,7 @@ impl From<WireRuntimeKind> for RuntimeKind {
 enum WireRuntimeEntrypoint {
     WebAsset { id: String, path: String },
     ContainerArtifact { id: String, path: String },
+    NativeArtifact { id: String, path: String },
     Endpoint { id: String, endpoint: String },
 }
 
@@ -680,6 +684,10 @@ impl WireRuntimeEntrypoint {
                 path: path.as_str().to_owned(),
             },
             RuntimeEntrypointTarget::ContainerArtifact(path) => Self::ContainerArtifact {
+                id,
+                path: path.as_str().to_owned(),
+            },
+            RuntimeEntrypointTarget::NativeArtifact(path) => Self::NativeArtifact {
                 id,
                 path: path.as_str().to_owned(),
             },
@@ -702,6 +710,11 @@ impl WireRuntimeEntrypoint {
                 PackagePath::parse(&path).map_err(|error| {
                     WireSnapshotError::invalid("container artifact path", error)
                 })?,
+            )),
+            Self::NativeArtifact { id, path } => Ok(RuntimeEntrypoint::native_artifact(
+                parse_entrypoint_id(&id)?,
+                PackagePath::parse(&path)
+                    .map_err(|error| WireSnapshotError::invalid("native artifact path", error))?,
             )),
             Self::Endpoint { id, endpoint } => Ok(RuntimeEntrypoint::endpoint(
                 parse_entrypoint_id(&id)?,

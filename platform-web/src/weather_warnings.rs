@@ -600,9 +600,11 @@ mod tests {
                 version: "1.0.0".to_owned(),
                 launchable: false,
                 capabilities: self.capabilities.clone(),
+                system_capabilities: Vec::new(),
                 runtime: "web".to_owned(),
                 lifecycle: "on-demand".to_owned(),
                 connectors: Vec::new(),
+                system: None,
             }])
         }
 

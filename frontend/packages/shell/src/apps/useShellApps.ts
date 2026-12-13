@@ -17,11 +17,13 @@ export interface ShellApp {
   /** Installation identifier for installed apps. */
   installationId?: string;
   /** Runtime kind exposed by the catalog, when known. */
-  runtime?: "web" | "native" | "container";
+  runtime?: "web" | "native" | "container" | "upstream";
   /** System-level app management inside Settings. */
   managePath?: string;
   /** The app's own settings page; only present when one is exposed. */
   settingsPath?: string;
+  /** System service (hidden from the app grid, listed in Settings). */
+  service?: boolean;
 }
 
 /**
@@ -29,6 +31,17 @@ export interface ShellApp {
  * start menu and app catalogue. Installed apps stay untrusted descriptors
  * until the Rust-authorized catalog exposes them.
  */
+/** Several installations can share one app id (side-by-side system versions).
+ * The shell surfaces one entry per app; Settings manages the installation. */
+function uniqueById<T extends { id: string }>(apps: readonly T[]) {
+  const seen = new Set<string>();
+  return apps.filter((app) => {
+    if (seen.has(app.id)) return false;
+    seen.add(app.id);
+    return true;
+  });
+}
+
 export function useShellApps(options: { includeDisabled?: boolean } = {}): readonly ShellApp[] {
   const { t } = useI18n();
   const catalog = useAppCatalog();
@@ -43,8 +56,9 @@ export function useShellApps(options: { includeDisabled?: boolean } = {}): reado
         ...(app.settingsPath ? { settingsPath: app.settingsPath } : {})
       })),
       { id: "settings", title: t("nav.settings"), path: "/settings", launchable: true, system: true, kind: "settings" as const },
-      ...installed
-        .filter((app) => !firstPartyApps.some((system) => system.id === app.id))
+      ...uniqueById(installed
+        .filter((app) => app.system !== "service")
+        .filter((app) => !firstPartyApps.some((system) => system.id === app.id)))
         .map((app): ShellApp => ({
           id: app.id, title: app.title, path: appPath(app.id), launchable: app.launchable, system: false, kind: "app",
           ...(app.installationId ? { installationId: app.installationId } : {}),
@@ -62,4 +76,31 @@ export function useShellApps(options: { includeDisabled?: boolean } = {}): reado
       return { ...app, title: `${app.title} · ${origin}` };
     });
   }, [t, installed, disabled, options.includeDisabled]);
+}
+
+/**
+ * Installed system services (for example the Streaming Engine). They must not
+ * appear in the desktop, launcher or Start menu, but Settings needs them as
+ * first-class app entries with their own management page.
+ */
+export function useShellServices(options: { includeDisabled?: boolean } = {}): readonly ShellApp[] {
+  const catalog = useAppCatalog();
+  const disabled = useDisabledApps();
+  const installed = catalog.status === "ready" ? catalog.apps : catalog.preview;
+  return useMemo(() => uniqueById(installed
+    .filter((app) => app.system === "service"))
+    .map((app): ShellApp => ({
+      id: app.id,
+      title: app.title,
+      path: appPath(app.id),
+      launchable: false,
+      system: true,
+      kind: "app",
+      service: true,
+      managePath: `/settings/apps/${encodeURIComponent(app.id)}`,
+      ...(app.installationId ? { installationId: app.installationId } : {}),
+      ...(app.runtime ? { runtime: app.runtime } : {})
+    }))
+    .filter((app) => options.includeDisabled || !disabled.includes(app.id)),
+  [installed, disabled, options.includeDisabled]);
 }

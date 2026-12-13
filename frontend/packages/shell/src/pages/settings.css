@@ -1228,7 +1228,6 @@ body.light .about-identity__mark {
   }
 }
 
-
 /* Theme gallery: miniature desktop per theme, actions underneath. */
 .theme-manager { display: grid; gap: 18px; }
 .theme-grid {
@@ -1285,7 +1284,6 @@ body.light .about-identity__mark {
 .theme-card__identity small { color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
 .theme-card__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
-
 .theme-card__image { display: block; width: 100%; height: 132px; object-fit: cover; border-bottom: 1px solid var(--line); }
 .theme-card__settings { border-top: 1px solid var(--line); padding: 8px 14px 12px; }
 .theme-card__settings > summary { cursor: pointer; font-size: 12px; color: var(--rumahl-ui-color-text-muted); }
@@ -1295,3 +1293,22 @@ body.light .about-identity__mark {
 .theme-card__params .theme-parameter > span { min-width: 0; }
 .theme-card__params .theme-parameter .range { grid-column: 1 / -1; }
 .theme-card__params .theme-parameter output { font-variant-numeric: tabular-nums; color: var(--rumahl-ui-color-text-muted); }
+
+/* Per-app folder path with a Files picker. */
+.app-management__path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.app-management__path input {
+  flex: 1 1 220px;
+  min-width: 180px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background));
+  color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary));
+  font: inherit;
+}
+

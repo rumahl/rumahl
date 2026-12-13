@@ -25,6 +25,28 @@ describe("shellReducer open-window", () => {
     expect(next.focusedWindowId).toBe("app:c");
   });
 
+  test("keeps a guest-chrome window frameless across a workspace restore", () => {
+    let state = shellReducer(initialShellState, {
+      type: "open-window",
+      window: { id: "app:a", title: "A", subtitle: "", location: "/app/a" }
+    });
+    state = shellReducer(state, { type: "set-window-chrome", id: "app:a", frameless: true });
+    state = shellReducer(state, {
+      type: "restore-workspace",
+      windows: [{ id: "app:a", title: "A", subtitle: "", location: "/app/a", minimized: false }]
+    });
+    expect(state.windows[0]?.frameless).toBe(true);
+  });
+
+  test("a repeated chrome decision leaves the state untouched", () => {
+    let state = shellReducer(initialShellState, {
+      type: "open-window",
+      window: { id: "app:a", title: "A", subtitle: "", location: "/app/a" }
+    });
+    state = shellReducer(state, { type: "set-window-chrome", id: "app:a", frameless: true });
+    expect(shellReducer(state, { type: "set-window-chrome", id: "app:a", frameless: true })).toBe(state);
+  });
+
   test("toggles an exclusive fullscreen window without losing its geometry", () => {
     let state = shellReducer(initialShellState, { type: "open-window", window: { id: "one", title: "One", subtitle: "", location: "/app/one" } });
     const rect = { x: 120, y: 90, width: 500, height: 350 };
@@ -48,5 +70,40 @@ describe("app switcher overlay", () => {
     expect(state.appSwitcherOpen).toBe(false);
     state = shellReducer(shellReducer(state, { type: "toggle-app-switcher" }), { type: "close-app-switcher" });
     expect(state.appSwitcherOpen).toBe(false);
+  });
+});
+
+describe("stream companion windows", () => {
+  function appWithCompanions(): ShellState {
+    let state = shellReducer(initialShellState, {
+      type: "open-window",
+      window: { id: "app:stream", title: "Stream", subtitle: "", location: "/app/stream", streamId: "s1" }
+    });
+    for (const display of [2, 3]) {
+      state = shellReducer(state, {
+        type: "open-window",
+        window: {
+          id: `app:stream#display${display}`,
+          title: `Guest ${display}`,
+          subtitle: "",
+          location: `/app/stream?display=${display}`,
+          streamId: "s1",
+          guestWindowId: `w${display}`
+        }
+      });
+    }
+    return state;
+  }
+
+  test("closing the primary closes all of its companions", () => {
+    const next = shellReducer(appWithCompanions(), { type: "close-window", id: "app:stream" });
+    expect(next.windows).toHaveLength(0);
+    expect(next.focusedWindowId).toBeNull();
+  });
+
+  test("closing one companion leaves the primary and the other companion", () => {
+    const next = shellReducer(appWithCompanions(), { type: "close-window", id: "app:stream#display2" });
+    expect(next.windows.map((window) => window.id)).toEqual(["app:stream", "app:stream#display3"]);
+    expect(next.focusedWindowId).toBe("app:stream#display3");
   });
 });

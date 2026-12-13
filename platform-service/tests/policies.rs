@@ -739,9 +739,11 @@ impl rumahl_platform_web::AppProvider for GateApps {
             version: "1.0.0".into(),
             launchable: true,
             capabilities: Vec::new(),
+            system_capabilities: Vec::new(),
             runtime: "web".into(),
             lifecycle: "on-demand".into(),
             connectors: Vec::new(),
+            system: None,
         }])
     }
     fn entrypoint(

@@ -1,5 +1,6 @@
 import { AccountMenu } from "./AccountMenu";
 import { windowBelongsToLink } from "./dock-model";
+import { primaryWindowLocation } from "../routing/window-location";
 import type { ReactNode } from "react";
 import { useTheme } from "@rumahl/ui";
 import { renderSlot, type SlotBindings, type SlotComponentProps, type SlotName } from "@rumahl/ui/slots";
@@ -47,7 +48,7 @@ export function SlotRegion({ name }: { name: SlotName }) {
         if (!arg) return;
         const existing = state.windows.find(item => windowBelongsToLink(item, arg));
         if (existing) dispatch({ type: "focus-window", id: existing.id });
-        open(existing?.location ?? arg);
+        open(primaryWindowLocation(existing?.location) ?? arg);
       },
       "focus-window": (arg) => { const item = state.windows.find((entry) => entry.id === arg); if (item) { dispatch({ type: "focus-window", id: item.id }); open(item.location ?? "/"); } },
       "toggle-minimize": (arg) => { if (arg) dispatch({ type: "toggle-minimize", id: arg }); },

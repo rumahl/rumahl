@@ -17,6 +17,8 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const { values } = parseArgs({ options: {
   "state-dir": { type: "string", default: join(repo, ".rumahl-dev") },
   port: { type: "string", default: "8443" },
+  host: { type: "string", default: "127.0.0.1" },
+  origin: { type: "string" },
   binary: { type: "string" },
   cert: { type: "string" }, key: { type: "string" },
   poll: { type: "boolean", default: false },
@@ -26,7 +28,9 @@ const { values } = parseArgs({ options: {
 if (values.help) {
   console.log(`rumahl developer server
 Usage: pnpm --dir frontend dev [options]
-  --port PORT       HTTPS loopback port (default 8443; 0 selects a free port)
+  --port PORT       HTTPS port (default 8443; 0 selects a free port)
+  --host HOST       Listen address (default 127.0.0.1; use 0.0.0.0 or a LAN IP)
+  --origin URL      Public HTTPS origin when a proxy terminates TLS in front of --host
   --state-dir PATH  Separate persistent development state (default .rumahl-dev)
   --binary PATH     Use a compatible prebuilt platform binary; no Cargo required
   --cert PATH       Existing localhost TLS certificate (with --key PATH)
@@ -34,12 +38,16 @@ Usage: pnpm --dir frontend dev [options]
   --poll            Poll files for shared folders/WSL
   --no-watch        Disable Rust rebuilds (frontend HMR stays active)
 
-Only localhost is exposed. Production services and data are never used.
+Only the configured host is exposed. Production services and data are never used.
 See docs/development.md for certificate trust and rumahl OS operation.`);
   process.exit(0);
 }
 const state = resolve(values["state-dir"]);
 const port = Number(values.port);
+const publicOrigin = values.origin ? new URL(values.origin) : null;
+if (publicOrigin && (publicOrigin.protocol !== "https:" || publicOrigin.pathname !== "/")) {
+  throw new Error("--origin must be a bare https origin such as https://host.example");
+}
 const children = new Set();
 const watchers = [];
 let platform;
@@ -112,16 +120,29 @@ async function prepareState() {
     await writeFile(marker, JSON.stringify({ kind: "rumahl-development-v1" }), { mode: 0o600, flag: "wx" });
   }
   const lock = join(state, "runner.lock");
+  let runningPid;
   try {
     const pid = Number(await readFile(lock, "utf8"));
-    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid developer-server lock; inspect runner.lock manually");
-    try { process.kill(pid, 0); }
+    if (!Number.isSafeInteger(pid) || pid < 1) {
+      throw new Error(`The developer-server lock at ${lock} is invalid. Check that no developer server is running, then remove the file manually.`);
+    }
+    try { process.kill(pid, 0); runningPid = pid; }
     catch (error) {
       if (error.code !== "ESRCH") throw error;
       await rm(lock);
     }
   } catch (error) { if (error.code !== "ENOENT") throw error; }
-  const handle = await open(lock, "wx", 0o600);
+  if (runningPid !== undefined) {
+    throw new Error(`A developer server is already running for this state directory (PID ${runningPid}). Stop it first with "kill ${runningPid}", or start another instance with a different --state-dir and --port. If PID ${runningPid} is not a developer server, remove ${lock} manually.`);
+  }
+  let handle;
+  try { handle = await open(lock, "wx", 0o600); }
+  catch (error) {
+    if (error.code === "EEXIST") {
+      throw new Error(`A developer server is already using ${state}. Stop it first or choose a different --state-dir.`, { cause: error });
+    }
+    throw error;
+  }
   ownsLock = true;
   await handle.writeFile(String(process.pid));
   await handle.close();
@@ -149,12 +170,12 @@ async function tls() {
     const expiresAt = Date.parse(certificate.validTo);
     const expired = !Number.isFinite(expiresAt) || expiresAt <= Date.now();
     const expiringSoon = !expired && expiresAt - Date.now() < 7 * 24 * 60 * 60 * 1000;
-    if (!certificate.checkHost(requiredAppHost) || expired || expiringSoon) {
+    if (!certificate.checkHost(requiredAppHost) || (publicOrigin && !certificate.checkHost(publicOrigin.hostname)) || expired || expiringSoon) {
       console.log(expired
         ? "[tls] Renewing the expired developer certificate; trust the renewed public certificate."
         : expiringSoon
           ? "[tls] Renewing the generated developer certificate before it expires; trust the renewed public certificate."
-          : "[tls] Updating the generated developer certificate for app hosts; trust the new public certificate.");
+          : "[tls] Updating the generated developer certificate for the configured hosts; trust the new public certificate.");
       throw Object.assign(new Error("certificate renewal needed"), { code: "ENOENT" });
     }
   }
@@ -163,7 +184,7 @@ async function tls() {
     let keyExists = true;
     try { await stat(key); } catch (keyError) { if (keyError.code !== "ENOENT") throw keyError; keyExists = false; }
     const args = ["req", "-x509", "-sha256", "-days", "365",
-      "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,DNS:*.apps.localhost,IP:127.0.0.1,IP:::1",
+      "-subj", "/CN=localhost", "-addext", `subjectAltName=DNS:localhost,DNS:*.apps.localhost${publicOrigin ? `,DNS:${publicOrigin.hostname}` : ""},IP:127.0.0.1,IP:::1,IP:${values.host}`,
       "-out", cert];
     if (keyExists) args.push("-key", key);
     else args.push("-newkey", "rsa:2048", "-nodes", "-keyout", key);
@@ -304,7 +325,7 @@ try {
   await writeFile(buildFile, JSON.stringify({ shellBuildId: buildId }), { mode: 0o600 });
   const blocklist = join(state, "password-blocklist.txt");
   await writeFile(blocklist, "development-password-must-not-be-used\n", { mode: 0o600 });
-  edge = await startGateway({ repo, runtime, state, cert, key, port, buildId, polling: values.poll });
+  edge = await startGateway({ repo, runtime, state, cert, key, port, host: values.host, origin: publicOrigin?.origin, buildId, polling: values.poll });
   env = { ...process.env, RUMAHL_STATE_DIR: join(state, "data"), RUMAHL_PUBLIC_ORIGIN: edge.origin,
     RUMAHL_APP_HOST_SUFFIX: "apps.localhost", RUMAHL_APPS_ROOT: join(state, "data", "apps"),
     // The home is the source of truth for personal files; in development it
@@ -321,10 +342,28 @@ try {
     RUMAHL_RUNTIME_SECRET_SOCKET: join(runtime, "secret.sock"),
     RUMAHL_RUNTIME_IMAGE_SOCKET: join(runtime, "image.sock"),
     RUMAHL_PACKAGE_TRUST_STORE: join(state, "keys", "trust-store.json"),
+    RUMAHL_SYSTEM_TRUST_STORE: join(state, "keys", "system-trust-store.json"),
+    RUMAHL_NATIVE_APP_ROOT: join(state, "data", "system-apps"),
+    RUMAHL_UPSTREAM_INSTALLER: join(repo, "scripts", "upstream-rootfs.sh"),
+    // The Files "Home" area. Production reads the account home directly; the
+    // dev sync below mirrors the VM's stream home into this directory.
+    RUMAHL_HOME_ROOT: join(state, "data", "stream-home"),
+    RUMAHL_STREAM_ENGINE: process.env.RUMAHL_STREAM_ENGINE || join(state, "streaming-engine", "selkies"),
+    RUMAHL_STREAM_RUNTIME_ROOT: join(runtime, "streaming"),
+    RUMAHL_STREAM_STATE_ROOT: join(state, "streaming-state"),
+    RUMAHL_STREAM_SESSION_COMMAND: process.env.RUMAHL_STREAM_SESSION_COMMAND || join(state, "streaming-engine", "selkies-desktop"),
+    RUMAHL_STREAM_WAYLAND: "true",
     RUMAHL_FILE_ENCRYPTION: "off",
     RUMAHL_TPM2_EXECUTABLE: "/bin/true",
     RUMAHL_SECRET_KEY_ID: "dev-root",
     RUMAHL_SECRET_KEY_OBJECT: join(runtime, "root.ctx") };
+  if (process.env.RUMAHL_VM_SSH) {
+    const homeSync = spawn(join(repo, "scripts", "dev-stream-home-sync.sh"), [], {
+      cwd: repo, env, stdio: ["ignore", "inherit", "inherit"]
+    });
+    children.add(homeSync);
+    homeSync.once("exit", () => { children.delete(homeSync); });
+  }
   await provision();
   await launchPlatform();
   await migrateFiles();

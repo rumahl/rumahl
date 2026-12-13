@@ -41,6 +41,8 @@ pub type ServiceError = Box<dyn std::error::Error + Send + Sync>;
 mod administration;
 pub use administration::LocalAdministration;
 
+pub mod stream_supervisor;
+
 /// A locally supplied blocklist is required when provisioning accounts. Login
 /// uses existing verifiers and does not depend on a cloud password service.
 #[derive(Clone, Default)]
@@ -780,6 +782,12 @@ impl PersistentShellSnapshots {
             .collect();
         let shell_apps = visible
             .iter()
+            .filter(|app| {
+                !matches!(
+                    app.manifest().system_kind(),
+                    Some(rumahl_core::SystemAppKind::Service)
+                )
+            })
             .map(|app| {
                 ShellApp::new(
                     app.identity().app_id().to_string(),

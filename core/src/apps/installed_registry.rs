@@ -22,11 +22,13 @@ impl InstalledAppRegistry {
     }
 
     pub fn can_register(&self, app: &InstalledApp) -> Result<(), InstalledAppRegistryError> {
-        if self
-            .apps
-            .iter()
-            .any(|existing| existing.identity().app_id() == app.identity().app_id())
-        {
+        // A system component may be kept side by side in several versions so
+        // different dependents can pin different minimum versions. Regular apps
+        // still have one installation per app id (updates replace it).
+        if self.apps.iter().any(|existing| {
+            existing.identity().app_id() == app.identity().app_id()
+                && !(existing.manifest().is_system() && app.manifest().is_system())
+        }) {
             return Err(InstalledAppRegistryError::AppAlreadyInstalled);
         }
 

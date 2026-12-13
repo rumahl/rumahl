@@ -6,7 +6,10 @@ use crate::{
     RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind, os_permission_catalog_validate,
 };
 
-use super::{AppManifest, ContributionDeclaration, RuntimeLifecycle};
+use super::{
+    AppManifest, ContributionDeclaration, RuntimeLifecycle, SystemAppKind,
+    is_reserved_system_capability, is_system_publisher,
+};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AppManifestValidator;
@@ -18,7 +21,10 @@ pub enum AppManifestValidationError {
         required: RuntimeEntrypointKind,
     },
     NativeRuntimeUnsupported,
-    AlwaysOnRequiresContainerRuntime(RuntimeKind),
+    SystemAppRequiresSystemPublisher,
+    SystemServiceRequiresAlwaysOn,
+    ReservedCapabilityRequiresSystemApp(CapabilityId),
+    AlwaysOnRequiresServiceRuntime(RuntimeKind),
     ConnectorEntrypointMissing(RuntimeEntrypointId),
     ConnectorEntrypointIncompatible(RuntimeEntrypointId),
     StreamRequiresContainerRuntime(RuntimeKind),
@@ -65,6 +71,7 @@ impl AppManifestValidator {
 
     pub fn validate(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
         self.validate_runtime(manifest)?;
+        self.validate_system(manifest)?;
         self.validate_lifecycle(manifest)?;
         self.validate_connectors(manifest)?;
         self.validate_stream_presentation(manifest)?;
@@ -108,7 +115,7 @@ impl AppManifestValidator {
         // Tier B surfaces run in an isolated frame on the app origin. The
         // declaration names an entrypoint; it never carries a URL or path.
         let runtime = manifest.runtime();
-        if runtime.kind() == RuntimeKind::Native {
+        if runtime.kind() == RuntimeKind::Native && !manifest.surfaces().is_empty() {
             return Err(AppManifestValidationError::NativeRuntimeUnsupported);
         }
         // A Tier B surface is a static web asset served by the shell's frame
@@ -142,13 +149,14 @@ impl AppManifestValidator {
         // A continuously running service needs a backend runtime; a static web
         // app (browser-backed) is always on demand.
         if manifest.lifecycle() == RuntimeLifecycle::AlwaysOn
-            && manifest.runtime().kind() != RuntimeKind::Container
+            && !matches!(
+                manifest.runtime().kind(),
+                RuntimeKind::Container | RuntimeKind::Native
+            )
         {
-            return Err(
-                AppManifestValidationError::AlwaysOnRequiresContainerRuntime(
-                    manifest.runtime().kind(),
-                ),
-            );
+            return Err(AppManifestValidationError::AlwaysOnRequiresServiceRuntime(
+                manifest.runtime().kind(),
+            ));
         }
         Ok(())
     }
@@ -184,15 +192,24 @@ impl AppManifestValidator {
             return Ok(());
         };
         let runtime = manifest.runtime();
-        if runtime.kind() != RuntimeKind::Container {
-            return Err(AppManifestValidationError::StreamRequiresContainerRuntime(
-                runtime.kind(),
-            ));
+        if runtime.kind() == RuntimeKind::Upstream {
+            // The rootfs installer resolves the executable; the stream profile
+            // only names the stable "main" entrypoint.
+            return Ok(());
         }
+        let expected = match runtime.kind() {
+            RuntimeKind::Container => RuntimeEntrypointKind::ContainerArtifact,
+            RuntimeKind::Native if manifest.is_system() => RuntimeEntrypointKind::NativeArtifact,
+            kind => {
+                return Err(AppManifestValidationError::StreamRequiresContainerRuntime(
+                    kind,
+                ));
+            }
+        };
         let entrypoint = runtime.entrypoint(stream.app_entrypoint()).ok_or_else(|| {
             AppManifestValidationError::StreamEntrypointMissing(stream.app_entrypoint().clone())
         })?;
-        if entrypoint.kind() != RuntimeEntrypointKind::ContainerArtifact {
+        if entrypoint.kind() != expected {
             return Err(AppManifestValidationError::StreamEntrypointIncompatible(
                 entrypoint.id().clone(),
             ));
@@ -208,7 +225,7 @@ impl AppManifestValidator {
         let expected_client_type = match runtime.kind() {
             RuntimeKind::Web => OidcClientType::Public,
             RuntimeKind::Container => OidcClientType::Confidential,
-            RuntimeKind::Native => {
+            RuntimeKind::Native | RuntimeKind::Upstream => {
                 return Err(AppManifestValidationError::NativeRuntimeUnsupported);
             }
         };
@@ -230,7 +247,7 @@ impl AppManifestValidator {
         let expected_kind = match runtime.kind() {
             RuntimeKind::Web => RuntimeEntrypointKind::WebAsset,
             RuntimeKind::Container => RuntimeEntrypointKind::Endpoint,
-            RuntimeKind::Native => {
+            RuntimeKind::Native | RuntimeKind::Upstream => {
                 return Err(AppManifestValidationError::NativeRuntimeUnsupported);
             }
         };
@@ -250,13 +267,22 @@ impl AppManifestValidator {
 
     fn validate_runtime(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
         let runtime = manifest.runtime();
+        // An upstream app has no package artifact; its signed distribution
+        // names the vendor repository and executable instead.
+        if runtime.kind() == RuntimeKind::Upstream {
+            return Ok(());
+        }
 
         let required = match runtime.kind() {
             RuntimeKind::Web => RuntimeEntrypointKind::WebAsset,
             RuntimeKind::Container => RuntimeEntrypointKind::ContainerArtifact,
             RuntimeKind::Native => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                if !manifest.is_system() {
+                    return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                }
+                RuntimeEntrypointKind::NativeArtifact
             }
+            RuntimeKind::Upstream => return Ok(()),
         };
 
         if runtime
@@ -271,6 +297,33 @@ impl AppManifestValidator {
             runtime: runtime.kind(),
             required,
         })
+    }
+
+    fn validate_system(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
+        match manifest.system_kind() {
+            None => {
+                for capability in manifest.provided_capabilities() {
+                    if is_reserved_system_capability(capability) {
+                        return Err(
+                            AppManifestValidationError::ReservedCapabilityRequiresSystemApp(
+                                capability.clone(),
+                            ),
+                        );
+                    }
+                }
+            }
+            Some(kind) => {
+                if !is_system_publisher(manifest.publisher_id()) {
+                    return Err(AppManifestValidationError::SystemAppRequiresSystemPublisher);
+                }
+                if kind == SystemAppKind::Service
+                    && manifest.lifecycle() != RuntimeLifecycle::AlwaysOn
+                {
+                    return Err(AppManifestValidationError::SystemServiceRequiresAlwaysOn);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_contribution(
@@ -312,13 +365,27 @@ impl fmt::Display for AppManifestValidationError {
             Self::NativeRuntimeUnsupported => {
                 write!(
                     f,
-                    "native runtime installation requires a trust policy that is not available"
+                    "native runtime is reserved for signed system apps and system services"
                 )
             }
 
-            Self::AlwaysOnRequiresContainerRuntime(runtime) => write!(
+            Self::SystemAppRequiresSystemPublisher => write!(
                 f,
-                "an always-on lifecycle requires a container runtime, found '{runtime:?}'"
+                "system apps and services must be published by com.rumahl"
+            ),
+
+            Self::SystemServiceRequiresAlwaysOn => {
+                write!(f, "a system service must use the always-on lifecycle")
+            }
+
+            Self::ReservedCapabilityRequiresSystemApp(capability) => write!(
+                f,
+                "reserved system capability '{capability}' requires a system app declaration"
+            ),
+
+            Self::AlwaysOnRequiresServiceRuntime(runtime) => write!(
+                f,
+                "an always-on lifecycle requires a container or native runtime, found '{runtime:?}'"
             ),
 
             Self::ConnectorEntrypointMissing(entrypoint) => write!(
@@ -407,8 +474,9 @@ mod tests {
         ConnectorDeclaration, ConnectorTarget, ContributionId, OidcCallbackPath,
         OidcClientDeclaration, OidcScope, PackagePath, PermissionId, PermissionRequest,
         PermissionScope, PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
-        RuntimeEntrypointId, SearchContributionDeclaration, StreamPresentation, SurfaceDeclaration,
-        SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+        RuntimeEntrypointId, STREAMING_ENGINE_CAPABILITY, SearchContributionDeclaration,
+        StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+        SurfaceSize, SurfaceSlot, SurfaceTone,
     };
 
     fn surface(entrypoint: Option<&str>) -> SurfaceDeclaration {
@@ -539,7 +607,9 @@ mod tests {
 
         assert_eq!(
             AppManifestValidator::new().validate(&manifest),
-            Err(AppManifestValidationError::AlwaysOnRequiresContainerRuntime(RuntimeKind::Web))
+            Err(AppManifestValidationError::AlwaysOnRequiresServiceRuntime(
+                RuntimeKind::Web
+            ))
         );
     }
 
@@ -641,6 +711,91 @@ mod tests {
     }
 
     #[test]
+    fn accepts_a_native_system_service_with_a_signed_native_artifact() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("engine").unwrap(),
+                PackagePath::parse("runtime/engine").unwrap(),
+            ))
+            .unwrap();
+        let mut manifest = AppManifest::new(
+            AppId::parse("com.rumahl.streaming").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Streaming Engine",
+            runtime,
+        )
+        .unwrap();
+        manifest
+            .declare_system_kind(SystemAppKind::Service)
+            .unwrap();
+        manifest.set_lifecycle(RuntimeLifecycle::AlwaysOn);
+        manifest
+            .add_provided_capability(CapabilityId::parse(STREAMING_ENGINE_CAPABILITY).unwrap())
+            .unwrap();
+
+        assert!(AppManifestValidator::new().validate(&manifest).is_ok());
+    }
+
+    #[test]
+    fn system_declarations_require_a_rumahl_publisher_and_always_on_service() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("engine").unwrap(),
+                PackagePath::parse("runtime/engine").unwrap(),
+            ))
+            .unwrap();
+        let mut foreign = AppManifest::new(
+            AppId::parse("com.example.engine").unwrap(),
+            PublisherId::parse("com.example").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Engine",
+            runtime.clone(),
+        )
+        .unwrap();
+        foreign.declare_system_kind(SystemAppKind::Service).unwrap();
+        foreign.set_lifecycle(RuntimeLifecycle::AlwaysOn);
+        assert_eq!(
+            AppManifestValidator::new().validate(&foreign).unwrap_err(),
+            AppManifestValidationError::SystemAppRequiresSystemPublisher
+        );
+
+        let mut on_demand = AppManifest::new(
+            AppId::parse("com.rumahl.engine").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Engine",
+            runtime,
+        )
+        .unwrap();
+        on_demand
+            .declare_system_kind(SystemAppKind::Service)
+            .unwrap();
+        assert_eq!(
+            AppManifestValidator::new()
+                .validate(&on_demand)
+                .unwrap_err(),
+            AppManifestValidationError::SystemServiceRequiresAlwaysOn
+        );
+    }
+
+    #[test]
+    fn ordinary_apps_cannot_provide_a_reserved_system_capability() {
+        let mut manifest = manifest();
+        manifest
+            .add_provided_capability(CapabilityId::parse(STREAMING_ENGINE_CAPABILITY).unwrap())
+            .unwrap();
+        assert_eq!(
+            AppManifestValidator::new().validate(&manifest).unwrap_err(),
+            AppManifestValidationError::ReservedCapabilityRequiresSystemApp(
+                CapabilityId::parse(STREAMING_ENGINE_CAPABILITY).unwrap()
+            )
+        );
+    }
+
+    #[test]
     fn accepts_stream_presentation_on_container_artifact_without_new_runtime_kind() {
         let mut runtime = RuntimeDescriptor::container();
         runtime
@@ -676,6 +831,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["com.rumahl.streaming.v1".to_owned()]
         );
+        assert!(AppManifestValidator::new().validate(&manifest).is_ok());
+    }
+
+    #[test]
+    fn accepts_stream_presentation_on_a_native_system_app_artifact() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("desktop").unwrap(),
+                PackagePath::parse("runtime/desktop").unwrap(),
+            ))
+            .unwrap();
+        let mut manifest = AppManifest::new(
+            AppId::parse("com.rumahl.streamdemo").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Stream Demo",
+            runtime,
+        )
+        .unwrap();
+        manifest.declare_system_kind(SystemAppKind::App).unwrap();
+        manifest
+            .declare_stream_presentation(
+                StreamPresentation::new(
+                    RuntimeEntrypointId::parse("desktop").unwrap(),
+                    None,
+                    Some(30),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         assert!(AppManifestValidator::new().validate(&manifest).is_ok());
     }
 

@@ -5,7 +5,29 @@ import { demoSnapshot } from "../demo/snapshot";
 
 function maximizeFiles() {
   fireEvent.click(screen.getByRole("button", { name: /maximize files/i }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Maximize window" }));
 }
+
+describe("window state menu", () => {
+  beforeEach(() => localStorage.clear());
+
+  test("offers two context actions as icons, side by side", async () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/app/files" />);
+    await screen.findByRole("region", { name: "Files" });
+    fireEvent.click(screen.getByRole("button", { name: /maximize files/i }));
+    const menu = screen.getByRole("menu");
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "Maximize window",
+      "Fullscreen"
+    ]);
+    expect(items.every((item) => item.querySelector("svg") !== null)).toBe(true);
+    fireEvent.click(items[0]!);
+    fireEvent.click(screen.getByRole("button", { name: /restore files/i }));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label")))
+      .toEqual(["Restore window", "Fullscreen"]);
+  });
+});
 
 describe("fullscreen chrome", () => {
   beforeEach(() => localStorage.clear());

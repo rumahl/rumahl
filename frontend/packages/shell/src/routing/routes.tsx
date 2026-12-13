@@ -41,10 +41,16 @@ export function describeRoute(location: string) {
   const match = matchRoutes(shellRoutes, url.pathname)!.at(-1)!;
   const handle = match.route.handle as ShellRouteHandle;
   const app = match.params.appId ? findFirstPartyApp(match.params.appId) : undefined;
+  // A streamed app's extra guest outputs are separate OS windows under the same
+  // app icon. The display number is part of the window identity, not a view
+  // detail: without it a restored companion window collides with the primary
+  // window and can take over its route.
+  const display = Number(url.searchParams.get("display") ?? "0");
+  const companion = Number.isInteger(display) && display >= 2 ? `#display${display}` : "";
   return {
     appId: match.params.appId,
     ...handle, title: app?.title ?? handle.title,
-    id: match.params.appId ? `app:${match.params.appId}` : match.params.sessionId ? `stream:${match.params.sessionId}` : match.route.id!,
+    id: match.params.appId ? `app:${match.params.appId}${companion}` : match.params.sessionId ? `stream:${match.params.sessionId}` : match.route.id!,
     stream: match.params.sessionId !== undefined,
     streamTitle: match.params.sessionId ? url.searchParams.get("title")?.slice(0, 128) : undefined
   };

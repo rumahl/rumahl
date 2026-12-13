@@ -1,7 +1,8 @@
 # App store and sources
 
 Status: native Store shell app, source management and signed-package install
-path. The store is deliberately source-agnostic.
+path. The store is deliberately source-agnostic apart from naming the canonical
+official host; it does not rank or certify sources.
 
 ## Native app
 
@@ -35,84 +36,55 @@ compact 13.5px/11px, chart 12px/10.5px, registry 12.5px/10.5px) instead of
 leaving 11px copy inside 400px cards; 10.5px is the metadata floor in these
 compact rows.
 
-Discover is composed as a native marketplace, not a catalog list:
+Discover follows the public storefront composition from store.rumahl.com and
+renders it with native RUI controls:
 
-- A Microsoft-Store-style banner mosaic presents up to six apps. A large
-  rotating banner on the left keeps the app screenshot crisp (no blur) behind
-  the app icon, editorial copy, rating/download metadata, install/open and
-  details actions, with count/dots/previous/next controls below it. A light
-  left/bottom scrim keeps the editorial copy readable without hiding the art.
-  The right column contains three full-bleed promo banners: one wide lead and
-  two smaller cards, each linking to its app and using the same crisp treatment.
-  Below 1050px the mosaic stacks; below 760px the lead promo spans the row and
-  the two smaller promos sit beneath it. Sources without a featured app are
-  represented in the remaining sections rather than being forced into a
-  featured slot. Installed state uses a compact pill badge rather than plain
-  uppercase text. Category, registry and app cards press down with the native
-  card scale, matching buttons.
-- Motion stays restrained: staggered section/card entrances, hover lift and
-  side-banner image zoom. The slow banner-art drift is **not** tied to the
-  general animation switch alone; it follows the Appearance setting
-  "Animated backgrounds" (`wallpaperMotion`, also used by the wallpaper). With
-  that setting off the banner is still. The shell's animation setting
-  (`data-animations="off"`) or the OS reduced-motion preference disables all
-  motion, including the rail smooth scrolling.
-- The Store is the reference consumer of the UI package's official
-  `AppNavLayout` (`@rumahl/ui/components`): optional navbar slot, desktop
-  `Sidenav` rail, content scroller, and the standard `MobileIslandNav` supplied
-  through `mobileNav`. Below 760px the rail and titlebar search collapse into the
-  floating island; it carries Discover, All apps, Categories, My apps, Sources
-  and Search, with the active destination as a sliding accent pill. Tapping a
-  destination animates the pill into place; dragging it across destinations
-  previews the target and commits on release. Arrow/Home/End keys move the
-  selection. The same animated shared pill is used by RumahlButtonGroup,
-  RumahlTabs and the converted Settings segmented groups. Content gets bottom clearance so the last row can scroll clear
-  of it, and the island persists on detail pages. Island material and metrics
-  are `--island-*` recipe variables, with a light/square clean-theme variant.
-  The contract is documented in Storybook under `Layout/App/Navbar + sidenav`
-  and `Components/Mobile island`.
-- Search now has a dedicated view: the island's Search entry opens it, focuses
-  the mobile search field and shows result rows. The desktop topbar search feeds
-  the same view. Search stays active while opening an app or developer page, so
-  Back returns to the same query and results.
-- The Edit is an editorial selection: one wide media-led lead followed by two
-  compact Media-style rows with icon, title, publisher and install/open action.
-  The lead uses the same shell-less screenshot-card composition as All apps;
-  compact rows use the lighter list-card rhythm. Featured apps are preferred,
-  followed by category-diverse picks.
-- Top charts is a compact download-ranked set of white list cards with rank,
-  icon, title, publisher/rating and Get/Open, followed by a source trust card
-  and the "software that stays yours" principle. The chart may repeat an app
-  from the cover or The Edit because it represents a different piece of
-  information.
-- Collections are horizontally browsable gradient cards with the lead app's
-  screenshot as a tilted deck, title, category app count and native scroll
-  control. The category preview rails reuse the same media-led app card as All
-  apps.
-- More from your sources is a two-column registry index for additional apps that
-  are not already surfaced in the cover, edit or chart.
-- The source/trust footer closes the page. Empty sections are omitted; missing
-  featured flags fall back to the download-ranked catalogue.
+- The page head is the storefront headline with the category chips beneath it.
+- The spotlight is a screenshot-led carousel with one app per slide: icon,
+  category, title, summary, install/open, details and count, dots and previous/
+  next controls. Slides prefer the source's editorial featured order and fall
+  back to featured flags and downloads.
+- "Ready to install" is a three-column row of compact app rows with a View
+  action and an "All installable apps" link.
+- A horizontal preview rail shows screenshot-led cards for further apps.
+- Collections use the source's editorial collections (title, summary,
+  category, artwork) with four app icons each; sources without collections get
+  one card per top category instead.
+- "Popular picks" and "New arrivals" use the editorial popular/recent order with
+  a download-ranked fallback for popular and an omitted section when no recent
+  order exists.
+- Themes are shown as preview cards from the source's optional theme metadata.
+  Theme management stays native: the section action opens
+  Settings → Display → Themes; the Store does not install themes.
+- The editorial band closes the page with the source's feature copy and a
+  screenshot of one of its referenced apps.
+
+All sections degrade independently when a source does not provide editorial or
+theme metadata, so community sources still render a complete catalogue. The
+sidenav, window chrome, install path and search remain native and unchanged.
 
 Recommendation data stays source-owned: featured flags, ratings, downloads,
 categories, icons and screenshots are optional metadata. The Store never
 invents a weekly ranking, verified-publisher badge, account requirement or
 network permission. A package with no declared permissions is shown as
-"None declared", not as a security claim.
+"None declared", not as a security claim. The official-store label only names
+the canonical host; it is not a publisher or safety badge.
 
-The native sidenav contains Discover, All apps and My apps, followed by every
+The native sidenav contains Discover, All apps and Installed Apps, followed by every
 enabled source with its live status and app count, and Manage sources. All apps
 uses a screenshot-led catalogue grid with contextual category chips: a wide
 banner, icon/title/install row, two-line summary and rating/download/category
 metadata, with no outer card shell. The catalogue is two columns at the native
 window width and three columns when the content pane is wide. Search switches
-to a denser result list. My apps is an in-Store library of installed applications
-with open actions and keeps the compact catalogue grid. Narrow OS windows
-replace the sidenav and titlebar search with the bottom island, move the cover
-pager to the top-right, stack the editorial layout, and switch The Edit to a
-single column below 560px; its compact rows are full-width at every size. The detail page stacks its hero,
-preview, support facts and source panel without hiding the install action. The
-content column remains the scroll owner at every width.
+to a denser result list. Installed Apps is an in-Store library of installed
+applications. Its cards are the same list card as the catalogue but always
+offer **View**, which opens the app detail page; the detail page is where
+**Open** appears. System services are omitted. Narrow OS windows
+replace the sidenav and titlebar search with the bottom island; Discover stacks
+the spotlight copy over its artwork, and the row, collection and theme grids
+collapse to one column. The detail page stacks its hero, preview, support facts
+and source panel without hiding the install action. The content column remains
+the scroll owner at every width.
 
 Application detail is a page inside the Store rather than a metadata modal. A
 compact back bar returns to the previous scroll position. The banner uses the
@@ -155,6 +127,22 @@ The bridge accepts HTTPS only, rejects embedded credentials and fragments, does
 not follow redirects, applies a 15 second timeout and limits a document to
 32 MiB. Source authors should serve JSON.
 
+### Official and community stores
+
+The Store labels a source as the **official store** only when its configured
+index URL uses the canonical HTTPS host `store.rumahl.com` with no port and no
+credentials. Every other source is labelled a **community store**. The label is
+derived from the device-local source URL, never from the source's display name
+or from index metadata, so a community source cannot claim the label for
+itself.
+
+The label appears in Settings → Store sources, the sources overview, the source
+browser and app detail pages. Settings offers a one-click "Add official store"
+action with the canonical index URL. Sources are still added explicitly; the
+shell never adds one on its own. A community store uses exactly the same fetch
+bridge, certificate policy and signed-package verification as the official
+store. The label describes provenance, not safety.
+
 ### Index format
 
 ```json
@@ -196,11 +184,94 @@ Optional metadata drives the storefront's editorial layout:
 - `permissions` is an optional list of human-readable permissions declared by
   the source. The detail page shows it as source metadata; the signed package
   manifest remains authoritative.
+- `themes` is an optional list of theme entries (`id`, `title`, `summary`,
+  `modes`, `categories`, `iconUrl`, `screenshots`, `featured`). The Store shows
+  them as preview cards on Discover; installing and switching themes stays in
+  Settings → Display → Themes.
+- `editorial` is an optional object with `featured`, `popular` and `recent`
+  app-id lists, a `feature` object (`eyebrow`, `title`, `summary`, `cta`,
+  `target`, `appIds`) and up to six `collections` (`id`, `title`, `summary`,
+  `category`, `image`). It drives the Discover order and the editorial band.
+  Unknown app ids are ignored. Both fields are optional; without them Discover
+  falls back to featured flags, downloads and categories.
 - `iconUrl` and `screenshots` must use the same origin as the index. They are
   fetched through `GET /api/v1/shell/store/image?url=…`, because the shell CSP
   only permits same-origin images. Only PNG, JPEG, WebP, GIF and AVIF are
   proxied, up to 8 MiB each. Invalid optional metadata is ignored; required
   fields fail the index.
+- `requires` names the Store apps and reserved system capabilities a listing
+  uses at runtime. Each entry may carry `appId`, `capability`, `role`
+  (`runtime`, `service` or `component`) and `minVersion`. The Store resolves an
+  app id within the same source first, then across enabled sources, and renders
+  the result as requirement cards. Unknown requirements stay visible by id.
+  This is discovery metadata only: the signed package manifest and the
+  installer's capability resolution remain authoritative.
+- `dependencies` is the plain-text form used by the public storefront's
+  technical details. The example catalog generator emits it next to `requires`
+  so a listing can be published to both surfaces without duplicating prose.
+
+- `versionHistory` keeps every signed release with `version`, notes,
+  `publishedAt`, `packageUrl`, `releaseNotesUrl`, `line`, `channel`, optional
+  `security` and advisory metadata. The detail page shows the current release,
+  a collapsible notes block and a searchable/filterable dialog for the full
+  history. `releaseLines` adds maintained channels (`id`, `label`, `channel`,
+  `version`, `status`, `maintained`, `recommended`, `until`, `packageUrl` and
+  optional security data); the Store shows them when more than one line or a
+  non-stable channel is maintained.
+- `services` lists the containers a container app installs (`id`, pinned
+  `image`, `kind`, `shareable`, `minVersion`, `fixedVersion`, `dependsOn`). The
+  detail page renders them as "What it installs" cards and the list card shows
+  the container count, matching the public storefront.
+- `systemRequirements`, `supportedArchitectures`, `dependencies` and
+  `integrations` feed the technical-details section, matching the public
+  storefront fields.
+
+- `developer`, `maintainer`, `license` and `distribution` separate the software
+  author from the package maintainer and state where the software comes from.
+  `distribution` is optional descriptive metadata:
+
+  ```json
+  {
+    "type": "upstream",
+    "redistribution": false,
+    "source": "https://dl.google.com/linux/chrome/deb/",
+    "package": "google-chrome-stable",
+    "terms": "https://www.google.com/chrome/terms/"
+  }
+  ```
+
+  `type` is `bundled`, `upstream` or `external`. `bundled` means the source
+  ships the package itself; `upstream` means the platform must obtain it from
+  the vendor at install time; `external` only points at the vendor's own
+  download page. `redistribution` records whether the source may redistribute
+  the package. The Store shows the vendor origin and terms before an install.
+  Index metadata is never executable and never authorizes a download: the
+  signed package manifest and the platform's vendor-signature policy remain
+  authoritative. The built-in Linux Runtime catalog is only the empty-state
+  fallback; once a real source is configured, its signed Chrome and Edge
+  packages install through the upstream rootfs flow. The first-party Linux
+  Runtime listing is the shared platform component those browsers require.
+
+The signed `package.json` may carry the same `distribution` object inside its
+`app`. That copy is authoritative: the importer validates the type, HTTPS
+source/terms/key URLs, vendor package name, key fingerprint and relative
+executable path, and rejects `upstream` and `external` packages with a
+structured `upstream-distribution-pending` error until the device has a vendor
+download/verification policy. A store index can therefore advertise the
+provenance, but it cannot turn an unsigned URL into an install path. `bundled`
+packages continue through the normal signature and artifact checks.
+
+The upstream flow uses the signed distribution as a data-only contract: the
+platform adds the vendor apt repository with the pinned signing key, downloads
+the named package through apt (so the vendor's signed repository metadata is
+verified), extracts the `.deb` into a per-installation rootfs under the stream
+supervisor's state, and starts the declared executable through the generic
+Linux Runtime. The manifest never supplies a shell command or Dockerfile; only
+the repository, package, key URL, key fingerprint and relative executable path
+are data. The rootfs installer is
+`scripts/upstream-rootfs.sh` and runs on the platform host; the VM adapter
+mirrors the prepared rootfs into the engine container for development. A
+production host can mount the same directory directly.
 
 The image bridge uses the same authentication, certificate trust and redirect
 policy as the JSON bridge. Cross-origin artwork is deliberately rejected so a
@@ -240,6 +311,86 @@ verifies the detached Ed25519 signature and every payload digest against the
 installed trust store, publishes the assets and executes the normal install
 journal. A store cannot bypass package signatures or install permissions.
 
+## Publishing a first-party listing
+
+A first-party app is publication-ready when all of the following are true:
+
+- The signed package manifest names the developer, runtime, lifecycle and any
+  stream presentation or capabilities. The package is signed by a trust root
+  the Store accepts; system packages use the separate `com.rumahl` publisher.
+- The catalog entry carries the same identity and metadata as other apps:
+  title, version, summary, description, release notes, categories, developer,
+  maintainer, license, runtime, lifecycle, icon, screenshots and a compatible
+  `packageUrl`.
+- Artwork uses the same-origin raster formats the image bridge accepts (PNG,
+  JPEG, WebP, GIF or AVIF). SVG is acceptable only for built-in Vite assets,
+  not for remote catalog media.
+- `requires` lists every app or reserved capability used at runtime, and
+  `dependencies` carries the matching plain-text names for the public
+  storefront. The provider listings themselves must be present in an enabled
+  source so the cards can resolve.
+- Vendor-distributed software declares `distribution` with
+  `redistribution: false`, the vendor repository, package, key fingerprint,
+  terms and relative executable. rumahl does not republish the vendor binary.
+
+The example catalog builder performs the mechanical checks: it validates that
+`catalog.json` and `apps/` stay in sync, signs every package, copies raster
+media and emits the public catalog fields.
+
+The production signing key is deliberately not in this repository. Local
+development uses the generated `example-store` and `system-store` keys under
+`.rumahl-dev/keys`, which are gitignored. Publishing to `store.rumahl.com`
+requires the production `com.rumahl` private key (or a deliberate trust-root
+rotation); a local key can never impersonate the public catalog.
+
+## Required apps and runtime components
+
+A listing may show what it needs before installation. The Store renders the
+`requires` array as compact cards with the provider's icon, role and summary;
+selecting a card opens that provider's detail page when it is present in an
+enabled source. The app list card also shows a small requirement count, in the
+same place the container catalogue shows its container count.
+
+The first-party Linux Runtime listings use this chain:
+
+- Google Chrome, Microsoft Edge, Brave and Chromium require
+  `com.rumahl.linux-runtime` as their `runtime`.
+- `com.rumahl.linux-runtime` requires `com.rumahl.streaming` (capability
+  `com.rumahl.streaming.v1`) as its `service`.
+- The Streaming Engine is a shared system service and has no further app
+  requirements.
+
+The browser packages themselves still go through the upstream rootfs installer.
+The Linux Runtime listing is the shared platform component that prepares the
+per-installation rootfs; it is not a separate container image per browser.
+
+## System component dependencies
+
+A streamed app depends on the reserved capability `com.rumahl.streaming.v1`.
+The package manifest may pin a minimum engine version in
+`streamPresentation.minEngineVersion`. The installer resolves every required
+system capability against the installed providers and checks the provider
+version; when none is present or the provider is too old the import fails closed
+with a structured `system-component-required` response (capability, component
+app id, minimum version). The Store turns that response into an "additional
+component required" dialog and offers `Install & Continue`: it installs the
+provider through the normal system-app flow (including the system warning) and
+retries the original install. System components may be installed in several versions side by side; the
+Store's version list installs another version as a separate installation and
+the capability resolver picks a provider that satisfies the dependent's minimum
+version. A non-system app keeps the normal one-installation update model. The
+component is shared by every compatible app. Settings lists installed system
+services (including the Streaming Engine) as app entries with their own
+management page, while the desktop and launcher keep services out of the app
+grid. An app's Settings page shows the engine dependency and links to the engine
+service.
+
+Uninstall has the reverse check. `GET /api/v1/shell/apps/{id}/dependents` lists
+the installed apps that require a capability only this app provides. The
+Settings and Store uninstall dialogs show that list and call the uninstall with
+`cascade: true`; the provider removes the dependents first and then the system
+component, stopping their stream sessions first.
+
 ## Security boundaries
 
 - Store sources are untrusted catalog/package providers.
@@ -270,8 +421,15 @@ store used by the app importer.
 
 - server-side source allowlisting / reputation and private-network policy;
 - source signing or transparency metadata for the index itself;
-- update/uninstall flows and a source-aware app catalog;
+- source-aware app catalog updates;
 - cached/signed source metadata for offline browsing.
+
+## Store list actions
+
+Catalogue and Installed Apps cards always open the app detail page and show
+**View**. **Open** lives on the detail page next to uninstall, so every app has a
+single, consistent navigation path before launch. System apps and services keep
+their launch restrictions on the detail page.
 
 ## Product gallery and richer metadata
 
@@ -298,8 +456,8 @@ existing same-origin metadata validation and store image proxy.
 
 The prototype at https://store.rumahl.com/ informed the separation of browsing,
 installed apps and package origins, not the visual styling. The current shell
-keeps its own source-based model: Discover, All apps, Categories, My apps, and
-Source overview. The overview explains enabled catalogs versus local installation
+keeps its own source-based model: Discover, All apps, Categories, Installed
+Apps, and Source overview. The overview explains enabled catalogs versus local installation
 and lists enabled, failed and disabled sources. The prototype's separate registry,
 themes and update services are not implied by this catalog interface.
 
@@ -308,6 +466,13 @@ limits its featured category rail separately. Catalog searches retain the curren
 source/category scope, with removable filter chips. Library search stays within
 installed apps, including when no source is configured. Catalog-backed library
 entries provide details as well as Open.
+
+The titlebar search is a ranked live preview over the enabled catalogs. It shows
+up to six app entries with icon, title, summary and System/Installed badges, is
+keyboard navigable, and only opens the full result page on Enter or "View all
+results". Typing in the preview never changes the underlying Store page by
+itself; the search page remains the full, source/category-scoped result view.
+The public storefront uses the same interaction backed by `/api/search`.
 
 Product pages retain their parent selection, query and return scroll position.
 Their back action names that context. Section jumps use per-instance IDs so two

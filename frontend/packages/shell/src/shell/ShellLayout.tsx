@@ -18,11 +18,13 @@ import { Taskbar } from "./Taskbar";
 import { useI18n } from "../i18n";
 import { initialShellState, shellReducer, type ShellWindow } from "../shell-state";
 import { describeRoute, ShellRoutes } from "../routing/routes";
+import { closedWindowLocation } from "../routing/window-location";
 import { HomePage } from "../pages/HomePage";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { localPath, type ShellMode } from "../routing/paths";
 import { RouteBoundary } from "../routing/RouteBoundary";
 import { ShellContext } from "./ShellContext";
+import { sendStreamWindowAction } from "../stream-client";
 import { MenuBar } from "./MenuBar";
 import { CommandPalette } from "./CommandPalette";
 import { AppSwitcher } from "./AppSwitcher";
@@ -121,6 +123,27 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   currentPath.current = path;
   currentRoutePresentation.current = route.presentation;
   currentRoutedWindow.current = routedWindow;
+  // A streamed app's extra guest outputs restore as companions under the same
+  // app icon. A companion without its primary window cannot be owned or closed
+  // through the app, so drop such stale entries instead of showing a stream
+  // with no app window behind it. Older snapshots also predate display ids in
+  // the window identity; a window whose id and location disagree is stale and
+  // is dropped rather than letting a companion spawn companions.
+  const dropOrphanedCompanions = (windows: ShellWindow[]) => {
+    const ids = new Set(windows.map((window) => window.id));
+    const displayOf = (location?: string) => {
+      const display = Number(new URLSearchParams(location?.split("?")[1]?.split("#")[0] ?? "").get("display") ?? "0");
+      return Number.isInteger(display) && display >= 2 ? display : 0;
+    };
+    return windows.filter((window) => {
+      const separator = window.id.indexOf("#display");
+      const idDisplay = separator < 0 ? 0 : Number(window.id.slice(separator + "#display".length));
+      const locationDisplay = displayOf(window.location);
+      if (separator < 0 && locationDisplay === 0) return true;
+      if (idDisplay < 2 || locationDisplay < 2 || idDisplay !== locationDisplay) return false;
+      return ids.has(window.id.slice(0, separator));
+    });
+  };
   // Restores the device workspace windows. Available synchronously from the
   // snapshot so windows are server-rendered, not added after a client fetch.
   const restoredWindows = (includeInternal = true) => {
@@ -135,7 +158,7 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       const description = describeRoute(saved.location!);
       windows.push({ ...saved, id: description.id, title: t(description.title), subtitle: "" });
     }
-    return windows;
+    return dropOrphanedCompanions(windows);
   };
   const [state, dispatch] = useReducer(shellReducer, initialShellState, (initial) => {
     const seeded = restoredWindows(false);
@@ -147,6 +170,25 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       dispatch({ type: "open-window", window: routedWindow });
     }
   }, [mode, routedWindow, route.presentation]);
+  // The address bar follows the focused window, including a stream
+  // companion's display route. If that window closes (guest close or host
+  // close), return to its primary window instead of leaving a dead route.
+  // Track the route that actually owned a window: a newly opened window is
+  // absent for a render or two, and must not be mistaken for a closed one.
+  const activeWindowRoute = useRef<string | null>(null);
+  useEffect(() => {
+    if (route.presentation !== "window") {
+      activeWindowRoute.current = null;
+      return;
+    }
+    if (state.windows.some((window) => window.id === route.id)) {
+      activeWindowRoute.current = route.id;
+      return;
+    }
+    if (activeWindowRoute.current !== route.id) return;
+    activeWindowRoute.current = null;
+    void navigate(closedWindowLocation(route.id, state.windows), { replace: true });
+  }, [navigate, route.id, route.presentation, state.windows]);
   // The encrypted browser snapshot is the last live desktop, not the older
   // server workspace. Renaming a profile must not restore windows again.
   const initialDisplayName = useRef(snapshot.user.displayName);
@@ -156,7 +198,7 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       if (cancelled) return;
       if (saved) {
         sessionRestored.current = true;
-        let windows = saved.windows.map((window) => ({ ...window }));
+        let windows = dropOrphanedCompanions(saved.windows.map((window) => ({ ...window })));
         let active: ShellWindow | undefined;
         if (currentRoutePresentation.current === "window") {
           const routed = currentRoutedWindow.current;
@@ -502,7 +544,33 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
     };
   }, [theme.base, theme.id, material]);
 
-  return <ShellContext value={{ snapshot, live, state, dispatch, mode, setMode, open }}>
+  // Closing a companion window is a user action on the guest's toplevel: tell
+  // the guest to close it. Programmatic closes (the guest closed its window, the
+  // session ended) dispatch directly and must not send a second close.
+  const closingWindows = useRef(new Set<string>());
+  const closeWindow = (id: string) => {
+    if (closingWindows.current.has(id)) return;
+    const window = state.windows.find((item) => item.id === id);
+    if (window?.guestWindowId && window.streamId && live?.request) {
+      void sendStreamWindowAction(live.request, window.streamId, "close", window.guestWindowId)
+        .catch(() => undefined);
+    }
+    // A streamed app keeps running for a short grace period while the shell
+    // closes its surface. Removing the OS window immediately left one empty
+    // frame on screen; a tiny delay plus an instant stream exit avoids that
+    // flash, and the supervisor still owns the live session for reopening.
+    if (id.startsWith("app:") && window?.streamId && !window.guestWindowId) {
+      closingWindows.current.add(id);
+      globalThis.setTimeout(() => {
+        closingWindows.current.delete(id);
+        dispatch({ type: "close-window", id });
+      }, 160);
+      return;
+    }
+    dispatch({ type: "close-window", id });
+  };
+
+  return <ShellContext value={{ snapshot, live, state, dispatch, mode, setMode, open, closeWindow }}>
     <div ref={setShellElement} className={`scene shell${showVideo ? "" : " image-mode"}${appearance.wallpaperMotion === false || svgActive || performanceMode ? " no-motion" : ""}`} data-theme={theme.id} data-theme-base={theme.base ?? "iris"} data-material={material} data-app-inputs={appInputs} data-glass={glassEngine} data-scheme={scheme} data-perf={ultra ? "ultra" : undefined} data-maximized={windowMaximized ? "true" : undefined} data-fullscreen={fullscreenWindow ? "true" : undefined} data-launcher={launcherWindow ? "app" : undefined} data-inactive={inactive ? "true" : undefined} data-debug={debug ? "true" : undefined} data-animations={animations ? undefined : "off"} data-shell-build={snapshot.shellBuildId} data-shell-version={SHELL_VERSION} data-demo={live?.demo ? "true" : undefined} data-shell-mode={mode} data-os-mode={osMode.mode} data-mobile={viewport.mobile ? "true" : undefined} data-orientation={viewport.mobile ? (viewport.landscape ? "landscape" : "portrait") : undefined} data-preferences-revision={preferences.preferences?.revision} data-switcher-open={state.appSwitcherOpen ? "true" : undefined} data-session-ready={sessionSnapshotReady ? "true" : undefined} data-topbar-auto-hide={topbarAutoHide ? "true" : undefined} data-dock-auto-hide={dockAutoHide ? "true" : undefined} data-dock-clearance={dockClearance ? "true" : undefined}
       data-iris-controls={tokens["iris.controls"] === "soft" ? "soft" : "glass"}>
       <div className="wallpaper media-wall" aria-hidden="true">

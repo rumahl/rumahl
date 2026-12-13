@@ -15,9 +15,11 @@ mod runtime_secret_server;
 mod runtime_secrets;
 mod staged_docker_image_resolver;
 mod staged_docker_image_writer;
+mod stream_session;
 #[cfg(test)]
 mod test_support;
 mod tpm2_key_provider;
+mod upstream;
 
 pub use docker_image_channel::{
     UnixDockerImageImporter, UnixDockerImageImporterConfig, UnixDockerImageImporterConfigError,
@@ -69,7 +71,11 @@ pub use staged_docker_image_writer::{
     StagedDockerImageWriter, StagedDockerImageWriterConfig, StagedDockerImageWriterConfigError,
     StagedDockerImageWriterError,
 };
+pub use stream_session::{
+    StreamPolicy, StreamSessionSpec, StreamSessionSpecError, StreamTransport,
+};
 pub use tpm2_key_provider::{
     Tpm2Authorization, Tpm2Object, Tpm2SealedKey, Tpm2SealedKeyError, Tpm2UnsealKeyProvider,
     Tpm2UnsealKeyProviderError,
 };
+pub use upstream::{UpstreamInstallError, UpstreamInstaller, UpstreamInstallerConfig};

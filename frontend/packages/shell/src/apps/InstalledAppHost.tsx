@@ -5,7 +5,8 @@ import type { BridgeTheme } from "@rumahl/contracts/bridge";
 import { useShell } from "../shell/ShellContext";
 import { useI18n } from "../i18n";
 import { useWindowLocation } from "../routing/routes";
-import { useAppCatalog } from "./AppCatalog";
+import { useWindowId } from "../routing/window-location";
+import { CATALOG_REFRESH_EVENT, useAppCatalog } from "./AppCatalog";
 import { attachAppBridge, postAppBridgeEvent, type AppBridgeHandlers } from "./bridge";
 import { attachProviderChannel } from "./provider-channel";
 import { invokeProvider, registerProviderChannel } from "./providers";
@@ -36,6 +37,7 @@ import {
 } from "./pets/pet-extensions";
 import { showToast } from "../shell/toasts";
 import { Button, ButtonLink } from "../components/Button";
+import { StreamLoading, StreamRenderer } from "../components/StreamRenderer";
 import { UnavailablePage } from "../pages/UnavailablePage";
 import type { ShellRequest } from "../snapshot-client";
 import "../routing/route-failure.css";
@@ -55,34 +57,93 @@ function postReport(request: ShellRequest, appId: string, event: "launched" | "c
 
 export function InstalledAppHost() {
   const { appId = "" } = useParams();
-  const { apps, status } = useAppCatalog();
+  const { apps, preview, status } = useAppCatalog();
   const { t } = useI18n();
   // No visible "Loading apps…" text: the launching app bounces in the dock.
   if (status === "loading") return <div className="installed-app-loading" role="status">
     <span className="installed-app-loading__spinner" aria-hidden="true" />
     <span className="visually-hidden">{t("apps.loading")}</span>
   </div>;
+  if (status === "unavailable" && preview.some((item) => item.id === appId)) return <section className="route-failure" role="alert">
+    <div className="route-failure__content">
+      <div className="route-failure__icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="7" y="9" width="34" height="30" rx="7" /><path d="M7 18h34M13 13.5h.01M17 13.5h.01M24 24v6M24 34h.01" />
+        </svg>
+      </div>
+      <div><h2>{t("apps.catalogUnavailable")}</h2><p>{t("apps.catalogUnavailableHelp")}</p></div>
+      <div className="route-failure__actions">
+        <Button onClick={() => window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT))}>{t("apps.retry")}</Button>
+      </div>
+    </div>
+  </section>;
   const app = apps.find((item) => item.id === appId);
   if (!app?.launchable) return <UnavailablePage app />;
   return <AppFrame key={`${app.installationId}:${app.version}`} app={app} />;
 }
 function AppFrame({ app }: { app: InstalledApp }) {
   const { live, snapshot, mode, dispatch, open } = useShell();
+  const { apps: catalogApps, status: catalogStatus } = useAppCatalog();
   const { tokens } = useTheme();
   const { t } = useI18n();
   const params = useParams();
   const windowLocation = useWindowLocation();
+  const windowId = useWindowId();
+  const displayQuery = new URLSearchParams(windowLocation ? (windowLocation.split("?")[1]?.split("#")[0] ?? "") : "");
+  const displayNumber = Number(displayQuery.get("display") ?? "0");
+  const display = Number.isInteger(displayNumber) && displayNumber >= 2 ? displayNumber - 1 : 0;
   const frameRef = useRef<HTMLIFrameElement>(null);
   // One consent dialog at a time; the app's bridge request parks here until
   // the user picked files or declined.
   const [filePicker, setFilePicker] = useState<FilePickerRequest | null>(null);
   const [networkConsent, setNetworkConsent] = useState<NetworkConsentRequest | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
+  const [stream, setStream] = useState<{ id: string; title: string; guestChrome: boolean; windowBridge: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [safeMode, setSafeMode] = useState(false);
   const cancel = useRef<() => void>(() => {});
   const loaded = useRef(false);
   const [retry, setRetry] = useState(0);
+  const [launchElapsed, setLaunchElapsed] = useState(0);
+  const launchLabel = app.runtime === "container"
+    ? t("apps.startingContainer")
+    : app.runtime === "upstream"
+      ? t("apps.startingRuntime")
+      : t("apps.starting");
+  const launchDetail = app.runtime === "container"
+    ? t("apps.startingContainerHelp")
+    : app.runtime === "upstream"
+      ? t("apps.startingRuntimeHelp")
+      : undefined;
+  const stillInstalled = catalogStatus !== "ready" || catalogApps.some((candidate) => candidate.id === app.id && candidate.installationId === app.installationId);
+  const pending = !frame && !stream && !failed && !safeMode;
+  useEffect(() => {
+    if (!pending) return;
+    setLaunchElapsed(0);
+    const started = performance.now();
+    const timer = window.setInterval(() => {
+      setLaunchElapsed(Math.max(0, Math.floor((performance.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [app.id, app.installationId, app.version, retry, pending]);
+  const estimateSeconds = app.runtime === "upstream"
+    ? 75
+    : app.runtime === "container"
+      ? 35
+      : app.runtime === "native"
+        ? 12
+        : 6;
+  const remaining = Math.max(0, estimateSeconds - launchElapsed);
+  const launchStage = remaining === 0
+    ? t("apps.launchPhaseLong")
+    : launchElapsed < 3
+      ? t("apps.launchPhasePreparing")
+      : launchElapsed < 18
+        ? launchLabel
+        : t("apps.launchPhaseApp");
+  const launchStatus = remaining > 0
+    ? t("apps.launchEta", { seconds: remaining })
+    : t("apps.launchEtaLong");
   useEffect(() => {
     if (!live) return;
     const request = live.request;
@@ -91,33 +152,65 @@ function AppFrame({ app }: { app: InstalledApp }) {
     let timer: ReturnType<typeof setTimeout>;
     let lease: string | undefined;
     cancel.current = () => { controller.abort(); clearTimeout(timer); };
-    setFrame(null); setFailed(false); setSafeMode(false);
+    setFrame(null); setStream(null); setFailed(false); setSafeMode(false);
+    let presented = false;
     async function renew() {
       try {
         const launch = await launchApp(request, app, window.location.origin, controller.signal, lease, demo);
         if (controller.signal.aborted) return;
-        lease = launch.lease;
+        presented = true;
+        lease = launch.kind === "stream" ? launch.sessionId : launch.lease;
         setSafeMode(false);
-        setFrame(launch.frameUrl);
+        if (launch.kind === "stream") {
+          setFrame(null);
+          // Apply the guest-chrome decision to the main OS window here as well
+          // as in the renderer. A restored window can mount the stream before
+          // the renderer resolves its shell window, which otherwise left the
+          // shell titlebar above a guest topbar. Companion windows are created
+          // by the renderer, which owns their per-window frame.
+          if (windowId) {
+            if (display === 0) {
+              dispatch({ type: "set-window-chrome", id: windowId, frameless: launch.guestChrome });
+            }
+            dispatch({ type: "set-window-stream", id: windowId, streamId: launch.sessionId });
+          }
+          setStream({
+            id: launch.sessionId,
+            title: launch.title,
+            guestChrome: launch.guestChrome,
+            windowBridge: launch.windowBridge
+          });
+        } else {
+          setStream(null);
+          setFrame(launch.frameUrl);
+        }
         timer = setTimeout(() => { void renew(); }, launch.renewAfterSeconds * 1000);
       } catch (failure) {
         if (controller.signal.aborted) return;
-        setFrame(null);
         if (failure instanceof SafeModeError) {
           setSafeMode(true);
           setFailed(false);
-        } else {
-          setFailed(true);
-          postReport(request, app.id, "launch-failed");
+          return;
         }
+        if (presented) {
+          // A renewal hiccup must not tear down a running app or stream; the
+          // lease/session is still valid, so try again before showing failure.
+          timer = setTimeout(() => { void renew(); }, 15_000);
+          return;
+        }
+        postReport(request, app.id, "launch-failed");
+        setFrame(null);
+        setStream(null);
+        setFailed(true);
       }
     }
     void renew();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [live, app.id, app.installationId, app.version, retry]);
-  // Bounce the app's dock icon while the iframe is not ready yet.
+  // Bounce the app's dock icon while neither presentation is ready yet.
+  const relaunch = useCallback(() => setRetry((value) => value + 1), []);
   useEffect(() => () => setLaunching(app.id, false), [app.id]);
-  useEffect(() => { setLaunching(app.id, !frame && !failed); }, [app.id, frame, failed]);
+  useEffect(() => { setLaunching(app.id, !frame && !stream && !failed); }, [app.id, frame, stream, failed]);
   // Watchdog: a cross-origin iframe that never loads (for example because the
   // app's server is down) would otherwise leave the browser's own error page on
   // screen. Fall back to the shell's unavailable state instead.
@@ -325,21 +418,21 @@ function AppFrame({ app }: { app: InstalledApp }) {
           <rect x="7" y="9" width="34" height="30" rx="7" /><path d="M7 18h34M13 13.5h.01M17 13.5h.01M24 24v6M24 34h.01" />
         </svg>
       </div>
-      <div role="alert"><h2>{app.title}</h2><p>{t("apps.launchFailed")}</p></div>
+      <div role="alert"><h2>{stillInstalled ? app.title : t("route.appUnavailable")}</h2><p>{stillInstalled ? t("apps.launchFailed") : t("apps.launchFailedMissing")}</p></div>
       <div className="route-failure__actions">
         <Button onClick={() => setRetry((value) => value + 1)}>{t("apps.retry")}</Button>
+        {stillInstalled ? <Button variant="secondary" onClick={() => open(`/settings/apps/${encodeURIComponent(app.id)}`)}>{t("apps.openAppSettings")}</Button> : null}
       </div>
     </div>
   </section>;
-  if (!frame) return <div className="installed-app-loading" role="status">
-    <span className="installed-app-loading__spinner" aria-hidden="true" />
-    <span className="visually-hidden">{t("apps.loading")}</span>
-  </div>;
+  if (stream) return <StreamRenderer key={stream.id} id={stream.id} appId={app.id} runtime={app.runtime} guestChrome={stream.guestChrome} windowBridge={stream.windowBridge} request={live?.request} title={stream.title} display={display} onRelaunch={relaunch} />;
+  if (!frame) return <StreamLoading title={app.title} label={launchStage} status={launchStatus} {...(launchDetail ? { detail: launchDetail } : {})} />;
   const url = new URL(frame);
   // Key the fragment off this window's location, not the shared browser URL, so
   // focusing or switching windows never changes the iframe source.
   const query = new URLSearchParams(windowLocation ? (windowLocation.split("?")[1]?.split("#")[0] ?? "") : "");
   query.delete("mode");
+  query.delete("display");
   // App navigation is a fragment on the authorized entrypoint, never an asset path.
   url.hash = `/${params["*"] ?? ""}${query.size ? `?${query}` : ""}`;
   return <>

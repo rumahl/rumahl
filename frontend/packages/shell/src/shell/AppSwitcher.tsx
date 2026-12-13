@@ -12,7 +12,7 @@ import type { ShellWindow } from "../shell-state";
 /** The native dialog keeps keyboard focus inside the overview and makes the
  * running apps inert without unmounting or restarting their frames. */
 export function AppSwitcher() {
-  const { state, dispatch, open, mode } = useShell();
+  const { state, dispatch, open, mode, closeWindow: closeShellWindow } = useShell();
   const { t } = useI18n();
   const apps = useShellApps();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -127,7 +127,7 @@ export function AppSwitcher() {
 
   const closeWindow = (id: string) => {
     const remaining = windows.filter((item) => item.id !== id);
-    dispatch({ type: "close-window", id });
+    closeShellWindow(id);
     if (remaining.length === 0) return; // the redirect effect takes over
     if (activeId === id) {
       const next = remaining[0]!.id;

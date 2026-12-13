@@ -48,9 +48,11 @@ pub use apps::{
     MAX_APP_SETTINGS, OidcCallbackPath, OidcCallbackPathError, OidcClientDeclaration,
     OidcClientDeclarationError, OidcClientType, OidcScope, PlatformDeregistrationReport,
     PlatformRegistrar, PlatformRegistrarError, PlatformRegistration, PlatformRegistrationError,
-    PreferredStreamSize, RuntimeLifecycle, STREAMING_ENGINE_CAPABILITY,
-    SearchContributionDeclaration, StreamPresentation, StreamPresentationError, SurfaceDeclaration,
-    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    PreferredStreamSize, RESERVED_SYSTEM_CAPABILITIES, RuntimeLifecycle,
+    STREAMING_ENGINE_CAPABILITY, SearchContributionDeclaration, StreamPresentation,
+    StreamPresentationError, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+    SurfaceSize, SurfaceSlot, SurfaceTone, SystemAppKind, SystemAppKindParseError,
+    is_reserved_system_capability, is_system_publisher, system_component_for_capability,
 };
 
 pub use context::{CorrelationId, CorrelationIdError, OperationContext};

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { cloneWindowPreview } from "./window-preview";
+import { cloneWindowPreview, streamWindowPreview } from "./window-preview";
 
 export function WindowPreview({ windowId, fallback }: { windowId: string; fallback: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
@@ -9,7 +9,7 @@ export function WindowPreview({ windowId, fallback }: { windowId: string; fallba
     const source = [...document.querySelectorAll<HTMLElement>(".window-layer [data-window-id]")]
       .find(element => element.dataset.windowId === windowId)?.querySelector<HTMLElement>(".shell-window__content");
     if (!target || !source) return;
-    const copy = cloneWindowPreview(source);
+    const copy = cloneWindowPreview(source) ?? streamWindowPreview(source);
     if (!copy) return;
     const width = source.clientWidth || 400;
     const height = source.clientHeight || 640;
@@ -17,6 +17,9 @@ export function WindowPreview({ windowId, fallback }: { windowId: string; fallba
     copy.style.height = `${height}px`;
     copy.style.overflow = "hidden";
     copy.style.pointerEvents = "none";
+    // A stream preview is a plain image wrapper, not the cloned window content;
+    // scale from the top-left so it lands inside the small host.
+    copy.style.transformOrigin = "top left";
     target.append(copy);
     const resize = () => { copy.style.transform = `scale(${target.clientWidth / width})`; };
     resize();

@@ -88,6 +88,7 @@ export function FilesApp() {
   const mobileItems = useMemo<MobileIslandNavItem[]>(() => [
     { id: "store", label: t("files.root"), icon: <FolderIcon /> },
     { id: "desktop", label: t("files.desktop"), icon: <DesktopArtwork /> },
+    { id: "home", label: t("files.home"), icon: <FolderIcon /> },
     ...(advancedSettings ? [
       { id: "apps", label: t("files.appsNav"), icon: <GridIcon /> },
       { id: "system", label: t("files.system"), icon: <SettingsIcon /> },
@@ -107,6 +108,7 @@ export function FilesApp() {
     onChange: (id) => {
       if (id === "store") explorer.navigate(freshStore());
       else if (id === "desktop") explorer.navigate(freshDesktop());
+      else if (id === "home") explorer.navigate(freshHost("home"));
       else if (id === "apps") explorer.navigate(freshHost("apps"));
       else if (id === "system") explorer.navigate(freshHost("system"));
     }

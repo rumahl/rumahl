@@ -10,6 +10,7 @@ import { ShellLink } from "../routing/ShellLink";
 import { describeRoute } from "../routing/routes";
 import { useShell } from "./ShellContext";
 import { StartMenu } from "./launcher/StartMenu";
+import { AppWindowsMenu } from "./AppWindowsMenu";
 
 /**
  * Classic taskbar shell variant. It is structurally different from the floating
@@ -43,20 +44,34 @@ export function Taskbar() {
         {links.map(link => {
           const item = windows.find(window => windowBelongsToLink(window, link.to));
           const focused = item ? !item.minimized && state.focusedWindowId === item.id : active === describeRoute(link.to).id;
-          return <ShellLink key={link.to} className="taskbar__button" to={item?.location ?? link.to} aria-label={link.label} title={link.label}
-            data-open={!!item || undefined} data-focused={focused || undefined}
-            onClick={event => { if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); dispatch({ type: "focus-window", id: item.id }); open(item.location ?? link.to); } }}>
-            {link.icon}<span>{link.label}</span>
-          </ShellLink>;
+          return <AppWindowsMenu key={link.to} windows={item ? [item] : []} title={link.label} hoverPreview {...(item?.streamId ? { streamId: item.streamId } : {})}>
+            {(handlers) => <ShellLink className="taskbar__button" to={item?.location ?? link.to} aria-label={link.label} title={link.label}
+              data-open={!!item || undefined} data-focused={focused || undefined}
+              onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
+              onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
+              onPointerCancel={handlers.onPointerCancel} onClickCapture={handlers.onClickCapture}
+              onKeyDown={handlers.onKeyDown}
+              onPointerEnter={handlers.onPointerEnter} onPointerLeave={handlers.onPointerLeave}
+              onClick={event => { if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); dispatch({ type: "focus-window", id: item.id }); open(item.location ?? link.to); } }}>
+              {link.icon}<span>{link.label}</span>
+            </ShellLink>}
+          </AppWindowsMenu>;
         })}
       </div>
       {extraWindows.length > 0 ? <div className="taskbar__windows" aria-label={t("desktop.running")}>
-        {extraWindows.map((item) => <button key={item.id} type="button" className={`taskbar__button taskbar__window${item.minimized ? " is-minimized" : ""}`}
-          aria-label={item.title} title={item.title} aria-pressed={!item.minimized && active === item.id}
-          onClick={() => { if (!item.minimized && active === item.id && mode === "desktop") { dispatch({ type: "toggle-minimize", id: item.id }); open("/"); }
-            else { dispatch({ type: "focus-window", id: item.id }); open(item.location ?? "/"); } }}>
-          <span aria-hidden="true">{windowIcon(item)}</span><span>{item.title}</span>
-        </button>)}
+        {extraWindows.map((item) => <AppWindowsMenu key={item.id} windows={[item]} title={item.title} hoverPreview {...(item.streamId ? { streamId: item.streamId } : {})}>
+          {(handlers) => <button type="button" className={`taskbar__button taskbar__window${item.minimized ? " is-minimized" : ""}`}
+            aria-label={item.title} title={item.title} aria-pressed={!item.minimized && active === item.id}
+            onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
+            onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
+            onPointerCancel={handlers.onPointerCancel} onClickCapture={handlers.onClickCapture}
+            onKeyDown={handlers.onKeyDown}
+            onPointerEnter={handlers.onPointerEnter} onPointerLeave={handlers.onPointerLeave}
+            onClick={() => { if (!item.minimized && active === item.id && mode === "desktop") { dispatch({ type: "toggle-minimize", id: item.id }); open("/"); }
+              else { dispatch({ type: "focus-window", id: item.id }); open(item.location ?? "/"); } }}>
+            <span aria-hidden="true">{windowIcon(item)}</span><span>{item.title}</span>
+          </button>}
+        </AppWindowsMenu>)}
       </div> : null}
       <div className="taskbar__tray">
 

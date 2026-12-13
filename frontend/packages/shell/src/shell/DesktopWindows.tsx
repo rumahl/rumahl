@@ -295,6 +295,7 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
       onClose={() => { dispatch({ type: "close-window", id: item.id }); if (active === item.id) open("/"); }}
       onFocus={focus} onMinimize={() => { dispatch({ type: "toggle-minimize", id: item.id }); if (active === item.id) open("/"); }}
       onMaximize={isLauncher ? undefined : () => dispatch({ type: "set-window-placement", id: item.id, placement: placement !== "floating" ? "floating" : "maximized" })}
+      onRestore={isLauncher ? undefined : () => dispatch({ type: "set-window-placement", id: item.id, placement: "floating" })}
       onFullscreen={isLauncher ? undefined : () => dispatch({ type: "set-window-fullscreen", id: item.id, fullscreen: !isFullscreen })}
       onSnap={isLauncher ? undefined : (side) => dispatch({ type: "set-window-placement", id: item.id, placement: side })}
       fullscreen={isFullscreen} frameless={isFullscreen && !customTopbarFullscreen}

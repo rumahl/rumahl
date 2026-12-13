@@ -117,6 +117,9 @@ async fn load(
             eprintln!("[dbg] unavailable");
             error(StatusCode::SERVICE_UNAVAILABLE)
         }
+        Ok(Err(AppAccessError::SystemComponentRequired { .. })) => {
+            error(StatusCode::SERVICE_UNAVAILABLE)
+        }
         Err(join) => {
             eprintln!("[dbg] join error: {join:?}");
             error(StatusCode::SERVICE_UNAVAILABLE)
@@ -186,6 +189,9 @@ async fn storage(
         }
         Ok(Err(AppAccessError::Denied)) => error(StatusCode::NOT_FOUND),
         Ok(Err(AppAccessError::Unavailable)) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Ok(Err(AppAccessError::SystemComponentRequired { .. })) => {
+            error(StatusCode::SERVICE_UNAVAILABLE)
+        }
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
 }

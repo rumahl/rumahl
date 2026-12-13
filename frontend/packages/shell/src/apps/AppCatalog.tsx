@@ -8,7 +8,8 @@ export interface CatalogPreviewApp {
   title: string;
   launchable: boolean;
   installationId?: string;
-  runtime?: "web" | "native" | "container";
+  runtime?: "web" | "native" | "container" | "upstream";
+  system?: "app" | "service";
 }
 
 interface CatalogState {

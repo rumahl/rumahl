@@ -7,7 +7,7 @@ use crate::ShellIdentity;
 use axum::{
     body::Body,
     http::{HeaderValue, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use rand::Rng;
 use rumahl_core::{AppId, InstallationId, PackagePath, SessionId};
@@ -23,12 +23,19 @@ pub struct CatalogApp {
     /// Permission ids the installed app's manifest declares, exposed so the
     /// shell can gate the app <-> OS bridge per method.
     pub capabilities: Vec<String>,
+    /// System components the app's manifest requires (for example the
+    /// streaming engine capability). Exposed so Settings can show which
+    /// shared component an app runs on.
+    pub system_capabilities: Vec<String>,
     /// Runtime kind: `"web"`, `"native"` or `"container"`.
     pub runtime: String,
     /// Runtime lifecycle: `"always-on"` (service) or `"on-demand"`.
     pub lifecycle: String,
     /// External services this app ships a connector bundle for.
     pub connectors: Vec<String>,
+    /// `"app"` or `"service"` for a signed system package; `None` for ordinary
+    /// apps. System services stay out of the desktop/launcher app grid.
+    pub system: Option<String>,
 }
 /// One permission an app's manifest requests, typed for the shell's consent view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,10 +247,17 @@ pub enum AppData {
         content_type: &'static str,
     },
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppAccessError {
     Denied,
     Unavailable,
+    /// A required system component is missing or too old. The Store offers to
+    /// install the component and retries the app install.
+    SystemComponentRequired {
+        capability: String,
+        component: Option<String>,
+        min_version: Option<String>,
+    },
 }
 /// The runtime activation state of an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -484,6 +498,54 @@ pub trait AppProvider: Send + Sync + 'static {
     ) -> Result<CapabilityResult, AppAccessError> {
         Err(AppAccessError::Unavailable)
     }
+    /// Signed stream preferences for a container app. `None` keeps the normal
+    /// web presentation; the profile is a preference, never a grant.
+    fn stream_presentation(
+        &self,
+        _identity: ShellIdentity,
+        _installation: InstallationId,
+    ) -> Result<Option<StreamProfile>, AppAccessError> {
+        Ok(None)
+    }
+    /// Starts one isolated stream session for an installed app. Fails closed
+    /// until a supervisor registers a real engine worker.
+    fn start_stream(
+        &self,
+        _identity: ShellIdentity,
+        _installation: InstallationId,
+        _profile: &StreamProfile,
+        _previous: Option<&str>,
+    ) -> Result<StreamSession, AppAccessError> {
+        Err(AppAccessError::Unavailable)
+    }
+
+    /// Stops the installation's stream session (a folder choice changed).
+    fn stop_stream(
+        &self,
+        _identity: ShellIdentity,
+        _installation: InstallationId,
+    ) -> Result<(), AppAccessError> {
+        Ok(())
+    }
+
+    /// Installed apps that require a capability this app provides and would
+    /// be stranded without it. The uninstall flow lists them before deleting.
+    fn dependents(
+        &self,
+        _identity: ShellIdentity,
+        _installation: InstallationId,
+    ) -> Result<Vec<AppDependency>, AppAccessError> {
+        Ok(Vec::new())
+    }
+
+    /// Uninstall the app and the dependents returned by `dependents`.
+    fn uninstall_cascade(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<(), AppAccessError> {
+        self.uninstall_app(identity, installation)
+    }
     /// The consent state of one installed app for the calling user: what the
     /// manifest requests and which grants currently apply.
     fn app_grants(
@@ -595,10 +657,59 @@ pub struct AppAccess {
     leases: Mutex<HashMap<String, Lease>>,
     policies: Option<Arc<dyn crate::PolicyEngine>>,
 }
+/// Bounded preferences from the signed manifest. The OS resolves them against
+/// device limits and user policy; they never select transport or permissions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamProfile {
+    pub app_entrypoint: String,
+    /// Installed app id, used to place per-user profile data where Files can
+    /// browse it.
+    pub app_id: Option<String>,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+    pub frame_rate: Option<u8>,
+    /// Standard OS home folder the app's Downloads path should use.
+    pub downloads_dir: Option<String>,
+}
+/// An installed app that would be stranded if a system component was removed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppDependency {
+    pub id: String,
+    pub title: String,
+    pub installation_id: String,
+}
+/// One already-started engine session. The Shell receives only this opaque
+/// descriptor; engine credentials and the socket stay in the supervisor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamSession {
+    pub id: String,
+    pub title: String,
+    /// The guest compositor owns the window chrome and reports move/resize
+    /// events. The Shell then hides its own titlebar for this window.
+    pub guest_chrome: bool,
+    /// The guest bridge reports window gestures/state even when the Shell keeps
+    /// its own rumahl titlebar.
+    pub window_bridge: bool,
+}
+/// A launch is either a web frame on the app's isolated origin or an OS-owned
+/// stream window. The two presentations cannot be chosen by the app itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchPresentation {
+    Web {
+        lease: String,
+        frame_url: String,
+    },
+    Stream {
+        session_id: String,
+        title: String,
+        guest_chrome: bool,
+        window_bridge: bool,
+    },
+}
 pub struct AppLaunch {
     pub app: CatalogApp,
-    pub lease: String,
-    pub frame_url: String,
+    pub presentation: LaunchPresentation,
 }
 pub struct SurfaceLaunch {
     pub app: CatalogApp,
@@ -924,6 +1035,37 @@ impl AppAccess {
         }
         Ok(apps)
     }
+    /// Whether an installed, owned app is presented as a stream. The app
+    /// settings UI uses this to offer the OS folder choices.
+    /// Stop the app's stream session so the next launch picks up new folders.
+    pub fn stop_stream(
+        &self,
+        identity: ShellIdentity,
+        installation: &str,
+    ) -> Result<(), AppAccessError> {
+        let installation =
+            InstallationId::parse(installation).map_err(|_| AppAccessError::Denied)?;
+        self.provider.stop_stream(identity, installation)
+    }
+
+    pub fn stream_app(
+        &self,
+        identity: ShellIdentity,
+        id: &str,
+        installation: &str,
+    ) -> Result<bool, AppAccessError> {
+        AppId::parse(id).map_err(|_| AppAccessError::Denied)?;
+        let app = self
+            .catalog(identity)?
+            .into_iter()
+            .find(|app| app.id == id && app.installation_id.to_string() == installation)
+            .ok_or(AppAccessError::Denied)?;
+        Ok(self
+            .provider
+            .stream_presentation(identity, app.installation_id)?
+            .is_some())
+    }
+
     pub fn settings(
         &self,
         identity: ShellIdentity,
@@ -1053,6 +1195,35 @@ impl AppAccess {
             .ok_or(AppAccessError::Denied)?;
         self.provider.uninstall_app(identity, app.installation_id)
     }
+    pub fn dependents(
+        &self,
+        identity: ShellIdentity,
+        id: &str,
+        installation: &str,
+    ) -> Result<Vec<AppDependency>, AppAccessError> {
+        AppId::parse(id).map_err(|_| AppAccessError::Denied)?;
+        let app = self
+            .catalog(identity)?
+            .into_iter()
+            .find(|app| app.id == id && app.installation_id.to_string() == installation)
+            .ok_or(AppAccessError::Denied)?;
+        self.provider.dependents(identity, app.installation_id)
+    }
+    pub fn uninstall_cascade(
+        &self,
+        identity: ShellIdentity,
+        id: &str,
+        installation: &str,
+    ) -> Result<(), AppAccessError> {
+        AppId::parse(id).map_err(|_| AppAccessError::Denied)?;
+        let app = self
+            .catalog(identity)?
+            .into_iter()
+            .find(|app| app.id == id && app.installation_id.to_string() == installation)
+            .ok_or(AppAccessError::Denied)?;
+        self.provider
+            .uninstall_cascade(identity, app.installation_id)
+    }
     pub fn runtime(
         &self,
         identity: ShellIdentity,
@@ -1096,6 +1267,18 @@ impl AppAccess {
         previous: Option<&str>,
         shell_host: &str,
     ) -> Result<AppLaunch, AppAccessError> {
+        self.launch_with_folders(identity, id, installation, previous, None, shell_host)
+    }
+
+    pub fn launch_with_folders(
+        &self,
+        identity: ShellIdentity,
+        id: &str,
+        installation: &str,
+        previous: Option<&str>,
+        downloads_dir: Option<&str>,
+        shell_host: &str,
+    ) -> Result<AppLaunch, AppAccessError> {
         AppId::parse(id).map_err(|_| AppAccessError::Denied)?;
         let app = self
             .catalog(identity)?
@@ -1104,6 +1287,36 @@ impl AppAccess {
                 app.id == id && app.installation_id.to_string() == installation && app.launchable
             })
             .ok_or(AppAccessError::Denied)?;
+        if let Some(mut profile) = self
+            .provider
+            .stream_presentation(identity, app.installation_id)?
+        {
+            if let Some(downloads) = downloads_dir {
+                profile.downloads_dir = Some(downloads.to_owned());
+            }
+            if previous.is_some_and(|session| !valid_stream_id(session)) {
+                return Err(AppAccessError::Denied);
+            }
+            let session =
+                self.provider
+                    .start_stream(identity, app.installation_id, &profile, previous)?;
+            if !valid_stream_id(&session.id)
+                || session.title.is_empty()
+                || session.title.len() > 128
+                || session.title.chars().any(char::is_control)
+            {
+                return Err(AppAccessError::Unavailable);
+            }
+            return Ok(AppLaunch {
+                app,
+                presentation: LaunchPresentation::Stream {
+                    session_id: session.id,
+                    title: session.title,
+                    guest_chrome: session.guest_chrome,
+                    window_bridge: session.window_bridge,
+                },
+            });
+        }
         let entry = self.provider.entrypoint(identity, app.installation_id)?;
         PackagePath::parse(&entry).map_err(|_| AppAccessError::Unavailable)?;
         let mut leases = self
@@ -1149,8 +1362,10 @@ impl AppAccess {
         let frame_url = format!("https://{authority}/launch/{token}/{entry}");
         Ok(AppLaunch {
             app,
-            lease: token,
-            frame_url,
+            presentation: LaunchPresentation::Web {
+                lease: token,
+                frame_url,
+            },
         })
     }
     pub fn surface(
@@ -1280,11 +1495,41 @@ impl AppAccess {
         response
     }
 }
+/// Session ids are canonical lowercase UUIDs; the gateway and the engine both
+/// reject anything else before it reaches a socket path.
+fn valid_stream_id(value: &str) -> bool {
+    uuid::Uuid::try_parse(value)
+        .ok()
+        .is_some_and(|parsed| parsed.to_string() == value)
+}
+
 pub fn app_error(error: AppAccessError) -> Response {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = match error {
-        AppAccessError::Denied => StatusCode::NOT_FOUND,
-        AppAccessError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    let mut response = match error {
+        AppAccessError::Denied => {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::NOT_FOUND;
+            response
+        }
+        AppAccessError::Unavailable => {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+            response
+        }
+        AppAccessError::SystemComponentRequired {
+            capability,
+            component,
+            min_version,
+        } => {
+            let mut response = axum::Json(serde_json::json!({
+                "error": "system-component-required",
+                "capability": capability,
+                "component": component,
+                "minVersion": min_version,
+            }))
+            .into_response();
+            *response.status_mut() = StatusCode::CONFLICT;
+            response
+        }
     };
     response
         .headers_mut()
@@ -1325,6 +1570,7 @@ mod tests {
     struct Provider {
         owner: ShellIdentity,
         installation: InstallationId,
+        stream: Option<StreamProfile>,
     }
     impl AppProvider for Provider {
         fn catalog(&self, identity: ShellIdentity) -> Result<Vec<CatalogApp>, AppAccessError> {
@@ -1336,9 +1582,11 @@ mod tests {
                     version: "1.0.0".into(),
                     launchable: true,
                     capabilities: vec!["com.rumahl.os.window".into()],
+                    system_capabilities: vec![],
                     runtime: "web".into(),
                     lifecycle: "on-demand".into(),
                     connectors: vec![],
+                    system: None,
                 }]
             } else {
                 vec![]
@@ -1472,6 +1720,39 @@ mod tests {
                 },
             })
         }
+        fn stream_presentation(
+            &self,
+            identity: ShellIdentity,
+            installation: InstallationId,
+        ) -> Result<Option<StreamProfile>, AppAccessError> {
+            if identity != self.owner || installation != self.installation {
+                return Err(AppAccessError::Denied);
+            }
+            Ok(self.stream.clone())
+        }
+        fn start_stream(
+            &self,
+            identity: ShellIdentity,
+            installation: InstallationId,
+            profile: &StreamProfile,
+            previous: Option<&str>,
+        ) -> Result<StreamSession, AppAccessError> {
+            if identity != self.owner
+                || installation != self.installation
+                || profile.app_entrypoint != "desktop"
+            {
+                return Err(AppAccessError::Denied);
+            }
+            Ok(StreamSession {
+                id: previous.map_or_else(
+                    || "4485f47e-a1cd-4b7b-a7c2-203086be13f5".into(),
+                    str::to_owned,
+                ),
+                title: "Streamed test".into(),
+                guest_chrome: false,
+                window_bridge: false,
+            })
+        }
     }
     #[test]
     fn import_delegates_to_the_provider() {
@@ -1484,6 +1765,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1515,6 +1797,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1565,6 +1848,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1607,6 +1891,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1649,6 +1934,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1665,7 +1951,10 @@ mod tests {
                 "localhost:8443",
             )
             .unwrap();
-        let url = Url::parse(&launch.frame_url).unwrap();
+        let LaunchPresentation::Web { lease, frame_url } = &launch.presentation else {
+            panic!("web apps launch a web presentation");
+        };
+        let url = Url::parse(frame_url).unwrap();
         let host = access.authority(installation);
         assert!(access.accepts_host(&host));
         assert!(!access.accepts_host("localhost:8443"));
@@ -1679,7 +1968,7 @@ mod tests {
         );
         assert!(
             access
-                .resource(&host, &format!("/launch/{}/../secret.json", launch.lease))
+                .resource(&host, &format!("/launch/{lease}/../secret.json"))
                 .is_err()
         );
         let other = ShellIdentity {
@@ -1692,7 +1981,7 @@ mod tests {
                     other,
                     "com.rumahl.test",
                     &installation.to_string(),
-                    Some(&launch.lease),
+                    Some(lease.as_str()),
                     "localhost:8443",
                 )
                 .is_err()
@@ -1703,7 +1992,7 @@ mod tests {
                     owner,
                     "com.rumahl.test",
                     &InstallationId::new().to_string(),
-                    Some(&launch.lease),
+                    Some(lease.as_str()),
                     "localhost:8443",
                 )
                 .is_err()
@@ -1714,12 +2003,12 @@ mod tests {
                     owner,
                     "com.rumahl.test",
                     &installation.to_string(),
-                    Some(&launch.lease),
+                    Some(lease.as_str()),
                     "localhost:8443",
                 )
                 .unwrap()
-                .frame_url,
-            launch.frame_url
+                .presentation,
+            launch.presentation
         );
         let response = access.asset_response(&host, access.resource(&host, url.path()).unwrap());
         assert_eq!(response.headers()["access-control-allow-origin"], "null");
@@ -1738,7 +2027,7 @@ mod tests {
             .leases
             .lock()
             .unwrap()
-            .get_mut(&launch.lease)
+            .get_mut(lease)
             .unwrap()
             .expires = Instant::now() - Duration::from_secs(1);
         assert!(access.resource(&host, url.path()).is_err());
@@ -1748,7 +2037,7 @@ mod tests {
                     owner,
                     "com.rumahl.test",
                     &installation.to_string(),
-                    Some(&launch.lease),
+                    Some(lease.as_str()),
                     "localhost:8443",
                 )
                 .is_err()
@@ -1766,6 +2055,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1812,6 +2102,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],
@@ -1829,6 +2120,9 @@ mod tests {
                 "localhost:8443",
             )
             .unwrap();
+        let LaunchPresentation::Web { lease, .. } = &launch.presentation else {
+            panic!("web apps launch a web presentation");
+        };
         let surface = access
             .surface(
                 owner,
@@ -1861,7 +2155,7 @@ mod tests {
                     owner,
                     &installation.to_string(),
                     "com.rumahl.test.desktop",
-                    Some(&launch.lease),
+                    Some(lease),
                 )
                 .is_err()
         );
@@ -1888,6 +2182,7 @@ mod tests {
             Arc::new(Provider {
                 owner,
                 installation,
+                stream: None,
             }),
             &Url::parse("https://localhost:8443").unwrap(),
             &[Url::parse("https://localhost:8443").unwrap()],

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="rumahl Linux Runtime">
+  <defs>
+    <linearGradient id="rt-bg" x1="10" y1="8" x2="86" y2="88" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1c4d40"/>
+      <stop offset="1" stop-color="#071c17"/>
+    </linearGradient>
+    <linearGradient id="rt-line" x1="26" y1="38" x2="70" y2="72" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9cf4cd"/>
+      <stop offset="1" stop-color="#4bbd8f"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="22" fill="url(#rt-bg)"/>
+  <rect x="17" y="24" width="62" height="48" rx="9" fill="#08231c" stroke="url(#rt-line)" stroke-width="2.4"/>
+  <path d="M17 36h62" stroke="url(#rt-line)" stroke-width="2.4"/>
+  <circle cx="26" cy="30" r="2.1" fill="#8ff0c4"/>
+  <circle cx="33" cy="30" r="2.1" fill="#5bc99b" opacity=".78"/>
+  <circle cx="40" cy="30" r="2.1" fill="#3d9f78" opacity=".6"/>
+  <path d="m28 47 7 6-7 6" fill="none" stroke="url(#rt-line)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 59h16" stroke="url(#rt-line)" stroke-width="3" stroke-linecap="round" opacity=".82"/>
+  <path d="M63 45v7m0 0 4-4m-4 4-4-4" stroke="#9cf4cd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".72"/>
+</svg>

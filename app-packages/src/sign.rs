@@ -279,6 +279,9 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                 RuntimeEntrypointTarget::ContainerArtifact(path) => {
                     json!({ "id": id, "kind": "container-artifact", "path": path.as_str() })
                 }
+                RuntimeEntrypointTarget::NativeArtifact(path) => {
+                    json!({ "id": id, "kind": "native-artifact", "path": path.as_str() })
+                }
                 RuntimeEntrypointTarget::Endpoint(endpoint) => {
                     json!({ "id": id, "kind": "endpoint", "endpoint": endpoint.as_str() })
                 }
@@ -286,7 +289,7 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
         })
         .collect::<Vec<_>>();
 
-    json!({
+    let mut value = json!({
         "formatVersion": manifest.format_version(),
         "publisherId": manifest.publisher_id().as_str(),
         "app": {
@@ -372,7 +375,46 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                 .collect::<Vec<_>>(),
         },
         "files": files,
-    })
+    });
+    if let Some(stream) = manifest.app().stream_presentation() {
+        let mut profile = json!({ "appEntrypoint": stream.app_entrypoint().as_str() });
+        if let Some(size) = stream.preferred_size() {
+            profile["preferredSize"] = json!({ "width": size.width(), "height": size.height() });
+        }
+        if let Some(rate) = stream.preferred_frame_rate() {
+            profile["preferredFrameRate"] = json!(rate);
+        }
+        value["app"]["streamPresentation"] = profile;
+    }
+    if let Some(system) = manifest.app().system() {
+        value["app"]["system"] = json!(system.as_str());
+    }
+    if let Some(distribution) = manifest.app().distribution() {
+        let mut metadata = json!({
+            "type": distribution.kind().as_str(),
+            "redistribution": distribution.redistribution(),
+        });
+        if let Some(source) = distribution.source() {
+            metadata["source"] = json!(source);
+        }
+        if let Some(package) = distribution.package() {
+            metadata["package"] = json!(package);
+        }
+        if let Some(terms) = distribution.terms() {
+            metadata["terms"] = json!(terms);
+        }
+        if let Some(key) = distribution.key() {
+            metadata["key"] = json!(key);
+        }
+        if let Some(fingerprint) = distribution.key_fingerprint() {
+            metadata["keyFingerprint"] = json!(fingerprint);
+        }
+        if let Some(executable) = distribution.executable() {
+            metadata["executable"] = json!(executable);
+        }
+        value["app"]["distribution"] = metadata;
+    }
+    value
 }
 
 fn runtime_kind_str(kind: RuntimeKind) -> &'static str {
@@ -380,6 +422,7 @@ fn runtime_kind_str(kind: RuntimeKind) -> &'static str {
         RuntimeKind::Web => "web",
         RuntimeKind::Container => "container",
         RuntimeKind::Native => "native",
+        RuntimeKind::Upstream => "upstream",
     }
 }
 
@@ -528,6 +571,154 @@ mod tests {
 
         assert_eq!(verified.files().len(), 1);
         assert_eq!(verified.signing_key_id(), "key-1");
+    }
+
+    #[test]
+    fn signs_and_verifies_a_streamed_app_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/server.oci"), b"fixture").unwrap();
+
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.stream-demo",
+                "version": "1.0.0",
+                "displayName": "Stream demo",
+                "runtime": { "kind": "container", "entrypoints": [
+                    { "id": "desktop", "kind": "container-artifact", "path": "runtime/server.oci" }
+                ] },
+                "streamPresentation": {
+                    "appEntrypoint": "desktop",
+                    "preferredSize": { "width": 1280, "height": 720 },
+                    "preferredFrameRate": 30
+                }
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let signer = key();
+        signer.sign(directory.path(), &manifest).unwrap();
+        let trust = trust_store_json("key-1", "com.rumahl", &signer.public_key()).to_string();
+        PackageVerifier::new(TrustStore::from_bytes(trust.as_bytes()).unwrap())
+            .verify(directory.path())
+            .unwrap();
+
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            signed["app"]["streamPresentation"],
+            value["app"]["streamPresentation"]
+        );
+        let signed_manifest =
+            PackageManifest::from_bytes(&serde_json::to_vec(&signed).unwrap()).unwrap();
+        assert_eq!(
+            signed_manifest.app().stream_presentation(),
+            manifest.app().stream_presentation()
+        );
+    }
+
+    #[test]
+    fn signs_the_distribution_metadata_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/server.oci"), b"fixture").unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.chrome",
+                "version": "1.0.0",
+                "displayName": "Chrome",
+                "runtime": { "kind": "container", "entrypoints": [
+                    { "id": "desktop", "kind": "container-artifact", "path": "runtime/server.oci" }
+                ] },
+                "distribution": {
+                    "type": "upstream",
+                    "redistribution": false,
+                    "source": "https://dl.google.com/linux/chrome/deb/",
+                    "package": "google-chrome-stable",
+                    "terms": "https://www.google.com/chrome/terms/",
+                    "key": "https://dl.google.com/linux/linux_signing_key.pub",
+                    "keyFingerprint": "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",
+                    "executable": "opt/google/chrome/google-chrome"
+                }
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let signer = key();
+        signer.sign(directory.path(), &manifest).unwrap();
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(signed["app"]["distribution"], value["app"]["distribution"]);
+    }
+
+    #[test]
+    fn signs_the_system_kind_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/engine"), b"fixture").unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.streaming",
+                "version": "1.0.0",
+                "displayName": "Streaming Engine",
+                "runtime": { "kind": "native", "entrypoints": [
+                    { "id": "engine", "kind": "native-artifact", "path": "runtime/engine" }
+                ] },
+                "lifecycle": "always-on",
+                "system": "service"
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        key().sign(directory.path(), &manifest).unwrap();
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(signed["app"]["system"], "service");
+    }
+
+    #[test]
+    fn system_packages_require_the_system_trust_store() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/engine"), b"fixture").unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.streaming",
+                "version": "1.0.0",
+                "displayName": "Streaming Engine",
+                "runtime": { "kind": "native", "entrypoints": [
+                    { "id": "engine", "kind": "native-artifact", "path": "runtime/engine" }
+                ] },
+                "lifecycle": "always-on",
+                "system": "service"
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let signer = key();
+        signer.sign(directory.path(), &manifest).unwrap();
+        let trust = trust_store_json("key-1", "com.rumahl", &signer.public_key()).to_string();
+
+        let normal = PackageVerifier::new(TrustStore::from_bytes(trust.as_bytes()).unwrap());
+        assert!(matches!(
+            normal.verify(directory.path()),
+            Err(crate::PackageVerificationError::SystemTrustStoreMissing)
+        ));
+
+        let with_system = PackageVerifier::new(TrustStore::from_bytes(trust.as_bytes()).unwrap())
+            .with_system_store(TrustStore::from_bytes(trust.as_bytes()).unwrap());
+        with_system.verify(directory.path()).unwrap();
     }
 
     #[test]

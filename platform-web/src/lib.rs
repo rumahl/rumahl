@@ -39,7 +39,7 @@ pub use server::{
 };
 pub use streams::{
     RegisteredStreamProvider, StreamAccess, StreamDescriptor, StreamEndpoint, StreamEndpointError,
-    StreamProvider, StreamProviderError,
+    StreamIntent, StreamProvider, StreamProviderError, StreamWindowEvent, StreamWindowInfo,
 };
 
 mod browser_auth;
@@ -48,13 +48,14 @@ pub use browser_auth::{BrowserSessions, LoginAccount, SESSION_SECONDS};
 
 mod apps;
 pub use apps::{
-    AppAccess, AppAccessError, AppAsset, AppData, AppDataEntry, AppFileAccess, AppFileAction,
-    AppFileDeny, AppFileOutcome, AppGrantInfo, AppGrantState, AppNetworkError, AppNetworkOrigin,
-    AppNetworkRequest, AppPermissionRequestInfo, AppPortProvider, AppProvider, AppRuntimeEnvEntry,
-    AppRuntimeEnvironment, AppSettingInfo, AppSettingOptionInfo, AppSettingsInfo, AppStorageInfo,
-    BrowserDelivery, CapabilityOutcome, CapabilityResource, CapabilityResult, CatalogApp,
-    GrantIssue, GrantValidityChoice, ImportedApp, PackageUploadFile, PreparedNetworkRequest,
-    RuntimeAction, RuntimeState, app_error,
+    AppAccess, AppAccessError, AppAsset, AppData, AppDataEntry, AppDependency, AppFileAccess,
+    AppFileAction, AppFileDeny, AppFileOutcome, AppGrantInfo, AppGrantState, AppLaunch,
+    AppNetworkError, AppNetworkOrigin, AppNetworkRequest, AppPermissionRequestInfo,
+    AppPortProvider, AppProvider, AppRuntimeEnvEntry, AppRuntimeEnvironment, AppSettingInfo,
+    AppSettingOptionInfo, AppSettingsInfo, AppStorageInfo, BrowserDelivery, CapabilityOutcome,
+    CapabilityResource, CapabilityResult, CatalogApp, GrantIssue, GrantValidityChoice, ImportedApp,
+    LaunchPresentation, PackageUploadFile, PreparedNetworkRequest, RuntimeAction, RuntimeState,
+    StreamProfile, StreamSession, app_error,
 };
 
 mod app_channel;
@@ -69,6 +70,7 @@ mod profile;
 pub use profile::BrowserProfile;
 
 mod host_files;
+mod stream_folders;
 pub use host_files::{HostArea, HostEntry, HostError, HostFiles};
 mod policy;
 pub use policy::{PasswordRules, PolicyEngine};

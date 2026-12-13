@@ -438,7 +438,15 @@ function searchTagList(app: Record<string, unknown>): string[] {
     .slice(0, 16);
 }
 
+let directStoreImages = false;
+
+/** Demo-only: the static build has no store image bridge. */
+export function setStoreImageDemoMode(enabled: boolean): void {
+  directStoreImages = enabled;
+}
+
 export function storeImageUrl(url: string): string {
+  if (directStoreImages || url.startsWith("/") || url.startsWith("data:") || url.startsWith("blob:")) return url;
   return `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
 }
 

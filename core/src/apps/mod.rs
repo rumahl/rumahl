@@ -10,6 +10,7 @@ mod registration;
 mod settings;
 mod stream_presentation;
 mod surface;
+mod system;
 mod validator;
 mod version;
 
@@ -33,6 +34,11 @@ pub use settings::{
 
 pub use stream_presentation::{
     PreferredStreamSize, STREAMING_ENGINE_CAPABILITY, StreamPresentation, StreamPresentationError,
+};
+
+pub use system::{
+    RESERVED_SYSTEM_CAPABILITIES, SystemAppKind, SystemAppKindParseError,
+    is_reserved_system_capability, is_system_publisher, system_component_for_capability,
 };
 
 pub use surface::{

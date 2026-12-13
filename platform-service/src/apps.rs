@@ -5,10 +5,11 @@ use rumahl_persistence_sqlite::{
     SqliteAccountRoles, SqliteAccountStateRepository, SqliteSnapshotRepository,
 };
 use rumahl_platform_web::{
-    AppAccessError, AppAsset, AppData, AppDataEntry, AppFileAccess, AppFileOutcome, AppGrantInfo,
-    AppGrantState, AppProvider, AppRuntimeEnvironment, AppSettingInfo, AppSettingOptionInfo,
-    AppStorageInfo, BrowserDelivery, CapabilityOutcome, CapabilityResource, CapabilityResult,
-    CatalogApp, GrantIssue, ImportedApp, PackageUploadFile, RuntimeState, ShellIdentity,
+    AppAccessError, AppAsset, AppData, AppDataEntry, AppDependency, AppFileAccess, AppFileOutcome,
+    AppGrantInfo, AppGrantState, AppProvider, AppRuntimeEnvironment, AppSettingInfo,
+    AppSettingOptionInfo, AppStorageInfo, BrowserDelivery, CapabilityOutcome, CapabilityResource,
+    CapabilityResult, CatalogApp, GrantIssue, ImportedApp, PackageUploadFile, RuntimeState,
+    ShellIdentity, StreamProfile, StreamSession,
 };
 use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
 use std::collections::HashMap;
@@ -28,6 +29,18 @@ pub fn app_launch_resource(installation: InstallationId) -> ResourceRef {
 }
 /// The permission ids an installed app's manifest declares, sorted, deduped and
 /// bounded. The shell gates each app <-> OS bridge method against this list.
+fn app_system_capabilities(app: &InstalledAppSnapshot) -> Vec<String> {
+    let mut ids: Vec<String> = app
+        .manifest()
+        .required_system_capabilities()
+        .map(|capability| capability.as_str().to_owned())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.truncate(64);
+    ids
+}
+
 fn app_capabilities(app: &InstalledAppSnapshot) -> Vec<String> {
     let mut ids: Vec<String> = app
         .manifest()
@@ -101,6 +114,8 @@ pub struct PersistentApps {
     pub(crate) network: Option<Arc<rumahl_persistence_sqlite::SqliteNetworkGrants>>,
     /// Session-only network consents, keyed by session and installation.
     pub(crate) network_sessions: NetworkSessions,
+    /// Development stream supervisor. `None` keeps stream launch fail-closed.
+    streams: Option<Arc<crate::stream_supervisor::LocalStreamSupervisor>>,
 }
 
 /// Session-only network approvals: (session, installation) → [(origin, expiry, allow_private)].
@@ -147,6 +162,7 @@ impl PersistentApps {
             root,
             data_root: None,
             runtime: None,
+            streams: None,
             roles: None,
             files: None,
             session_grants: crate::app_grants::SessionGrantStore::new(),
@@ -186,6 +202,15 @@ impl PersistentApps {
     /// Overrides the per-app storage quota (bytes).
     pub fn with_storage_quota(mut self, quota: u64) -> Self {
         self.storage_quota = quota;
+        self
+    }
+
+    /// Enables isolated stream sessions through a configured engine supervisor.
+    pub fn with_stream_supervisor(
+        mut self,
+        supervisor: Arc<crate::stream_supervisor::LocalStreamSupervisor>,
+    ) -> Self {
+        self.streams = Some(supervisor);
         self
     }
 
@@ -579,14 +604,18 @@ impl AppProvider for PersistentApps {
                 installation_id: *app.installation_id(),
                 title: app.manifest().display_name().into(),
                 version: app.manifest().version().to_string(),
-                launchable: Self::web_entry(app).is_some_and(|path| {
-                    self.read_asset(*app.installation_id(), path, false).is_ok()
-                }),
+                launchable: !matches!(app.manifest().system_kind(), Some(SystemAppKind::Service))
+                    && (app.manifest().stream_presentation().is_some()
+                        || Self::web_entry(app).is_some_and(|path| {
+                            self.read_asset(*app.installation_id(), path, false).is_ok()
+                        })),
                 capabilities: app_capabilities(app),
+                system_capabilities: app_system_capabilities(app),
                 runtime: match app.manifest().runtime().kind() {
                     RuntimeKind::Web => "web",
                     RuntimeKind::Container => "container",
                     RuntimeKind::Native => "native",
+                    RuntimeKind::Upstream => "upstream",
                 }
                 .into(),
                 lifecycle: app.manifest().lifecycle().as_str().into(),
@@ -596,6 +625,10 @@ impl AppProvider for PersistentApps {
                     .iter()
                     .map(|connector| connector.target().as_str().to_owned())
                     .collect(),
+                system: app
+                    .manifest()
+                    .system_kind()
+                    .map(|kind| kind.as_str().to_owned()),
             })
             .collect())
     }
@@ -608,6 +641,46 @@ impl AppProvider for PersistentApps {
         let path = Self::web_entry(&app).ok_or(AppAccessError::Denied)?;
         self.read_asset(installation, path, false)?;
         Ok(path.into())
+    }
+    fn stream_presentation(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Option<StreamProfile>, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        Ok(app
+            .manifest()
+            .stream_presentation()
+            .map(|stream| StreamProfile {
+                app_entrypoint: stream.app_entrypoint().as_str().to_owned(),
+                app_id: Some(app.identity().app_id().as_str().to_owned()),
+                width: stream.preferred_size().map(|size| size.width()),
+                height: stream.preferred_size().map(|size| size.height()),
+                frame_rate: stream.preferred_frame_rate(),
+                downloads_dir: None,
+            }))
+    }
+    fn start_stream(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        profile: &StreamProfile,
+        previous: Option<&str>,
+    ) -> Result<StreamSession, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        let supervisor = self.streams.as_ref().ok_or(AppAccessError::Unavailable)?;
+        supervisor
+            .start(
+                identity,
+                installation,
+                app.manifest().display_name(),
+                profile,
+                previous,
+            )
+            .map_err(|error| {
+                eprintln!("rumahl platform: stream launch failed: {error}");
+                AppAccessError::Unavailable
+            })
     }
     fn surface_entrypoint(
         &self,
@@ -760,6 +833,84 @@ impl AppProvider for PersistentApps {
                 .start(&installation),
         )
     }
+    fn stop_stream(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<(), AppAccessError> {
+        self.app(identity, installation)?;
+        if let Some(streams) = self.streams.as_ref() {
+            streams.stop_installation(&identity, installation);
+        }
+        Ok(())
+    }
+
+    fn dependents(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Vec<AppDependency>, AppAccessError> {
+        self.authenticate(identity)?;
+        let snapshot = self
+            .platform
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?
+            .ok_or(AppAccessError::Unavailable)?;
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        PlatformRecovery::new()
+            .recover(&snapshot, &mut state, &mut grants)
+            .map_err(|_| AppAccessError::Unavailable)?;
+        let target = state
+            .installed_apps()
+            .get_by_installation_id(&installation)
+            .cloned()
+            .ok_or(AppAccessError::Denied)?;
+        let provided = target.manifest().provided_capabilities();
+        let apps = state.installed_apps().apps();
+        let mut dependents = Vec::new();
+        for other in apps {
+            if other.installation_id() == &installation {
+                continue;
+            }
+            let stranded = other
+                .manifest()
+                .required_system_capabilities()
+                .any(|capability| {
+                    provided.contains(&capability)
+                        && !apps.iter().any(|candidate| {
+                            candidate.installation_id() != &installation
+                                && candidate
+                                    .manifest()
+                                    .provided_capabilities()
+                                    .contains(&capability)
+                        })
+                });
+            if stranded {
+                dependents.push(AppDependency {
+                    id: other.identity().app_id().to_string(),
+                    title: other.manifest().display_name().to_owned(),
+                    installation_id: other.identity().installation_id().to_string(),
+                });
+            }
+        }
+        Ok(dependents)
+    }
+
+    fn uninstall_cascade(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<(), AppAccessError> {
+        let dependents = self.dependents(identity, installation)?;
+        for dependent in dependents {
+            let id = InstallationId::parse(&dependent.installation_id)
+                .map_err(|_| AppAccessError::Unavailable)?;
+            self.uninstall_app(identity, id)?;
+        }
+        self.uninstall_app(identity, installation)
+    }
+
     fn stop_runtime(
         &self,
         identity: ShellIdentity,
@@ -776,6 +927,11 @@ impl AppProvider for PersistentApps {
         installation: InstallationId,
     ) -> Result<(), AppAccessError> {
         self.app(identity, installation)?;
+        // A live stream keeps the native runtime busy; end it before the
+        // uninstall plan asks the runtime to stop.
+        if let Some(streams) = self.streams.as_ref() {
+            streams.stop_installation(&identity, installation);
+        }
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
         crate::install::uninstall_package_dir(state_dir, &installation)
             .map_err(|_| AppAccessError::Unavailable)?;
@@ -802,8 +958,6 @@ impl AppProvider for PersistentApps {
                 // Keep the concrete failure available for local diagnosis; the
                 // API still fails closed with an empty service-unavailable body.
                 let _ = std::fs::write(state_dir.join("last-import-error"), format!("{error:?}"));
-                // A policy denial is a denial, not an outage: the publisher
-                // allowlist refuses this package's publisher.
                 if matches!(
                     error,
                     crate::install::InstallError::Import(
@@ -817,7 +971,10 @@ impl AppProvider for PersistentApps {
             })
         });
         let _ = std::fs::remove_dir_all(&staging);
-        let info = result?;
+        let info = match result {
+            Ok(info) => info,
+            Err(error) => return Err(error),
+        };
         Ok(ImportedApp {
             id: info.app_id,
             installation_id: info.installation_id,

@@ -131,12 +131,12 @@ describe("demo backend", () => {
       body: JSON.stringify({ installationId: demoApps[0]!.installationId })
     }));
     const parsed = parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com", { frameOrigin: widgetOrigin });
-    expect(parsed.frameUrl).toBe(`${widgetOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/`);
+    expect(parsed).toMatchObject({ kind: "web", frameUrl: `${widgetOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
     expect(() => parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com")).toThrow();
     const sameOrigin = "https://demo.rumahl.com";
     const sameOriginLaunch = { ...launch, frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` };
-    expect(parseLaunch(sameOriginLaunch, demoApps[0]!, sameOrigin, { frameOrigin: sameOrigin }).frameUrl)
-      .toBe(`${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/`);
+    expect(parseLaunch(sameOriginLaunch, demoApps[0]!, sameOrigin, { frameOrigin: sameOrigin }))
+      .toMatchObject({ kind: "web", frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
     const widget = await json(await backend.request("/api/v1/shell/widgets/com.example.home.dashboard/frame"));
     expect(widget.frameUrl).toBe(`${widgetOrigin}/widgets/home/`);
   });

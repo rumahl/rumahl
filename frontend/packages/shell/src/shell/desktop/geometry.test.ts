@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centeredRect, constrainRect, placedRect, rectsIntersect } from "./geometry";
+import { centeredRect, constrainBelowTopbar, constrainRect, placedRect, rectsIntersect } from "./geometry";
 import { initialShellState, shellReducer } from "../../shell-state";
 describe("desktop windows", () => {
   it("centers new windows and fits them to small desktops", () => {
@@ -20,6 +20,14 @@ describe("desktop windows", () => {
     expect(placedRect({ x: 10, y: 10, width: 400, height: 300 }, "maximized", { width: 800, height: 600 }, 38, 12)).toEqual({ x: 0, y: 38, width: 800, height: 550 });
     expect(placedRect({ x: 10, y: 10, width: 400, height: 300 }, "left", { width: 800, height: 600 }, 38, 12)).toEqual({ x: 0, y: 38, width: 400, height: 550 });
     expect(placedRect({ x: 10, y: 10, width: 400, height: 300 }, "right", { width: 800, height: 600 }, 38, 12)).toEqual({ x: 400, y: 38, width: 400, height: 550 });
+  });
+  it("keeps a floating window titlebar below the OS top bar", () => {
+    expect(constrainBelowTopbar({ x: 20, y: 20, width: 1200, height: 800 }, { width: 1280, height: 720 }, 54))
+      .toEqual({ x: 20, y: 54, width: 1200, height: 666 });
+    expect(constrainBelowTopbar({ x: 20, y: 80, width: 400, height: 300 }, { width: 1280, height: 720 }, 54))
+      .toEqual({ x: 20, y: 80, width: 400, height: 300 });
+    expect(constrainBelowTopbar({ x: 0, y: 0, width: 400, height: 300 }, { width: 800, height: 600 }, 900))
+      .toEqual({ x: 0, y: 599, width: 400, height: 1 });
   });
   it("retains geometry and window identity when minimizing, focusing and restoring", () => {
     let state = shellReducer(initialShellState, { type: "open-window", window: { id: "one", title: "One", subtitle: "", location: "/app/one" } });

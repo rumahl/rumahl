@@ -1006,7 +1006,7 @@ fn spec_fingerprint_and_artifact<E>(
                 hash_field(&mut hasher, "endpoint");
                 hash_field(&mut hasher, endpoint.as_str());
             }
-            RuntimeEntrypointTarget::WebAsset(_) => {
+            RuntimeEntrypointTarget::WebAsset(_) | RuntimeEntrypointTarget::NativeArtifact(_) => {
                 return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
             }
         }

@@ -38,6 +38,10 @@ impl RuntimeDescriptor {
         Self::new(RuntimeKind::Native)
     }
 
+    pub fn upstream() -> Self {
+        Self::new(RuntimeKind::Upstream)
+    }
+
     pub fn kind(&self) -> RuntimeKind {
         self.kind
     }
@@ -80,6 +84,7 @@ impl RuntimeDescriptor {
         matches!(
             (self.kind, entrypoint),
             (RuntimeKind::Web, RuntimeEntrypointKind::WebAsset)
+                | (RuntimeKind::Native, RuntimeEntrypointKind::NativeArtifact)
                 | (
                     RuntimeKind::Container,
                     RuntimeEntrypointKind::ContainerArtifact | RuntimeEntrypointKind::Endpoint

@@ -162,3 +162,8 @@ export function useOsMode() {
 export function useOsModePolicy(): OsModePolicy {
   return useOsMode().policy;
 }
+
+/** The policy for components that may render outside the provider; fail closed to guided. */
+export function useOptionalOsModePolicy(): OsModePolicy {
+  return useContext(Context)?.policy ?? osModePolicy("guided");
+}

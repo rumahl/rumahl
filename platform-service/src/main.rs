@@ -9,7 +9,10 @@ use axum::{
 use rumahl_core::{AccountStateRepository, UnixTimestamp};
 use rumahl_persistence_sqlite::SqliteAccountStateRepository;
 use rumahl_platform_service::*;
-use rumahl_platform_web::{GatewayConfig, GatewayState, InMemoryShellEvents, router, serve_router};
+use rumahl_platform_web::{
+    GatewayConfig, GatewayState, InMemoryShellEvents, RegisteredStreamProvider, StreamAccess,
+    router, serve_router,
+};
 use rumahl_ui_contracts::{ShellEvent, SystemState};
 use std::{
     collections::HashMap,
@@ -397,6 +400,17 @@ async fn run() -> Result<(), ServiceError> {
         Some(adapters) => apps_provider.with_runtime_adapters(adapters),
         None => apps_provider,
     };
+    // Optional native streamed apps. The provider is shared with the gateway,
+    // while the supervisor owns the engine process and its private socket.
+    let stream_provider = Arc::new(RegisteredStreamProvider::new());
+    let stream_access = Arc::new(StreamAccess::new(stream_provider.clone()));
+    let apps_provider =
+        match rumahl_platform_service::stream_supervisor::LocalStreamSupervisor::from_env(
+            stream_provider,
+        ) {
+            Some(supervisor) => apps_provider.with_stream_supervisor(supervisor),
+            None => apps_provider,
+        };
     let app_ports: Option<Arc<dyn rumahl_platform_web::AppPortProvider>> = match (
         env::var("RUMAHL_HOST_CONFIG_SOCKET"),
         env::var("RUMAHL_APP_PORTS_FILE"),
@@ -490,7 +504,7 @@ async fn run() -> Result<(), ServiceError> {
         login_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         events: events.clone(),
         widgets: Arc::new(NoWidgets),
-        streams: None,
+        streams: Some(stream_access),
         apps: Some(apps.clone()),
         files: Some(personal_files),
         workspace: Some(Arc::new(

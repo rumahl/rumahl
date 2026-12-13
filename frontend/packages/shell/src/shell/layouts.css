@@ -173,7 +173,25 @@
 .shell-window__content .dashboard { padding: 0; }
 .shell .shell-window__controls .window-maximize-icon { height: 10px; width: 10px; background: transparent; border: 1.5px solid currentColor; border-radius: 2px; }
 .window-resize { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; padding: 0; background: linear-gradient(135deg, transparent 65%, var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)) 66%, transparent 70%); border: 0; cursor: nwse-resize; touch-action: none; }
-.window-position.is-moving iframe, .shell-window:not(.is-focused) iframe { pointer-events: none; }
+/* Every edge and corner of a floating window resizes it, so a frameless
+   stream behaves like a native window instead of only having a bottom-right
+   grip. */
+.window-resize-edges { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.window-resize-edge { position: absolute; display: block; pointer-events: auto; touch-action: none; }
+.window-resize-edge--n { top: 0; left: 12px; right: 12px; height: 6px; cursor: n-resize; }
+.window-resize-edge--s { bottom: 0; left: 12px; right: 12px; height: 6px; cursor: s-resize; }
+.window-resize-edge--e { top: 12px; right: 0; bottom: 12px; width: 6px; cursor: e-resize; }
+.window-resize-edge--w { top: 12px; left: 0; bottom: 12px; width: 6px; cursor: w-resize; }
+.window-resize-edge--ne { top: 0; right: 0; width: 14px; height: 14px; cursor: ne-resize; }
+.window-resize-edge--nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nw-resize; }
+.window-resize-edge--se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: se-resize; }
+.window-resize-edge--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: sw-resize; }
+/* A streamed app keeps its own input: clicking an unfocused stream window must
+   reach the guest and focus the OS window in the same press. Non-stream frames
+   still wait for the first press to focus their window, so their content can
+   never interact while the window is behind another one. */
+.window-position.is-moving iframe,
+.shell-window:not(.is-focused):not(.shell-window--stream) iframe { pointer-events: none; }
 .shell .section-placeholder { padding-top: 24px; }
 .shell-window__content .installed-app-frame { height: 100%; min-height: 260px; }
 .shell:is([data-shell-mode="launcher"], [data-shell-mode="mobile"]) .window-resize { display: none !important; }

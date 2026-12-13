@@ -80,7 +80,7 @@ describe("protected shell behavior", () => {
     const window = await screen.findByRole("region", { name: "Firefox" });
     expect(within(window).getByRole("button", { name: "Minimize Firefox" })).toBeInTheDocument();
     const frame = await within(window).findByTitle("Firefox");
-    expect(frame).toHaveAttribute("src", `/api/v1/shell/streams/${id}/`);
+    expect(frame).toHaveAttribute("src", `/api/v1/shell/streams/${id}/?socket_worker=false#rumahl`);
     expect(frame).not.toHaveAttribute("src", expect.stringContaining("token="));
     fireEvent.click(within(window).getByRole("button", { name: "Close Firefox" }));
     expect(screen.queryByRole("region", { name: "Firefox" })).not.toBeInTheDocument();

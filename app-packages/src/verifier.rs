@@ -45,6 +45,7 @@ pub enum PackageVerificationError {
     DocumentTooLarge(&'static str),
     Manifest(PackageManifestError),
     Signature(SignatureEnvelopeError),
+    SystemTrustStoreMissing,
     UnknownSigningKey,
     InvalidSignature,
     Walk {
@@ -69,9 +70,11 @@ pub enum PackageVerificationError {
     FileDigestMismatch(String),
 }
 
-/// Verifies packages against a fixed trust store.
+/// Verifies packages against a fixed trust store. System packages use a
+/// separate store so an ordinary app key can never sign a system app.
 pub struct PackageVerifier {
     trust_store: TrustStore,
+    system_trust_store: Option<TrustStore>,
 }
 
 pub(crate) struct FoundFile {
@@ -82,7 +85,17 @@ pub(crate) struct FoundFile {
 
 impl PackageVerifier {
     pub fn new(trust_store: TrustStore) -> Self {
-        Self { trust_store }
+        Self {
+            trust_store,
+            system_trust_store: None,
+        }
+    }
+
+    /// Adds the separate trust store required by packages that declare a
+    /// system app or system service kind.
+    pub fn with_system_store(mut self, trust_store: TrustStore) -> Self {
+        self.system_trust_store = Some(trust_store);
+        self
     }
 
     /// Verifies authenticity, completeness and integrity of a package root.
@@ -114,8 +127,14 @@ impl PackageVerifier {
         let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
             .map_err(PackageVerificationError::Signature)?;
 
-        let verifying_key = self
-            .trust_store
+        let trust_store = if manifest.app().system().is_some() {
+            self.system_trust_store
+                .as_ref()
+                .ok_or(PackageVerificationError::SystemTrustStoreMissing)?
+        } else {
+            &self.trust_store
+        };
+        let verifying_key = trust_store
             .verifying_key(manifest.publisher_id(), envelope.key_id())
             .ok_or(PackageVerificationError::UnknownSigningKey)?;
         verifying_key
@@ -328,6 +347,9 @@ impl fmt::Display for PackageVerificationError {
             Self::DocumentTooLarge(file) => write!(f, "package {file} exceeds the size limit"),
             Self::Manifest(error) => write!(f, "package manifest is invalid: {error}"),
             Self::Signature(error) => write!(f, "package signature is invalid: {error}"),
+            Self::SystemTrustStoreMissing => {
+                write!(f, "system package requires a configured system trust store")
+            }
             Self::UnknownSigningKey => {
                 write!(f, "package is signed by an unknown or untrusted key")
             }
@@ -385,6 +407,7 @@ impl Error for PackageVerificationError {
             | Self::DocumentSymlink(_)
             | Self::DocumentNotRegular(_)
             | Self::DocumentTooLarge(_)
+            | Self::SystemTrustStoreMissing
             | Self::UnknownSigningKey
             | Self::InvalidSignature
             | Self::NonUtf8Name

@@ -1,3 +1,41 @@
+/** A still of a stream window's current video frame, for the dock/overview.
+ * The stream iframe is same-origin and its video is not cross-origin, so the
+ * frame can be drawn into a local canvas without leaking the stream into the
+ * shell DOM. A frame that is not decodable yet falls back to the icon. */
+export function streamWindowPreview(source: HTMLElement): HTMLElement | null {
+  const frame = source.querySelector("iframe");
+  let video: HTMLVideoElement | null = null;
+  try {
+    video = frame?.contentWindow?.document?.querySelector("video") ?? null;
+  } catch {
+    return null;
+  }
+  if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  try {
+    context.drawImage(video, 0, 0);
+  } catch {
+    return null;
+  }
+  const image = document.createElement("img");
+  image.src = canvas.toDataURL("image/png");
+  image.alt = "";
+  image.draggable = false;
+  image.style.width = "100%";
+  image.style.height = "100%";
+  image.style.objectFit = "contain";
+  const wrapper = document.createElement("div");
+  wrapper.style.width = "100%";
+  wrapper.style.height = "100%";
+  wrapper.style.background = "#050505";
+  wrapper.append(image);
+  return wrapper;
+}
+
 /** A non-interactive copy of already rendered first-party content. Never mount
  * another app instance or inspect a sandboxed frame to build an overview. */
 export function cloneWindowPreview(source: HTMLElement): HTMLElement | null {

@@ -12,6 +12,8 @@ export interface ShellContextValue {
   mode: ShellMode;
   setMode: (mode: ShellMode) => void;
   open: (path: string) => void;
+  /** Close a window on behalf of the user, closing its guest toplevel too. */
+  closeWindow: (id: string) => void;
 }
 export const ShellContext = createContext<ShellContextValue | null>(null);
 export function useShell(): ShellContextValue {

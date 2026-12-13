@@ -9,13 +9,15 @@ use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{OriginalUri, Path as UrlPath, Query, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE,
+    ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
+use futures_util::stream::{self, StreamExt as _};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::client::conn::http1;
 use hyper::{Request, StatusCode as UpstreamStatus};
@@ -33,7 +35,9 @@ use crate::backend::{ShellBackend, ShellBackendError, ShellIdentity};
 use crate::events::{ShellEventMessage, ShellEventSource};
 use crate::oidc;
 use crate::ssr;
-use crate::streams::{StreamAccess, StreamEndpoint, StreamProviderError, frame_path};
+use crate::streams::{
+    StreamAccess, StreamEndpoint, StreamProviderError, StreamWindowAction, frame_path,
+};
 
 const SESSION_COOKIE: &str = "__Host-rumahl_session";
 const MAX_COOKIE_BYTES: usize = 4096;
@@ -41,7 +45,10 @@ const STREAM_COOKIE: &str = "__Secure-rumahl_stream";
 /// Non-credential browser-profile namespace, mirrored into a cookie so the
 /// server can render the device-scoped workspace on the first paint.
 const DEVICE_COOKIE: &str = "rumahl_device";
-const STREAM_FRAME_CSP: &str = "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
+// The engine's own HTML sets its initialization flag and credential scrub in
+// inline scripts. Blocking them lets the client initialize twice: once from the
+// bundle and once from its core, and the duplicate socket supersedes itself.
+const STREAM_FRAME_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
 
 /// App routing owns this decision. The gateway verifies the resolved URL again
 /// before exposing it to a browser or including its origin in the SSR CSP.
@@ -252,12 +259,17 @@ pub fn router(state: GatewayState) -> Router {
                 .put(update_app_settings)
                 .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
+        .route(
+            "/api/v1/shell/apps/{id}/folders",
+            get(app_stream_folders).put(app_stream_folders_save),
+        )
         .route("/api/v1/shell/apps/{id}/data", get(app_data))
         .merge(crate::app_network::routes())
         .route(
             "/api/v1/shell/apps/{id}",
             delete(app_uninstall).layer(axum::extract::DefaultBodyLimit::max(2048)),
         )
+        .route("/api/v1/shell/apps/{id}/dependents", get(app_dependents))
         .route(
             "/api/v1/shell/apps/{id}/runtime",
             get(app_runtime_status).post(app_runtime_action),
@@ -278,10 +290,30 @@ pub fn router(state: GatewayState) -> Router {
         )
         .route("/api/v1/shell/streams", get(stream_list))
         .route("/api/v1/shell/streams/{id}/grant", post(stream_grant))
+        .route("/api/v1/shell/streams/{id}/intents", get(stream_intents))
+        .route(
+            "/api/v1/shell/streams/{id}/window-events",
+            get(stream_window_events),
+        )
+        .route("/api/v1/shell/streams/{id}/windows", get(stream_windows))
+        .route(
+            "/api/v1/shell/streams/{id}/window-action",
+            post(stream_window_action).layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
         .route(
             "/api/v1/shell/streams/{id}/api/websockets",
             get(stream_socket),
         )
+        .route(
+            "/api/v1/shell/streams/{id}/api/webrtc/signaling",
+            get(stream_signaling_socket),
+        )
+        .route(
+            "/api/v1/shell/streams/{id}/api/webrtc/signaling/",
+            get(stream_signaling_socket),
+        )
+        .route("/api/v1/shell/streams/{id}/api/status", get(stream_status))
+        .route("/api/v1/shell/streams/{id}/api/turn", get(stream_turn))
         .route("/api/v1/shell/streams/{id}/", get(stream_root))
         .route("/api/v1/shell/streams/{id}/{*tail}", get(stream_asset))
         .route("/recovery", get(recovery))
@@ -400,7 +432,9 @@ async fn app_catalog(State(state): State<Arc<GatewayState>>, headers: HeaderMap)
             let apps: Vec<_> = apps.into_iter().map(|app| serde_json::json!({
                 "id": app.id, "installationId": app.installation_id.to_string(), "title": app.title,
                 "version": app.version, "launchable": app.launchable, "capabilities": app.capabilities,
+                "systemCapabilities": app.system_capabilities,
                 "runtime": app.runtime, "lifecycle": app.lifecycle, "connectors": app.connectors,
+                "system": app.system,
             })).collect();
             let mut response =
                 axum::Json(serde_json::json!({"catalogVersion": 1, "apps": apps})).into_response();
@@ -452,9 +486,17 @@ async fn app_launch(
     else {
         return error(StatusCode::BAD_REQUEST);
     };
+    // A web app renews with its 64-character lease; a streamed app renews
+    // with the session id the previous launch returned, so the supervisor can
+    // reuse the running session instead of starting a second one.
     let lease = match value.get("lease") {
         None => None,
-        Some(serde_json::Value::String(s)) if s.len() == 64 => Some(s.clone()),
+        Some(serde_json::Value::String(s))
+            if s.len() == 64
+                || uuid::Uuid::try_parse(s).is_ok_and(|parsed| parsed.to_string() == *s) =>
+        {
+            Some(s.clone())
+        }
         _ => return error(StatusCode::BAD_REQUEST),
     };
     if crate::recovery_settings::load(state.state_dir.as_deref()).safe_mode {
@@ -478,7 +520,34 @@ async fn app_launch(
     .await
     {
         Ok(Ok(launch)) => {
-            let mut response = axum::Json(serde_json::json!({"launchVersion": 1, "id": launch.app.id, "installationId": launch.app.installation_id.to_string(), "lease": launch.lease, "frameUrl": launch.frame_url, "renewAfterSeconds": 30})).into_response();
+            let body = match launch.presentation {
+                crate::LaunchPresentation::Web { lease, frame_url } => serde_json::json!({
+                    "launchVersion": 1,
+                    "presentation": "web",
+                    "id": launch.app.id,
+                    "installationId": launch.app.installation_id.to_string(),
+                    "lease": lease,
+                    "frameUrl": frame_url,
+                    "renewAfterSeconds": 30,
+                }),
+                crate::LaunchPresentation::Stream {
+                    session_id,
+                    title,
+                    guest_chrome,
+                    window_bridge,
+                } => serde_json::json!({
+                    "launchVersion": 1,
+                    "presentation": "stream",
+                    "id": launch.app.id,
+                    "installationId": launch.app.installation_id.to_string(),
+                    "sessionId": session_id,
+                    "title": title,
+                    "guestChrome": guest_chrome,
+                    "windowBridge": window_bridge,
+                    "renewAfterSeconds": 30,
+                }),
+            };
+            let mut response = axum::Json(body).into_response();
             secure_headers(&mut response);
             response
         }
@@ -713,6 +782,122 @@ async fn update_app_settings(
     }
 }
 
+async fn app_stream_folders(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(cause) => return backend_error(cause),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let Some(installation) = query.get("installationId").cloned() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Some(state_dir) = state.state_dir.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let user = identity.user_id.to_string();
+    let stream = tokio::task::spawn_blocking({
+        let apps = apps.clone();
+        let id = id.clone();
+        let installation = installation.clone();
+        move || apps.stream_app(identity, &id, &installation)
+    })
+    .await;
+    match stream {
+        Ok(Ok(true)) if crate::stream_folders::supports_downloads(&id) => {}
+        Ok(Ok(_)) => return error(StatusCode::NOT_FOUND),
+        Ok(Err(cause)) => return crate::app_error(cause),
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+    let downloads = crate::stream_folders::load(&state_dir, &user, &installation)
+        .unwrap_or_else(|| crate::stream_folders::DEFAULT_DOWNLOADS.to_owned());
+    let mut response = axum::Json(serde_json::json!({
+        "foldersVersion": 1,
+        "downloads": downloads,
+    }))
+    .into_response();
+    secure_headers(&mut response);
+    response
+}
+
+async fn app_stream_folders_save(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(cause) => return backend_error(cause),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let Some(installation) = query.get("installationId").cloned() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(object) = value.as_object() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if object.len() != 1 {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(downloads) = value.get("downloads").and_then(|value| value.as_str()) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Some(state_dir) = state.state_dir.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let stream = tokio::task::spawn_blocking({
+        let apps = apps.clone();
+        let id = id.clone();
+        let installation = installation.clone();
+        move || apps.stream_app(identity, &id, &installation)
+    })
+    .await;
+    match stream {
+        Ok(Ok(true)) if crate::stream_folders::supports_downloads(&id) => {}
+        Ok(Ok(_)) => return error(StatusCode::NOT_FOUND),
+        Ok(Err(cause)) => return crate::app_error(cause),
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+    if crate::stream_folders::save(
+        &state_dir,
+        &identity.user_id.to_string(),
+        &installation,
+        downloads,
+    )
+    .is_err()
+    {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    // Restart the running session so the new folder applies immediately.
+    let _ = tokio::task::spawn_blocking({
+        let installation = installation.clone();
+        move || apps.stop_stream(identity, &installation)
+    })
+    .await;
+    let mut response = axum::Json(serde_json::json!({"downloads": downloads})).into_response();
+    secure_headers(&mut response);
+    response
+}
+
 /// Read-only access to an app's private data directory. Only the app owner may
 /// read it, and only in advanced mode or above.
 async fn app_data(
@@ -800,6 +985,37 @@ async fn app_data(
     }
 }
 
+async fn app_dependents(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(cause) => return backend_error(cause),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let Some(installation) = query.get("installationId").cloned() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    match tokio::task::spawn_blocking(move || apps.dependents(identity, &id, &installation)).await {
+        Ok(Ok(dependents)) => {
+            let mut response =
+                axum::Json(serde_json::json!({"dependents": dependents})).into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(cause)) => crate::app_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 /// Whether the user holds an administrator role. Policies that reserve an
 /// action for administrators check this beside the policy.
 async fn administrator(state: &Arc<GatewayState>, user: rumahl_core::UserId) -> bool {
@@ -837,9 +1053,17 @@ async fn app_uninstall(
     let Some(object) = value.as_object() else {
         return error(StatusCode::BAD_REQUEST);
     };
-    if object.keys().any(|key| key != "installationId") {
+    if object
+        .keys()
+        .any(|key| key != "installationId" && key != "cascade")
+    {
         return error(StatusCode::BAD_REQUEST);
     }
+    let cascade = match value.get("cascade") {
+        None => false,
+        Some(serde_json::Value::Bool(value)) => *value,
+        Some(_) => return error(StatusCode::BAD_REQUEST),
+    };
     let Some(installation) = value
         .get("installationId")
         .and_then(|v| v.as_str())
@@ -861,7 +1085,15 @@ async fn app_uninstall(
     }
     let user = identity.user_id;
     let audit_id = id.clone();
-    match tokio::task::spawn_blocking(move || apps.uninstall(identity, &id, &installation)).await {
+    match tokio::task::spawn_blocking(move || {
+        if cascade {
+            apps.uninstall_cascade(identity, &id, &installation)
+        } else {
+            apps.uninstall(identity, &id, &installation)
+        }
+    })
+    .await
+    {
         Ok(Ok(())) => {
             record_audit(
                 &state,
@@ -1207,9 +1439,10 @@ async fn app_import(
     }) {
         return error(StatusCode::BAD_REQUEST);
     }
-    let store_install = match value.get("installOrigin") {
-        None => false,
-        Some(origin) if origin.as_str() == Some("store") => true,
+    let (store_install, system_install) = match value.get("installOrigin") {
+        None => (false, false),
+        Some(origin) if origin.as_str() == Some("store") => (true, false),
+        Some(origin) if origin.as_str() == Some("system-store") => (true, true),
         Some(_) => return error(StatusCode::BAD_REQUEST),
     };
     if value.get("importVersion").and_then(|v| v.as_i64()) != Some(1) {
@@ -1280,6 +1513,36 @@ async fn app_import(
             path: path.to_owned(),
             bytes,
         });
+    }
+    let system_declared = upload
+        .iter()
+        .find(|file| file.path == "package.json")
+        .and_then(|file| serde_json::from_slice::<serde_json::Value>(&file.bytes).ok())
+        .and_then(|value| {
+            value
+                .get("app")
+                .and_then(|app| app.get("system"))
+                .and_then(|system| system.as_str())
+                .map(str::to_owned)
+        });
+    match (system_declared.as_deref(), system_install) {
+        (Some("app" | "service"), true) => {
+            let Some(admin) = state.admin.clone() else {
+                return error(StatusCode::FORBIDDEN);
+            };
+            let user = identity.user_id;
+            let role = match tokio::task::spawn_blocking(move || admin.role(user)).await {
+                Ok(Ok(role)) => role,
+                _ => return error(StatusCode::FORBIDDEN),
+            };
+            if !role.is_administrator() {
+                return error(StatusCode::FORBIDDEN);
+            }
+        }
+        (Some(_), false) => return error(StatusCode::FORBIDDEN),
+        (Some(_), true) => return error(StatusCode::BAD_REQUEST),
+        (None, true) => return error(StatusCode::BAD_REQUEST),
+        (None, false) => {}
     }
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
@@ -1521,6 +1784,163 @@ async fn stream_grant(
     }
 }
 
+/// Returns and clears the host-bound intents a streamed guest produced. The
+/// browser session must own the stream; the guest itself never calls this.
+async fn stream_intents(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return json_response(serde_json::json!({"intents": []}));
+    };
+    match streams.provider.take_intents(identity, &id) {
+        Ok(intents) => json_response(serde_json::json!({"intents": intents})),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct StreamDisplayQuery {
+    display: Option<u32>,
+}
+
+async fn stream_window_events(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<StreamDisplayQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return json_response(serde_json::json!({"events": []}));
+    };
+    // The window/OS channel is independent of the video socket: a shell that
+    // only needs to know about toplevels subscribes here, and the guest
+    // compositor keeps feeding its bridge even while the stream reconnects.
+    let wants_events = headers
+        .get(ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("text/event-stream"));
+    if wants_events {
+        let state = state.clone();
+        let id = id.clone();
+        let display = query.display;
+        let events = stream::unfold((), move |()| {
+            let state = state.clone();
+            let id = id.clone();
+            async move {
+                loop {
+                    let taken = state.streams.as_ref().and_then(|streams| {
+                        streams
+                            .provider
+                            .take_window_events(identity, &id, display)
+                            .ok()
+                    });
+                    if let Some(events) = taken.filter(|events| !events.is_empty()) {
+                        let payload = serde_json::json!({"events": events}).to_string();
+                        return Some((
+                            Ok::<_, std::convert::Infallible>(Event::default().data(payload)),
+                            (),
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            }
+        });
+        return Sse::new(events)
+            // The dev gateway drops an idle upstream after 15 s; a comment
+            // every 5 s keeps the window/OS channel open between events.
+            .keep_alive(
+                KeepAlive::new()
+                    .interval(Duration::from_secs(5))
+                    .text("keep-alive"),
+            )
+            .into_response();
+    }
+    match streams
+        .provider
+        .take_window_events(identity, &id, query.display)
+    {
+        Ok(events) => json_response(serde_json::json!({"events": events})),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct WindowActionBody {
+    action: String,
+    #[serde(rename = "windowId")]
+    window_id: String,
+}
+
+async fn stream_window_action(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<WindowActionBody>,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(action) = StreamWindowAction::parse(&body.action) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    match streams
+        .provider
+        .window_action(identity, &id, action, &body.window_id)
+    {
+        Ok(()) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Err(StreamProviderError::NotFound) => error(StatusCode::NOT_FOUND),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn stream_windows(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return json_response(serde_json::json!({"windows": []}));
+    };
+    match streams.provider.windows_snapshot(identity, &id) {
+        Ok(windows) => json_response(serde_json::json!({"windows": windows})),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 async fn authorized_stream(
     state: &Arc<GatewayState>,
     headers: &HeaderMap,
@@ -1605,6 +2025,24 @@ async fn stream_asset(
     proxy_stream_asset(&state, &id, &uri, &headers).await
 }
 
+/// The only query the embedded stream client may use: its two root switches,
+/// each at most once. Anything else would reach the engine as an unknown
+/// parameter or re-enable the worker socket the Shell deliberately avoids.
+fn allowed_stream_root_query(query: &str) -> bool {
+    let mut socket_worker_off = false;
+    let mut css_scaling_on = false;
+    let mut any = false;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        any = true;
+        match (key.as_ref(), value.as_ref()) {
+            ("socket_worker", "false") if !socket_worker_off => socket_worker_off = true,
+            ("useCssScaling", "true") if !css_scaling_on => css_scaling_on = true,
+            _ => return false,
+        }
+    }
+    any
+}
+
 async fn proxy_stream_asset(
     state: &Arc<GatewayState>,
     id: &str,
@@ -1616,7 +2054,16 @@ async fn proxy_stream_asset(
         Err(response) => return response,
     };
     let prefix = frame_path(id);
-    if !uri.path().starts_with(&prefix) || uri.to_string().len() > 2048 || uri.query().is_some() {
+    // The Shell asks the embedded client to keep its socket on the page instead
+    // of a worker, where the extra connection can supersede its own primary
+    // client, and to scale in CSS pixels so a HiDPI host does not force the
+    // guest to a doubled resolution. Only those root flags are accepted, and
+    // never on asset paths.
+    let query_allowed = match uri.query() {
+        None => true,
+        Some(query) => uri.path() == prefix && allowed_stream_root_query(query),
+    };
+    if !uri.path().starts_with(&prefix) || uri.to_string().len() > 2048 || !query_allowed {
         return error(StatusCode::NOT_FOUND);
     }
     let tail = &uri.path()[prefix.len()..];
@@ -1683,6 +2130,25 @@ async fn stream_socket(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    proxy_stream_socket(state, id, headers, upgrade, "api/websockets").await
+}
+
+async fn stream_signaling_socket(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    proxy_stream_socket(state, id, headers, upgrade, "api/webrtc/signaling/").await
+}
+
+async fn proxy_stream_socket(
+    state: Arc<GatewayState>,
+    id: String,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+    upstream_path: &'static str,
+) -> Response {
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
@@ -1690,27 +2156,127 @@ async fn stream_socket(
         Ok(values) => values,
         Err(response) => return response,
     };
-    let upstream = match connect_stream_socket(&endpoint).await {
+    let upstream = match connect_stream_socket(&endpoint, upstream_path).await {
         Ok(socket) => socket,
         Err(()) => return error(StatusCode::SERVICE_UNAVAILABLE),
     };
+    let inject_token = upstream_path == "api/webrtc/signaling/";
     upgrade
         .max_message_size(16 * 1024 * 1024)
         .max_frame_size(16 * 1024 * 1024)
         .on_upgrade(move |browser| {
-            relay_stream(browser, upstream, state, credential, identity, endpoint)
+            relay_stream(
+                browser,
+                upstream,
+                state,
+                credential,
+                identity,
+                endpoint,
+                inject_token,
+            )
         })
         .into_response()
 }
 
+/// The engine's transport inventory, so the Shell can choose WebRTC or
+/// WebSockets at runtime instead of hardcoding an address or a mode. Only the
+/// exact status path is proxied; every other engine API path stays blocked.
+async fn stream_status(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    proxy_stream_api(&state, &id, &uri, &headers, "api/status").await
+}
+
+/// The engine's TURN configuration: the page fetches it before opening a
+/// peer connection, as it would directly against the engine. The credential is
+/// short-lived and scoped to this session; the platform keeps the engine
+/// session token itself server-side.
+async fn stream_turn(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    proxy_stream_api(&state, &id, &uri, &headers, "api/turn").await
+}
+
+async fn proxy_stream_api(
+    state: &Arc<GatewayState>,
+    id: &str,
+    uri: &Uri,
+    headers: &HeaderMap,
+    tail: &str,
+) -> Response {
+    let prefix = frame_path(id);
+    let expected = format!("{prefix}{tail}");
+    if uri.path() != expected || uri.to_string().len() > 256 {
+        return error(StatusCode::NOT_FOUND);
+    }
+    let endpoint = match authorized_stream(state, headers, id).await {
+        Ok((endpoint, _, _)) => endpoint,
+        Err(response) => return response,
+    };
+    let endpoint_uri = uri
+        .path_and_query()
+        .map_or_else(|| uri.path().to_owned(), ToString::to_string);
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        let stream = UnixStream::connect(&endpoint.socket)
+            .await
+            .map_err(|_| ())?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| ())?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        let request = Request::builder()
+            .method("GET")
+            .uri(endpoint_uri)
+            .header("host", "localhost")
+            .header("authorization", format!("Bearer {}", endpoint.token()))
+            .body(Full::new(hyper::body::Bytes::new()))
+            .map_err(|_| ())?;
+        let upstream = sender.send_request(request).await.map_err(|_| ())?;
+        let status = upstream.status();
+        let content_type = upstream.headers().get(CONTENT_TYPE).cloned();
+        let body = Limited::new(upstream.into_body(), 64 * 1024)
+            .collect()
+            .await
+            .map_err(|_| ())?
+            .to_bytes();
+        Ok::<_, ()>((status, content_type, body))
+    })
+    .await;
+    let Ok(Ok((status, content_type, body))) = result else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    if status != UpstreamStatus::OK {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let mut response = Response::new(Body::from(body));
+    if let Some(value) = content_type {
+        response.headers_mut().insert(CONTENT_TYPE, value);
+    }
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    secure_headers(&mut response);
+    response
+}
+
 async fn connect_stream_socket(
     endpoint: &StreamEndpoint,
+    upstream_path: &str,
 ) -> Result<tokio_tungstenite::WebSocketStream<UnixStream>, ()> {
     use tungstenite::client::IntoClientRequest;
 
     let url = format!(
-        "ws://localhost{}api/websockets?token={}",
+        "ws://localhost{}{}?token={}",
         frame_path(&endpoint.id),
+        upstream_path,
         endpoint.token()
     );
     let mut request = url.into_client_request().map_err(|_| ())?;
@@ -1734,6 +2300,22 @@ async fn connect_stream_socket(
     Ok(socket)
 }
 
+/// Add the engine session token to the browser's WebRTC hello, in the gateway,
+/// so the credential stays server-side. A hello that already carries one is
+/// left alone; the engine then validates it as usual.
+fn with_signaling_token(text: &str, token: &str) -> Option<String> {
+    let rest = text.strip_prefix("HELLO client ")?;
+    let mut hello: serde_json::Map<String, serde_json::Value> = serde_json::from_str(rest).ok()?;
+    if hello.contains_key("client_token") {
+        return None;
+    }
+    hello.insert(
+        "client_token".into(),
+        serde_json::Value::String(token.to_owned()),
+    );
+    Some(format!("HELLO client {}", serde_json::Value::Object(hello)))
+}
+
 async fn relay_stream(
     mut browser: WebSocket,
     mut upstream: tokio_tungstenite::WebSocketStream<UnixStream>,
@@ -1741,6 +2323,7 @@ async fn relay_stream(
     credential: Zeroizing<String>,
     identity: ShellIdentity,
     endpoint: StreamEndpoint,
+    inject_token: bool,
 ) {
     let mut recheck = tokio::time::interval(Duration::from_secs(30));
     recheck.tick().await;
@@ -1758,7 +2341,15 @@ async fn relay_stream(
             message = browser.recv() => {
                 let Some(Ok(message)) = message else { break; };
                 let upstream_message = match message {
-                    Message::Text(text) => tungstenite::Message::Text(text.to_string().into()),
+                    Message::Text(text) => {
+                        let text = if inject_token {
+                            with_signaling_token(&text, endpoint.token())
+                                .unwrap_or_else(|| text.to_string())
+                        } else {
+                            text.to_string()
+                        };
+                        tungstenite::Message::Text(text.into())
+                    }
                     Message::Binary(bytes) => tungstenite::Message::Binary(bytes),
                     Message::Ping(bytes) => tungstenite::Message::Ping(bytes),
                     Message::Pong(bytes) => tungstenite::Message::Pong(bytes),
@@ -3456,9 +4047,11 @@ mod tests {
                 version: "1.0.0".into(),
                 launchable: true,
                 capabilities: vec![],
+                system_capabilities: vec![],
                 runtime: "web".into(),
                 lifecycle: "on-demand".into(),
                 connectors: vec![],
+                system: None,
             }])
         }
         fn entrypoint(
@@ -3814,6 +4407,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_gateway_adds_the_engine_token_to_a_webrtc_hello_only_once() {
+        let injected = with_signaling_token(
+            r#"HELLO client {"client_type":"controller","display_id":"primary"}"#,
+            "engine-token",
+        )
+        .unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(injected.strip_prefix("HELLO client ").unwrap()).unwrap();
+        assert_eq!(body["client_token"], "engine-token");
+        assert_eq!(body["client_type"], "controller");
+
+        let presented = r#"HELLO client {"client_token":"already-there"}"#;
+        assert_eq!(with_signaling_token(presented, "engine-token"), None);
+        assert_eq!(
+            with_signaling_token("HELLO server {}", "engine-token"),
+            None
+        );
+        assert_eq!(with_signaling_token("not a hello", "engine-token"), None);
+    }
+
+    #[test]
+    fn stream_root_query_allows_only_shell_flags() {
+        assert!(allowed_stream_root_query("socket_worker=false"));
+        assert!(allowed_stream_root_query(
+            "socket_worker=false&useCssScaling=true"
+        ));
+        assert!(allowed_stream_root_query("useCssScaling=true"));
+        for query in [
+            "",
+            "socket_worker=true",
+            "useCssScaling=false",
+            "socket_worker=false&socket_worker=false",
+            "socket_worker=false&command=true",
+        ] {
+            assert!(!allowed_stream_root_query(query), "{query}");
+        }
+    }
+
     #[tokio::test]
     async fn stream_grants_and_proxy_keep_engine_credentials_server_side() {
         let directory = tempfile::tempdir().unwrap();
@@ -3840,12 +4472,26 @@ mod tests {
                 .unwrap();
             let (mut asset, _) = listener.accept().await.unwrap();
             let request = read_http(&mut asset).await;
-            assert!(request.starts_with(&format!("GET /api/v1/shell/streams/{id}/ HTTP/1.1")));
+            assert!(request.starts_with(&format!(
+                "GET /api/v1/shell/streams/{id}/?socket_worker=false&useCssScaling=true HTTP/1.1"
+            )));
             assert!(request.contains(&format!("authorization: Bearer {engine_token}")));
             assert!(!request.to_ascii_lowercase().contains("cookie:"));
             let body = "<html>stream core</html>";
             asset.write_all(format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            ).as_bytes()).await.unwrap();
+            let (mut status, _) = listener.accept().await.unwrap();
+            let request = read_http(&mut status).await;
+            assert!(request.starts_with(&format!(
+                "GET /api/v1/shell/streams/{id}/api/status HTTP/1.1"
+            )));
+            assert!(request.contains(&format!("authorization: Bearer {engine_token}")));
+            assert!(!request.to_ascii_lowercase().contains("cookie:"));
+            let body = r#"{"current_mode":"websockets","available_modes":["websockets","webrtc"],"concurrent":true}"#;
+            status.write_all(format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
                 body.len()
             ).as_bytes()).await.unwrap();
         });
@@ -3917,8 +4563,21 @@ mod tests {
             format!("{{\"frameUrl\":\"/api/v1/shell/streams/{id}/\"}}")
         );
         let ticket = cookie.split(';').next().unwrap();
+        let unknown_query = Request::builder()
+            .uri(format!(
+                "/api/v1/shell/streams/{id}/?socket_worker=false&command=true"
+            ))
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}; {ticket}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(unknown_query).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
         let frame = Request::builder()
-            .uri(format!("/api/v1/shell/streams/{id}/"))
+            .uri(format!(
+                "/api/v1/shell/streams/{id}/?socket_worker=false&useCssScaling=true"
+            ))
             .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}; {ticket}"))
             .body(Body::empty())
             .unwrap();
@@ -3927,11 +4586,65 @@ mod tests {
         assert_eq!(frame.headers()[CONTENT_SECURITY_POLICY], STREAM_FRAME_CSP);
         let body = frame.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&body[..], b"<html>stream core</html>");
+        let status = Request::builder()
+            .uri(format!("/api/v1/shell/streams/{id}/api/status"))
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}; {ticket}"))
+            .body(Body::empty())
+            .unwrap();
+        let status = app.clone().oneshot(status).await.unwrap();
+        assert_eq!(status.status(), StatusCode::OK);
+        let body = status.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["concurrent"], true);
         let still_alive = app
             .oneshot(request("/api/v1/shell/snapshot"))
             .await
             .unwrap();
         assert_eq!(still_alive.status(), StatusCode::OK);
+        engine.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn signaling_proxy_targets_the_engine_signaling_path_with_the_server_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine_socket = directory.path().join("engine.sock");
+        let engine_listener = UnixListener::bind(&engine_socket).unwrap();
+        let id = "5b7d97e2-3a41-4a9b-8f3e-4f5b0a8c1d22";
+        let identity = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let endpoint = StreamEndpoint::new(id, "Browser", identity, &engine_socket).unwrap();
+        let engine_token = endpoint.token().to_owned();
+        let engine = tokio::spawn(async move {
+            let (socket, _) = engine_listener.accept().await.unwrap();
+            let mut upstream = tokio_tungstenite::accept_hdr_async(
+                socket,
+                move |request: &tungstenite::handshake::server::Request,
+                      response: tungstenite::handshake::server::Response| {
+                    assert_eq!(
+                        request.uri().path(),
+                        format!("/api/v1/shell/streams/{id}/api/webrtc/signaling/")
+                    );
+                    assert_eq!(
+                        request.uri().query(),
+                        Some(format!("token={engine_token}").as_str())
+                    );
+                    assert_eq!(request.headers()[ORIGIN], "http://localhost");
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            upstream
+                .send(tungstenite::Message::Close(None))
+                .await
+                .unwrap();
+        });
+        let socket = connect_stream_socket(&endpoint, "api/webrtc/signaling/")
+            .await
+            .unwrap();
+        drop(socket);
         engine.await.unwrap();
     }
 

@@ -325,6 +325,7 @@ mod tests {
             RuntimeKind::Native => {
                 panic!("native runtime cannot be installed without a trust policy")
             }
+            RuntimeKind::Upstream => {}
         }
 
         let manifest = AppManifest::new(

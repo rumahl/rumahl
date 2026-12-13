@@ -621,6 +621,10 @@ fn encode_spec(
                 fields.push(b"container-artifact".to_vec());
                 fields.push(path.as_str().as_bytes().to_vec());
             }
+            RuntimeEntrypointTarget::NativeArtifact(path) => {
+                fields.push(b"native-artifact".to_vec());
+                fields.push(path.as_str().as_bytes().to_vec());
+            }
             RuntimeEntrypointTarget::Endpoint(endpoint) => {
                 fields.push(b"endpoint".to_vec());
                 fields.push(endpoint.as_str().as_bytes().to_vec());
@@ -801,6 +805,7 @@ fn runtime_kind_name(kind: RuntimeKind) -> &'static str {
         RuntimeKind::Web => "web",
         RuntimeKind::Container => "container",
         RuntimeKind::Native => "native",
+        RuntimeKind::Upstream => "upstream",
     }
 }
 
@@ -809,6 +814,7 @@ fn parse_runtime_kind(value: &str) -> Result<RuntimeKind, UnixRuntimeControlServ
         "web" => Ok(RuntimeKind::Web),
         "container" => Ok(RuntimeKind::Container),
         "native" => Ok(RuntimeKind::Native),
+        "upstream" => Ok(RuntimeKind::Upstream),
         _ => Err(UnixRuntimeControlServerError::InvalidRequest),
     }
 }

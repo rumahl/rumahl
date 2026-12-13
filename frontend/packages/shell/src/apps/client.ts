@@ -42,12 +42,16 @@ export interface InstalledApp {
   launchable: boolean;
   /** Permission ids the app's manifest declares (used to gate the OS bridge). */
   capabilities?: readonly string[];
+  /** System components the app requires, for example the streaming engine. */
+  systemCapabilities?: readonly string[];
   /** Runtime kind declared by the app. Container apps can be controlled. */
-  runtime?: "web" | "native" | "container";
+  runtime?: "web" | "native" | "container" | "upstream";
   /** Runtime lifecycle declared by the app: `always-on` (service) or `on-demand`. */
   lifecycle?: "always-on" | "on-demand";
   /** External services the app ships a connector bundle for. */
   connectors?: readonly string[];
+  /** Signed system app or service; services never appear in the app grid. */
+  system?: "app" | "service";
 }
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || !value || Array.isArray(value)) throw new Error("invalid app response");
@@ -75,9 +79,15 @@ export function parseCatalog(value: unknown): readonly InstalledApp[] {
           app.capabilities.some((entry) => typeof entry !== "string" || entry.length === 0 || entry.length > 255)) throw new Error("invalid app capabilities");
       capabilities = app.capabilities as string[];
     }
-    let runtime: "web" | "native" | "container" | undefined;
+    let systemCapabilities: readonly string[] | undefined;
+    if (app.systemCapabilities !== undefined) {
+      if (!Array.isArray(app.systemCapabilities) || app.systemCapabilities.length > 64 ||
+          app.systemCapabilities.some((entry) => typeof entry !== "string" || entry.length === 0 || entry.length > 255)) throw new Error("invalid app system capabilities");
+      systemCapabilities = app.systemCapabilities as string[];
+    }
+    let runtime: "web" | "native" | "container" | "upstream" | undefined;
     if (app.runtime !== undefined) {
-      if (app.runtime !== "web" && app.runtime !== "native" && app.runtime !== "container")
+      if (app.runtime !== "web" && app.runtime !== "native" && app.runtime !== "container" && app.runtime !== "upstream")
         throw new Error("invalid app runtime kind");
       runtime = app.runtime;
     }
@@ -92,8 +102,13 @@ export function parseCatalog(value: unknown): readonly InstalledApp[] {
           app.connectors.some((entry) => typeof entry !== "string" || entry.length === 0 || entry.length > 64)) throw new Error("invalid app connectors");
       connectors = app.connectors as string[];
     }
+    let system: "app" | "service" | undefined;
+    if (app.system !== undefined && app.system !== null) {
+      if (app.system !== "app" && app.system !== "service") throw new Error("invalid system kind");
+      system = app.system;
+    }
     ids.add(app.id);
-    return { id: app.id, installationId: app.installationId, title: app.title, version: app.version, launchable: app.launchable, ...(capabilities ? { capabilities } : {}), ...(runtime ? { runtime } : {}), ...(lifecycle ? { lifecycle } : {}), ...(connectors ? { connectors } : {}) };
+    return { id: app.id, installationId: app.installationId, title: app.title, version: app.version, launchable: app.launchable, ...(capabilities ? { capabilities } : {}), ...(systemCapabilities ? { systemCapabilities } : {}), ...(runtime ? { runtime } : {}), ...(lifecycle ? { lifecycle } : {}), ...(connectors ? { connectors } : {}), ...(system ? { system } : {}) };
   });
 }
 export async function fetchCatalog(request: ShellRequest, signal: AbortSignal): Promise<readonly InstalledApp[]> {
@@ -107,12 +122,35 @@ export class SafeModeError extends Error {
     this.name = "SafeModeError";
   }
 }
-export interface AppLaunch { frameUrl: string; lease: string; renewAfterSeconds: number }
+export type AppLaunch =
+  | { kind: "web"; frameUrl: string; lease: string; renewAfterSeconds: number }
+  | { kind: "stream"; sessionId: string; title: string; guestChrome: boolean; windowBridge: boolean; renewAfterSeconds: number };
+const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function parseLaunch(value: unknown, app: InstalledApp, shellOrigin: string, demo?: { frameOrigin: string } | undefined): AppLaunch {
   const object = record(value);
   if (object.launchVersion !== 1 || object.id !== app.id || object.installationId !== app.installationId ||
-      typeof object.lease !== "string" || !LEASE.test(object.lease) || typeof object.frameUrl !== "string" || object.frameUrl.length > 2048 ||
       object.renewAfterSeconds !== 30) throw new Error("invalid app launch");
+  if (object.presentation === "stream") {
+    const title = object.title;
+    if ("lease" in object || "frameUrl" in object ||
+        typeof object.sessionId !== "string" || !SESSION.test(object.sessionId) ||
+        typeof title !== "string" || !title.trim() || title.length > 128 ||
+        ("guestChrome" in object && object.guestChrome !== undefined && typeof object.guestChrome !== "boolean") ||
+        ("windowBridge" in object && object.windowBridge !== undefined && typeof object.windowBridge !== "boolean"))
+      throw new Error("invalid stream launch");
+    return {
+      kind: "stream",
+      sessionId: object.sessionId,
+      title,
+      guestChrome: object.guestChrome === true,
+      windowBridge: object.windowBridge === true,
+      renewAfterSeconds: 30
+    };
+  }
+  if (object.presentation !== undefined && object.presentation !== "web") throw new Error("invalid app presentation");
+  if ("sessionId" in object || "title" in object) throw new Error("invalid web launch");
+  if (typeof object.lease !== "string" || !LEASE.test(object.lease) || typeof object.frameUrl !== "string" || object.frameUrl.length > 2048)
+    throw new Error("invalid app launch");
   const url = new URL(object.frameUrl);
   const shell = new URL(shellOrigin);
   const demoFrame = demo !== undefined && url.origin === demo.frameOrigin &&
@@ -120,12 +158,12 @@ export function parseLaunch(value: unknown, app: InstalledApp, shellOrigin: stri
   if (demoFrame) {
     if (url.username || url.password || url.search || url.hash)
       throw new Error("invalid demo app origin");
-    return { frameUrl: url.href, lease: object.lease, renewAfterSeconds: 30 };
+    return { kind: "web", frameUrl: url.href, lease: object.lease, renewAfterSeconds: 30 };
   }
   if (url.protocol !== "https:" || url.hostname === shell.hostname ||
       !url.hostname.startsWith(`${app.installationId}.`) || url.username || url.password || url.search || url.hash ||
       !url.pathname.startsWith(`/launch/${object.lease}/`)) throw new Error("invalid isolated app origin");
-  return { frameUrl: url.href, lease: object.lease, renewAfterSeconds: 30 };
+  return { kind: "web", frameUrl: url.href, lease: object.lease, renewAfterSeconds: 30 };
 }
 export async function launchApp(request: ShellRequest, app: InstalledApp, shellOrigin: string, signal: AbortSignal, lease?: string, demo?: { frameOrigin: string } | undefined): Promise<AppLaunch> {
   const response = await request(`/api/v1/shell/apps/${encodeURIComponent(app.id)}/launch`, {
@@ -183,12 +221,48 @@ export function parseImport(value: unknown): ImportedApp {
       typeof object.version !== "string" || object.version.length > 128) throw new Error("invalid app import");
   return { id: object.id, installationId: object.installationId, title: object.title, version: object.version };
 }
-export async function importPackage(request: ShellRequest, files: readonly PackageFile[], device: string, signal: AbortSignal, origin?: "store"): Promise<ImportedApp> {
-  return parseImport(await payload(await request("/api/v1/shell/apps/import", {
+export class SystemComponentRequiredError extends Error {
+  readonly capability: string;
+  readonly component: string | null;
+  readonly minVersion: string | null;
+  constructor(capability: string, component: string | null, minVersion: string | null) {
+    super("system component required");
+    this.name = "SystemComponentRequiredError";
+    this.capability = capability;
+    this.component = component;
+    this.minVersion = minVersion;
+  }
+}
+export async function importPackage(request: ShellRequest, files: readonly PackageFile[], device: string, signal: AbortSignal, origin?: "store" | "system-store"): Promise<ImportedApp> {
+  const response = await request("/api/v1/shell/apps/import", {
     method: "POST", cache: "no-store", credentials: "same-origin", signal,
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ importVersion: 1, device, files, ...(origin ? { installOrigin: origin } : {}) })
-  }), 4096));
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      let text = "";
+      try { text = await response.text(); } catch { /* no structured body */ }
+      if (text.length <= 8192) {
+        try {
+          const value = JSON.parse(text) as Record<string, unknown>;
+          if (value.error === "system-component-required" && typeof value.capability === "string" && value.capability) {
+            throw new SystemComponentRequiredError(
+              value.capability,
+              typeof value.component === "string" ? value.component : null,
+              typeof value.minVersion === "string" ? value.minVersion : null
+            );
+          }
+        } catch (failure) {
+          if (failure instanceof SystemComponentRequiredError) throw failure;
+        }
+      }
+    }
+    throw new Error("app request unavailable");
+  }
+  const text = await response.text();
+  if (text.length > 4096) throw new Error("app response too large");
+  return parseImport(JSON.parse(text));
 }
 export type AppRuntimeAction = "start" | "stop";
 export interface AppRuntime {
@@ -221,13 +295,41 @@ export async function controlAppRuntime(request: ShellRequest, app: AppRuntimeTa
     body: JSON.stringify({ installationId: app.installationId, action })
   }), 4096), app);
 }
-export async function uninstallApp(request: ShellRequest, app: AppRuntimeTarget, signal: AbortSignal): Promise<void> {
+export async function uninstallApp(request: ShellRequest, app: AppRuntimeTarget, signal: AbortSignal, cascade = false): Promise<void> {
   const response = await request(`/api/v1/shell/apps/${encodeURIComponent(app.id)}`, {
     method: "DELETE", cache: "no-store", credentials: "same-origin", signal,
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ installationId: app.installationId })
+    body: JSON.stringify({ installationId: app.installationId, ...(cascade ? { cascade: true } : {}) })
   });
   if (!response.ok) throw new Error(response.status === 403 ? "denied" : "unavailable");
+}
+export interface AppDependency {
+  id: string;
+  title: string;
+  installationId: string;
+}
+export function parseAppDependencies(value: unknown): AppDependency[] {
+  const object = record(value);
+  if (!Array.isArray(object.dependents) || object.dependents.length > 256)
+    throw new Error("invalid app dependencies");
+  return object.dependents.map((value: unknown) => {
+    const entry = record(value);
+    if (typeof entry.id !== "string" || !APP_ID.test(entry.id) ||
+        typeof entry.title !== "string" || !entry.title || entry.title.length > 256 ||
+        typeof entry.installationId !== "string" || !INSTALLATION.test(entry.installationId))
+      throw new Error("invalid app dependency");
+    return { id: entry.id, title: entry.title, installationId: entry.installationId };
+  });
+}
+export async function fetchAppDependents(
+  request: ShellRequest,
+  app: AppRuntimeTarget,
+  signal: AbortSignal
+): Promise<AppDependency[]> {
+  return parseAppDependencies(await payload(await request(
+    `/api/v1/shell/apps/${encodeURIComponent(app.id)}/dependents?installationId=${encodeURIComponent(app.installationId)}`,
+    { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal }
+  ), 64 * 1024));
 }
 export interface CapabilityBrowserDelivery {
   appId: string;
@@ -496,6 +598,46 @@ export async function fetchAppSettings(request: ShellRequest, app: InstalledApp,
     { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal }
   ), 256 * 1024));
 }
+export interface StreamFolders {
+  downloads: string;
+}
+export function parseStreamFolders(value: unknown): StreamFolders {
+  const object = record(value);
+  if (object.foldersVersion !== 1 || typeof object.downloads !== "string" ||
+      !object.downloads || object.downloads.length > 512)
+    throw new Error("invalid stream folders");
+  return { downloads: object.downloads };
+}
+export async function fetchStreamFolders(
+  request: ShellRequest,
+  app: InstalledApp,
+  signal: AbortSignal,
+): Promise<StreamFolders> {
+  return parseStreamFolders(await payload(await request(
+    `/api/v1/shell/apps/${encodeURIComponent(app.id)}/folders?installationId=${encodeURIComponent(app.installationId)}`,
+    { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal }
+  ), 64 * 1024));
+}
+export async function saveStreamFolders(
+  request: ShellRequest,
+  app: InstalledApp,
+  downloads: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const value = record(await payload(await request(
+    `/api/v1/shell/apps/${encodeURIComponent(app.id)}/folders?installationId=${encodeURIComponent(app.installationId)}`,
+    {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ downloads }),
+      signal
+    }
+  ), 16 * 1024));
+  if (typeof value.downloads !== "string" || !value.downloads) throw new Error("invalid stream folders");
+  return value.downloads;
+}
+
 export function parseAppData(value: unknown): AppData {
   const object = record(value);
   if (object.dataVersion !== 1 || typeof object.path !== "string" || object.path.length > 2048 ||

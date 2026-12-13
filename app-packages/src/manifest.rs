@@ -5,10 +5,11 @@ use std::fmt;
 use rumahl_core::{
     AppId, AppManifest, AppSettingDeclaration, AppSettingKey, AppSettingKind, AppSettingOption,
     AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget, ContributionId, PackagePath,
-    PermissionId, PermissionRequest, PermissionScope, PublisherId, RuntimeDescriptor,
-    RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId, RuntimeKind, RuntimeLifecycle,
-    SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot,
-    SurfaceTone,
+    PermissionId, PermissionRequest, PermissionScope, PreferredStreamSize, PublisherId,
+    RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
+    RuntimeEntrypointKind, RuntimeKind, RuntimeLifecycle, StreamPresentation, SurfaceDeclaration,
+    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    SystemAppKind,
 };
 use serde::Deserialize;
 
@@ -54,6 +55,91 @@ pub struct PackageAppManifest {
     connectors: Vec<ConnectorDeclaration>,
     settings: Vec<AppSettingDeclaration>,
     surfaces: Vec<SurfaceDeclaration>,
+    stream_presentation: Option<StreamPresentation>,
+    system: Option<SystemAppKind>,
+    distribution: Option<AppDistribution>,
+}
+
+/// How the software is obtained, as declared inside the signed manifest.
+///
+/// `Bundled` is the normal signed package. `Upstream` means the platform must
+/// fetch the vendor's package at install time; `External` only links to the
+/// vendor's own installer. The platform still has to accept and verify the
+/// vendor path before either can install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistributionKind {
+    Bundled,
+    Upstream,
+    External,
+}
+
+impl DistributionKind {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "bundled" => Some(Self::Bundled),
+            "upstream" => Some(Self::Upstream),
+            "external" => Some(Self::External),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bundled => "bundled",
+            Self::Upstream => "upstream",
+            Self::External => "external",
+        }
+    }
+}
+
+/// Vendor distribution metadata signed with the package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDistribution {
+    kind: DistributionKind,
+    redistribution: bool,
+    source: Option<String>,
+    package: Option<String>,
+    terms: Option<String>,
+    /// Vendor apt repository signing key for the rootfs installer.
+    key: Option<String>,
+    /// Pinned fingerprint of that key.
+    key_fingerprint: Option<String>,
+    /// Browser binary inside the extracted vendor rootfs.
+    executable: Option<String>,
+}
+
+impl AppDistribution {
+    pub fn kind(&self) -> DistributionKind {
+        self.kind
+    }
+
+    pub fn redistribution(&self) -> bool {
+        self.redistribution
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+
+    pub fn package(&self) -> Option<&str> {
+        self.package.as_deref()
+    }
+
+    pub fn terms(&self) -> Option<&str> {
+        self.terms.as_deref()
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    pub fn key_fingerprint(&self) -> Option<&str> {
+        self.key_fingerprint.as_deref()
+    }
+
+    pub fn executable(&self) -> Option<&str> {
+        self.executable.as_deref()
+    }
 }
 
 /// One payload file authenticated by the signed manifest.
@@ -75,6 +161,13 @@ pub enum PackageManifestError {
     EmptyDisplayName,
     DisplayNameTooLong,
     InvalidRuntimeKind(String),
+    InvalidDistributionKind(String),
+    InvalidDistributionUrl,
+    InvalidDistributionPackage,
+    InvalidDistributionKey,
+    InvalidDistributionFingerprint,
+    InvalidDistributionExecutable,
+    MissingDistributionSource,
     DuplicateEntrypoint,
     InvalidRuntimeEntrypoint,
     InvalidEntrypointId,
@@ -95,6 +188,8 @@ pub enum PackageManifestError {
     InvalidCapability,
     InvalidConnector,
     InvalidSurface,
+    InvalidStreamPresentation,
+    InvalidSystemKind,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +221,52 @@ struct RawApp {
     settings: Vec<RawSetting>,
     #[serde(default)]
     surfaces: Vec<RawSurface>,
+    #[serde(default)]
+    stream_presentation: Option<RawStreamPresentation>,
+    #[serde(default)]
+    system: Option<String>,
+    #[serde(default)]
+    distribution: Option<RawDistribution>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawDistribution {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    redistribution: Option<bool>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    package: Option<String>,
+    #[serde(default)]
+    terms: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    key_fingerprint: Option<String>,
+    #[serde(default)]
+    executable: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawStreamPresentation {
+    app_entrypoint: String,
+    #[serde(default)]
+    preferred_size: Option<RawPreferredStreamSize>,
+    #[serde(default)]
+    preferred_frame_rate: Option<u8>,
+    #[serde(default)]
+    min_engine_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPreferredStreamSize {
+    width: u16,
+    height: u16,
 }
 
 #[derive(Deserialize)]
@@ -343,6 +484,18 @@ impl PackageAppManifest {
         &self.surfaces
     }
 
+    pub fn stream_presentation(&self) -> Option<&StreamPresentation> {
+        self.stream_presentation.as_ref()
+    }
+
+    pub fn system(&self) -> Option<SystemAppKind> {
+        self.system
+    }
+
+    pub fn distribution(&self) -> Option<&AppDistribution> {
+        self.distribution.as_ref()
+    }
+
     fn from_raw(raw: RawApp) -> Result<Self, PackageManifestError> {
         let app_id = AppId::parse(raw.app_id).map_err(|_| PackageManifestError::InvalidAppId)?;
         let version =
@@ -357,6 +510,17 @@ impl PackageAppManifest {
         }
 
         let runtime = parse_runtime(raw.runtime)?;
+        let system = raw
+            .system
+            .map(|kind| {
+                SystemAppKind::parse(&kind).map_err(|_| PackageManifestError::InvalidSystemKind)
+            })
+            .transpose()?;
+        let stream_presentation = raw
+            .stream_presentation
+            .map(|stream| parse_stream_presentation(stream, &runtime, system.is_some()))
+            .transpose()?;
+        let distribution = raw.distribution.map(parse_distribution).transpose()?;
 
         let lifecycle = match raw.lifecycle.as_deref() {
             None => RuntimeLifecycle::default(),
@@ -449,6 +613,9 @@ impl PackageAppManifest {
             connectors,
             settings,
             surfaces,
+            stream_presentation,
+            system,
+            distribution,
         })
     }
 
@@ -489,6 +656,16 @@ impl PackageAppManifest {
             manifest
                 .add_surface(surface.clone())
                 .map_err(|_| PackageManifestError::InvalidSurface)?;
+        }
+        if let Some(stream) = &self.stream_presentation {
+            manifest
+                .declare_stream_presentation(stream.clone())
+                .map_err(|_| PackageManifestError::InvalidStreamPresentation)?;
+        }
+        if let Some(system) = self.system {
+            manifest
+                .declare_system_kind(system)
+                .map_err(|_| PackageManifestError::InvalidSystemKind)?;
         }
         Ok(manifest)
     }
@@ -607,13 +784,173 @@ fn parse_runtime(raw: RawRuntime) -> Result<RuntimeDescriptor, PackageManifestEr
     Ok(descriptor)
 }
 
+fn parse_stream_presentation(
+    raw: RawStreamPresentation,
+    runtime: &RuntimeDescriptor,
+    system: bool,
+) -> Result<StreamPresentation, PackageManifestError> {
+    let invalid = PackageManifestError::InvalidStreamPresentation;
+    let id = RuntimeEntrypointId::parse(raw.app_entrypoint)
+        .map_err(|_| PackageManifestError::InvalidStreamPresentation)?;
+    if runtime.kind() == RuntimeKind::Upstream {
+        // The rootfs installer resolves the actual binary from the signed
+        // distribution; the stream still names a stable entrypoint.
+        if id.as_str() != "main" {
+            return Err(invalid);
+        }
+    } else {
+        let expected = match runtime.kind() {
+            RuntimeKind::Container => RuntimeEntrypointKind::ContainerArtifact,
+            RuntimeKind::Native if system => RuntimeEntrypointKind::NativeArtifact,
+            _ => return Err(invalid),
+        };
+        if !runtime
+            .entrypoint(&id)
+            .is_some_and(|entry| entry.kind() == expected)
+        {
+            return Err(invalid);
+        }
+    }
+    let size = raw
+        .preferred_size
+        .map(|size| PreferredStreamSize::new(size.width, size.height))
+        .transpose()
+        .map_err(|_| PackageManifestError::InvalidStreamPresentation)?;
+    let min_engine_version = raw
+        .min_engine_version
+        .map(|version| {
+            AppVersion::parse(&version).map_err(|_| PackageManifestError::InvalidStreamPresentation)
+        })
+        .transpose()?;
+    StreamPresentation::new(id, size, raw.preferred_frame_rate)
+        .map(|stream| stream.with_min_engine_version(min_engine_version))
+        .map_err(|_| PackageManifestError::InvalidStreamPresentation)
+}
+
 fn parse_runtime_kind(value: &str) -> Result<RuntimeKind, PackageManifestError> {
     match value {
         "web" => Ok(RuntimeKind::Web),
         "container" => Ok(RuntimeKind::Container),
         "native" => Ok(RuntimeKind::Native),
+        "upstream" => Ok(RuntimeKind::Upstream),
         other => Err(PackageManifestError::InvalidRuntimeKind(other.to_owned())),
     }
+}
+
+fn valid_https_url(value: &str) -> bool {
+    let value = value.trim();
+    if value.len() > 2048 || value.chars().any(char::is_whitespace) || value.contains('#') {
+        return false;
+    }
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    !host.is_empty() && !host.contains('@') && !host.contains(':')
+}
+
+fn valid_package_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    value.len() <= 128
+        && first.is_ascii_lowercase()
+        && first.is_ascii_alphanumeric()
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '.' | '-'))
+}
+
+fn parse_distribution(raw: RawDistribution) -> Result<AppDistribution, PackageManifestError> {
+    let kind = DistributionKind::parse(&raw.kind)
+        .ok_or_else(|| PackageManifestError::InvalidDistributionKind(raw.kind.clone()))?;
+    let source = raw
+        .source
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(source) = &source
+        && !valid_https_url(source)
+    {
+        return Err(PackageManifestError::InvalidDistributionUrl);
+    }
+    if matches!(
+        kind,
+        DistributionKind::Upstream | DistributionKind::External
+    ) && source.is_none()
+    {
+        return Err(PackageManifestError::MissingDistributionSource);
+    }
+    let terms = raw
+        .terms
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(terms) = &terms
+        && !valid_https_url(terms)
+    {
+        return Err(PackageManifestError::InvalidDistributionUrl);
+    }
+    let package = raw
+        .package
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(package) = &package
+        && !valid_package_name(package)
+    {
+        return Err(PackageManifestError::InvalidDistributionPackage);
+    }
+    let key = raw
+        .key
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(key) = &key
+        && !valid_https_url(key)
+    {
+        return Err(PackageManifestError::InvalidDistributionKey);
+    }
+    let key_fingerprint = raw
+        .key_fingerprint
+        .map(|value| value.trim().replace([' ', ':'], "").to_ascii_uppercase())
+        .filter(|value| !value.is_empty());
+    if let Some(fingerprint) = &key_fingerprint
+        && !valid_fingerprint(fingerprint)
+    {
+        return Err(PackageManifestError::InvalidDistributionFingerprint);
+    }
+    let executable = raw
+        .executable
+        .map(|value| value.trim().trim_start_matches('/').to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(executable) = &executable
+        && !valid_relative_path(executable)
+    {
+        return Err(PackageManifestError::InvalidDistributionExecutable);
+    }
+    Ok(AppDistribution {
+        kind,
+        redistribution: raw
+            .redistribution
+            .unwrap_or(kind == DistributionKind::Bundled),
+        source,
+        package,
+        terms,
+        key,
+        key_fingerprint,
+        executable,
+    })
+}
+
+fn valid_fingerprint(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn valid_relative_path(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 1024
+        && !value.starts_with('/')
+        && !value.contains('\0')
+        && value
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageManifestError> {
@@ -621,7 +958,7 @@ fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageMani
         .map_err(|_| PackageManifestError::InvalidEntrypointId)?;
 
     match raw.kind.as_str() {
-        "web-asset" | "container-artifact" => {
+        "web-asset" | "container-artifact" | "native-artifact" => {
             if raw.endpoint.is_some() {
                 return Err(PackageManifestError::UnexpectedEntrypointField);
             }
@@ -630,10 +967,10 @@ fn parse_entrypoint(raw: RawEntrypoint) -> Result<RuntimeEntrypoint, PackageMani
                 .ok_or(PackageManifestError::InvalidEntrypointPath)?;
             let path = PackagePath::parse(path)
                 .map_err(|_| PackageManifestError::InvalidEntrypointPath)?;
-            Ok(if raw.kind == "web-asset" {
-                RuntimeEntrypoint::web_asset(id, path)
-            } else {
-                RuntimeEntrypoint::container_artifact(id, path)
+            Ok(match raw.kind.as_str() {
+                "web-asset" => RuntimeEntrypoint::web_asset(id, path),
+                "container-artifact" => RuntimeEntrypoint::container_artifact(id, path),
+                _ => RuntimeEntrypoint::native_artifact(id, path),
             })
         }
         "endpoint" => {
@@ -671,6 +1008,39 @@ impl fmt::Display for PackageManifestError {
             ),
             Self::InvalidRuntimeKind(kind) => {
                 write!(f, "package manifest has an invalid runtime kind '{kind}'")
+            }
+            Self::InvalidDistributionKind(kind) => {
+                write!(
+                    f,
+                    "package manifest has an invalid distribution kind '{kind}'"
+                )
+            }
+            Self::InvalidDistributionUrl => {
+                write!(f, "package manifest has an invalid distribution URL")
+            }
+            Self::InvalidDistributionPackage => {
+                write!(
+                    f,
+                    "package manifest has an invalid distribution package name"
+                )
+            }
+            Self::InvalidDistributionKey => {
+                write!(f, "package manifest has an invalid distribution key URL")
+            }
+            Self::InvalidDistributionFingerprint => {
+                write!(
+                    f,
+                    "package manifest has an invalid distribution key fingerprint"
+                )
+            }
+            Self::InvalidDistributionExecutable => {
+                write!(
+                    f,
+                    "package manifest has an invalid distribution executable path"
+                )
+            }
+            Self::MissingDistributionSource => {
+                write!(f, "package manifest distribution has no vendor source")
             }
             Self::DuplicateEntrypoint => {
                 write!(f, "package manifest declares a duplicate entrypoint id")
@@ -735,6 +1105,18 @@ impl fmt::Display for PackageManifestError {
             Self::InvalidSurface => {
                 write!(f, "package manifest declares an invalid app surface")
             }
+            Self::InvalidStreamPresentation => {
+                write!(
+                    f,
+                    "package manifest declares an invalid stream presentation"
+                )
+            }
+            Self::InvalidSystemKind => {
+                write!(
+                    f,
+                    "package manifest declares an invalid system app or service kind"
+                )
+            }
         }
     }
 }
@@ -751,6 +1133,13 @@ impl Error for PackageManifestError {
             | Self::EmptyDisplayName
             | Self::DisplayNameTooLong
             | Self::InvalidRuntimeKind(_)
+            | Self::InvalidDistributionKind(_)
+            | Self::InvalidDistributionUrl
+            | Self::InvalidDistributionPackage
+            | Self::InvalidDistributionKey
+            | Self::InvalidDistributionFingerprint
+            | Self::InvalidDistributionExecutable
+            | Self::MissingDistributionSource
             | Self::DuplicateEntrypoint
             | Self::InvalidRuntimeEntrypoint
             | Self::InvalidEntrypointId
@@ -770,7 +1159,9 @@ impl Error for PackageManifestError {
             | Self::InvalidPermission
             | Self::InvalidCapability
             | Self::InvalidConnector
-            | Self::InvalidSurface => None,
+            | Self::InvalidSurface
+            | Self::InvalidStreamPresentation
+            | Self::InvalidSystemKind => None,
         }
     }
 }
@@ -786,6 +1177,173 @@ mod tests {
         format!(
             r#"{{"formatVersion":1,"publisherId":"com.rumahl","app":{{"appId":"com.rumahl.notes","version":"1.0.0","displayName":"Notes","runtime":{{"kind":"web","entrypoints":[{{"id":"main","kind":"web-asset","path":"index.html"}}]}},"settings":{settings}}},"files":[]}}"#
         )
+    }
+
+    fn stream_package(kind: &str, entrypoint: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.stream-demo",
+                "version": "1.0.0",
+                "displayName": "Stream demo",
+                "runtime": { "kind": kind, "entrypoints": [entrypoint] },
+                "streamPresentation": {
+                    "appEntrypoint": "desktop",
+                    "preferredSize": { "width": 1280, "height": 720 },
+                    "preferredFrameRate": 30
+                }
+            },
+            "files": []
+        })
+    }
+
+    fn from_test_json(value: &serde_json::Value) -> Result<PackageManifest, PackageManifestError> {
+        PackageManifest::from_bytes(&serde_json::to_vec(value).unwrap())
+    }
+
+    fn stream_container_package() -> serde_json::Value {
+        stream_package(
+            "container",
+            serde_json::json!({"id":"desktop","kind":"container-artifact","path":"runtime/desktop.json"}),
+        )
+    }
+
+    #[test]
+    fn signed_manifest_expresses_only_bounded_stream_preferences() {
+        let value = stream_container_package();
+        let package = from_test_json(&value).unwrap();
+        let domain = package.to_app_manifest().unwrap();
+        let stream = domain.stream_presentation().unwrap();
+        assert_eq!(stream.app_entrypoint().as_str(), "desktop");
+        let size = stream.preferred_size().unwrap();
+        assert_eq!((size.width(), size.height()), (1280, 720));
+        assert_eq!(stream.preferred_frame_rate(), Some(30));
+        assert_eq!(
+            domain
+                .required_system_capabilities()
+                .next()
+                .unwrap()
+                .as_str(),
+            "com.rumahl.streaming.v1"
+        );
+    }
+
+    #[test]
+    fn stream_preferences_are_optional_and_legacy_packages_still_parse() {
+        let mut value = stream_container_package();
+        value["app"]["streamPresentation"] = serde_json::json!({"appEntrypoint":"desktop"});
+        let app = from_test_json(&value).unwrap().to_app_manifest().unwrap();
+        let stream = app.stream_presentation().unwrap();
+        assert_eq!(stream.preferred_size(), None);
+        assert_eq!(stream.preferred_frame_rate(), None);
+        value["app"]
+            .as_object_mut()
+            .unwrap()
+            .remove("streamPresentation");
+        let app = from_test_json(&value).unwrap().to_app_manifest().unwrap();
+        assert!(app.stream_presentation().is_none());
+    }
+
+    #[test]
+    fn rejects_stream_requests_for_missing_or_incompatible_entrypoints() {
+        let web = stream_package(
+            "web",
+            serde_json::json!({"id":"desktop","kind":"web-asset","path":"index.html"}),
+        );
+        let endpoint = stream_package(
+            "container",
+            serde_json::json!({"id":"desktop","kind":"endpoint","endpoint":"desktop"}),
+        );
+        let mut missing = stream_container_package();
+        missing["app"]["streamPresentation"]["appEntrypoint"] = serde_json::json!("missing");
+        for value in [web, endpoint, missing] {
+            assert!(matches!(
+                from_test_json(&value),
+                Err(PackageManifestError::InvalidStreamPresentation)
+            ));
+        }
+    }
+
+    #[test]
+    fn rejects_out_of_range_stream_preferences_and_transport_overrides() {
+        let mut fps = stream_container_package();
+        fps["app"]["streamPresentation"]["preferredFrameRate"] = serde_json::json!(121);
+        let mut size = stream_container_package();
+        size["app"]["streamPresentation"]["preferredSize"]["width"] = serde_json::json!(0);
+        for value in [fps, size] {
+            assert!(matches!(
+                from_test_json(&value),
+                Err(PackageManifestError::InvalidStreamPresentation)
+            ));
+        }
+        for field in ["transport", "policy", "socket", "masterTokenFile"] {
+            let mut value = stream_container_package();
+            value["app"]["streamPresentation"][field] = serde_json::json!("not allowed");
+            assert!(matches!(
+                from_test_json(&value),
+                Err(PackageManifestError::Malformed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn parses_native_system_services_and_rejects_unknown_system_kinds() {
+        let mut value = serde_json::json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.streaming",
+                "version": "1.0.0",
+                "displayName": "Streaming Engine",
+                "runtime": { "kind": "native", "entrypoints": [
+                    { "id": "engine", "kind": "native-artifact", "path": "runtime/engine" }
+                ] },
+                "lifecycle": "always-on",
+                "system": "service",
+                "providedCapabilities": ["com.rumahl.streaming.v1"]
+            },
+            "files": []
+        });
+        let package = from_test_json(&value).unwrap();
+        assert_eq!(package.app().system(), Some(SystemAppKind::Service));
+        let domain = package.to_app_manifest().unwrap();
+        assert_eq!(domain.system_kind(), Some(SystemAppKind::Service));
+        assert_eq!(domain.runtime().kind(), RuntimeKind::Native);
+
+        value["app"]["system"] = serde_json::json!("daemon");
+        assert!(matches!(
+            from_test_json(&value),
+            Err(PackageManifestError::InvalidSystemKind)
+        ));
+    }
+
+    #[test]
+    fn parses_stream_presentation_for_a_native_system_app() {
+        let value = serde_json::json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.streamdemo",
+                "version": "1.0.0",
+                "displayName": "Stream Demo",
+                "runtime": { "kind": "native", "entrypoints": [
+                    { "id": "demo", "kind": "native-artifact", "path": "runtime/demo" }
+                ] },
+                "system": "app",
+                "streamPresentation": {
+                    "appEntrypoint": "demo",
+                    "preferredSize": { "width": 1280, "height": 720 },
+                    "preferredFrameRate": 30
+                }
+            },
+            "files": []
+        });
+        let package = from_test_json(&value).unwrap();
+        let domain = package.to_app_manifest().unwrap();
+        assert_eq!(domain.system_kind(), Some(SystemAppKind::App));
+        assert_eq!(domain.runtime().kind(), RuntimeKind::Native);
+        assert!(domain.stream_presentation().is_some());
     }
 
     #[test]
@@ -930,6 +1488,54 @@ mod tests {
 
         let malformed = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.clock","version":"1.0.0","displayName":"Clock","runtime":{"kind":"web","entrypoints":[{"id":"main","kind":"web-asset","path":"index.html"}]},"surfaces":[{"id":"com.rumahl.clock.desktop","slot":"both","kind":"companion","size":"medium","placement":"bottom-right","tone":"accent","icon":"pulse","entrypoint":"Bad Entry"}]},"files":[]}"#;
         assert!(PackageManifest::from_bytes(malformed.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn parses_signed_upstream_distribution() {
+        let bytes = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.chrome","version":"1.0.0","displayName":"Chrome","runtime":{"kind":"container","entrypoints":[{"id":"main","kind":"container-artifact","path":"runtime/image.oci"}]},"distribution":{"type":"upstream","redistribution":false,"source":"https://dl.google.com/linux/chrome/deb/","package":"google-chrome-stable","terms":"https://www.google.com/chrome/terms/","key":"https://dl.google.com/linux/linux_signing_key.pub","keyFingerprint":"EB4C 1BFD 4F04 2F6D DDCC EC91 7721 F63B D38B 4796","executable":"opt/google/chrome/google-chrome"}},"files":[]}"#;
+        let manifest = PackageManifest::from_bytes(bytes.as_bytes()).unwrap();
+        let distribution = manifest.app().distribution().unwrap();
+        assert_eq!(distribution.kind(), DistributionKind::Upstream);
+        assert!(!distribution.redistribution());
+        assert_eq!(
+            distribution.source(),
+            Some("https://dl.google.com/linux/chrome/deb/")
+        );
+        assert_eq!(distribution.package(), Some("google-chrome-stable"));
+        assert_eq!(
+            distribution.key_fingerprint(),
+            Some("EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796")
+        );
+        assert_eq!(
+            distribution.executable(),
+            Some("opt/google/chrome/google-chrome")
+        );
+    }
+
+    #[test]
+    fn rejects_insecure_or_incomplete_distribution_metadata() {
+        let base = r#"{"formatVersion":1,"publisherId":"com.rumahl","app":{"appId":"com.rumahl.chrome","version":"1.0.0","displayName":"Chrome","runtime":{"kind":"container","entrypoints":[{"id":"main","kind":"container-artifact","path":"runtime/image.oci"}]},"distribution":DIST},"files":[]}"#;
+        for distribution in [
+            r#"{"type":"upstream"}"#,
+            r#"{"type":"upstream","source":"http://vendor.example/package"}"#,
+            r#"{"type":"bundled","source":"https://vendor.example/package","package":"Bad Package"}"#,
+            r#"{"type":"upstream","source":"https://vendor.example/package","key":"http://vendor.example/key"}"#,
+            r#"{"type":"upstream","source":"https://vendor.example/package","keyFingerprint":"not-a-fingerprint"}"#,
+            r#"{"type":"upstream","source":"https://vendor.example/package","executable":"../bin/browser"}"#,
+            r#"{"type":"mystery","source":"https://vendor.example/package"}"#,
+        ] {
+            let bytes = base.replace("DIST", distribution);
+            assert!(
+                PackageManifest::from_bytes(bytes.as_bytes()).is_err(),
+                "{distribution}"
+            );
+        }
+        let bundled = base.replace("DIST", r#"{"type":"bundled","redistribution":true}"#);
+        let manifest = PackageManifest::from_bytes(bundled.as_bytes()).unwrap();
+        assert_eq!(
+            manifest.app().distribution().unwrap().kind(),
+            DistributionKind::Bundled
+        );
     }
 
     #[test]

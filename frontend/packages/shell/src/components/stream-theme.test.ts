@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import type { BridgeTheme } from "@rumahl/contracts/bridge";
-import { applyStreamTheme } from "./stream-theme";
+import { applyStreamChrome, applyStreamTheme } from "./stream-theme";
 
 const theme: BridgeTheme = {
   scheme: "dark", accent: "#28694c", reducedMotion: false,
@@ -32,5 +32,41 @@ describe("applyStreamTheme", () => {
 
   test("ignores a missing iframe", () => {
     expect(() => applyStreamTheme(null, theme)).not.toThrow();
+  });
+});
+
+describe("applyStreamChrome", () => {
+  test("keeps one chrome style and hides only routine engine status words", async () => {
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument!;
+    const status = doc.createElement("div");
+    status.id = "status-display";
+    status.className = "status-bar";
+    status.textContent = "Connecting...";
+    doc.body.appendChild(status);
+
+    applyStreamChrome(iframe);
+    applyStreamChrome(iframe);
+    expect(doc.querySelectorAll("#rumahl-stream-chrome").length).toBe(1);
+    expect(doc.getElementById("rumahl-stream-chrome")!.textContent).toContain("#playButton");
+    expect(status.classList.contains("rumahl-status-quiet")).toBe(true);
+
+    status.textContent = "Connection established. Waiting for server mode...";
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(status.classList.contains("rumahl-status-quiet")).toBe(true);
+
+    status.textContent = "This browser cannot decode the stream.";
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(status.classList.contains("rumahl-status-quiet")).toBe(false);
+
+    status.textContent = "Reconnecting...";
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(status.classList.contains("rumahl-status-quiet")).toBe(true);
+    iframe.remove();
+  });
+
+  test("ignores a missing iframe", () => {
+    expect(() => applyStreamChrome(null)).not.toThrow();
   });
 });

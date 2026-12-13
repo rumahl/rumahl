@@ -30,14 +30,22 @@ describe("installed app contracts", () => {
     expect(() => parseCatalog({ catalogVersion: 1, apps: [{ ...app, id: `${id}a` }] })).toThrow();
   });
   it("binds a launch to the requested installation and a separate HTTPS app host", () => {
-    expect(parseLaunch(launch, app, "https://localhost:8443").frameUrl).toBe(launch.frameUrl);
+    expect(parseLaunch(launch, app, "https://localhost:8443")).toEqual({ kind: "web", frameUrl: launch.frameUrl, lease, renewAfterSeconds: 30 });
     for (const frameUrl of [launch.frameUrl.replace("https:", "http:"), launch.frameUrl.replace(`${app.installationId}.apps.localhost`, "localhost"), launch.frameUrl.replace(app.installationId, "01990000-0000-7000-8000-000000000002"), `${launch.frameUrl}?token=secret`, `${launch.frameUrl}#injected`, launch.frameUrl.replace(`/launch/${lease}/`, "/other/"), launch.frameUrl.replace("https://", "https://user:password@")]) expect(() => parseLaunch({ ...launch, frameUrl }, app, "https://localhost:8443")).toThrow();
     expect(() => parseLaunch({ ...launch, installationId: "other" }, app, "https://localhost:8443")).toThrow();
     expect(() => parseLaunch({ ...launch, renewAfterSeconds: 99999 }, app, "https://localhost:8443")).toThrow();
   });
+  it("parses a tagged stream launch without inventing a frame origin", () => {
+    const session = "4485f47e-a1cd-4b7b-a7c2-203086be13f5";
+    const stream = { launchVersion: 1, presentation: "stream", id: app.id, installationId: app.installationId, sessionId: session, title: "Desktop", guestChrome: true, windowBridge: true, renewAfterSeconds: 30 };
+    expect(parseLaunch(stream, app, "https://localhost:8443")).toEqual({ kind: "stream", sessionId: session, title: "Desktop", guestChrome: true, windowBridge: true, renewAfterSeconds: 30 });
+    expect(parseLaunch({ ...stream, guestChrome: undefined, windowBridge: undefined }, app, "https://localhost:8443")).toEqual({ kind: "stream", sessionId: session, title: "Desktop", guestChrome: false, windowBridge: false, renewAfterSeconds: 30 });
+    for (const value of [{ ...stream, sessionId: "not-a-session" }, { ...stream, title: "" }, { ...stream, title: "x".repeat(129) }, { ...stream, presentation: "other" }, { ...stream, lease, frameUrl: launch.frameUrl }])
+      expect(() => parseLaunch(value, app, "https://localhost:8443")).toThrow();
+  });
   it("accepts declared capabilities and lifecycle, and rejects malformed ones", () => {
-    const withMeta = { ...app, capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] };
-    expect(parseCatalog({ catalogVersion: 1, apps: [withMeta] })[0]).toMatchObject({ capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"] });
+    const withMeta = { ...app, capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], systemCapabilities: ["com.rumahl.streaming.v1"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"], system: "service" };
+    expect(parseCatalog({ catalogVersion: 1, apps: [withMeta] })[0]).toMatchObject({ capabilities: ["com.rumahl.os.window", "com.rumahl.os.info"], systemCapabilities: ["com.rumahl.streaming.v1"], runtime: "container", lifecycle: "always-on", connectors: ["nextcloud"], system: "service" });
     expect(parseCatalog({ catalogVersion: 1, apps: [{ ...app }] })[0]?.capabilities).toBeUndefined();
     const cases = [
       { ...app, capabilities: "window" },
@@ -47,6 +55,10 @@ describe("installed app contracts", () => {
       { ...app, lifecycle: "sometimes" },
       { ...app, connectors: [1] },
       { ...app, connectors: ["x".repeat(65)] },
+      { ...app, systemCapabilities: "com.rumahl.streaming.v1" },
+      { ...app, systemCapabilities: [""] },
+      { ...app, systemCapabilities: ["x".repeat(300)] },
+      { ...app, system: "daemon" },
     ];
     for (const value of cases) expect(() => parseCatalog({ catalogVersion: 1, apps: [value] })).toThrow();
   });

@@ -444,6 +444,7 @@ fn handle_file_request<W: Write + Send>(
             Ok(key) => key,
             Err(AppAccessError::Denied) => return deny("denied"),
             Err(AppAccessError::Unavailable) => return deny("unavailable"),
+            Err(AppAccessError::SystemComponentRequired { .. }) => return deny("unavailable"),
         },
         _ => return deny("invalid"),
     };
@@ -498,6 +499,7 @@ fn handle_file_request<W: Write + Send>(
         }),
         Err(AppAccessError::Denied) => deny("denied"),
         Err(AppAccessError::Unavailable) => deny("unavailable"),
+        Err(AppAccessError::SystemComponentRequired { .. }) => deny("unavailable"),
     }
 }
 
