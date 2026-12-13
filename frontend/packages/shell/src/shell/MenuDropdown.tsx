@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 /**
@@ -6,32 +6,40 @@ import { createPortal } from "react-dom";
  * Living outside the (backdrop-filtered) top bar lets its own backdrop filter
  * blur the page content behind it.
  */
-export function MenuDropdown({ anchor, open, align = "left", className, children }: {
+export function MenuDropdown({ anchor, open, align = "left", role = "menu", className, children }: {
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
+  role?: "menu" | "presentation";
   align?: "left" | "right";
   className?: string;
   children: ReactNode;
 }) {
-  const [position, setPosition] = useState<{ top: number; left?: number; right?: number } | null>(null);
-  useEffect(() => {
+  const popup = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ top: 0, left: 0 });
+  useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
       const element = anchor.current;
-      if (!element) return;
+      const menu = popup.current;
+      if (!element || !menu) return;
       const rect = element.getBoundingClientRect();
-      setPosition(align === "right"
-        ? { top: rect.bottom + 5, right: Math.max(8, window.innerWidth - rect.right) }
-        : { top: rect.bottom + 5, left: rect.left });
+      const left = align === "right" ? rect.right - menu.offsetWidth : rect.left;
+      const below = rect.bottom + 5;
+      const above = rect.top - menu.offsetHeight - 5;
+      const maxTop = window.innerHeight - menu.offsetHeight - 8;
+      setPosition({
+        left: Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8)),
+        top: Math.max(8, below <= maxTop ? below : above >= 8 ? above : maxTop)
+      });
     };
     place();
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
   }, [open, align, anchor]);
-  if (!open || !position || typeof document === "undefined") return null;
+  if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div className={className} role="menu" style={{ position: "fixed", top: position.top, left: position.left, right: position.right, zIndex: 120 }}>{children}</div>,
+    <div ref={popup} className={className} role={role} data-align={align} style={{ position: "fixed", ...position, zIndex: 120 }}>{children}</div>,
     document.body
   );
 }

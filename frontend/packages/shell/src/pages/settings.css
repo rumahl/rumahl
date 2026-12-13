@@ -365,21 +365,6 @@
     grid-template-columns: 1fr;
   }
 }
-@container settings (max-width: 380px) {
-  .settings-layout {
-    grid-template-columns: 100px minmax(0, 1fr);
-  }
-  .settings-sidebar a {
-    padding: 9px 5px;
-    font-size: 12px;
-  }
-  .settings-sidebar a svg {
-    display: none;
-  }
-  .settings-identity {
-    padding-inline: 4px;
-  }
-}
 .settings-sidebar a svg,
 .settings-overview-links svg {
   stroke: currentColor;
@@ -821,12 +806,8 @@ body.light .about-identity__mark {
   height: 34px;
   grid-row: span 2;
   border-radius: 50%;
-  background: linear-gradient(
-    135deg,
-    var(--rumahl-ui-color-accent),
-    color-mix(in srgb, var(--rumahl-ui-color-accent) 55%, var(--accent-strong, #65caa8))
-  );
-  color: var(--rumahl-ui-color-on-accent, #152136);
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
   font-size: 14px;
   font-weight: 800;
 }
@@ -1111,10 +1092,7 @@ body.light .about-identity__mark {
   font-size: 15px;
   font-weight: 720;
 }
-.user-avatar--manager {
-  background: color-mix(in srgb, #5b8cff 18%, transparent);
-  color: #3f66b2;
-}
+.user-avatar--manager,
 .user-avatar--administrator,
 .user-avatar--owner {
   background: var(--rumahl-ui-color-accent);

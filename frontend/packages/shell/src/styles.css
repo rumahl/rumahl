@@ -20,6 +20,7 @@
 @import "./shell/desktop/desktop-widgets.css";
 @import "./shell/desktop/free-grid.css";
 @import "./shell/topbar.css";
+@import "@rumahl/ui/chrome.css";
 @import "@rumahl/ui/base.css";
 @import "@rumahl/ui/primitives.css";
 @import "./shell/base-ground.css";
@@ -29,11 +30,13 @@
 @import "@rumahl/ui/nav.css";
 @import "@rumahl/ui/interactive.css";
 @import "@rumahl/ui/group.css";
+@import "./pages/settings-overview.css";
 @import "./shell/font-scale.css";
 @import "./apps/store.css";
 @import "./shell/mobile-system.css";
 @import "./shell/weather-warnings.css";
 @import "./shell/kinetics.css";
+@import "./shell/phone-layout.css";
 /* Keep last: the motion switch has to win over every component animation. */
 @import "./shell/motion.css";
 
@@ -1061,44 +1064,6 @@
   cursor: pointer;
 }
 /* Consent picker: the app only ever learns the files the user ticks here. */
-.files-picker__list {
-  margin: 8px 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 4px;
-  max-height: 16rem;
-  overflow: auto;
-}
-.files-picker__list button,
-.files-picker__list label {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  width: 100%;
-  padding: 8px 12px;
-  text-align: start;
-  color: inherit;
-  background: var(
-    --rumahl-ui-color-panel-background,
-    var(--rumahl-color-panel-background)
-  );
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  cursor: pointer;
-}
-.files-picker__list span:last-child {
-  margin-left: auto;
-  color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
-}
-.files-picker__up {
-  padding: 6px 10px;
-  color: inherit;
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  cursor: pointer;
-}
 .files-picker__validity {
   display: grid;
   gap: 8px;
@@ -1365,13 +1330,16 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
 }
 .launcher-heading[data-adaptive-text] {
   color: var(--adaptive-ink, #ffffff);
+  /* Keep the sampled hue and push the display text towards the light or
+     dark end of its range, including when a light wallpaper is selected. */
+  color: oklch(from var(--adaptive-ink, white) clamp(.12, calc(2 * l - .5), .98) c h);
   text-shadow: var(--adaptive-shadow, 0 1px 1px rgba(0, 0, 0, 0.58));
   background: none;
 }
 .launcher-heading[data-adaptive-text] :is(h1, strong) {
   color: inherit;
 }
-.launcher-heading[data-adaptive-text] span {
+.launcher-heading[data-adaptive-text] .launcher-clock span {
   color: var(--adaptive-muted, currentColor);
 }
 

@@ -1,4 +1,4 @@
-import { windowBelongsToLink } from "./dock-model";
+import { appForWindow, windowBelongsToLink } from "./dock-model";
 import { useState } from "react";
 import { useLocation } from "react-router";
 import { AppIcon } from "../apps/AppTile";
@@ -32,7 +32,7 @@ export function Taskbar() {
   const extraWindows = windows.filter(item => !links.some(link => windowBelongsToLink(item, link.to)));
   const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(snapshot.systemStatus.observedAtUnixMs));
   const windowIcon = (item: (typeof windows)[number]) => {
-    const app = apps.find((candidate) => item.id === `app:${candidate.id}` || item.id === candidate.path || item.location === candidate.path);
+    const app = appForWindow(item, apps);
     return app ? <AppIcon app={app} /> : <GridIcon />;
   };
   return <>

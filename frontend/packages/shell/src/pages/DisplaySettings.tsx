@@ -93,7 +93,7 @@ const sections: readonly { id: DisplaySection; title: MessageKey; help: MessageK
   { id: "advanced", title: "theme.advanced", help: "theme.advancedHelp" },
 ];
 
-const overviewRows: readonly { to: string; title: MessageKey; help: MessageKey }[] = [
+export const displayOverviewRows: readonly { to: string; title: MessageKey; help: MessageKey }[] = [
   { to: "/settings/display/appearance", title: "theme.appearance", help: "theme.help" },
   { to: "/settings/display/windows", title: "workspace.fullscreen", help: "workspace.fullscreenPageHelp" },
   ...sections.filter((section) => section.id !== "appearance").map((section) => ({
@@ -109,7 +109,7 @@ export function DisplayOverview() {
   return <section className="display-settings">
     <SettingsHeading title={t("settings.personalization")} help={t("settings.displayHelp")} back="/settings" />
     <div className="settings-group settings-nav">
-      {overviewRows.map((row) => <ShellLink className="settings-nav__row" key={row.to} to={row.to}>
+      {displayOverviewRows.map((row) => <ShellLink className="settings-nav__row" key={row.to} to={row.to}>
         <span className="settings-nav__text"><strong>{t(row.title)}</strong><small>{t(row.help)}</small></span>
         <span className="settings-nav__chevron" aria-hidden="true">›</span>
       </ShellLink>)}

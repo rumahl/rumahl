@@ -13,6 +13,14 @@ pub(super) fn initialize(connection: &Connection) -> rusqlite::Result<()> {
              status TEXT NOT NULL CHECK (status IN ('active', 'locked', 'disabled'))
          );
 
+         -- AccountState::store rewrites local_account. As with account_role,
+         -- explicit deletion preserves settings across a state rewrite.
+         CREATE TABLE IF NOT EXISTS account_profile (
+             user_id TEXT PRIMARY KEY,
+             locale TEXT NOT NULL,
+             avatar_png BLOB CHECK(length(avatar_png) <= 98304)
+         );
+
          CREATE TABLE IF NOT EXISTS account_role (
              user_id TEXT PRIMARY KEY,
              role TEXT NOT NULL CHECK (role IN ('user', 'manager', 'administrator', 'owner'))

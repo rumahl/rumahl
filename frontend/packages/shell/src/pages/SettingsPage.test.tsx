@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, test, vi } from "vitest";
 import { App } from "../App";
 import { demoSnapshot } from "../demo/snapshot";
+import { DemoBackend } from "../demo/backend";
 import { versionLabel } from "../system-labels";
 
 test("settings overview keeps existing routes and the active navigation state", async () => {
@@ -39,11 +40,51 @@ test("personalization subpage keeps the back button and section content", async 
 
 test("profile shortcut opens the account settings", async () => {
   render(<App snapshot={demoSnapshot} initialLocation="/" />);
-  fireEvent.click(await screen.findByLabelText("Open user settings"));
+  fireEvent.click(await screen.findByLabelText("Open account menu"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Account" }));
   expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+  const settings = screen.getByRole("region", { name: "Settings" });
+  const avatars = within(settings).getAllByRole("button", { name: "Open account menu" });
+  expect(avatars).toHaveLength(2);
+  for (const avatar of avatars) {
+    fireEvent.click(avatar);
+    expect(screen.getByRole("menuitem", { name: "Switch user" })).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(avatar).toHaveFocus();
+  }
   expect(screen.getAllByText("Kaim").length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/settings");
   expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+});
+
+test("both account avatars open the editor and saved changes reach the shell", async () => {
+  const backend = new DemoBackend();
+  render(<App snapshot={demoSnapshot} live={{ request: backend.request, openEvents: backend.openEvents,
+    demo: { frameOrigin: location.origin } }} initialLocation="/settings/account" />);
+  const edit = await screen.findByRole("button", { name: "Edit profile" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  const settings = screen.getByRole("region", { name: "Settings" });
+  for (const avatar of within(settings).getAllByRole("button", { name: "Open account menu" })) {
+    fireEvent.click(avatar);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Change picture" }));
+    const form = screen.getByRole("dialog", { name: "Change picture" });
+    expect(await within(form).findByRole("button", { name: "Pictures/" })).toBeVisible();
+    expect(within(form).getByRole("button", { name: "Upload" })).toBeEnabled();
+    fireEvent.click(within(form).getByText("Cancel"));
+    expect(avatar).toHaveFocus();
+  }
+  fireEvent.click(edit);
+  const name = screen.getByRole("textbox", { name: "Display name" });
+  expect(name).toHaveValue("Kaim");
+  fireEvent.change(name, { target: { value: "   " } });
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: "  Mira  " } });
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull());
+  expect(within(settings).getAllByText("Mira")).toHaveLength(2);
+  expect(document.querySelector<HTMLImageElement>(".menubar__user img")?.src).toMatch(/^data:image\/svg\+xml/);
+  expect(await (await new DemoBackend().request("/api/v1/shell/profile")).json()).toMatchObject({ displayName: "Mira" });
 });
 
 test("administration navigation is only shown to administrators", async () => {
@@ -68,6 +109,19 @@ test("administrator user management loads accounts", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("overview search links to subpages and never reveals administrator links to regular users", async () => {
+  render(<App snapshot={{ ...demoSnapshot, user: { ...demoSnapshot.user, role: "user" } }} initialLocation="/settings" />);
+  const search = await screen.findByRole("searchbox", { name: "Search settings" });
+  fireEvent.change(search, { target: { value: "tyPoGraPhy" } });
+  expect(screen.getByRole("link", { name: /Typography/ })).toHaveAttribute("href", "/settings/display/typography");
+  fireEvent.change(search, { target: { value: "Users" } });
+  expect(document.querySelector('a[href="/settings/admin/users"]')).toBeNull();
+  fireEvent.change(search, { target: { value: "zzz-unknown" } });
+  expect(screen.getByText("No matching settings.")).toBeInTheDocument();
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveValue("");
 });
 
 test("selecting a user opens a focused account detail view", async () => {

@@ -20,9 +20,11 @@ function formatSize(bytes: number): string {
 export interface ViewProps {
   items: readonly Item[];
   selected: ReadonlySet<string>;
-  renameKey: string | null;
-  draggingKey: string | null;
-  dragOverKey: string | null;
+  picker?: boolean;
+  renderAction?: (item: Item) => React.ReactNode;
+  renameKey?: string | null;
+  draggingKey?: string | null;
+  dragOverKey?: string | null;
   writable: boolean;
   /** Host listings carry real modification times; personal entries do not. */
   hostView: boolean;
@@ -31,15 +33,15 @@ export interface ViewProps {
   onSelect: (item: Item, event: SelectionEvent) => void;
   onOpen: (item: Item) => void;
   onSelectAll: () => void;
-  onRename: (item: Item) => void;
-  onDelete: () => void;
-  onRenameCommit: (item: Item, name: string) => void;
-  onRenameCancel: () => void;
-  onMenu: (item: Item, x: number, y: number, anchor: HTMLElement) => void;
-  onDragStart: (item: Item) => void;
-  onDragEnd: () => void;
-  onDragOver: (key: string | null) => void;
-  onDropOn: (folder: Item) => void;
+  onRename?: (item: Item) => void;
+  onDelete?: () => void;
+  onRenameCommit?: (item: Item, name: string) => void;
+  onRenameCancel?: () => void;
+  onMenu?: (item: Item, x: number, y: number, anchor: HTMLElement) => void;
+  onDragStart?: (item: Item) => void;
+  onDragEnd?: () => void;
+  onDragOver?: (key: string | null) => void;
+  onDropOn?: (folder: Item) => void;
 }
 
 function RenameInput({ item, onCommit, onCancel }: { item: Item; onCommit: (item: Item, name: string) => void; onCancel: () => void }) {
@@ -60,7 +62,7 @@ function itemType(item: Item, t: ReturnType<typeof useI18n>["t"]): string {
 
 function itemSubtitle(item: Item, t: ReturnType<typeof useI18n>["t"]): string {
   if (item.app || item.appPath) return t("files.app");
-  if (item.directory) return item.children == null ? t("files.folder") : t("files.items", { count: item.children });
+  if (item.directory) return item.children == null ? t("files.folder") : item.children === 1 ? t("files.oneItem") : t("files.items", { count: item.children });
   return `${itemType(item, t)} · ${formatSize(item.size)}`;
 }
 
@@ -118,14 +120,14 @@ function useItemKeyboard(props: ViewProps) {
         const bounds = element.getBoundingClientRect();
         event.preventDefault();
         event.stopPropagation();
-        props.onMenu(item, bounds.right, bounds.bottom, element);
+        props.onMenu?.(item, bounds.right, bounds.bottom, element);
       }
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
-      if (event.key === " " && (event.ctrlKey || event.metaKey)) props.onSelect(item, selectionEvent(event));
+      if (event.key === " " && (props.picker || event.ctrlKey || event.metaKey)) props.onSelect(item, selectionEvent(event));
       else props.onOpen(item);
       return;
     }
@@ -133,13 +135,13 @@ function useItemKeyboard(props: ViewProps) {
     if (event.key === "F2" && !item.appPath && !item.appFolder) {
       event.preventDefault();
       event.stopPropagation();
-      props.onRename(item);
+      props.onRename?.(item);
       return;
     }
     if (event.key === "Delete") {
       event.preventDefault();
       event.stopPropagation();
-      props.onDelete();
+      props.onDelete?.();
     }
   }
 
@@ -152,11 +154,11 @@ function useItemKeyboard(props: ViewProps) {
 }
 
 function rowHandlers(props: ViewProps, item: Item, keyboard: ReturnType<typeof useItemKeyboard>, index: number) {
-  const canDrop = item.directory && !item.host && props.draggingKey !== null && props.draggingKey !== item.key;
+  const canDrop = !props.picker && item.directory && !item.host && props.draggingKey !== null && props.draggingKey !== item.key;
   return {
     tabIndex: keyboard.rovingKey === item.key ? 0 : -1,
     onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => keyboard.onKeyDown(event, item, index),
-    draggable: !item.host,
+    draggable: !props.picker && !item.host,
     onClick: (event: ReactMouseEvent<HTMLElement>) => {
       if (props.openOnTap) {
         props.onOpen(item);
@@ -168,28 +170,28 @@ function rowHandlers(props: ViewProps, item: Item, keyboard: ReturnType<typeof u
     onDoubleClick: () => props.onOpen(item),
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
       event.preventDefault();
-      props.onMenu(item, event.clientX, event.clientY, event.currentTarget);
+      props.onMenu?.(item, event.clientX, event.clientY, event.currentTarget);
     },
     onDragStart: (event: ReactDragEvent<HTMLElement>) => {
-      if (item.host) return;
+      if (props.picker || item.host) return;
       if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", item.key);
       }
-      props.onDragStart(item);
+      props.onDragStart?.(item);
     },
-    onDragEnd: () => props.onDragEnd(),
+    onDragEnd: () => props.onDragEnd?.(),
     onDragOver: (event: ReactDragEvent<HTMLElement>) => {
       if (canDrop) {
         event.preventDefault();
-        props.onDragOver(item.key);
+        props.onDragOver?.(item.key);
       }
     },
-    onDragLeave: () => { if (props.dragOverKey === item.key) props.onDragOver(null); },
+    onDragLeave: () => { if (props.dragOverKey === item.key) props.onDragOver?.(null); },
     onDrop: (event: ReactDragEvent<HTMLElement>) => {
       if (canDrop) {
         event.preventDefault();
-        props.onDropOn(item);
+        props.onDropOn?.(item);
       }
     }
   };
@@ -204,7 +206,7 @@ function classes(props: ViewProps, item: Item): string {
 }
 
 /** Pointer/touch path for the same actions the right-click menu exposes. */
-function ItemMenuButton({ item, onMenu, tabIndex }: { item: Item; onMenu: ViewProps["onMenu"]; tabIndex: number }) {
+function ItemMenuButton({ item, onMenu, tabIndex }: { item: Item; onMenu: NonNullable<ViewProps["onMenu"]>; tabIndex: number }) {
   const { t } = useI18n();
   const open = (event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -246,13 +248,16 @@ export function FileGrid(props: ViewProps) {
         {...rowHandlers(props, item, keyboard, index)}>
         <span className="files-tile__icon" aria-hidden="true">{item.icon ? <span className="files-tile__app">{item.icon}</span> : item.directory ? <FolderArtwork className="files-folder-art" count={item.children} /> : <FileArtwork className="files-icon-file" name={item.name} />}</span>
         <span className="files-tile__copy">
-          {props.renameKey === item.key
+          {props.renameKey === item.key && props.onRenameCommit && props.onRenameCancel
             ? <RenameInput item={item} onCommit={props.onRenameCommit} onCancel={props.onRenameCancel} />
-            : <span className="files-tile__name" title={label}>{label}</span>}
+            : <>
+                <span className="files-tile__name" title={label}>{label}</span>
+                {!item.app && !item.appPath ? <small className="files-tile__detail">{itemSubtitle(item, t)}</small> : null}
+              </>}
         </span>
       </div>
       <span className="files-grid-cell__action">
-        <ItemMenuButton item={item} onMenu={props.onMenu} tabIndex={-1} />
+        {props.onMenu ? <ItemMenuButton item={item} onMenu={props.onMenu} tabIndex={-1} /> : props.renderAction?.(item)}
       </span>
     </li>;
   })}</ul>;
@@ -283,7 +288,7 @@ export function FileList(props: ViewProps) {
         <span className="files-row__name" role="cell" data-file-focus ref={keyboard.register(item.key)} tabIndex={tabIndex} onKeyDown={onKeyDown}>
           {item.icon ? <span className="files-row__app">{item.icon}</span> : item.directory ? <FolderArtwork className="files-folder-art" count={item.children} /> : <FileArtwork className="files-icon-file" name={item.name} />}
           <span className="files-row__text">
-            {props.renameKey === item.key
+            {props.renameKey === item.key && props.onRenameCommit && props.onRenameCancel
               ? <RenameInput item={item} onCommit={props.onRenameCommit} onCancel={props.onRenameCancel} />
               : <>
                   <span className="files-row__label" title={label}>{label}</span>
@@ -295,7 +300,7 @@ export function FileList(props: ViewProps) {
         <span className="files-row__meta files-row__size" role="cell">{item.directory ? "—" : formatSize(item.size)}</span>
         {props.hostView ? <span className="files-row__meta files-row__modified" role="cell">{item.modified ? new Date(item.modified * 1000).toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" }) : "—"}</span> : null}
         <span className="files-row__action" role="cell" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
-          <ItemMenuButton item={item} onMenu={props.onMenu} tabIndex={-1} />
+          {props.onMenu ? <ItemMenuButton item={item} onMenu={props.onMenu} tabIndex={-1} /> : props.renderAction?.(item)}
         </span>
       </li>;
     })}</ul>

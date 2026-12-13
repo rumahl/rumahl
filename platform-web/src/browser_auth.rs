@@ -17,6 +17,46 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
+const DEFAULT_AVATAR: &str =
+    include_str!("../../frontend/packages/ui/src/components/RumahlProfile/default-avatar.svg");
+
+/// Keep the slot in the worker even if the request is cancelled during hashing.
+pub(crate) async fn password_work<T: Send + 'static>(
+    state: &GatewayState,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, StatusCode> {
+    let permit = state
+        .login_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
+pub(crate) async fn reauthenticate(
+    state: &GatewayState,
+    user: UserId,
+    password: &str,
+) -> Result<(), StatusCode> {
+    let sessions = state
+        .browser_sessions
+        .clone()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut password = Zeroizing::new(password.to_owned());
+    password_work(state, move || {
+        sessions.reauthenticate(user, std::mem::take(&mut *password))
+    })
+    .await?
+    .map_err(|err| match err {
+        ShellBackendError::Unauthorized => StatusCode::FORBIDDEN,
+        ShellBackendError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    })
+}
 
 /// Public profile information shown on the OS sign-in screen.
 pub struct LoginAccount {
@@ -27,6 +67,20 @@ pub struct LoginAccount {
 /// Implementations persist and revoke both OS sessions and opaque credentials.
 /// Secrets must never appear in Debug, logs, URLs or renderer payloads.
 pub trait BrowserSessions: Send + Sync + 'static {
+    fn profile(&self, _user: UserId) -> Result<crate::BrowserProfile, ShellBackendError> {
+        Err(ShellBackendError::Unavailable)
+    }
+
+    fn save_profile(
+        &self,
+        _user: UserId,
+        _name: &str,
+        _locale: &str,
+        _avatar: Option<&[u8]>,
+    ) -> Result<(), ShellBackendError> {
+        Err(ShellBackendError::Unavailable)
+    }
+
     fn login_accounts(&self) -> Result<Vec<LoginAccount>, ShellBackendError> {
         Ok(Vec::new())
     }
@@ -208,14 +262,9 @@ async fn login(
     if username.len() > 128 {
         return failure(StatusCode::BAD_REQUEST);
     }
-    // Bound expensive password hashes even when requests are canceled.
-    let Ok(permit) = state.login_slots.clone().try_acquire_owned() else {
-        return failure(StatusCode::TOO_MANY_REQUESTS);
-    };
     let selected_username = username.clone();
     let sessions = Arc::clone(sessions);
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    let result = password_work(&state, move || {
         sessions.login_session(&username, std::mem::take(&mut *password))
     })
     .await;
@@ -253,7 +302,8 @@ async fn login(
             *response.status_mut() = StatusCode::UNAUTHORIZED;
             response
         }
-        _ => failure(StatusCode::SERVICE_UNAVAILABLE),
+        Err(status) => failure(status),
+        Ok(Err(ShellBackendError::Unavailable)) => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -391,9 +441,8 @@ fn render_page(
     let content = if !logout && selected.is_none() && !accounts.is_empty() {
         let tiles = accounts.iter().map(|account| {
             let name = escape(&account.display_name);
-            let initial = escape(&account.display_name.chars().next().unwrap_or('?').to_uppercase().to_string());
             let href = query(Some(&account.username));
-            format!(r#"<a class="account" href="{href}"><span class="rumahl-avatar rumahl-avatar--lg" data-material="theme" aria-hidden="true"><span>{initial}</span></span><span>{name}</span><small>@{username}</small></a>"#, username = escape(&account.username))
+            format!(r#"<a class="account" href="{href}"><span class="rumahl-avatar rumahl-avatar--lg" data-material="theme" aria-hidden="true">{DEFAULT_AVATAR}</span><span>{name}</span><small>@{username}</small></a>"#, username = escape(&account.username))
         }).collect::<String>();
         format!(
             r#"<h1 class="visually-hidden">{choose}</h1><div class="account-slider"><nav id="login-accounts" class="accounts" aria-label="{choose}">{tiles}</nav><div class="slider-controls" hidden><button type="button" class="btn btn--secondary slider-step" data-step="-1" aria-label="{previous}" aria-controls="login-accounts"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6" /></svg></button><span class="slider-position" aria-hidden="true"></span><button type="button" class="btn btn--secondary slider-step" data-step="1" aria-label="{following}" aria-controls="login-accounts"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg></button></div></div><a class="btn btn--secondary login-action" href="{other_url}">{other}</a>"#,
@@ -409,11 +458,6 @@ fn render_page(
             other
         } else {
             name
-        };
-        let initial = if name.is_empty() {
-            "◎".to_owned()
-        } else {
-            name.chars().next().unwrap().to_uppercase().to_string()
         };
         let fields = if logout {
             String::new()
@@ -454,8 +498,7 @@ fn render_page(
             )
         };
         format!(
-            r#"<div class="rumahl-avatar rumahl-avatar--lg selected-avatar" data-material="theme" aria-hidden="true"><span>{initial}</span></div><h1>{heading}</h1>{error}<form method="post" action="{action}" data-login-form><input type="hidden" name="next" value="{next}">{fields}{submit}</form>{back}"#,
-            initial = escape(&initial),
+            r#"<div class="rumahl-avatar rumahl-avatar--lg selected-avatar" data-material="theme" aria-hidden="true">{DEFAULT_AVATAR}</div><h1>{heading}</h1>{error}<form method="post" action="{action}" data-login-form><input type="hidden" name="next" value="{next}">{fields}{submit}</form>{back}"#,
             heading = escape(heading),
             action = if logout { "/logout" } else { "/login" },
             next = escape(next)
@@ -483,9 +526,8 @@ fn render_page(
             r#"<section class="login-addresses" aria-label="{address_heading}"><h2>{address_heading}</h2><ul>{items}</ul></section>"#
         )
     };
-    let addresses_css = ".login-addresses{margin-top:1.5rem;font-size:.85rem;opacity:.8}.login-addresses h2{font-size:.8rem;font-weight:600;margin:0 0 .35rem}.login-addresses ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.35rem .9rem}.login-addresses code{font-size:.8rem}";
     let html = format!(
-        r#"<!doctype html><html lang="{lang}" class="shell" data-theme="com.rumahl.default" data-scheme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · rumahl OS</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512"><style>{tokens}{materials}{controls}{css}{addresses_css}</style><script src="/login/appearance.js"></script><script src="/os-client.js" defer></script></head><body><header class="lock-clock" aria-hidden="true"><span id="login-date"></span><time id="login-time"></time></header><main><section class="login-profiles" aria-label="{title}">{content}</section>{addresses_block}</main><footer><span class="brand">rumahl <span>OS</span></span><a href="/recovery">{recovery}</a></footer></body></html>"#
+        r#"<!doctype html><html lang="{lang}" class="shell" data-theme="com.rumahl.default" data-scheme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · rumahl OS</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512"><style>{tokens}{materials}{controls}{css}</style><script src="/login/appearance.js"></script><script src="/os-client.js" defer></script></head><body><header class="lock-clock" aria-hidden="true"><span id="login-date"></span><time id="login-time"></time></header><main><section class="login-profiles" aria-label="{title}">{content}</section>{addresses_block}</main><footer><span class="brand"><img src="/icon.svg" width="26" height="26" alt="">rumahl <span>OS</span></span><a href="/recovery">{recovery}</a></footer></body></html>"#
     );
     let mut response = Response::new(Body::from(html));
     response.headers_mut().insert(
@@ -525,6 +567,7 @@ mod tests {
         ))
         .await;
         assert!(body.contains("&lt;Alice &amp; Bob&gt;"));
+        assert!(body.contains(DEFAULT_AVATAR));
         assert!(!body.contains("<Alice & Bob>"));
         assert!(body.contains("next=%2Fapp%2Fnotes&amp;user=alice"));
         assert!(body.contains("Other user"));

@@ -1,12 +1,16 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import type * as desktopFiles from "../../shell/desktop-files";
 
 const state = vi.hoisted(() => ({
   ensureDesktopFolder: vi.fn(async () => "desktop-folder"),
   request: vi.fn()
 }));
 
-vi.mock("../../shell/desktop-files", () => ({ ensureDesktopFolder: state.ensureDesktopFolder }));
+vi.mock("../../shell/desktop-files", async importOriginal => ({
+  ...await importOriginal<typeof desktopFiles>(),
+  ensureDesktopFolder: state.ensureDesktopFolder
+}));
 const fs = vi.hoisted(() => ({
   createHostEntry: vi.fn(async () => {}),
   removeHostEntry: vi.fn(async () => {}),

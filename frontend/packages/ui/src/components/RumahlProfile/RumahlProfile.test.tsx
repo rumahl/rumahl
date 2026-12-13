@@ -2,10 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { RumahlAvatar, RumahlAvatarChange, RumahlPassword } from "./RumahlProfile";
 
-test("shows initials when an avatar fails to load", () => {
+test("shows the shared default SVG when an avatar fails to load", () => {
   const { container } = render(<RumahlAvatar name="Alex Morgan" src="/missing.jpg" />);
   fireEvent.error(container.querySelector("img")!);
-  expect(screen.getByText("AM")).toBeInTheDocument();
+  expect(container.querySelector("img")?.src).toMatch(/^data:image\/svg\+xml/);
 });
 test("reveals the password without changing it and conceals it on exit", () => {
   render(<RumahlPassword label="Password" defaultValue="test secret" />);

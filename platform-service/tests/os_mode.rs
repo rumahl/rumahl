@@ -35,6 +35,7 @@ async fn raising_the_mode_requires_reauthentication() {
     .unwrap();
     let alice = sessions.login("alice", password.clone()).unwrap();
 
+    let login_slots = Arc::new(tokio::sync::Semaphore::new(2));
     let app = router(GatewayState {
         host_files: None,
         weather_warnings: None,
@@ -42,7 +43,7 @@ async fn raising_the_mode_requires_reauthentication() {
         backend: shell_backend(&accounts, &root.join("platform.sqlite"), "test", "en").unwrap(),
         browser_sessions: Some(sessions.clone()),
         admin: None,
-        login_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        login_slots: login_slots.clone(),
         audit: None,
         state_dir: None,
         platform_config: None,
@@ -158,6 +159,20 @@ async fn raising_the_mode_requires_reauthentication() {
             .status(),
         StatusCode::BAD_REQUEST
     );
+
+    // Busy login workers must also limit reauthentication. No revision is written.
+    let busy = login_slots.try_acquire_many(2).unwrap();
+    let response = app
+        .clone()
+        .oneshot(request(
+            Some(&alice),
+            Some("https://rumahl.test"),
+            Some(put("developer".into(), 0, Some(&password))),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop(busy);
 
     // Raising with the wrong password is forbidden.
     assert_eq!(

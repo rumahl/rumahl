@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n";
+import type { DesktopFile } from "../desktop-files";
 
 export interface DesktopMenuState {
   x: number;
   y: number;
   appId?: string;
+  file?: DesktopFile;
 }
 
 export interface DesktopContextMenuProps {
@@ -15,6 +17,7 @@ export interface DesktopContextMenuProps {
   hidden: readonly { id: string; title: string }[];
   widgets: boolean;
   onClose: () => void;
+  onOpenFile: (file: DesktopFile) => void;
   onOpen: (appId: string) => void;
   onOpenAppSettings: (path: string) => void;
   onRemove: (appId: string) => void;
@@ -53,7 +56,10 @@ export function DesktopContextMenu(props: DesktopContextMenuProps) {
     <div className="desktop-menu" role="menu" aria-label={t("desktop.menu.label")}
       ref={(element) => { if (element) { element.style.left = `${left}px`; element.style.top = `${top}px`; } }}
       onPointerDown={(event) => event.stopPropagation()}>
-      {menu.appId ? <>
+      {menu.file ? <>
+        <p className="desktop-menu__title">{menu.file.name}</p>
+        <button role="menuitem" type="button" onClick={() => { props.onOpenFile(menu.file!); onClose(); }}>{t("files.open")}</button>
+      </> : menu.appId ? <>
         <p className="desktop-menu__title">{props.appTitle}</p>
         <button role="menuitem" type="button" onClick={() => { props.onOpen(menu.appId!); onClose(); }}>{t("desktop.menu.open")}</button>
         {props.appSettingsPath ? <button role="menuitem" type="button" onClick={() => { props.onOpenAppSettings(props.appSettingsPath!); onClose(); }}>{t("launcher.menu.settings")}</button> : null}

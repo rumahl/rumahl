@@ -243,7 +243,7 @@
       const control = button(row, '', async () => {
         const next = { ...value, [key]: !value[key] };
         try {
-          await api('/api/v1/recovery/settings', next, 'PUT');
+          await api('/api/v1/recovery/settings', { autoRepair: next.autoRepair }, 'PUT');
           value = next; update(); result.textContent = t('Saved.');
         } catch (error) { result.textContent = error.message; throw error; }
       });

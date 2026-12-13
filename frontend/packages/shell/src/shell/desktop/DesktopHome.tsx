@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon, AppTile } from "../../apps/AppTile";
 import { rememberRecent } from "../../apps/recents";
@@ -8,20 +8,20 @@ import { useShellPreferences } from "../../preferences/ShellPreferences";
 import { useWorkspace } from "../../preferences/Workspace";
 import { ShellLink } from "../../routing/ShellLink";
 import { useShell } from "../ShellContext";
-import { useDesktopFiles, type DesktopFile } from "../desktop-files";
+import { fileOpenMessage, useFileOpener } from "../../apps/files/openFile";
+import { showToast } from "../toasts";
+import { DESKTOP_FOLDER_NAME, useDesktopFiles, type DesktopFile } from "../desktop-files";
 import { useSafeMode } from "../../preferences/safe-mode";
 import { FileArtwork, FolderArtwork } from "../../apps/files/icons";
 import { DesktopContextMenu, type DesktopMenuState } from "./DesktopContextMenu";
 import { useDesktopLayout } from "./desktop-layout";
 import { DesktopWidgets } from "./DesktopWidgets";
-import { createCellStore, gridMetrics, nearestFreeCell, resolveCells, useGridSize, type GridCell } from "./free-grid";
-import { rectsIntersect, type SelectionRect } from "./geometry";
+import { createCellStore, gridMetrics, moveCells, resolveCells, useGridSize, type GridCell } from "./free-grid";
+import { useGridSelection } from "./useGridSelection";
 
 /** Nominal grid cell (content + gap) used by the free desktop grid. */
 const CELL = { width: 96, height: 106 };
 const GAP = 6;
-/** Space reserved for the dock so app icons never sit at dock height. */
-const DOCK_RESERVE = 94;
 
 /** Grid cells of every desktop item; the layout adapts to the container size. */
 export const desktopCells = createCellStore("rumahl.desktop.cells");
@@ -39,20 +39,19 @@ export function DesktopHome() {
   const byId = useMemo(() => new Map(apps.map((app) => [app.id, app])), [apps]);
   const layout = useDesktopLayout(apps.map((app) => app.id));
   const storedCells = desktopCells.use();
+  const resolveFile = useFileOpener();
   const desktopFiles = useDesktopFiles(live?.request ?? null);
   const suppressClick = useRef(false);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const { selected, setSelected, toggleSelected, begin, move, end, marquee } = useGridSelection();
+  const touch = useRef(false);
+  const dragStart = useRef<{ id: string; pointer: number; x: number; y: number; group: ReadonlySet<string> } | null>(null);
   const [menu, setMenu] = useState<DesktopMenuState | null>(null);
-  const [marquee, setMarquee] = useState<SelectionRect | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
-  const [dragIcon, setDragIcon] = useState<null | { id: string; x: number; y: number }>(null);
+  const [drag, setDrag] = useState<{ group: ReadonlySet<string>; dx: number; dy: number } | null>(null);
   const shortcuts = useRef<HTMLDivElement>(null);
-  const marqueeStart = useRef<{ x: number; y: number; base: ReadonlySet<string> } | null>(null);
   const size = useGridSize(shortcuts);
-  // The selection surface reaches the bottom edge; only the icon grid keeps the
-  // dock reserve so shortcuts cannot be placed under the dock.
-  const availableHeight = Math.max(0, size.height - DOCK_RESERVE);
-  const cols = useMemo(() => gridMetrics(size.width, availableHeight, CELL.width, CELL.height, GAP).cols, [size.width, availableHeight]);
+  // The measured shortcuts area excludes the dock and the widget columns.
+  const { cols, rows: visibleRows } = gridMetrics(size.width, size.height, CELL.width, CELL.height, GAP);
 
   // A drag suppresses the click that follows its release; any *new* pointer
   // gesture (even outside an icon) must clear that flag so the next click is
@@ -78,7 +77,7 @@ export function DesktopHome() {
     return list;
   }, [workspace.effective.folders, visible, desktopFiles.files]);
   // Enough rows to hold every item (never overlap); grows/scrolls if needed.
-  const rows = useMemo(() => Math.max(gridMetrics(size.width, availableHeight, CELL.width, CELL.height, GAP).rows, Math.ceil(items.length / Math.max(1, cols))), [size.width, availableHeight, items.length, cols]);
+  const rows = Math.max(visibleRows, Math.ceil(items.length / cols));
   // Column-major like the macOS desktop: fill top-to-bottom, then the next column.
   const effective = useMemo(() => resolveCells(items.map((item) => item.id), storedCells, cols, rows, "column"), [items, storedCells, cols, rows]);
 
@@ -99,24 +98,15 @@ export function DesktopHome() {
     for (const element of host.querySelectorAll<HTMLElement>("[data-grid-id]")) {
       const id = element.dataset.gridId;
       if (!id) continue;
-      const dragging = dragIcon?.id === id ? dragIcon : null;
+      const dragging = drag?.group.has(id) ? drag : null;
       const cell: GridCell | undefined = effective[id];
-      const point = dragging ?? (cell ? { x: cell.col * stepX, y: cell.row * stepY } : { x: 0, y: 0 });
+      const point = { x: (cell?.col ?? 0) * stepX + (dragging?.dx ?? 0), y: (cell?.row ?? 0) * stepY + (dragging?.dy ?? 0) };
       element.style.position = "absolute";
       element.style.left = `${point.x}px`;
       element.style.top = `${point.y}px`;
       element.style.zIndex = dragging ? "5" : "";
     }
-  }, [items, effective, dragIcon]);
-
-  const toggleSelected = useCallback((id: string, additive: boolean) => {
-    setSelected((previous) => {
-      if (!additive) return new Set([id]);
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
+  }, [items, effective, drag]);
 
   function navigate(app: ShellApp) {
     rememberRecent(app.path);
@@ -124,22 +114,25 @@ export function DesktopHome() {
   }
 
   function openFile(file: DesktopFile) {
-    if (file.directory) { open("/app/files"); return; }
-    const link = document.createElement("a");
-    link.href = `/api/v1/files/content?id=${encodeURIComponent(file.id)}`;
-    link.download = file.name;
-    link.click();
-  }
-
-  function onIconClick(app: ShellApp, event: MouseEvent) {
-    if (suppressClick.current) { suppressClick.current = false; event.preventDefault(); return; }
-    if (event.metaKey || event.ctrlKey || event.shiftKey) {
-      event.preventDefault();
-      toggleSelected(app.id, true);
+    if (file.directory) {
+      const query = new URLSearchParams({ path: `rumahl://home/${DESKTOP_FOLDER_NAME}/${file.name}` });
+      open(`/app/files?${query}`);
       return;
     }
-    rememberRecent(app.path);
-    setSelected(new Set([app.id]));
+    const result = resolveFile(file);
+    if ("error" in result) {
+      showToast({ title: t("files.title"), message: fileOpenMessage(result.error, t), variant: "warning" });
+      return;
+    }
+    open(result.path);
+  }
+
+  function selectItem(id: string, event: MouseEvent) {
+    if (suppressClick.current) { event.preventDefault(); return false; }
+    const additive = event.metaKey || event.ctrlKey || event.shiftKey;
+    toggleSelected(id, additive);
+    if (additive || (event.detail === 1 && !touch.current)) { event.preventDefault(); return false; }
+    return true;
   }
 
   function onIconKeyDown(app: ShellApp, event: ReactKeyboardEvent) {
@@ -147,73 +140,35 @@ export function DesktopHome() {
     if (event.metaKey || event.ctrlKey) { event.preventDefault(); toggleSelected(app.id, true); }
   }
 
-  function beginMarquee(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("[data-app-id], button")) return;
-    const additive = event.metaKey || event.ctrlKey || event.shiftKey;
-    marqueeStart.current = { x: event.clientX, y: event.clientY, base: additive ? new Set(selected) : new Set() };
-    if (!additive) setSelected(new Set());
+  function beginFreeDrag(id: string, event: PointerEvent<HTMLElement>) {
+    touch.current = event.pointerType === "touch";
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const group = selected.has(id) ? selected : new Set([id]);
+    dragStart.current = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY, group };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
-
-  function moveMarquee(event: PointerEvent<HTMLDivElement>) {
-    const start = marqueeStart.current;
-    const host = shortcuts.current;
-    if (!start || !host) return;
-    const box = host.getBoundingClientRect();
-    const left = Math.min(start.x, event.clientX), top = Math.min(start.y, event.clientY);
-    const width = Math.abs(event.clientX - start.x), height = Math.abs(event.clientY - start.y);
-    if (width < 6 && height < 6) return;
-    const rect: SelectionRect = { x: left - box.left, y: top - box.top, width, height };
-    setMarquee(rect);
-    const next = new Set(start.base);
-    host.querySelectorAll<HTMLElement>("[data-app-id]").forEach((element) => {
-      const id = element.dataset.appId;
-      if (!id) return;
-      const icon = element.getBoundingClientRect();
-      if (rectsIntersect(rect, { x: icon.left - box.left, y: icon.top - box.top, width: icon.width, height: icon.height })) next.add(id);
-    });
-    setSelected(next);
+  function movePointer(event: PointerEvent<HTMLDivElement>) {
+    const start = dragStart.current;
+    if (!start || start.pointer !== event.pointerId) { move(event); return; }
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    if (!suppressClick.current && Math.abs(dx) + Math.abs(dy) < 6) return;
+    suppressClick.current = true;
+    setSelected(start.group);
+    setDrag({ group: start.group, dx, dy });
   }
-
-  function endMarquee() {
-    marqueeStart.current = null;
-    setMarquee(null);
-  }
-
-  function beginFreeDrag(app: ShellApp, event: PointerEvent<HTMLElement>) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    const host = shortcuts.current;
-    if (!host) return;
-    const stepX = CELL.width + GAP, stepY = CELL.height + GAP;
-    const cell = effective[app.id] ?? { col: 0, row: 0 };
-    const origin = { x: cell.col * stepX, y: cell.row * stepY };
-    const startX = event.clientX, startY = event.clientY;
-    let moved = false;
-    setDragIcon({ id: app.id, x: origin.x, y: origin.y });
-    // Listen on the window: pointer capture can fail for synthetic pointers, so
-    // the drag must not depend on the events reaching the icon again.
-    const onMove = (move: Event) => {
-      const { clientX, clientY } = move as unknown as { clientX: number; clientY: number };
-      const dx = clientX - startX, dy = clientY - startY;
-      if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
-      if (moved) setDragIcon({ id: app.id, x: origin.x + dx, y: origin.y + dy });
+  function endPointer(event: PointerEvent<HTMLDivElement>) {
+    end();
+    const start = dragStart.current;
+    if (!start || start.pointer !== event.pointerId) return;
+    dragStart.current = null;
+    setDrag(null);
+    const origin = effective[start.id];
+    if (!origin || !suppressClick.current || event.type === "pointercancel") return;
+    const target = {
+      col: origin.col + Math.round((event.clientX - start.x) / (CELL.width + GAP)),
+      row: origin.row + Math.round((event.clientY - start.y) / (CELL.height + GAP))
     };
-    const onUp = (up: Event) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      if (moved) {
-        suppressClick.current = true;
-        const { clientX, clientY } = up as unknown as { clientX: number; clientY: number };
-        const target = { col: Math.round((origin.x + (clientX - startX)) / stepX), row: Math.round((origin.y + (clientY - startY)) / stepY) };
-        const taken = items.filter((item) => item.id !== app.id).map((item) => effective[item.id]).filter((value): value is GridCell => value !== undefined);
-        desktopCells.set(app.id, nearestFreeCell(target, taken, cols, rows));
-      }
-      setDragIcon(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    desktopCells.setMany(moveCells(effective, start.group, start.id, target, cols, rows));
   }
 
   function openShortcutsMenu(event: MouseEvent) {
@@ -233,17 +188,29 @@ export function DesktopHome() {
   return <main className={`desktop-home${currentFolder ? " is-folder-open" : ""}`} aria-label={t("desktop.label")} onContextMenu={openShortcutsMenu}
     onDragOver={(event) => { if (Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault(); }}
     onDrop={(event) => { const dropped = event.dataTransfer?.files; if (!dropped || dropped.length === 0) return; event.preventDefault(); for (const file of Array.from(dropped)) void desktopFiles.upload(file); }}>
-    <div ref={shortcuts} className="desktop-shortcuts" onPointerDown={beginMarquee} onPointerMove={moveMarquee} onPointerUp={endMarquee} onPointerCancel={endMarquee}>
+    <div ref={shortcuts} className="desktop-shortcuts" onPointerDown={begin} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={endPointer}
+      onKeyDown={event => { if (event.key === "Escape") setSelected(new Set()); }}>
       <div className="desktop-grid" role="group" aria-label={t("desktop.shortcuts")}>
         {items.map((item) => item.kind === "folder"
-          ? <button key={item.id} type="button" className="desktop-icon desktop-app" data-grid-id={item.id} onClick={() => { setFolder(item.folderId!); setSelected(new Set()); }}>
+          ? <button key={item.id} type="button" className={`desktop-icon desktop-app${selected.has(item.id) ? " is-selected" : ""}`} data-grid-id={item.id}
+              aria-pressed={selected.has(item.id)} onPointerDown={event => beginFreeDrag(item.id, event)} onDragStart={event => event.preventDefault()}
+              onClick={event => { if (selectItem(item.id, event)) setFolder(item.folderId!); }}
+              onContextMenu={() => setSelected(new Set([item.id]))}>
             <span className="desktop-icon__art folder-preview" aria-hidden="true">{(workspace.effective.folders.find((entry) => entry.id === item.folderId)?.apps ?? []).slice(0, 9).map((id) => { const app = byId.get(id); return app ? <span key={id}><AppIcon app={app} /></span> : null; })}</span>
             <span className="desktop-icon__label" data-adaptive-text="" title={item.name}>{item.name}</span>
           </button>
           : item.kind === "file"
-          ? <button key={item.id} type="button" className="desktop-icon desktop-app" data-grid-id={item.id}
-              onDoubleClick={() => openFile(item.file!)}
-              onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+          ? <button key={item.id} type="button" className={`desktop-icon desktop-app${selected.has(item.id) ? " is-selected" : ""}`} data-grid-id={item.id}
+              aria-pressed={selected.has(item.id)}
+              onPointerDown={event => beginFreeDrag(item.id, event)} onDragStart={event => event.preventDefault()}
+              onClick={event => { if (selectItem(item.id, event) && event.detail < 2) openFile(item.file!); }}
+              onDoubleClick={event => { if (!suppressClick.current && !touch.current && !event.ctrlKey && !event.metaKey && !event.shiftKey) openFile(item.file!); }}
+              onContextMenu={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!selected.has(item.id)) setSelected(new Set([item.id]));
+                setMenu({ x: event.clientX, y: event.clientY, file: item.file! });
+              }}>
               <span className="desktop-icon__art is-file" aria-hidden="true">{item.file!.directory ? <FolderArtwork count={item.file!.children} /> : <FileArtwork className="desktop-file-art" name={item.file!.name} />}</span>
               <span className="desktop-icon__label" data-adaptive-text="" title={item.name}>{item.name}</span>
             </button>
@@ -255,9 +222,9 @@ export function DesktopHome() {
             data-app-id={item.id}
             aria-current={selected.has(item.id) ? "true" : undefined}
             draggable={false}
-            onClick={(event) => onIconClick(item.app!, event)}
+            onClick={event => { if (selectItem(item.id, event)) rememberRecent(item.app!.path); }}
             onKeyDown={(event) => onIconKeyDown(item.app!, event)}
-            onPointerDown={(event) => beginFreeDrag(item.app!, event)}
+            onPointerDown={(event) => beginFreeDrag(item.id, event)}
             onDragStart={(event) => event.preventDefault()}
             onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setSelected(new Set([item.id])); setMenu({ x: event.clientX, y: event.clientY, appId: item.id }); }}
           >
@@ -265,18 +232,13 @@ export function DesktopHome() {
             <span className="desktop-icon__label" data-adaptive-text="" title={item.app!.title}>{item.app!.title}</span>
           </ShellLink>)}
       </div>
-      {marquee ? <span className="desktop-marquee" aria-hidden="true" ref={(element) => {
-        if (!element) return;
-        element.style.left = `${marquee.x}px`;
-        element.style.top = `${marquee.y}px`;
-        element.style.width = `${marquee.width}px`;
-        element.style.height = `${marquee.height}px`;
-      }} /> : null}
+      {marquee}
     </div>
     {layout.layout.widgets ? <DesktopWidgets systemStatus={snapshot.systemStatus} /> : null}
     <div className="desktop-wordmark" aria-hidden="true" data-adaptive-text=""><span>rumahl</span><small>{t("desktop.tagline")}</small></div>
     <DesktopContextMenu
       menu={menu}
+      onOpenFile={openFile}
       appTitle={menuApp?.title}
       appSettingsPath={menuApp?.managePath ?? menuApp?.settingsPath}
       hidden={hidden}
@@ -289,7 +251,7 @@ export function DesktopHome() {
       onSave={saveArrangement}
       onRestoreLayout={workspace.requestRestore}
       onShowDesktop={() => { dispatch({ type: "minimize-all" }); open("/"); }}
-      onResetLayout={layout.reset}
+      onResetLayout={() => { desktopCells.clear(); layout.reset(); }}
       onToggleWidgets={layout.toggleWidgets}
       onOpenSettings={() => open("/settings")}
     />

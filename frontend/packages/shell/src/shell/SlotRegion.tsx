@@ -1,3 +1,4 @@
+import { AccountMenu } from "./AccountMenu";
 import { windowBelongsToLink } from "./dock-model";
 import type { ReactNode } from "react";
 import { useTheme } from "@rumahl/ui";
@@ -66,7 +67,7 @@ export function SlotRegion({ name }: { name: SlotName }) {
       clock: (props: SlotComponentProps) => <time className={props.className as string | undefined} dateTime={now ? now.toISOString() : undefined}>{bindings.data.time as string}</time>,
       label: (props: SlotComponentProps) => <span className={props.className as string | undefined}>{t("nav.main")}</span>,
       "command-button": (props: SlotComponentProps) => <button type="button" className={props.className as string | undefined} aria-label={t("search.system")} onClick={() => dispatch({ type: "toggle-command-palette" })}>{props.children ?? "⌘K"}</button>,
-      "user-badge": (props: SlotComponentProps) => <button type="button" className={props.className as string | undefined} aria-label={t("profile.open")} onClick={() => open("/settings/account")}>{bindings.data.userInitial as string}</button>,
+      "user-badge": (props: SlotComponentProps) => <AccountMenu className={props.className as string | undefined} />,
       icon: (props: SlotComponentProps) => {
         const icons: Record<string, (p: { className?: string | undefined }) => ReactNode> = {
           home: HomeIcon, grid: GridIcon, pulse: PulseIcon, settings: SettingsIcon, search: SearchIcon,

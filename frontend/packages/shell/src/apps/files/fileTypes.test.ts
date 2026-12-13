@@ -1,3 +1,4 @@
+import { resolveFileOpen } from "./openFile";
 import { beforeEach, expect, test } from "vitest";
 import {
   clearFileAssociation,
@@ -44,4 +45,20 @@ test("a program can be swapped per extension and reset", () => {
 test("ignores unknown handlers", () => {
   setFileAssociation("txt", "does-not-exist");
   expect(fileAssociation("notes.txt")?.id).toBe("text");
+});
+
+test("resolves personal and host files as data on the registered app route", () => {
+  const name = "Einkauf & Ideen #1.TXT";
+  const personal = resolveFileOpen({ name, id: "doc-1" });
+  expect(personal).toEqual({ program: "text", path: "/app/editor?name=Einkauf+%26+Ideen+%231.TXT&id=doc-1" });
+  const host = resolveFileOpen({ name, area: "system", path: "config/" + name });
+  expect(host).toEqual({ program: "text", path: "/app/editor?name=Einkauf+%26+Ideen+%231.TXT&source=host&area=system&path=config%2FEinkauf+%26+Ideen+%231.TXT" });
+});
+
+test("respects overrides, unavailable programs and disabled apps without fallback downloads", () => {
+  const doc = { name: "notes.txt", id: "demo" };
+  expect(resolveFileOpen(doc, ["editor"])).toHaveProperty("error.program", "Text editor");
+  setFileAssociation("txt", "image");
+  expect(resolveFileOpen(doc)).toHaveProperty("error.program");
+  expect(resolveFileOpen({ ...doc, name: "unknown.xyz" })).toEqual({ error: { name: "unknown.xyz", extension: "xyz" } });
 });

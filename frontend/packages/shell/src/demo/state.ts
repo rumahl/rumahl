@@ -1,4 +1,5 @@
 import type { InstalledApp } from "../apps/client";
+import type { ProfileData } from "../preferences/AccountProfile";
 import type { OsModeSettings, Preferences } from "../preferences/client";
 import type { Workspace } from "../preferences/Workspace";
 import { emptyAppearance } from "../preferences/Workspace";
@@ -27,6 +28,7 @@ export interface DemoFile {
 
 export interface DemoState {
   version: 1;
+  profile?: ProfileData;
   preferences: Pick<Preferences, "revision" | "user" | "device">;
   workspace: { revision: number; user: Workspace | null; device: Workspace | null };
   osMode: Pick<OsModeSettings, "revision" | "user" | "device">;

@@ -1,0 +1,70 @@
+.shell .rumahl-modal.explorer-dialog {
+  width: min(850px, calc(100vw - 32px));
+  background: var(--rumahl-ui-color-panel-background);
+}
+.explorer-dialog .rumahl-modal__body {
+  container: files / inline-size;
+  padding: 14px 18px 0;
+}
+.shell .explorer-dialog .rumahl-modal__body > h2 {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.explorer-dialog .rumahl-modal__actions { flex-wrap: wrap; padding: 12px 18px 16px; }
+.explorer-dialog .picker-upload { margin-inline-end: auto; }
+.picker-upload svg { width: 16px; height: 16px; }
+.files-app.picker-browser {
+  display: grid;
+  grid-template-columns: 175px minmax(0, 1fr);
+  height: clamp(216px, 49dvh, 430px);
+  border: 1px solid var(--control-border);
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--rumahl-ui-color-surface-strong);
+}
+.explorer-dialog:has(.files-picker__validity) .picker-browser { height: clamp(182px, 37dvh, 344px); }
+.picker-browser .files-app__sidebar { padding: 14px 8px; scrollbar-gutter: auto; }
+.picker-browser .files-toolbar { gap: 8px; padding: 8px 12px; min-height: 0; }
+.picker-browser .files-search { flex: 1; min-width: 0; }
+.picker-browser .files-list { margin: 4px 10px 12px; }
+.picker-browser .files-grid { padding: 8px; grid-template-columns: repeat(auto-fill, minmax(103px, 1fr)); }
+.picker-browser .files-surface { scrollbar-gutter: auto; overscroll-behavior: contain; }
+.picker-path, .picker-path button, .picker-summary, .picker-name, .picker-enter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+.picker-path { overflow-x: auto; flex: none; padding: 4px 12px; scrollbar-width: thin; }
+.picker-path button, .picker-enter {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 6px;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.picker-path button:disabled { font-weight: 650; opacity: 1; cursor: default; }
+.picker-path button:enabled:hover, .picker-enter:hover { background: var(--control-hover); }
+.picker-path svg, .picker-summary svg, .picker-enter svg { width: 16px; height: 16px; flex: none; }
+.picker-browser .files-grid-cell__action > * { position: absolute; right: 3px; top: 3px; }
+.picker-browser .files-grid-cell__action input { width: 18px; height: 18px; }
+.picker-message { padding: 24px; text-align: center; color: var(--files-ink-secondary); }
+.picker-summary, .picker-name { padding-top: 12px; overflow-wrap: anywhere; }
+.picker-name { gap: 14px; font-weight: 600; }
+.picker-name input { flex: 1; min-width: 0; }
+.explorer-dialog .files-picker__validity { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 13px; }
+.explorer-dialog .files-picker__validity input[type="password"] { width: 100%; }
+.explorer-dialog [role="alert"] { color: var(--rumahl-ui-color-danger); margin-block: 8px 0; }
+@container files (max-width: 720px) {
+  .files-app.picker-browser { grid-template-columns: minmax(0, 1fr); }
+}
+@container files (max-width: 480px) {
+  .picker-browser .files-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .picker-browser .files-search { order: 3; flex-basis: 100%; }
+  .picker-browser .files-list { margin-inline: 5px; }
+  .picker-browser .files-toolbar__group { flex: none; }
+  .shell .picker-browser .files-view-switch { order: 2; }
+}

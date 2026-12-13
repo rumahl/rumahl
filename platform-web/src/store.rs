@@ -11,7 +11,7 @@ use crate::server::{authenticate, credential, error, secure_headers, valid_origi
 use crate::{GatewayState, ShellIdentity};
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Query, State},
     http::{
         HeaderMap, StatusCode,
@@ -36,10 +36,13 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
 const MAX_STORE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+// Reserve the worst-case payload until the last outgoing body clone is dropped.
+static STORE_BUDGET: Semaphore = Semaphore::const_new(64 * 1024 * 1024);
 const IMAGE_TYPES: [&str; 5] = [
     "image/png",
     "image/jpeg",
@@ -369,11 +372,12 @@ fn trusted_tls_config() -> Result<rustls::ClientConfig, ()> {
 
 async fn probe_certificate(
     host: &str,
-    port: u16,
+    address: SocketAddr,
     config: rustls::ClientConfig,
 ) -> Result<Vec<u8>, ()> {
-    let host_name = ServerName::try_from(host.to_owned()).map_err(|_| ())?;
-    let tcp = tokio::time::timeout(TLS_TIMEOUT, tokio::net::TcpStream::connect((host, port)))
+    let name = host.trim_start_matches('[').trim_end_matches(']');
+    let host_name = ServerName::try_from(name.to_owned()).map_err(|_| ())?;
+    let tcp = tokio::time::timeout(TLS_TIMEOUT, tokio::net::TcpStream::connect(address))
         .await
         .map_err(|_| ())?
         .map_err(|_| ())?;
@@ -393,19 +397,19 @@ async fn probe_certificate(
 
 async fn untrusted_certificate(
     host: &str,
-    port: u16,
+    address: SocketAddr,
     pinned: Option<&str>,
 ) -> Option<CertificateInfo> {
     if pinned.is_none()
         && let Ok(config) = trusted_tls_config()
-        && probe_certificate(host, port, config).await.is_ok()
+        && probe_certificate(host, address, config).await.is_ok()
     {
         // The certificate is system-trusted, so the failure was not caused by
         // certificate validation. Do not show a misleading trust prompt.
         return None;
     }
     let config = tls_config(Arc::new(AcceptAnyCertificate));
-    let certificate = probe_certificate(host, port, config).await.ok()?;
+    let certificate = probe_certificate(host, address, config).await.ok()?;
     let fingerprint = fingerprint(&certificate);
     if pinned == Some(fingerprint.as_str()) {
         return None;
@@ -443,6 +447,7 @@ fn store_client(
     resolved: Option<(&str, SocketAddr)>,
 ) -> Result<reqwest::Client, ()> {
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .user_agent("rumahl-store/1");
@@ -525,7 +530,12 @@ async fn resolve_public_target(host: &str, port: u16, allow_private: bool) -> Op
     if let Ok(ip) = literal.parse::<IpAddr>() {
         return (allow_private || !non_public_ip(ip)).then(|| SocketAddr::new(ip, port));
     }
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await.ok()?.collect();
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(TLS_TIMEOUT, tokio::net::lookup_host((host, port)))
+            .await
+            .ok()?
+            .ok()?
+            .collect();
     if addresses.is_empty() {
         return None;
     }
@@ -536,8 +546,19 @@ async fn resolve_public_target(host: &str, port: u16, allow_private: bool) -> Op
 }
 
 struct RemoteResponse {
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: Option<String>,
+}
+
+struct StorePayload {
+    bytes: Vec<u8>,
+    _permit: SemaphorePermit<'static>,
+}
+
+impl AsRef<[u8]> for StorePayload {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 enum RemoteFailure {
@@ -565,6 +586,9 @@ async fn fetch_remote(
     accept: &str,
     maximum: usize,
 ) -> Result<RemoteResponse, RemoteFailure> {
+    let permit = STORE_BUDGET
+        .try_acquire_many(maximum as u32)
+        .map_err(|_| RemoteFailure::Unavailable)?;
     let Some(host) = target.host_str().map(str::to_owned) else {
         return Err(RemoteFailure::BadGateway);
     };
@@ -606,7 +630,7 @@ async fn fetch_remote(
     {
         Ok(response) => response,
         Err(_) => {
-            if let Some(info) = untrusted_certificate(&host, port, pinned.as_deref()).await {
+            if let Some(info) = untrusted_certificate(&host, address, pinned.as_deref()).await {
                 return Err(RemoteFailure::Certificate(info));
             }
             return Err(RemoteFailure::Unavailable);
@@ -618,6 +642,14 @@ async fn fetch_remote(
     if response.status() != reqwest::StatusCode::OK {
         return Err(RemoteFailure::BadGateway);
     }
+    read_remote(response, permit).await
+}
+
+async fn read_remote(
+    mut response: reqwest::Response,
+    permit: SemaphorePermit<'static>,
+) -> Result<RemoteResponse, RemoteFailure> {
+    let maximum = permit.num_permits();
     if response
         .content_length()
         .is_some_and(|length| length > maximum as u64)
@@ -629,13 +661,29 @@ async fn fetch_remote(
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let bytes = match response.bytes().await {
-        Ok(bytes) if bytes.len() <= maximum => bytes.to_vec(),
-        Ok(_) => return Err(RemoteFailure::TooLarge),
-        Err(_) => return Err(RemoteFailure::Unavailable),
-    };
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| RemoteFailure::Unavailable)?
+    {
+        if chunk.len() > maximum - bytes.len() {
+            return Err(RemoteFailure::TooLarge);
+        }
+        let needed = bytes.len() + chunk.len();
+        if needed > bytes.capacity() {
+            let target = needed.max(bytes.capacity().saturating_mul(2)).min(maximum);
+            bytes
+                .try_reserve_exact(target - bytes.len())
+                .map_err(|_| RemoteFailure::Unavailable)?;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     Ok(RemoteResponse {
-        bytes,
+        bytes: Bytes::from_owner(StorePayload {
+            bytes,
+            _permit: permit,
+        }),
         content_type,
     })
 }
@@ -825,25 +873,51 @@ mod tests {
 
     #[tokio::test]
     async fn probes_untrusted_certificates_and_accepts_an_explicit_pin() {
-        let port = tls_server().await;
+        let address = SocketAddr::from(([127, 0, 0, 1], tls_server().await));
         let expected = fingerprint(TEST_CERTIFICATE);
-        let info = untrusted_certificate("127.0.0.1", port, None)
+        let info = untrusted_certificate("store.example", address, None)
             .await
             .expect("self-signed certificate should require a decision");
-        assert_eq!(info.host, "127.0.0.1");
+        assert_eq!(info.host, "store.example");
         assert_eq!(info.fingerprint, expected);
         assert!(
-            untrusted_certificate("127.0.0.1", port, Some(&expected))
+            untrusted_certificate("store.example", address, Some(&expected))
                 .await
                 .is_none(),
             "a matching pin must be accepted"
         );
         assert!(
-            untrusted_certificate("127.0.0.1", port, Some(&"0".repeat(64)))
+            untrusted_certificate("store.example", address, Some(&"0".repeat(64)))
                 .await
                 .is_some(),
             "a changed certificate must trigger a new decision"
         );
+    }
+
+    #[tokio::test]
+    async fn bounds_unknown_length_responses_and_keeps_budget_until_delivery() {
+        static BUDGET: super::Semaphore = super::Semaphore::const_new(4);
+        let read = |chunks: Vec<std::io::Result<&'static [u8]>>| {
+            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
+            let response = axum::http::Response::new(body).into();
+            super::read_remote(response, BUDGET.try_acquire_many(4).unwrap())
+        };
+        let interrupted = || std::io::Error::other("interrupted");
+        assert!(matches!(
+            read(vec![Ok(b"abc"), Ok(b"de"), Err(interrupted())]).await,
+            Err(RemoteFailure::TooLarge)
+        ));
+        assert!(matches!(
+            read(vec![Ok(b"abc"), Err(interrupted())]).await,
+            Err(RemoteFailure::Unavailable)
+        ));
+        let response = read(vec![Ok(b"ab"), Ok(b"cd")]).await.ok().unwrap();
+        assert_eq!(&response.bytes[..], b"abcd");
+        let copy = response.bytes.clone();
+        drop(response);
+        assert!(BUDGET.try_acquire().is_err());
+        drop(copy);
+        assert_eq!(BUDGET.available_permits(), 4);
     }
 
     #[test]

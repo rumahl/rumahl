@@ -43,9 +43,6 @@
 .shell[data-mobile="true"] .launcher-greeting > span {
   font-size: clamp(34px, 11vw, 52px);
 }
-.shell[data-mobile="true"] .launcher-footer {
-  gap: 8px;
-}
 .shell[data-mobile="true"] .launcher-search {
   width: 100%;
 }
@@ -255,9 +252,6 @@
 }
 
 /* iOS-like search: a compact pill that expands only while searching. */
-.shell[data-mobile="true"] .launcher-footer {
-  padding-bottom: 0;
-}
 .shell[data-mobile="true"] .launcher-search {
   width: min(50vw, 188px);
   transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -559,7 +553,7 @@
     min-height: 48px;
     font-size: 16px;
   }
-  .control-center__tile {
+  .control-center .rumahl-toggle-tile {
     min-height: 64px;
     font-size: 13px;
   }
@@ -677,7 +671,6 @@
 .shell[data-mobile="true"] .launcher-clock span { font-size: 12px; }
 
 /* Put the compact search under the greeting; the board gets the bottom room. */
-.shell[data-mobile="true"] .launcher-footer { display: contents; }
 .shell[data-mobile="true"] .launcher-top { order: 1; }
 .shell[data-mobile="true"] .launcher-search {
   order: 2;
@@ -775,9 +768,7 @@
 .window-launcher-controls button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 .window-launcher-controls button:focus-visible { outline: 2px solid var(--rumahl-ui-color-accent); outline-offset: 2px; }
 
-/* One shell-owned bottom bar for every mobile app: registered app
-   destinations (inside MobileIslandNav) plus the system Home/Open windows
-   actions. Apps without destinations still get the system actions. */
+/* Registered app destinations float above the system controls. */
 .mobile-app-nav { display: none; }
 .shell[data-mobile="true"][data-launcher="app"] .mobile-app-nav {
   position: absolute;
@@ -799,39 +790,6 @@
   transform: translateX(-50%);
   pointer-events: auto;
 }
-.shell[data-mobile="true"][data-launcher="app"] .mobile-app-nav:not(.mobile-app-nav--with-items) {
-  width: max-content;
-}
-.mobile-app-nav__system {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  flex: 0 0 auto;
-  min-width: 44px;
-  min-height: 48px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 18px;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.15;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.mobile-app-nav__system svg { width: 18px; height: 18px; }
-.mobile-app-nav__system:hover { background: rgb(255 255 255 / .08); color: #fff; }
-.mobile-app-nav__system:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.mobile-app-nav--with-items .mobile-app-nav__system {
-  width: 44px;
-  min-width: 44px;
-  padding: 0;
-}
-.mobile-app-nav--with-items .mobile-app-nav__system span { display: none; }
 .shell[data-mobile="true"] .mobile-app-nav .mobile-app-nav__island {
   flex: 1 1 auto;
   width: auto !important;
@@ -846,7 +804,6 @@
   -webkit-backdrop-filter: none !important;
 }
 .mobile-app-nav__island .rumahl-island__item { min-height: 48px; }
-.mobile-app-nav__spacer { flex: 1; }
 
 /* Compact value rows: label and value share a line with the value aligned right. */
 .shell[data-mobile="true"] .settings-content .setting--value {
@@ -1084,7 +1041,7 @@
   font-size: 14px;
   font-weight: 750;
 }
-.control-center__identity { display: grid; gap: 2px; min-width: 0; }
+.control-center__identity { flex: 1; text-align: left; overflow-wrap: anywhere; display: grid; gap: 2px; min-width: 0; }
 .control-center__identity strong { font-size: 13px; font-weight: 650; }
 .control-center__identity small {
   color: var(--rumahl-ui-color-text-muted, #888);
@@ -1097,10 +1054,10 @@
   height: 6px;
   margin-right: 5px;
   border-radius: 50%;
-  background: #47c884;
+  background: var(--rumahl-ui-color-accent);
   vertical-align: 1px;
 }
-.control-center__identity small[data-online="false"]::before { background: #d68a3a; }
+.control-center__identity small[data-online="false"]::before { background: var(--rumahl-ui-color-text-muted); }
 .control-center__windows {
   display: flex;
   align-items: center;

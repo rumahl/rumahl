@@ -9,6 +9,18 @@ const json = (response: Response) => response.json() as Promise<Record<string, u
 beforeEach(() => localStorage.clear());
 
 describe("demo backend", () => {
+  test("keeps the profile across reloads and rejects foreign accounts and role changes", async () => {
+    const backend = new DemoBackend();
+    const path = "/api/v1/shell/profile";
+    const initial = await json(await backend.request(path));
+    const save = (changes: object) => backend.request(path, { method: "PUT", body: JSON.stringify({ ...initial, ...changes }) });
+    expect((await save({ ownerId: "another" })).status).toBe(409);
+    expect((await save({ role: "owner" })).status).toBe(400);
+    expect((await save({ avatar: "file:///test.png" })).status).toBe(400);
+    expect((await save({ displayName: "Mara", locale: "de-DE" })).status).toBe(204);
+    expect(await json(await new DemoBackend().request(path))).toEqual({ ...initial, displayName: "Mara", locale: "de-DE" });
+  });
+
   test("serves a shell snapshot and the sample app catalog", async () => {
     const backend = new DemoBackend({ widgetOrigin });
     const snapshot = await json(await backend.request("/api/v1/shell/snapshot"));
@@ -44,6 +56,29 @@ describe("demo backend", () => {
       body: JSON.stringify({ settingsVersion: 1, revision: initial.revision, scope: "device", key: "shell.mode", value: "desktop" })
     });
     expect(stale.status).toBe(409);
+  });
+
+  test("resolves folder links into personal store IDs and reports missing paths", async () => {
+    const backend = new DemoBackend({ widgetOrigin });
+    const folder = await json(await backend.request("/api/v1/files?parent=root&name=Projects&directory=true", { method: "POST" }));
+    const path = "/api/v1/shell/fs/resolve?path=rumahl://home/Projects";
+    expect(await json(await backend.request(path))).toMatchObject({
+      area: "home", directory: true, id: folder.id, trail: [{ name: "Projects", id: folder.id }]
+    });
+    expect((await backend.request(path + "/missing")).status).toBe(404);
+  });
+
+  test("empty documents can be found, reopened and cleared", async () => {
+    const backend = new DemoBackend({ widgetOrigin });
+    const file = await json(await backend.request("/api/v1/files?parent=root&name=blank.txt&directory=false", { method: "POST", body: "" }));
+    const result = await backend.request("/api/v1/files?parent=root&q=Blank&offset=0&limit=1");
+    expect(result.headers.get("x-total-count")).toBe("1");
+    expect(await result.json()).toMatchObject([{ id: file.id, name: "blank.txt", size: 0 }]);
+    const url = `/api/v1/files/content?id=${file.id as string}`;
+    const empty = await backend.request(url);
+    expect(empty.ok).toBe(true);
+    expect(await empty.text()).toBe("");
+    expect((await backend.request(url, { method: "PUT", body: "" })).status).toBe(204);
   });
 
   test("lists, creates and downloads demo files", async () => {

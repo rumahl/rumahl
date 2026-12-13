@@ -28,7 +28,7 @@
       h2 { font-size: 15px; }
       p, li, small { color: var(--muted); font-size: 13px; line-height: 1.45; }
       .card { border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 12px 32px #00000014; }
-      .widget { display: grid; gap: 8px; height: 100%; padding: 15px 16px; }
+      .widget { display: grid; gap: 6px; height: 100%; padding: 0; align-content: start; }
       /* Widgets show their text directly on the tinted desktop glass. */
       body[data-kind="widget"] .card,
       body[data-kind="widget"] .pill,
@@ -115,7 +115,6 @@
       }
       const homeWidget = [
         '<section class="card widget">',
-        '<span class="eyebrow">Home overview</span>',
         '<div class="row"><strong class="big">21.5°C</strong><span class="pill">All good</span></div>',
         '<p>Living room · 48% humidity</p>',
         '<div><div class="row"><small>Energy today</small><small>4.8 kWh</small></div><div class="meter"><i style="width:62%"></i></div></div>',
@@ -124,7 +123,7 @@
       ].join("");
       const weatherWidget = [
         '<section class="card widget">',
-        '<span class="eyebrow">Weather · Berlin</span>',
+        '<span class="eyebrow">Berlin</span>',
         '<div class="row"><strong class="big">18°</strong><span class="pill">Partly cloudy</span></div>',
         '<p>Feels like 17° · Light breeze</p>',
         '<div class="row"><small>Humidity 54%</small><small>Sunset 19:42</small></div>',
@@ -132,7 +131,6 @@
       ].join("");
       const energyWidget = [
         '<section class="card widget">',
-        '<span class="eyebrow">Energy today</span>',
         '<div class="row"><strong class="big">4.8 kWh</strong><span class="pill">−12%</span></div>',
         '<div class="meter"><i style="width:62%"></i></div>',
         '<div class="row"><small>Solar 3.1 kWh</small><small>Grid 1.7 kWh</small></div>',

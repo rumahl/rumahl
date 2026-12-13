@@ -1262,6 +1262,7 @@ dependencies = [
  "rumahl-platform-buildroot",
  "rumahl-platform-web",
  "rumahl-ui-contracts",
+ "rusqlite",
  "rustix",
  "serde_json",
  "sha2",

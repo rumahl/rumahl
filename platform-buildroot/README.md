@@ -215,7 +215,8 @@ ships its own target and service/drop-in while leaving the platform service
 unchanged. The [image external tree](image/README.md) creates `rumahl-runtime`,
 `rumahl-platform`, and the `rumahl-runtime-control` group, adds only those two
 accounts to that group, installs both units plus
-`systemd/rumahl-app-network.service`, creates the `rumahl-apps` network, and
+`systemd/rumahl-app-network.service`, creates the internal `rumahl-apps` bridge
+with inter-container communication disabled, and
 enables the supervisor. The Docker engine and `tpm2-tools` are part of the
 `rumahl_qemu_x86_64_defconfig`; a different board supplies its own image
 configuration with the same service contract.

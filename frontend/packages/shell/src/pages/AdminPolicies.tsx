@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RumahlInput, RumahlModal } from "@rumahl/ui/components";
+import { DefaultAvatar, RumahlInput, RumahlModal } from "@rumahl/ui/components";
 import { SearchIcon, UserIcon } from "../icons";
 import { SettingsHeading } from "../components/SettingsHeading";
 import { LoadingStatus } from "../components/LoadingStatus";
@@ -201,7 +201,7 @@ export function AdminPoliciesSettings() {
         aria-pressed={selectedUser?.id === user.id}
         disabled={busy}
         onClick={() => setUserId(user.id)}
-      ><span className="policy-chip__avatar" aria-hidden="true">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</span>{user.displayName || user.username}</button>)}
+      ><span className="policy-chip__avatar" aria-hidden="true"><DefaultAvatar /></span>{user.displayName || user.username}</button>)}
     </div> : null}
     {scope !== "device" && machineWide.length > 0 ? <p className="policy-settings__note">
       {t("admin.policies.deviceWideNote", { count: machineWide.length })}

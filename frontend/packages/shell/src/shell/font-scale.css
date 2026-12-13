@@ -70,7 +70,7 @@
   font-size: calc(13px * var(--rumahl-ui-typography-scale, 1)) !important;
   padding-inline: calc(10px * var(--rumahl-ui-typography-scale, 1)) !important;
 }
-.shell .menubar__item { font-size: calc(13px * var(--rumahl-ui-typography-scale, 1)) !important; padding-inline: calc(8px * var(--rumahl-ui-typography-scale, 1)) !important; }
+.shell .menubar__item:where(:not(.menubar__user)) { font-size: calc(13px * var(--rumahl-ui-typography-scale, 1)) !important; padding-inline: calc(8px * var(--rumahl-ui-typography-scale, 1)) !important; }
 .shell .menubar__clock,
 .shell .menubar__user { font-size: calc(12px * var(--rumahl-ui-typography-scale, 1)) !important; }
 .shell .topbar__island { min-height: calc(34px * var(--rumahl-ui-typography-scale, 1)); border-radius: calc(999px * var(--rumahl-ui-typography-scale, 1)); }

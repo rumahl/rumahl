@@ -1,3 +1,4 @@
+import { parseRumahlPath } from "../apps/fsClient";
 import type { ShellSnapshotV1 } from "@rumahl/contracts";
 import type { ExtensionContribution } from "@rumahl/contracts";
 import { parseShellSnapshot } from "@rumahl/contracts/parse";
@@ -5,6 +6,7 @@ import { SHELL_EVENT_VERSION } from "@rumahl/contracts/events";
 import { SHELL_EVENTS_ENDPOINT, type EventSocket, type OpenEvents } from "../live-updates";
 import { SHELL_SNAPSHOT_ENDPOINT, type ShellRequest } from "../snapshot-client";
 import { parseWorkspace } from "../preferences/Workspace";
+import { validProfile } from "../preferences/AccountProfile";
 import type { Preferences, OsModeSettings } from "../preferences/client";
 import { demoSnapshot } from "./snapshot";
 import { DEMO_OWNER_ID, demoApps, loadDemoState, saveDemoState, type DemoFile, type DemoFileContent, type DemoState } from "./state";
@@ -88,8 +90,12 @@ export class DemoBackend {
   constructor(options: { widgetOrigin?: string } = {}) {
     this.widgetOrigin = origin(options.widgetOrigin ?? DEFAULT_WIDGET_ORIGIN);
     this.state = loadDemoState();
+    const profile = this.state.profile;
     this.snapshot = parseShellSnapshot({
       ...demoSnapshot,
+      user: validProfile(profile) && profile.ownerId === DEMO_OWNER_ID
+        ? { ...demoSnapshot.user, displayName: profile.displayName, locale: profile.locale }
+        : demoSnapshot.user,
       revision: "demo-only-revision-001",
       apps: demoApps.map(({ id, title, launchable }) => ({ id, title, launchable })),
       systemStatus: { ...demoSnapshot.systemStatus, installedAppCount: demoApps.length + 3 },
@@ -107,12 +113,28 @@ export class DemoBackend {
     if (path === "/api/v1/shell/streams" && method === "GET") return json({ sessions: [] });
     if (path === "/api/v1/shell/report" && method === "POST") return noContent();
     if (path === "/api/v1/shell/preferences") return this.preferences(init, method);
+    if (path === "/api/v1/shell/profile") return this.profile(init, method);
     if (path === "/api/v1/shell/os-mode") return this.osMode(init, method);
     if (path === "/api/v1/shell/workspace") return this.workspace(init, method);
     if (path === "/api/v1/files") return this.files(url, init, method);
     if (path === "/api/v1/files/content" && method === "GET") return this.fileContent(url);
     if (path === "/api/v1/files/content" && method === "PUT") return this.writeContent(url, init);
     if (path === "/api/v1/shell/fs" && method === "GET") return this.hostFiles(url);
+    if (path === "/api/v1/shell/fs/resolve" && method === "GET") {
+      const parsed = parseRumahlPath(url.searchParams.get("path") ?? "");
+      if (!parsed) return json({ error: "invalid" }, 400);
+      if (parsed.area !== "home" || parsed.internal) return json({ error: "denied" }, 403);
+      const trail: { id: string; name: string; directory: boolean }[] = [];
+      let current = { id: "root", name: "", directory: true };
+      for (const name of parsed.relative.split("/").filter(Boolean)) {
+        const file = this.state.files.find(entry => entry.parent === current.id && entry.name === name);
+        if (!current.directory || !file) return json({ error: "missing" }, 404);
+        current = { id: file.id, name, directory: file.directory };
+        trail.push(current);
+      }
+      return json({ fsVersion: 1, area: "home", uri: parsed.canonical, path: parsed.canonical,
+        relative: parsed.relative, writable: true, trail, ...current });
+    }
     if (path === "/api/v1/shell/fs/content" && method === "GET") return this.hostContent(url);
     if (path === "/api/v1/shell/capabilities/invoke" && method === "POST") {
       const body = await this.body(init);
@@ -208,6 +230,25 @@ export class DemoBackend {
     }
   }
 
+  private async profile(init: RequestInit | undefined, method: string): Promise<Response> {
+    if (method === "GET") {
+      const saved = this.state.profile;
+      const { displayName, locale } = this.snapshot.user;
+      return json({ ownerId: DEMO_OWNER_ID, displayName, locale,
+        avatar: validProfile(saved) && saved.ownerId === DEMO_OWNER_ID ? saved.avatar : "" });
+    }
+    if (method !== "PUT") return json({ error: "method not allowed" }, 405);
+    const input = await this.body(init);
+    if (!validProfile(input) || Object.keys(input).length !== 4) return json({ error: "invalid profile" }, 400);
+    if (input.ownerId !== DEMO_OWNER_ID) return json({ error: "conflict" }, 409);
+    const { ownerId, locale, avatar } = input;
+    const displayName = input.displayName.trim();
+    this.state.profile = { ownerId, displayName, locale, avatar };
+    this.snapshot = { ...this.snapshot, user: { ...this.snapshot.user, displayName, locale } };
+    saveDemoState(this.state);
+    return noContent();
+  }
+
   private async preferences(init: RequestInit | undefined, method: string): Promise<Response> {
     if (method === "GET") return json(this.preferencesValue());
     if (method !== "PUT") return json({ error: "method not allowed" }, 405);
@@ -290,10 +331,18 @@ export class DemoBackend {
     if (method === "GET") {
       const parent = url.searchParams.get("parent") ?? "root";
       if (parent !== "root" && !this.state.files.some((file) => file.id === parent && file.directory)) return json({ error: "not found" }, 404);
-      const entries = this.state.files.filter((file) => file.parent === parent)
+      const query = url.searchParams.get("q")?.trim().toLowerCase() ?? "";
+      const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+      const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get("limit")) || 200));
+      const counts = new Map<string, number>();
+      for (const file of this.state.files) counts.set(file.parent, (counts.get(file.parent) ?? 0) + 1);
+      const entries = this.state.files.filter((file) => file.parent === parent && file.name.toLowerCase().includes(query))
         .sort((left, right) => Number(right.directory) - Number(left.directory) || left.name.localeCompare(right.name))
-        .map(({ id, name, directory, size }) => ({ id, name, directory, size }));
-      return json(entries);
+        .map(({ id, name, directory, size }) => ({ id, name, directory, size,
+          ...(directory ? { children: counts.get(id) ?? 0 } : {}) }));
+      const result = json(entries.slice(offset, offset + limit));
+      result.headers.set("x-total-count", String(entries.length));
+      return result;
     }
     if (method === "POST") {
       const parent = url.searchParams.get("parent") ?? "root";
@@ -334,7 +383,7 @@ export class DemoBackend {
   }
 
   private async uploadedContent(init: RequestInit | undefined): Promise<{ value: DemoFileContent; size: number } | undefined> {
-    if (!init?.body) return undefined;
+    if (init?.body == null) return { size: 0, value: { kind: "text", value: "" } };
     try {
       const buffer = await new Response(init.body as BodyInit).arrayBuffer();
       const bytes = new Uint8Array(buffer);
@@ -356,7 +405,7 @@ export class DemoBackend {
   private async writeContent(url: URL, init: RequestInit | undefined): Promise<Response> {
     const file = this.state.files.find((entry) => entry.id === url.searchParams.get("id") && !entry.directory);
     if (!file) return json({ error: "not found" }, 404);
-    if (!init?.body) return json({ error: "invalid" }, 400);
+    if (init?.body == null) return json({ error: "invalid" }, 400);
     let bytes: Uint8Array;
     try {
       bytes = new Uint8Array(await new Response(init.body as BodyInit).arrayBuffer());

@@ -47,6 +47,8 @@ supervisor_units = []
 if args.supervisor_binary is not None:
     copy(args.supervisor_binary, "usr/bin/rumahl-runtime-supervisor")
     (root / "usr/bin/rumahl-runtime-supervisor").chmod(0o755)
+    copy(repo / "platform-buildroot/deployment/rumahl-app-network.sh", "usr/libexec/rumahl-app-network.sh")
+    (root / "usr/libexec/rumahl-app-network.sh").chmod(0o755)
     supervisor_units = ["rumahl-runtime-supervisor", "rumahl-app-network"]
 host_units = []
 if args.host_config_binary is not None:

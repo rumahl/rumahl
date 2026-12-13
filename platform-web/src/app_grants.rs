@@ -28,7 +28,6 @@ use axum::{
 };
 use rumahl_core::{AuditAction, AuditOutcome, InstallationId};
 use std::{collections::HashMap, sync::Arc};
-use zeroize::Zeroizing;
 
 /// Longest accepted consent body, plenty for 64 resource keys plus a password.
 const MAX_CONSENT_BYTES: usize = 16 * 1024;
@@ -314,24 +313,16 @@ async fn issue(
         return error(StatusCode::BAD_REQUEST);
     }
     if needs_password {
-        let Some(sessions) = state.browser_sessions.clone() else {
-            return error(StatusCode::SERVICE_UNAVAILABLE);
-        };
         let Some(password) = value["password"]
             .as_str()
             .filter(|v| !v.is_empty() && v.len() <= MAX_PASSWORD_BYTES)
         else {
             return error(StatusCode::BAD_REQUEST);
         };
-        let mut password = Zeroizing::new(password.to_owned());
-        let user = identity.user_id;
-        let verified = tokio::task::spawn_blocking(move || {
-            sessions.reauthenticate(user, std::mem::take(&mut *password))
-        })
-        .await;
-        match verified {
-            Ok(Ok(())) => {}
-            Ok(Err(ShellBackendError::Unauthorized)) => {
+        if let Err(status) =
+            crate::browser_auth::reauthenticate(&state, identity.user_id, password).await
+        {
+            if status == StatusCode::FORBIDDEN {
                 record_audit(
                     &state,
                     rumahl_core::AuditActor::User(identity.user_id),
@@ -339,9 +330,8 @@ async fn issue(
                     AuditOutcome::Failure,
                     Some(&format!("{installation}:{permission}")),
                 );
-                return error(StatusCode::FORBIDDEN);
             }
-            _ => return error(StatusCode::SERVICE_UNAVAILABLE),
+            return error(status);
         }
     }
 

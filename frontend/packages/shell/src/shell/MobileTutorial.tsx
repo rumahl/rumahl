@@ -23,7 +23,7 @@ function rememberTour() {
 function TourVisual({ step }: { step: number }) {
   if (step === 0) return <span className="mobile-tour__glyph"><GridIcon aria-hidden="true" /></span>;
   if (step === 1) return <span className="mobile-tour__glyph"><HomeIcon aria-hidden="true" /><WindowStackIcon aria-hidden="true" /></span>;
-  if (step === 2) return <span className="mobile-tour__glyph mobile-tour__glyph--dock"><span /><span /><span /><span /></span>;
+  if (step === 2) return <span className="mobile-tour__glyph mobile-tour__glyph--dock"><span /><span /><span /></span>;
   return <span className="mobile-tour__glyph"><SlidersIcon aria-hidden="true" /></span>;
 }
 

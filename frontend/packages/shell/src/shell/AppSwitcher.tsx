@@ -1,3 +1,4 @@
+import { appForWindow } from "./dock-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
@@ -167,7 +168,7 @@ export function AppSwitcher() {
   };
 
   const iconFor = (item: ShellWindow) => {
-    const app = apps.find(app => item.id === `app:${app.id}` || item.location === app.path || (app.path === "/settings" && item.location?.startsWith("/settings/")));
+    const app = appForWindow(item, apps);
     const icon = app ? <AppIcon app={app} /> : <WindowStackIcon />;
     return <span className="app-switcher__icon" aria-hidden="true">{icon}</span>;
   };

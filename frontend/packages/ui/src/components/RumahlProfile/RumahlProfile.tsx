@@ -8,6 +8,11 @@ import { useI18n } from "../../i18n";
 import type { ControlSize, SizeProps } from "../../size";
 import { Button } from "../Button/Button";
 import { RumahlSelect } from "../RumahlSelect/RumahlSelect";
+import defaultAvatar from "./default-avatar.svg?inline";
+
+export function DefaultAvatar() {
+  return <img className="account-picture" src={defaultAvatar} alt="" draggable={false} />;
+}
 
 export interface RumahlProfile {
   id: string;
@@ -25,7 +30,7 @@ function safeAvatarSrc(value: string | undefined): string | undefined {
   return url; // relative path
 }
 
-/** Circular avatar showing an image or initials, with an optional presence dot. */
+/** Circular avatar with an optional presence dot. */
 export function RumahlAvatar({
   name,
   src,
@@ -41,15 +46,6 @@ export function RumahlAvatar({
 }) {
   const [failed, setFailed] = useState<string>();
   const safeSrc = safeAvatarSrc(src)?.replace(/[<>'"]/g, (char) => encodeURIComponent(char));
-  const initials =
-    name
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => Array.from(word)[0])
-      .join("")
-      .toLocaleUpperCase() || "?";
   return (
     <span
       className="rumahl-avatar"
@@ -61,7 +57,7 @@ export function RumahlAvatar({
       {safeSrc && failed !== safeSrc ? (
         <img src={safeSrc} alt="" onError={() => setFailed(safeSrc)} />
       ) : (
-        <span aria-hidden="true">{initials}</span>
+        <DefaultAvatar />
       )}
       {status ? (
         <i
@@ -229,11 +225,14 @@ export function RumahlAvatarChange({
   name,
   src,
   onChange,
+  onChoose,
   disabled,
 }: {
   name: string;
   src?: string | undefined;
   onChange: (file: File | null) => void;
+  /** An OS picker supplies the resulting image through src. */
+  onChoose?: () => void;
   disabled?: boolean;
 }) {
   const { t } = useI18n();
@@ -291,11 +290,11 @@ export function RumahlAvatarChange({
     <div className="rumahl-avatar-change">
       <RumahlAvatar
         name={name}
-        src={removed ? undefined : (preview ?? src)}
+        src={onChoose ? src : removed ? undefined : (preview ?? src)}
         size="lg"
       />
       <div>
-        <input
+        {!onChoose && <input
           ref={input}
           type="file"
           hidden
@@ -306,18 +305,18 @@ export function RumahlAvatarChange({
             void select(event.target.files?.[0]);
             event.target.value = "";
           }}
-        />
+        />}
         <div className="rumahl-avatar-change__actions">
           <Button
             disabled={disabled}
             aria-describedby={id}
-            onClick={() => input.current?.click()}
+            onClick={onChoose ?? (() => input.current?.click())}
           >
             {t("profile.changeAvatar")}
           </Button>
           <Button
             variant="ghost"
-            disabled={disabled || (!file && (!src || removed))}
+            disabled={disabled || (onChoose ? !src : !file && (!src || removed))}
             onClick={() => {
               pending.current++;
               setFile(null);

@@ -380,6 +380,20 @@ fn installs_runs_and_uninstalls_real_container_app() {
         .unwrap(),
         "running"
     );
+    assert_eq!(
+        docker_output(
+            &docker,
+            &[
+                "container",
+                "inspect",
+                "--format",
+                "{{json .HostConfig.Dns}}",
+                &container_name,
+            ],
+        )
+        .unwrap(),
+        "[\"127.0.0.1\"]"
+    );
 
     // Simulate the service manager replacing only the runtime supervisor. The
     // platform runner, SQLite journal, and Docker container remain alive.

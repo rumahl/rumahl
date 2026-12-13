@@ -1,11 +1,10 @@
 //! The local policy engine: catalog keys resolved against the identity store.
 //!
 //! Every enforcement point asks one question per request; the answers are
-//! resolved live from `policy_assignment` + group membership, never cached. A
-//! store that cannot be read answers with the catalog default, which is the
-//! same value an empty store would give — so a broken store neither grants
-//! anything new nor takes working behavior away.
-use rumahl_core::{PolicyKey, PolicyValue, UserId, policy_definition};
+//! resolved live from `policy_assignment` + group membership, never cached.
+//! An unreadable store must not restore privileges that an administrator
+//! explicitly removed. Fresh stores still use the catalog defaults.
+use rumahl_core::{PolicyKey, PolicyValue, UserId};
 use rumahl_persistence_sqlite::SqlitePolicyStore;
 
 use crate::ServiceError;
@@ -24,18 +23,43 @@ impl LocalPolicyEngine {
 
     /// The effective value of a user-scoped key, or the catalog default.
     fn effective(&self, user: UserId, key: &PolicyKey) -> PolicyValue {
-        let default = policy_definition(key)
-            .map(|definition| definition.default.to_value())
-            .unwrap_or(PolicyValue::Boolean(false));
-        self.store.effective(user, key).unwrap_or(default)
+        self.store
+            .effective(user, key)
+            .unwrap_or_else(|_| unavailable_value(key))
     }
 
     /// The effective value of a device-wide key, or the catalog default.
     fn effective_device(&self, key: &PolicyKey) -> PolicyValue {
-        let default = policy_definition(key)
-            .map(|definition| definition.default.to_value())
-            .unwrap_or(PolicyValue::Boolean(false));
-        self.store.effective_device(key).unwrap_or(default)
+        self.store
+            .effective_device(key)
+            .unwrap_or_else(|_| unavailable_value(key))
+    }
+}
+
+/// A storage error is different from an unassigned policy. Keep every
+/// authorization, budget and credential rule restrictive until reads recover.
+fn unavailable_value(key: &PolicyKey) -> PolicyValue {
+    match key.as_str() {
+        "rumahl.os.advanced_mode"
+        | "rumahl.os.allow_store_install"
+        | "rumahl.os.allow_app_uninstall"
+        | "rumahl.os.allow_full_access_themes"
+        | "rumahl.home.cross_user_read"
+        | "rumahl.files.durable_grants" => PolicyValue::Boolean(false),
+        "rumahl.files.quota_bytes"
+        | "rumahl.files.max_file_bytes"
+        | "rumahl.apps.storage_quota_bytes" => PolicyValue::Number(0),
+        "rumahl.session.lifetime_seconds" => PolicyValue::Number(60),
+        "rumahl.password.min_length" => PolicyValue::Number(1024),
+        "rumahl.password.require_classes" => PolicyValue::Number(4),
+        // Zero makes PasswordAttemptPolicy construction fail, so password
+        // authentication is unavailable while credential policy cannot load.
+        "rumahl.password.attempt_limit" => PolicyValue::Number(0),
+        "rumahl.password.lockout_seconds" => PolicyValue::Number(2_592_000),
+        // An empty list means all trusted publishers. An empty identifier can
+        // never name a publisher, so this sentinel denies package imports.
+        "rumahl.apps.allowed_publishers" => PolicyValue::List(vec![String::new()]),
+        _ => PolicyValue::Boolean(false),
     }
 }
 
@@ -140,7 +164,7 @@ impl PolicyEngine for LocalPolicyEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumahl_persistence_sqlite::SqlitePolicyStore;
+    use rumahl_core::policy_catalog;
 
     #[test]
     fn defaults_hold_when_nothing_is_assigned() {
@@ -179,6 +203,19 @@ mod tests {
             rumahl_core::DEFAULT_APP_STORAGE_QUOTA_BYTES
         );
         assert!(engine.allowed_publishers().is_empty());
+    }
+
+    #[test]
+    fn every_catalog_policy_has_a_typed_storage_failure_value() {
+        for definition in policy_catalog() {
+            let key = PolicyKey::parse(definition.key).unwrap();
+            assert_eq!(
+                unavailable_value(&key).kind(),
+                definition.kind,
+                "{}",
+                definition.key
+            );
+        }
     }
 
     #[test]
@@ -241,5 +278,59 @@ mod tests {
         assert_eq!(engine.password_rules().minimum_characters, 24);
         assert_eq!(engine.password_rules().required_character_classes, 3);
         assert_eq!(engine.allowed_publishers(), vec!["com.rumahl".to_owned()]);
+    }
+
+    #[test]
+    fn unreadable_policy_assignments_cannot_restore_privileges() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("accounts.sqlite");
+        let user = UserId::new();
+        let store = SqlitePolicyStore::open(&path).unwrap();
+        store.insert_test_account(user, "alice").unwrap();
+        for name in [
+            "rumahl.os.advanced_mode",
+            "rumahl.os.allow_store_install",
+            "rumahl.os.allow_app_uninstall",
+            "rumahl.files.durable_grants",
+        ] {
+            store
+                .set_assignment(
+                    rumahl_core::PolicySubject::User(user),
+                    key(name),
+                    Some(rumahl_core::PolicyValue::Boolean(false)),
+                )
+                .unwrap();
+        }
+        store
+            .set_assignment(
+                rumahl_core::PolicySubject::Device,
+                key("rumahl.os.allow_full_access_themes"),
+                Some(rumahl_core::PolicyValue::Boolean(false)),
+            )
+            .unwrap();
+        let engine = LocalPolicyEngine::open(&path).unwrap();
+        assert!(!engine.advanced_mode_allowed(user));
+        assert!(!engine.store_install_allowed(user));
+        assert!(!engine.app_uninstall_allowed(user));
+        assert!(!engine.durable_grants_allowed(user));
+        assert!(!engine.full_access_themes_allowed());
+
+        // Simulate an identity database failure after startup, in a temporary
+        // database only. Every live policy lookup now returns Storage.
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("DROP TABLE policy_assignment", [])
+            .unwrap();
+        assert!(!engine.advanced_mode_allowed(user));
+        assert!(!engine.store_install_allowed(user));
+        assert!(!engine.app_uninstall_allowed(user));
+        assert!(!engine.durable_grants_allowed(user));
+        assert!(!engine.full_access_themes_allowed());
+        assert_eq!(engine.personal_file_quota(user), 0);
+        assert_eq!(engine.max_file_bytes(user), 0);
+        assert_eq!(engine.app_storage_quota(), 0);
+        assert_eq!(engine.allowed_publishers(), vec![String::new()]);
+        assert_eq!(engine.password_rules().attempt_limit, 0);
+        assert_eq!(engine.session_lifetime_seconds(user), 60);
     }
 }

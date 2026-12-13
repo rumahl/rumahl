@@ -85,6 +85,7 @@
     function go(index, focus = false) {
       const card = cards[Math.max(0, Math.min(cards.length - 1, index))];
       if (focus) card.focus({ preventScroll: true });
+      if (controls.hidden) return;
       const target = card.getBoundingClientRect();
       const rect = track.getBoundingClientRect();
       track.scrollBy({ left: target.left + target.width / 2 - rect.left - rect.width / 2, behavior: reduced.matches ? "instant" : "smooth" });
@@ -105,10 +106,20 @@
     });
     function schedule() { if (!frame) frame = requestAnimationFrame(update); }
     track.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", () => { go(current); schedule(); }, { signal });
+    function fit() {
+      // Centre a complete row when possible. Only the carousel needs the
+      // extra end padding that lets its first and last cards reach the centre.
+      track.removeAttribute("data-overflow");
+      const overflow = cards.length > 1 && track.scrollWidth > track.clientWidth;
+      track.toggleAttribute("data-overflow", overflow);
+      controls.hidden = !overflow;
+      if (overflow) go(current);
+      schedule();
+    }
+    window.addEventListener("resize", fit, { signal });
     signal.addEventListener("abort", () => cancelAnimationFrame(frame), { once: true });
     track.dataset.enhanced = "true";
-    controls.hidden = cards.length < 2;
+    fit();
     update();
   }
   document.addEventListener("login:view", start);
