@@ -665,6 +665,9 @@ pub struct StreamProfile {
     /// Installed app id, used to place per-user profile data where Files can
     /// browse it.
     pub app_id: Option<String>,
+    /// The guest draws its own window chrome (vendor browser tab strip,
+    /// address bar and captions), so the shell window can be frameless.
+    pub guest_chrome: bool,
     pub width: Option<u16>,
     pub height: Option<u16>,
     pub frame_rate: Option<u8>,
@@ -1011,6 +1014,17 @@ impl AppAccess {
         let mut sources: Vec<String> = self
             .suffixes
             .iter()
+            // A wildcard under an IP address literal is not a valid URL host
+            // (`https://*.apps.127.0.0.1`). Concrete app hosts for the allocated
+            // ports are added below instead.
+            .filter(|suffix| {
+                let host = suffix.strip_prefix("apps.").unwrap_or(suffix);
+                let host = host
+                    .strip_prefix('[')
+                    .and_then(|host| host.strip_suffix(']'))
+                    .unwrap_or(host);
+                host.parse::<std::net::IpAddr>().is_err()
+            })
             .map(|suffix| {
                 format!(
                     "https://*.{suffix}{}",
@@ -1784,6 +1798,31 @@ mod tests {
             .unwrap();
         assert_eq!(imported.installation_id, installation);
         assert_eq!(imported.id, "com.rumahl.test");
+    }
+
+    #[test]
+    fn frame_sources_skip_invalid_wildcards_under_ip_hosts() {
+        let owner = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let installation = InstallationId::new();
+        let access = AppAccess::new(
+            Arc::new(Provider {
+                owner,
+                installation,
+                stream: None,
+            }),
+            &Url::parse("https://127.0.0.1:8450").unwrap(),
+            &[Url::parse("https://127.0.0.1:8450").unwrap()],
+            &["apps.localhost".to_owned(), "apps.127.0.0.1".to_owned()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            access.frame_sources(),
+            vec!["https://*.apps.localhost:8450"]
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
  * shell DOM. A frame that is not decodable yet falls back to the icon. */
 export function streamWindowPreview(source: HTMLElement): HTMLElement | null {
   const frame = source.querySelector("iframe");
-  let video: HTMLVideoElement | null = null;
+  let video: HTMLVideoElement | null;
   try {
     video = frame?.contentWindow?.document?.querySelector("video") ?? null;
   } catch {

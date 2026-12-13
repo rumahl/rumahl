@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
-import { SettingsIcon, StoreIcon } from "../icons";
+import { SettingsIcon, StoreIcon, WindowStackIcon } from "../icons";
 import filesAppIcon from "./files/folder-icons/folder-app.svg";
 import petsAppIcon from "./pets/pet-icon.svg";
+import chromeIcon from "../store/browsers/chrome.svg";
+import edgeIcon from "../store/browsers/edge.svg";
+import braveIcon from "../store/browsers/brave.png";
+import chromiumIcon from "../store/browsers/chromium.svg";
+import linuxRuntimeIcon from "../store/browsers/linux-runtime.svg";
+import streamDemoIcon from "../store/browsers/stream-demo.svg";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { rememberRecent } from "./recents";
@@ -21,6 +27,15 @@ export function AppIcon({ app }: { app: ShellApp }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [app.icon]);
   if (app.icon && !failed) return <img className="icon" src={app.icon} alt="" onError={() => setFailed(true)} />;
+  // Vendor runtime icons are shipped with the shell: they are the same for
+  // every installation and must not depend on a store-provided icon URL.
+  if (app.id === "com.rumahl.streaming") return <span className="app-icon-stream" aria-hidden="true"><WindowStackIcon /></span>;
+  if (app.id === "com.rumahl.linux-runtime") return <img className="app-icon-vendor" src={linuxRuntimeIcon} alt="" draggable={false} />;
+  if (app.id === "com.google.chrome") return <img className="app-icon-vendor" src={chromeIcon} alt="" draggable={false} />;
+  if (app.id === "com.microsoft.edge") return <img className="app-icon-vendor" src={edgeIcon} alt="" draggable={false} />;
+  if (app.id === "com.brave.browser") return <img className="app-icon-vendor" src={braveIcon} alt="" draggable={false} />;
+  if (app.id === "org.chromium.chromium") return <img className="app-icon-vendor" src={chromiumIcon} alt="" draggable={false} />;
+  if (app.id === "com.rumahl.streamdemo" || app.id === "com.rumahl.streamdemo-default") return <img className="app-icon-vendor" src={streamDemoIcon} alt="" draggable={false} />;
   if (app.system) {
     if (app.id === "files") return <span className="app-icon-folder" aria-hidden="true"><img className="app-icon-folder__art" src={filesAppIcon} alt="" draggable={false} /></span>;
     if (app.id === "pets") return <img className="app-icon-pets" src={petsAppIcon} alt="" draggable={false} />;

@@ -197,8 +197,31 @@ fn shell_quote(value: &str) -> String {
 
 fn runner_script(executable: &str) -> String {
     let here = r#"here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"#;
+    // The guest session compositor captures an X11 client reliably even when
+    // there is no GPU render node to import Wayland client buffers from. Use
+    // Xwayland in that case, and pick the display the session compositor
+    // already started.
+    let x11 = r#"render_node=0
+for node in /dev/dri/renderD*; do
+  if [ -e "$node" ]; then
+    render_node=1
+    break
+  fi
+done
+if [ "$render_node" = 0 ] && [ -z "${DISPLAY:-}" ]; then
+  for socket in /tmp/.X11-unix/X*; do
+    if [ -S "$socket" ]; then
+      DISPLAY=":${socket##*X}"
+      export DISPLAY
+      break
+    fi
+  done
+fi
+if [ "$render_node" = 0 ] && [ -n "${DISPLAY:-}" ]; then
+  set -- --ozone-platform=x11 "$@"
+fi"#;
     format!(
-        "#!/bin/sh\nset -eu\n{here}\nexec \"$here/rootfs/\"{} --start-maximized \"$@\"\n",
+        "#!/bin/sh\nset -eu\n{here}\n{x11}\nexec \"$here/rootfs/\"{} --start-maximized \"$@\"\n",
         shell_quote(executable)
     )
 }
@@ -264,6 +287,9 @@ mod tests {
         let app = installer.install(&installation, &distribution()).unwrap();
         assert!(app.join("rootfs/opt/browser/browser").is_file());
         assert!(app.join("app-run.sh").is_file());
+        let runner = fs::read_to_string(app.join("app-run.sh")).unwrap();
+        assert!(runner.contains("--ozone-platform=x11"));
+        assert!(!runner.contains("--no-sandbox"));
         let metadata: serde_json::Value =
             serde_json::from_slice(&fs::read(app.join("upstream.json")).unwrap()).unwrap();
         assert_eq!(metadata["executable"], "opt/browser/browser");

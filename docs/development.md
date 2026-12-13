@@ -462,6 +462,29 @@ RUMAHL_VM_SESSION_COMMAND='/opt/rumahl-compositor/run.sh -- /usr/bin/google-chro
   node frontend/packages/ssr/dev/start.js --port 8450
 ```
 
+For the validated local VM setup used for the browser runtime, run
+`scripts/dev-vm.sh` (defaults to port 8443). It pins the configuration that was
+verified on 2026-12-12:
+
+- `RUMAHL_VM_NETWORK=host` and `RUMAHL_STREAM_TURN=adapter`
+- `RUMAHL_STREAM_HOST_DISPLAY=wayland-2` for guest-compositor capture
+- `RUMAHL_VM_SESSION_COMMAND='/opt/rumahl-compositor/run.sh -- /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage --start-maximized --restore-last-session'`
+
+With this setup the guest compositor runs the app alone (no Ubuntu desktop
+panel), Chrome keeps its native tab strip and address bar, and each guest
+toplevel (for example DevTools) appears as its own Shell window.
+
+For day-to-day work, write the SSH target once to `.rumahl-dev/vm-ssh`;
+`pnpm dev` then selects the VM adapter automatically, enables host networking
+for WebRTC, and mirrors the VM home. `RUMAHL_VM_SSH` still overrides the file.
+Without a VM the local engine only streams a desktop and cannot run an
+installed upstream browser.
+
+Upstream browsers without a GPU render node start on Xwayland
+(`--ozone-platform=x11`): the guest compositor captures their X11 surfaces
+reliably, while a software-rendered Wayland client can stay black even though
+its window is mapped.
+
 For a Selkies fork, set `SELKIES_SRC=/path/to/selkies` (and `SELKIES_REF` for a
 checkout). The base build uses the upstream bundle toolchain image and the
 Selkies web client build, so it needs network access on first use.

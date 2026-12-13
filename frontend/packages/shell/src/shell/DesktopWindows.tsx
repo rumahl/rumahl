@@ -10,6 +10,7 @@ import { describeRoute, ShellRoutes } from "../routing/routes";
 import { useI18n } from "../i18n";
 import { WindowExitFullscreenIcon } from "../icons";
 import { RouteBoundary } from "../routing/RouteBoundary";
+import { WindowIdContext } from "../routing/window-location";
 import { useShell } from "./ShellContext";
 import { TopbarWindowContext } from "./TopbarActions";
 import { useWorkspace } from "../preferences/Workspace";
@@ -167,14 +168,14 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dispatch, isFullscreen, item.id]);
-  const gesture = useRef<null | { pointer: number; x: number; y: number; rect: typeof rect; resize: boolean; pending: null | { stored: typeof stored; ratio: number; offsetY: number }; element: HTMLElement | null; live: typeof rect; snap: WindowPlacement | null; moved: boolean }>(null);
+  const gesture = useRef<null | { pointer: number; x: number; y: number; rect: typeof rect; resize: boolean; edges?: string; pending: null | { stored: typeof stored; ratio: number; offsetY: number }; element: HTMLElement | null; live: typeof rect; snap: WindowPlacement | null; moved: boolean }>(null);
   const [moving, setMoving] = useState(false);
   const [snap, setSnap] = useState<WindowPlacement | null>(null);
   function focus() {
     if (state.focusedWindowId !== item.id || item.minimized) dispatch({ type: "focus-window", id: item.id });
     if (active !== item.id && item.location) open(item.location);
   }
-  function begin(event: PointerEvent<HTMLElement>, resize: boolean) {
+  function begin(event: PointerEvent<HTMLElement>, resize: boolean, edges?: string) {
     if (!workArea || isLauncher || event.button !== 0 || (!resize && (event.target as HTMLElement).closest("button, input, a, select"))) return;
     if (resize && placement !== "floating") return;
     event.preventDefault(); event.stopPropagation(); focus();
@@ -191,7 +192,7 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
       setMoving(true);
       return;
     }
-    gesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, rect, resize, pending: null, element, live: rect, snap: null, moved: false };
+    gesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, rect, resize, ...(edges ? { edges } : {}), pending: null, element, live: rect, snap: null, moved: false };
     setMoving(true);
   }
   function move(event: PointerEvent) {
@@ -209,7 +210,24 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
       return;
     }
     if (start.resize) {
-      const next = constrain({ ...start.rect, width: start.rect.width + dx, height: start.rect.height + dy }, workArea);
+      let next;
+      if (start.edges) {
+        const minWidth = 320, minHeight = 240;
+        let { x, y, width, height } = start.rect;
+        if (start.edges.includes("e")) width = Math.max(minWidth, start.rect.width + dx);
+        if (start.edges.includes("s")) height = Math.max(minHeight, start.rect.height + dy);
+        if (start.edges.includes("w")) {
+          width = Math.max(minWidth, start.rect.width - dx);
+          x = start.rect.x + start.rect.width - width;
+        }
+        if (start.edges.includes("n")) {
+          height = Math.max(minHeight, start.rect.height - dy);
+          y = start.rect.y + start.rect.height - height;
+        }
+        next = constrain({ x, y, width, height }, workArea);
+      } else {
+        next = constrain({ ...start.rect, width: start.rect.width + dx, height: start.rect.height + dy }, workArea);
+      }
       start.live = next; start.moved = true;
       const element = start.element;
       if (element) { element.style.left = `${next.x}px`; element.style.top = `${next.y}px`; element.style.width = `${next.width}px`; element.style.height = `${next.height}px`; }
@@ -298,11 +316,14 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
       onRestore={isLauncher ? undefined : () => dispatch({ type: "set-window-placement", id: item.id, placement: "floating" })}
       onFullscreen={isLauncher ? undefined : () => dispatch({ type: "set-window-fullscreen", id: item.id, fullscreen: !isFullscreen })}
       onSnap={isLauncher ? undefined : (side) => dispatch({ type: "set-window-placement", id: item.id, placement: side })}
-      fullscreen={isFullscreen} frameless={isFullscreen && !customTopbarFullscreen}
+      fullscreen={isFullscreen} frameless={(isFullscreen && !customTopbarFullscreen) || item.frameless === true}
       maximized={placement !== "floating" || isFullscreen} {...(!isLauncher ? { onTitlePointerDown: (event: PointerEvent<HTMLElement>) => begin(event, false), onTitleKeyDown: (event: KeyboardEvent<HTMLElement>) => keyboard(event, false) } : {})}
       onResizePointerDown={(event) => begin(event, true)} onResizeKeyDown={(event) => keyboard(event, true)}
+      onResizeEdgePointerDown={(edges, event) => begin(event, true, edges)}
       subtitle={item.subtitle} title={item.title} stream={item.streamId !== undefined} variant={variants.windowChrome}>
-      <RouteBoundary location={item.location ?? "/"}><ShellRoutes location={item.location ?? "/"} /></RouteBoundary>
+      <WindowIdContext value={item.id}>
+        <RouteBoundary location={item.location ?? "/"}><ShellRoutes location={item.location ?? "/"} /></RouteBoundary>
+      </WindowIdContext>
     </ProtectedWindow>
     </TopbarWindowContext.Provider>
     </MobileNavSlotContext.Provider>

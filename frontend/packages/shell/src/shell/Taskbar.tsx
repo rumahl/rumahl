@@ -45,7 +45,7 @@ export function Taskbar() {
           const item = windows.find(window => windowBelongsToLink(window, link.to));
           const focused = item ? !item.minimized && state.focusedWindowId === item.id : active === describeRoute(link.to).id;
           return <AppWindowsMenu key={link.to} windows={item ? [item] : []} title={link.label} hoverPreview {...(item?.streamId ? { streamId: item.streamId } : {})}>
-            {(handlers) => <ShellLink className="taskbar__button" to={item?.location ?? link.to} aria-label={link.label} title={link.label}
+            {(handlers) => <ShellLink className="taskbar__button" to={item?.location ?? link.to} aria-label={link.label} data-dock-label={link.label}
               data-open={!!item || undefined} data-focused={focused || undefined}
               onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
               onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
@@ -61,7 +61,7 @@ export function Taskbar() {
       {extraWindows.length > 0 ? <div className="taskbar__windows" aria-label={t("desktop.running")}>
         {extraWindows.map((item) => <AppWindowsMenu key={item.id} windows={[item]} title={item.title} hoverPreview {...(item.streamId ? { streamId: item.streamId } : {})}>
           {(handlers) => <button type="button" className={`taskbar__button taskbar__window${item.minimized ? " is-minimized" : ""}`}
-            aria-label={item.title} title={item.title} aria-pressed={!item.minimized && active === item.id}
+            aria-label={item.title} data-dock-label={item.title} aria-pressed={!item.minimized && active === item.id}
             onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
             onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
             onPointerCancel={handlers.onPointerCancel} onClickCapture={handlers.onClickCapture}

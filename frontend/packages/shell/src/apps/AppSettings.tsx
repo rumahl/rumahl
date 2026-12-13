@@ -12,6 +12,7 @@ import { AppImageEnvironmentView } from "./AppImageEnvironmentView";
 import { AppPermissions } from "./AppPermissions";
 import { AppStorage } from "./AppStorage";
 import { AppNetworkAccess } from "./AppNetworkAccess";
+import { useShellServices } from "./useShellApps";
 import { fetchAppSettings, updateAppSettings, type AppSetting, type AppSettings, type InstalledApp } from "./client";
 
 /**
@@ -31,8 +32,11 @@ export function InstalledAppSettings() {
 }
 
 function AppSettingsBody({ app }: { app: InstalledApp }) {
-  const { live } = useShell();
+  const { live, open } = useShell();
   const { t } = useI18n();
+  const services = useShellServices();
+  const streamingEngine = services.find((service) => service.id === "com.rumahl.streaming");
+  const usesStreamingEngine = app.systemCapabilities?.includes("com.rumahl.streaming.v1") === true;
   const policy = useOsModePolicy();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [failed, setFailed] = useState(false);
@@ -93,6 +97,16 @@ function AppSettingsBody({ app }: { app: InstalledApp }) {
   if (!settings) return <LoadingStatus label={t("appSettings.loading")} />;
   return <main className="app-settings" data-advanced={policy.advancedSettings ? "true" : "false"}>
     <h1>{app.title}</h1>
+    {usesStreamingEngine ? <section className="app-settings__system" aria-labelledby="app-settings-streaming">
+      <h2 id="app-settings-streaming">{t("settings.appStreamingEngine")}</h2>
+      <p>{t("settings.appStreamingEngineHelp")}</p>
+      <p className="app-management__status app-management__status--running">
+        <i aria-hidden="true" />{t("settings.appStreamingEngineInUse")}
+      </p>
+      {streamingEngine ? <button type="button" className="app-settings__save" onClick={() => open(streamingEngine.managePath ?? streamingEngine.path)}>
+        {t("settings.appStreamingEngineOpen")}
+      </button> : null}
+    </section> : null}
     <AppPermissions app={app} />
     <AppNetworkAccess app={app} />
     <section aria-labelledby="app-settings-manifest">

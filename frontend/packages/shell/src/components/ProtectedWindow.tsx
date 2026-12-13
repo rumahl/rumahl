@@ -165,7 +165,17 @@ export function ProtectedWindow({
       aria-haspopup="menu"
       aria-expanded={stateMenu}
       title={stateLabel}
-      onClick={() => setStateMenu((open) => !open)}
+      // Open on the pointer press, before any drag/focus handling or the
+      // outside-press listener can consume the click. Keyboard activation
+      // arrives as a click with detail 0.
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setStateMenu((open) => !open);
+      }}
+      onClick={(event) => {
+        if (event.detail === 0) setStateMenu((open) => !open);
+      }}
       type="button"
     >{stateIcon}</button>
     <MenuDropdown anchor={stateButton} open={stateMenu} align="right" className="window-state-menu">

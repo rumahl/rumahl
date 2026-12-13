@@ -11,6 +11,7 @@ import { describeRoute } from "../routing/routes";
 import { useI18n } from "../i18n";
 import { useShell } from "./ShellContext";
 import { StartMenu } from "./launcher/StartMenu";
+import { AppWindowsMenu } from "./AppWindowsMenu";
 import { useGlassHost } from "../glass-engine/useGlassEngine";
 import { GLASS_MATERIALS, glassColorTint, glassMaterialWithTint } from "@rumahl/ui/glass";
 import { useTheme } from "@rumahl/ui";
@@ -114,29 +115,63 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
         onPointerEnter={() => setHover("start")}
         onClick={() => setLauncher((value) => !value)}><RumahlMark /></button> : null}
       {links.map(link => {
-        const item = windows.find(window => windowBelongsToLink(window, link.to));
-        const focused = item ? !item.minimized && state.focusedWindowId === item.id : active === describeRoute(link.to).id;
-        const running = !!item;
-        return <ShellLink key={link.to} className={`dock-item dock-icon${magnify(link.to)}${running ? " is-running" : ""}${item?.minimized ? " is-minimized" : ""}`}
-          to={item?.location ?? link.to} aria-label={link.label} title={link.label} data-dock-app={link.id}
-          data-open={running || undefined} data-focused={focused || undefined} aria-current={focused ? "page" : undefined}
-          onClick={event => { if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(item); } }}
-          onPointerEnter={() => setHover(link.to)}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}</ShellLink>;
+        const items = windows.filter(window => windowBelongsToLink(window, link.to));
+        const item = items[0];
+        const focusedItem = items.find(window => !window.minimized && state.focusedWindowId === window.id);
+        const target = focusedItem ?? items.find(window => !window.minimized) ?? item;
+        const focused = target ? !target.minimized && state.focusedWindowId === target.id : active === describeRoute(link.to).id;
+        const running = items.length > 0;
+        const streamId = items.find(window => window.streamId)?.streamId;
+        return <AppWindowsMenu key={link.to} windows={items} title={link.label} hoverPreview {...(streamId ? { streamId } : {})}>
+          {(handlers) => <ShellLink className={`dock-item dock-icon${magnify(link.to)}${running ? " is-running" : ""}${items.length > 0 && items.every(window => window.minimized) ? " is-minimized" : ""}`}
+            to={target?.location ?? link.to} aria-label={link.label} {...(running ? {} : { "data-dock-label": link.label })} data-dock-app={link.id}
+            data-open={running || undefined} data-focused={focused || undefined} aria-current={focused ? "page" : undefined}
+            onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
+            onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
+            onPointerCancel={handlers.onPointerCancel} onClickCapture={handlers.onClickCapture}
+            onKeyDown={handlers.onKeyDown}
+            onPointerLeave={handlers.onPointerLeave}
+            onPointerEnter={(event) => { setHover(link.to); handlers.onPointerEnter(event); }}
+            onClick={event => { if (target && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(target); } }}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}{items.length > 1 ? <em className="dock-count" aria-hidden="true">{items.length}</em> : null}</ShellLink>}
+        </AppWindowsMenu>;
       })}
       {mode === "mobile" && windows.length > 0 ? <button type="button" className="dock-item dock-icon phone-recent"
         aria-label={t("switcher.title")} onClick={() => dispatch({ type: "toggle-app-switcher" })}><WindowStackIcon /></button> : null}
       {extraWindows.length > 0 ? <span className="dock-separator" aria-hidden="true" /> : null}
       {extraWindows.length > 0 ? <div className="dock-windows" aria-label={t("desktop.running")}>
-        {extraWindows.map((item) => {
-          const app = appForWindow(item, apps);
-          const appId = app?.id;
-          const systemLink = links.find(link => windowBelongsToLink(item, link.to));
-          const bouncing = appId !== undefined && isLaunching(appId);
-          return <button key={item.id} type="button" aria-label={item.title} title={item.title} data-dock-app={appId}
-            data-open="true" data-focused={!item.minimized && state.focusedWindowId === item.id || undefined} aria-pressed={!item.minimized && state.focusedWindowId === item.id} className={`dock-item dock-icon${magnify(item.id)}${item.minimized ? " is-minimized" : " is-running"}${bouncing ? " is-launching" : ""}`}
-            onPointerEnter={() => setHover(item.id)}
-            onClick={() => activate(item)}><span aria-hidden="true">{app ? <AppIcon app={app} /> : systemLink?.icon ?? <GridIcon />}</span><i className={`dock-dot${item.minimized ? " is-minimized" : ""}`} aria-hidden="true" /></button>;
-        })}
+        {(() => {
+          const groups = new Map<string, typeof extraWindows>();
+          for (const item of extraWindows) {
+            const key = item.id.split("#")[0] ?? item.id;
+            groups.set(key, [...(groups.get(key) ?? []), item]);
+          }
+          return [...groups.entries()].map(([key, items]) => {
+            const first = items[0]!;
+            const app = appForWindow(first, apps);
+            const appId = app?.id;
+            const systemLink = links.find(link => windowBelongsToLink(first, link.to));
+            const focusedItem = items.find((item) => !item.minimized && state.focusedWindowId === item.id);
+            const target = focusedItem ?? items.find((item) => !item.minimized) ?? first;
+            const bouncing = appId !== undefined && isLaunching(appId);
+            const streamId = items.find((item) => item.streamId)?.streamId;
+            return <AppWindowsMenu key={key} windows={items} title={app?.title ?? first.title} hoverPreview {...(streamId ? { streamId } : {})}>
+              {(handlers) => <button type="button" aria-label={app?.title ?? first.title} data-dock-app={appId}
+                data-open="true" data-focused={focusedItem ? true : undefined} aria-pressed={focusedItem ? true : undefined}
+                className={`dock-item dock-icon${magnify(key)}${items.every((item) => item.minimized) ? " is-minimized" : " is-running"}${bouncing ? " is-launching" : ""}`}
+                onContextMenu={handlers.onContextMenu} onPointerDown={handlers.onPointerDown}
+                onPointerMove={handlers.onPointerMove} onPointerUp={handlers.onPointerUp}
+                onPointerCancel={handlers.onPointerCancel} onClickCapture={handlers.onClickCapture}
+                onKeyDown={handlers.onKeyDown}
+                onPointerLeave={handlers.onPointerLeave}
+                onPointerEnter={(event) => { setHover(key); handlers.onPointerEnter(event); }}
+                onClick={() => activate(target)}>
+                <span aria-hidden="true">{app ? <AppIcon app={app}/> : systemLink?.icon ?? <GridIcon/>}</span>
+                <i className={`dock-dot${items.every((item) => item.minimized) ? " is-minimized" : ""}`} aria-hidden="true" />
+                {items.length > 1 ? <em className="dock-count" aria-hidden="true">{items.length}</em> : null}
+              </button>}
+            </AppWindowsMenu>;
+          });
+        })()}
       </div> : null}
     </nav>
     {launcher ? <StartMenu onClose={() => setLauncher(false)} /> : null}

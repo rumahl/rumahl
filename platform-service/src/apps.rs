@@ -654,6 +654,7 @@ impl AppProvider for PersistentApps {
             .map(|stream| StreamProfile {
                 app_entrypoint: stream.app_entrypoint().as_str().to_owned(),
                 app_id: Some(app.identity().app_id().as_str().to_owned()),
+                guest_chrome: app.manifest().runtime().kind() == RuntimeKind::Upstream,
                 width: stream.preferred_size().map(|size| size.width()),
                 height: stream.preferred_size().map(|size| size.height()),
                 frame_rate: stream.preferred_frame_rate(),
@@ -971,10 +972,7 @@ impl AppProvider for PersistentApps {
             })
         });
         let _ = std::fs::remove_dir_all(&staging);
-        let info = match result {
-            Ok(info) => info,
-            Err(error) => return Err(error),
-        };
+        let info = result?;
         Ok(ImportedApp {
             id: info.app_id,
             installation_id: info.installation_id,

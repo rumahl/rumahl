@@ -96,7 +96,9 @@ struct ManagedSession {
     child: Child,
     runtime: PathBuf,
     bridge: Arc<AtomicBool>,
-    /// The session's coTURN process, if the platform runs one.
+    /// The session's coTURN process, if the platform runs one. Kept alive for
+    /// the session; dropping it stops the relay.
+    #[allow(dead_code)]
     turn: SessionTurn,
     /// The guest reported that the app window closed; stop the engine even if
     /// Selkies would otherwise restart the session command.
@@ -241,8 +243,8 @@ impl LocalStreamSupervisor {
                     return Ok(StreamSession {
                         id: id.clone(),
                         title: title.to_owned(),
-                        guest_chrome: self.config.host_display.is_some(),
-                        window_bridge: self.config.host_display.is_some(),
+                        guest_chrome: profile.guest_chrome,
+                        window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
                     });
                 }
                 stale.push(id.clone());
@@ -270,8 +272,8 @@ impl LocalStreamSupervisor {
                 return Ok(StreamSession {
                     id: previous.to_owned(),
                     title: title.to_owned(),
-                    guest_chrome: self.config.host_display.is_some(),
-                    window_bridge: self.config.host_display.is_some(),
+                    guest_chrome: profile.guest_chrome,
+                    window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
                 });
             }
             if let Some(session) = sessions.remove(previous) {
@@ -363,10 +365,10 @@ impl LocalStreamSupervisor {
         if std::env::var("RUMAHL_STREAM_CONCURRENT").map_or(true, |value| value != "0") {
             command.arg("--concurrent-transports=true");
         }
-        if let Ok(mode) = std::env::var("RUMAHL_STREAM_MODE") {
-            if mode == "webrtc" || mode == "websockets" {
-                command.arg("--mode").arg(mode);
-            }
+        if let Ok(mode) = std::env::var("RUMAHL_STREAM_MODE")
+            && (mode == "webrtc" || mode == "websockets")
+        {
+            command.arg("--mode").arg(mode);
         }
         if let Some(turn) = turn.config.as_ref() {
             command
@@ -616,8 +618,8 @@ impl LocalStreamSupervisor {
         Ok(StreamSession {
             id,
             title: title.to_owned(),
-            guest_chrome: self.config.host_display.is_some(),
-            window_bridge: self.config.host_display.is_some(),
+            guest_chrome: profile.guest_chrome,
+            window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
         })
     }
 
@@ -1487,6 +1489,7 @@ while True:
         let profile = StreamProfile {
             app_entrypoint: "demo".into(),
             app_id: Some("com.example.demo".into()),
+            guest_chrome: false,
             downloads_dir: None,
             width: None,
             height: None,
@@ -1543,6 +1546,7 @@ while True:
         let profile = StreamProfile {
             app_entrypoint: "demo".into(),
             app_id: Some("com.example.demo".into()),
+            guest_chrome: false,
             downloads_dir: None,
             width: None,
             height: None,

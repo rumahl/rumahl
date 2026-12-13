@@ -115,11 +115,16 @@
 .window-menu__close {
   display: grid;
   flex: none;
-  width: 36px;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 4px;
   place-items: center;
-  border-radius: 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: inherit;
-  opacity: 0.62;
+  opacity: 0.5;
 }
 
 .window-menu__close:hover,

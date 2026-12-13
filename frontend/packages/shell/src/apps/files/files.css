@@ -2047,20 +2047,42 @@ body.light .files-menu {
   object-fit: contain;
 }
 
+/* The Streaming Engine is a system service without store artwork. */
+.app-icon-stream {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #e4f7ed;
+  background:
+    radial-gradient(120% 120% at 28% 18%, #47996f 0%, #246347 52%, #123a2a 100%);
+}
+
+.app-icon-stream svg {
+  width: 56%;
+  height: 56%;
+}
+
 /* Default app artwork and the shared icon corner radius (50.396 / 200). */
-.app-icon-default {
+.app-icon-default,
+.app-icon-vendor {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
+.app-icon-vendor { padding: 0; box-sizing: border-box; }
 .app-tile__icon:has(> .app-icon-default),
+.app-tile__icon:has(> .app-icon-vendor),
 .desktop-icon__art:has(> .app-icon-default),
-.dock-item:has(.app-icon-default) {
+.desktop-icon__art:has(> .app-icon-vendor),
+.dock-item:has(.app-icon-default),
+.dock-item:has(.app-icon-vendor) {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
-.dock-item:has(.app-icon-default) > span {
+.dock-item:has(.app-icon-default) > span,
+.dock-item:has(.app-icon-vendor) > span {
   position: absolute;
   inset: 0;
   display: grid;
@@ -2074,6 +2096,7 @@ body.light .files-menu {
 .files-tile__app,
 .app-icon-glyph,
 .app-icon-default,
+.app-icon-vendor,
 .settings-nav__app,
 .app-management__icon,
 .app-switcher__icon {

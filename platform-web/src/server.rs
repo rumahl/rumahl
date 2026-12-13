@@ -4605,6 +4605,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::result_large_err)]
     async fn signaling_proxy_targets_the_engine_signaling_path_with_the_server_token() {
         let directory = tempfile::tempdir().unwrap();
         let engine_socket = directory.path().join("engine.sock");

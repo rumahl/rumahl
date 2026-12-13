@@ -8,7 +8,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeF
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { startGateway } from "./gateway.js";
@@ -150,6 +150,18 @@ async function prepareState() {
   runtime = await mkdtemp(join(tmpdir(), "rumahl-dev-"));
   await chmod(runtime, 0o700);
 }
+async function developerVmTarget(state) {
+  const explicit = process.env.RUMAHL_VM_SSH?.trim();
+  if (explicit) return explicit;
+  try {
+    const target = (await readFile(join(state, "vm-ssh"), "utf8")).trim();
+    if (target) return target;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return "";
+}
+
 async function tls() {
   if (Boolean(values.cert) !== Boolean(values.key)) throw new Error("Supply both --cert and --key");
   if (values.cert) {
@@ -325,6 +337,11 @@ try {
   await writeFile(buildFile, JSON.stringify({ shellBuildId: buildId }), { mode: 0o600 });
   const blocklist = join(state, "password-blocklist.txt");
   await writeFile(blocklist, "development-password-must-not-be-used\n", { mode: 0o600 });
+  // A developer VM is opt-in: set RUMAHL_VM_SSH or write the target to
+  // `<state>/vm-ssh`. With a VM the engine runs on the VM's Docker daemon and
+  // the sandboxed vendor browsers start there; without one the local engine
+  // can only stream a desktop.
+  const vmSsh = await developerVmTarget(state);
   edge = await startGateway({ repo, runtime, state, cert, key, port, host: values.host, origin: publicOrigin?.origin, buildId, polling: values.poll });
   env = { ...process.env, RUMAHL_STATE_DIR: join(state, "data"), RUMAHL_PUBLIC_ORIGIN: edge.origin,
     RUMAHL_APP_HOST_SUFFIX: "apps.localhost", RUMAHL_APPS_ROOT: join(state, "data", "apps"),
@@ -345,19 +362,22 @@ try {
     RUMAHL_SYSTEM_TRUST_STORE: join(state, "keys", "system-trust-store.json"),
     RUMAHL_NATIVE_APP_ROOT: join(state, "data", "system-apps"),
     RUMAHL_UPSTREAM_INSTALLER: join(repo, "scripts", "upstream-rootfs.sh"),
-    // The Files "Home" area. Production reads the account home directly; the
-    // dev sync below mirrors the VM's stream home into this directory.
-    RUMAHL_HOME_ROOT: join(state, "data", "stream-home"),
-    RUMAHL_STREAM_ENGINE: process.env.RUMAHL_STREAM_ENGINE || join(state, "streaming-engine", "selkies"),
+    RUMAHL_STREAM_ENGINE: process.env.RUMAHL_STREAM_ENGINE ||
+      (vmSsh ? join(repo, "scripts", "rumahl-vm-engine.sh") : join(state, "streaming-engine", "selkies")),
     RUMAHL_STREAM_RUNTIME_ROOT: join(runtime, "streaming"),
     RUMAHL_STREAM_STATE_ROOT: join(state, "streaming-state"),
     RUMAHL_STREAM_SESSION_COMMAND: process.env.RUMAHL_STREAM_SESSION_COMMAND || join(state, "streaming-engine", "selkies-desktop"),
     RUMAHL_STREAM_WAYLAND: "true",
+    ...(vmSsh ? {
+      RUMAHL_VM_SSH: vmSsh,
+      // WebRTC needs the VM's real interfaces; Docker's bridge hides them.
+      RUMAHL_VM_NETWORK: process.env.RUMAHL_VM_NETWORK || "host"
+    } : {}),
     RUMAHL_FILE_ENCRYPTION: "off",
     RUMAHL_TPM2_EXECUTABLE: "/bin/true",
     RUMAHL_SECRET_KEY_ID: "dev-root",
     RUMAHL_SECRET_KEY_OBJECT: join(runtime, "root.ctx") };
-  if (process.env.RUMAHL_VM_SSH) {
+  if (vmSsh) {
     const homeSync = spawn(join(repo, "scripts", "dev-stream-home-sync.sh"), [], {
       cwd: repo, env, stdio: ["ignore", "inherit", "inherit"]
     });

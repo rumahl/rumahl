@@ -12,7 +12,8 @@ use rumahl_core::{
     ResourceNamespace, ResourceRef, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
     RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind, RuntimeLifecycle, ServiceId,
     ServiceIdentity, StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind,
-    SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone, UnixTimestamp, UserId, UserIdentity,
+    SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone, SystemAppKind, UnixTimestamp, UserId,
+    UserIdentity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -155,6 +156,10 @@ struct WireManifest {
     oidc_client: Option<WireOidcClient>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stream_presentation: Option<WireStreamPresentation>,
+    /// Present in snapshots written before system apps were re-registered on
+    /// boot. Kept so an upgrade can still recover the installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
 }
 
 impl WireManifest {
@@ -213,6 +218,7 @@ impl WireManifest {
             stream_presentation: manifest
                 .stream_presentation()
                 .map(WireStreamPresentation::capture),
+            system: manifest.system_kind().map(|kind| kind.as_str().to_owned()),
         }
     }
 
@@ -306,6 +312,16 @@ impl WireManifest {
                 .map_err(|error| {
                     WireSnapshotError::invalid("manifest stream presentation", error)
                 })?;
+        }
+
+        if let Some(system) = self.system.as_deref() {
+            manifest
+                .declare_system_kind(
+                    SystemAppKind::parse(system).map_err(|error| {
+                        WireSnapshotError::invalid("manifest system kind", error)
+                    })?,
+                )
+                .map_err(|error| WireSnapshotError::invalid("manifest system kind", error))?;
         }
 
         Ok(manifest)
@@ -1163,6 +1179,44 @@ mod stream_presentation_tests {
             "codec": "h264",
         });
         assert!(serde_json::from_value::<WireManifest>(json).is_err());
+    }
+
+    #[test]
+    fn system_kind_survives_manifest_wire_roundtrip() {
+        let mut manifest = container_manifest();
+        manifest
+            .declare_system_kind(SystemAppKind::Service)
+            .unwrap();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored: WireManifest = serde_json::from_slice(&json).unwrap();
+        assert_eq!(restored.into_domain().unwrap(), manifest);
+    }
+
+    #[test]
+    fn legacy_snapshot_with_system_field_still_recovers() {
+        let mut manifest = container_manifest();
+        manifest.declare_system_kind(SystemAppKind::App).unwrap();
+        // Snapshots written by the runtime branch carried `system` while the
+        // merged wire format had no field for it. A strict reader rejected the
+        // whole snapshot and the migration could not run.
+        let legacy = serde_json::json!({
+            "version": 1,
+            "installed_apps": [{
+                "identity": {
+                    "app_id": "com.rumahl.browser",
+                    "installation_id": InstallationId::new().to_string(),
+                    "publisher_id": "com.rumahl",
+                },
+                "manifest": serde_json::to_value(WireManifest::capture(&manifest)).unwrap(),
+            }],
+            "grants": [],
+        });
+        let snapshot: WireSnapshot = serde_json::from_value(legacy).unwrap();
+        let restored = snapshot.into_domain().unwrap();
+        assert_eq!(
+            restored.installed_apps()[0].manifest().system_kind(),
+            Some(SystemAppKind::App)
+        );
     }
 }
 

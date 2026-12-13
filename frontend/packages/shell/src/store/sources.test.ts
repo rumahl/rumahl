@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { fetchStoreDocument, fetchStoreIndex, formatCertificateFingerprint, parseGithubSource, parseStoreIndex, parseStorePackage, storeImageUrl, StoreSourceNotFoundError, UntrustedCertificateError, type StoreSource } from "./sources";
+import { fetchStoreDocument, formatCertificateFingerprint, isLocalDeveloperStore, OFFICIAL_STORE_INDEX_URL, parseStoreIndex, parseStorePackage, storeImageUrl, storeSourceKind, UntrustedCertificateError } from "./sources";
 
-const source: StoreSource = { id: "https://store.example/index.json", kind: "website", name: "Example", url: "https://store.example/index.json", enabled: true };
+const source = { id: "https://store.example/index.json", name: "Example", url: "https://store.example/index.json", enabled: true };
 
 describe("store source protocol", () => {
   test("parses and resolves a store index", () => {
@@ -15,54 +15,131 @@ describe("store source protocol", () => {
     expect(index.apps[0]).toMatchObject({ sourceId: source.id, sourceName: "Example", packageUrl: "https://store.example/notes.package.json" });
   });
 
-  test("parses version history, release lines and search tags", () => {
+  test("parses version history and resolves per-release package URLs", () => {
     const index = parseStoreIndex({
       storeVersion: 1,
       name: "Example Store",
       apps: [{
         id: "com.example.notes", title: "Notes", version: "2.0.0", packageUrl: "packages/2.0.0.json",
-        searchTags: ["Smart Home", "Home", "Smart Home"],
         versionHistory: [
-          {
-            version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json",
-            releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0", line: "2", channel: "stable"
-          },
-          { version: "1.9.4", releaseNotes: "old", packageUrl: "packages/1.9.4.json", line: "1", security: { advisory: "CVE-2026-1", severity: "high" } }
-        ],
-        releaseLines: [
-          { id: "2", label: "2.x", channel: "stable", version: "2.0.0", packageUrl: "packages/2.0.0.json", recommended: true },
-          { id: "1", label: "1.x LTS", channel: "stable", version: "1.9.4", packageUrl: "packages/1.9.4.json", status: "lts" }
+          { version: "2.0.0", releaseNotes: "new", packageUrl: "packages/2.0.0.json", signed: true },
+          { version: "1.0.0", releaseNotes: "old", packageUrl: "packages/1.0.0.json", signed: true },
+          { version: "1.0.0", releaseNotes: "duplicate" },
+          { version: "0.9.0", packageUrl: "http://store.example/unsafe.json" }
         ]
       }]
     }, source);
-    const app = index.apps[0]!;
-    expect(app.searchTags).toEqual(["Smart Home", "Home"]);
-    expect(app.versionHistory).toHaveLength(2);
-    expect(app.versionHistory[0]).toMatchObject({ version: "2.0.0", line: "2", releaseNotesUrl: "https://github.com/example/notes/releases/tag/2.0.0" });
-    expect(app.versionHistory[1]!.security).toEqual({ advisory: "CVE-2026-1", severity: "high" });
-    expect(app.releaseLines).toHaveLength(2);
-    expect(app.releaseLines[1]).toMatchObject({ id: "1", label: "1.x LTS", status: "lts" });
+    expect(index.apps[0]?.versionHistory).toEqual([
+      { version: "2.0.0", releaseNotes: "new", packageUrl: "https://store.example/packages/2.0.0.json", signed: true },
+      { version: "1.0.0", releaseNotes: "old", packageUrl: "https://store.example/packages/1.0.0.json", signed: true },
+      { version: "0.9.0", releaseNotes: "" }
+    ]);
   });
 
-  test("parses affected versions and their advisories", () => {
+  test("parses required apps and capabilities without trusting unbounded text", () => {
     const index = parseStoreIndex({
       storeVersion: 1,
       name: "Example Store",
       apps: [{
-        id: "com.example.notes", title: "Notes", version: "1.1.0", packageUrl: "packages/1.1.0.json",
-        versionHistory: [
-          { version: "1.1.0", releaseNotes: "fixed", packageUrl: "packages/1.1.0.json", security: { advisory: "CVE-2026-1", severity: "high" } },
-          {
-            version: "1.0.0", releaseNotes: "old", packageUrl: "packages/1.0.0.json", vulnerable: true,
-            advisories: [{ id: "CVE-2026-1", severity: "high", summary: "test issue", fixed: "1.1.0", url: "https://example.com/advisory" }]
-          }
+        id: "com.example.browser", title: "Browser", version: "1.0.0", packageUrl: "./browser.package.json",
+        requires: [
+          { appId: "com.rumahl.linux-runtime", role: "runtime" },
+          { capability: "com.rumahl.streaming.v1", role: "service", minVersion: "1.2.0" },
+          { appId: "not an app id", role: "runtime" },
+          "com.rumahl.streaming",
+          { appId: "com.rumahl.linux-runtime", role: "runtime" },
+          { appId: "../escape" },
+          { role: "runtime" }
         ]
       }]
     }, source);
-    const app = index.apps[0]!;
-    const affected = app.versionHistory.find((release) => release.version === "1.0.0")!;
-    expect(affected.vulnerable).toBe(true);
-    expect(affected.advisories).toEqual([{ id: "CVE-2026-1", severity: "high", summary: "test issue", fixed: "1.1.0", url: "https://example.com/advisory" }]);
+    expect(index.apps[0]?.requires).toEqual([
+      { appId: "com.rumahl.linux-runtime", role: "runtime" },
+      { capability: "com.rumahl.streaming.v1", role: "service", minVersion: "1.2.0" },
+      { appId: "com.rumahl.streaming" }
+    ]);
+  });
+
+  test("parses release lines and per-release security metadata", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.notes", title: "Notes", version: "3.2.0", packageUrl: "packages/3.2.0.json",
+        releaseLines: [
+          { id: "3", label: "3", channel: "stable", version: "3.2.0", status: "active", maintained: true, recommended: true, publishedAt: "2026-11-18", packageUrl: "packages/3.2.0.json" },
+          { id: "2", label: "2", channel: "stable", version: "2.9.1", status: "eol", maintained: false, until: "2026-06-01" },
+          { id: "bad with spaces", label: "Bad", version: "1.0.0" }
+        ],
+        versionHistory: [{
+          version: "3.2.0", line: "3", channel: "stable", releaseNotes: "Fixes", publishedAt: "2026-11-18",
+          packageUrl: "packages/3.2.0.json", releaseNotesUrl: "https://example.com/notes/3.2.0",
+          security: { advisory: "GHSA-xxxx", severity: "high", summary: "A fix" },
+          advisories: [{ id: "GHSA-old", severity: "medium", summary: "Old issue", fixed: "3.2.0", url: "https://example.com/advisory" }]
+        }]
+      }]
+    }, source);
+    const entry = index.apps[0];
+    expect(entry?.releaseLines).toEqual([
+      expect.objectContaining({ id: "3", label: "3", channel: "stable", version: "3.2.0", status: "active", maintained: true, recommended: true }),
+      expect.objectContaining({ id: "2", label: "2", channel: "stable", version: "2.9.1", status: "eol", maintained: false, until: "2026-06-01" })
+    ]);
+    expect(entry?.versionHistory[0]).toMatchObject({
+      version: "3.2.0", line: "3", channel: "stable", releaseNotesUrl: "https://example.com/notes/3.2.0",
+      security: { advisory: "GHSA-xxxx", severity: "high", summary: "A fix" },
+      vulnerable: true,
+      advisories: [{ id: "GHSA-old", severity: "medium", summary: "Old issue", fixed: "3.2.0", url: "https://example.com/advisory" }]
+    });
+  });
+
+  test("parses container services and their dependencies", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "app.example.photos", title: "Photos", version: "1.0.0", packageUrl: "packages/photos.json",
+        services: [
+          { id: "app", image: "ghcr.io/example/photos@sha256:abc", dependsOn: ["database", "cache"] },
+          { id: "database", image: "docker.io/library/postgres@sha256:def", kind: "postgresql", shareable: true, minVersion: "16" },
+          { id: "cache", image: "docker.io/valkey/valkey@sha256:ghi", kind: "valkey", shareable: true },
+          { id: "bad id", image: "docker.io/example/bad" }
+        ]
+      }]
+    }, source);
+    expect(index.apps[0]?.services).toEqual([
+      { id: "app", image: "ghcr.io/example/photos@sha256:abc", shareable: false, dependsOn: ["database", "cache"] },
+      { id: "database", image: "docker.io/library/postgres@sha256:def", kind: "postgresql", shareable: true, minVersion: "16" },
+      { id: "cache", image: "docker.io/valkey/valkey@sha256:ghi", kind: "valkey", shareable: true }
+    ]);
+  });
+
+  test("only the official store may show or carry system entries", () => {
+    const index = {
+      storeVersion: 1,
+      name: "Store",
+      apps: [
+        { id: "com.rumahl.streaming", title: "Streaming Engine", version: "1.0.0", packageUrl: "https://store.rumahl.com/streaming.json", system: "service" },
+        { id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.rumahl.com/notes.json" }
+      ]
+    };
+    const official = { id: "https://store.rumahl.com/api/catalog", name: "Official", url: "https://store.rumahl.com/api/catalog", enabled: true };
+    expect(parseStoreIndex(index, official).apps.map((entry) => entry.id)).toEqual(["com.rumahl.streaming", "com.example.notes"]);
+    expect(parseStoreIndex(index, official).apps[0]?.system).toBe("service");
+    const community = { ...official, id: "https://copy.example/catalog", url: "https://copy.example/catalog" };
+    expect(parseStoreIndex(index, community).apps.map((entry) => entry.id)).toEqual(["com.example.notes"]);
+    expect(() => parseStoreIndex({ ...index, apps: [{ ...index.apps[0], system: "daemon" }] }, official)).toThrow();
+  });
+
+  test("allows system entries from the local HTTPS example store in development", () => {
+    const local = { id: "https://127.0.0.1:8787/site/store.json", name: "Local", url: "https://127.0.0.1:8787/site/store.json", enabled: true };
+    const index = {
+      storeVersion: 1,
+      name: "Local Store",
+      apps: [{ id: "com.rumahl.streaming", title: "Streaming Engine", version: "1.0.0", packageUrl: "https://127.0.0.1:8787/site/packages/streaming-engine.package.json", system: "service" }]
+    };
+    expect(isLocalDeveloperStore(local)).toBe(true);
+    expect(isLocalDeveloperStore("https://127.0.0.1:8787/other.json")).toBe(false);
+    expect(parseStoreIndex(index, local).apps[0]?.system).toBe("service");
   });
 
   test("rejects insecure package URLs and duplicate app ids", () => {
@@ -77,6 +154,53 @@ describe("store source protocol", () => {
     expect(parseStorePackage({ packageVersion: 1, files: [{ path: "package.json", content: "e30=" }] })).toHaveLength(1);
     expect(() => parseStorePackage({ packageVersion: 1, files: [{ path: "../package.json", content: "e30=" }] })).toThrow();
     expect(() => parseStorePackage({ packageVersion: 1, files: [{ path: "package.json", content: "not base64!" }] })).toThrow();
+  });
+});
+
+describe("store source kind", () => {
+  test("marks the canonical store host as official", () => {
+    expect(storeSourceKind("https://store.rumahl.com/api/catalog")).toBe("official");
+    expect(storeSourceKind("https://STORE.RUMAHL.COM/index.json")).toBe("official");
+    expect(storeSourceKind("https://store.rumahl.com./index.json")).toBe("official");
+    expect(storeSourceKind(OFFICIAL_STORE_INDEX_URL)).toBe("official");
+  });
+
+  test("treats every other source as a community store", () => {
+    expect(storeSourceKind("https://community.example/index.json")).toBe("community");
+    expect(storeSourceKind("https://store.rumahl.com.evil.example/index.json")).toBe("community");
+    expect(storeSourceKind("https://www.store.rumahl.com/index.json")).toBe("community");
+    expect(storeSourceKind("https://store.rumahl.com:8443/index.json")).toBe("community");
+    expect(storeSourceKind("https://user@store.rumahl.com/index.json")).toBe("community");
+    expect(storeSourceKind(undefined)).toBe("community");
+  });
+});
+
+describe("store discovery metadata", () => {
+  test("parses optional themes and editorial content", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{ id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/notes.package.json" }],
+      themes: [{
+        id: "com.example.paper", title: "Paper", summary: "Warm paper", modes: ["light", "dark"], categories: ["Warm"],
+        iconUrl: "https://store.example/paper.png", screenshots: ["https://store.example/paper-shot.png"], featured: true
+      }],
+      editorial: {
+        featured: ["com.example.notes", "missing.app"],
+        popular: ["com.example.notes"],
+        recent: ["com.example.notes"],
+        feature: { eyebrow: "Your cloud", title: "Make it yours", summary: "Tools for home", cta: "Browse apps", target: "All Apps", appIds: ["com.example.notes"] },
+        collections: [{ id: "home", title: "A better home", summary: "Core apps", category: "Productivity", image: "https://store.example/cover.png" }]
+      }
+    }, source);
+    expect(index.themes[0]).toMatchObject({ sourceId: source.id, sourceName: "Example", title: "Paper", modes: ["light", "dark"], featured: true });
+    expect(index.editorial).toMatchObject({
+      featured: ["com.example.notes"],
+      popular: ["com.example.notes"],
+      recent: ["com.example.notes"]
+    });
+    expect(index.editorial?.feature?.appIds).toEqual(["com.example.notes"]);
+    expect(index.editorial?.collections[0]).toMatchObject({ id: "home", title: "A better home", category: "Productivity", image: "https://store.example/cover.png" });
   });
 });
 
@@ -103,19 +227,90 @@ describe("store metadata", () => {
         id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "notes.package.json",
         category: "Productivity", categories: ["Utilities", "Productivity"],
         rating: 4.76, downloads: 18400, featured: true,
-        permissions: ["Read personal files", "Show notifications"], fullAccess: true,
+        permissions: ["Read personal files", "Show notifications"],
         iconUrl: "./media/tones-icon.png",
         screenshots: ["/media/notes.png", "https://cdn.example/shot.png", "http://store.example/plain.png"]
       }]
     }, source);
     expect(index.apps[0]).toMatchObject({
       categories: ["Productivity", "Utilities"], rating: 4.8, downloads: 18400, featured: true,
-      permissions: ["Read personal files", "Show notifications"], fullAccess: true,
+      permissions: ["Read personal files", "Show notifications"],
       iconUrl: "https://store.example/media/tones-icon.png",
       screenshots: ["https://store.example/media/notes.png"]
     });
     expect(storeImageUrl("https://store.example/media/notes.png"))
       .toBe("/api/v1/shell/store/image?url=https%3A%2F%2Fstore.example%2Fmedia%2Fnotes.png");
+  });
+
+  test("parses browser distribution, provenance and alpha metadata", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.google.chrome",
+        title: "Google Chrome",
+        version: "Alpha 1",
+        packageUrl: "https://dl.google.com/linux/chrome/deb/",
+        developer: "Google LLC",
+        maintainer: "rumahl Community",
+        license: "Proprietary",
+        alpha: true,
+        distribution: {
+          type: "upstream",
+          redistribution: false,
+          source: "https://dl.google.com/linux/chrome/deb/",
+          package: "google-chrome-stable",
+          terms: "https://www.google.com/chrome/terms/"
+        }
+      }]
+    }, source);
+    expect(index.apps[0]).toMatchObject({
+      developer: "Google LLC",
+      maintainer: "rumahl Community",
+      license: "Proprietary",
+      alpha: true,
+      distribution: {
+        type: "upstream",
+        redistribution: false,
+        source: "https://dl.google.com/linux/chrome/deb/",
+        package: "google-chrome-stable",
+        terms: "https://www.google.com/chrome/terms/"
+      }
+    });
+  });
+
+  test("accepts an external listing without a signed package", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.browser",
+        title: "Vendor Browser",
+        version: "1",
+        distribution: {
+          type: "external",
+          redistribution: false,
+          source: "https://vendor.example/download",
+          terms: "https://vendor.example/terms"
+        }
+      }]
+    }, source);
+    expect(index.apps[0]).toMatchObject({
+      packageUrl: "https://vendor.example/download",
+      distribution: { type: "external", redistribution: false }
+    });
+  });
+
+  test("ignores an unknown distribution type without rejecting the app", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [{
+        id: "com.example.notes", title: "Notes", version: "1", packageUrl: "./notes.json",
+        distribution: { type: "mystery", redistribution: true }
+      }]
+    }, source);
+    expect(index.apps[0]?.distribution).toBeUndefined();
   });
 
   test("ignores invalid optional metadata without rejecting the source", () => {
@@ -124,13 +319,13 @@ describe("store metadata", () => {
       name: "Example Store",
       apps: [{
         id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "notes.package.json",
-        rating: 8, downloads: -1, featured: "yes", fullAccess: "yes", categories: ["Valid", 42, ""],
+        rating: 8, downloads: -1, featured: "yes", categories: ["Valid", 42, ""],
         iconUrl: "https://cdn.example/icon.png", screenshots: "not-a-list"
       }]
     }, source);
     expect(index.apps[0]).toMatchObject({
       categories: ["Valid"], rating: null, downloads: null, featured: false,
-      permissions: [], fullAccess: false, iconUrl: null, screenshots: []
+      permissions: [], iconUrl: null, screenshots: []
     });
   });
 });
@@ -143,90 +338,3 @@ describe("store metadata", () => {
    const legacy = parseStoreIndex({ storeVersion: 1, name: "Example", apps: [app] }, source);
    expect(legacy.apps[0]?.description).toBe("");
  });
-
-describe("github store sources", () => {
-  test("derives the raw index URL from repository specs", () => {
-    expect(parseGithubSource("github:example/apps")).toMatchObject({
-      owner: "example", repo: "apps", ref: "main", path: "",
-      indexUrl: "https://raw.githubusercontent.com/example/apps/main/store.json"
-    });
-    expect(parseGithubSource("github:example/apps@dev/catalog")).toMatchObject({
-      owner: "example", repo: "apps", ref: "dev", path: "catalog",
-      indexUrl: "https://raw.githubusercontent.com/example/apps/dev/catalog/store.json"
-    });
-    expect(parseGithubSource("https://github.com/example/apps")).toMatchObject({ ref: "main", path: "" });
-    expect(parseGithubSource("https://github.com/example/apps/tree/v1/catalog")).toMatchObject({
-      ref: "v1", path: "catalog",
-      indexUrl: "https://raw.githubusercontent.com/example/apps/v1/catalog/store.json"
-    });
-  });
-
-  test("rejects other hosts, incomplete specs and path traversal", () => {
-    expect(parseGithubSource("https://gitlab.com/example/apps")).toBeNull();
-    expect(parseGithubSource("github:onlyowner")).toBeNull();
-    expect(parseGithubSource("github:example/apps@dev/../secret")).toBeNull();
-    expect(parseGithubSource("https://store.example/index.json")).toBeNull();
-  });
-
-  test("honours a development raw base override", () => {
-    const globals = globalThis as { __RUMAHL_GITHUB_RAW_BASE__?: unknown };
-    globals.__RUMAHL_GITHUB_RAW_BASE__ = "https://127.0.0.1:8787/github";
-    try {
-      expect(parseGithubSource("github:example/apps")?.indexUrl)
-        .toBe("https://127.0.0.1:8787/github/example/apps/main/store.json");
-    } finally {
-      delete globals.__RUMAHL_GITHUB_RAW_BASE__;
-    }
-  });
-
-  test("fetches a store index through the bridge", async () => {
-    const github: StoreSource = {
-      id: "https://raw.githubusercontent.com/example/apps/main/store.json", kind: "github",
-      name: "example/apps", url: "https://raw.githubusercontent.com/example/apps/main/store.json", enabled: true
-    };
-    const request = (async () => new Response(JSON.stringify({
-      storeVersion: 1, name: "Example", apps: [
-        { id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "packages/notes.json" }
-      ]
-    }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as ShellRequest;
-    const index = await fetchStoreIndex(request, github, new AbortController().signal);
-    expect(index.apps[0]).toMatchObject({
-      sourceId: github.id,
-      packageUrl: "https://raw.githubusercontent.com/example/apps/main/packages/notes.json"
-    });
-  });
-
-  test("falls back to a single app when the repository has no store.json", async () => {
-    const github: StoreSource = {
-      id: "https://raw.githubusercontent.com/example/apps/main/store.json", kind: "github",
-      name: "example/apps", url: "https://raw.githubusercontent.com/example/apps/main/store.json", enabled: true
-    };
-    const urls: string[] = [];
-    const request = (async (url: string) => {
-      urls.push(String(url));
-      if (String(url).includes("manifest.json"))
-        return new Response(JSON.stringify({
-          formatVersion: 1, publisherId: "com.example",
-          app: { appId: "com.example.notes", version: "2.1.0", displayName: "Notes" }
-        }), { status: 200, headers: { "content-type": "application/json" } });
-      return new Response(JSON.stringify({ storeError: "not-found" }), { status: 404, headers: { "content-type": "application/json" } });
-    }) as unknown as ShellRequest;
-    const index = await fetchStoreIndex(request, github, new AbortController().signal);
-    expect(urls[1]).toContain("/api/v1/shell/store/fetch");
-    expect(decodeURIComponent(urls[1] ?? "")).toContain("https://raw.githubusercontent.com/example/apps/main/manifest.json");
-    expect(index.apps).toEqual([expect.objectContaining({
-      id: "com.example.notes", title: "Notes", version: "2.1.0",
-      packageUrl: "https://raw.githubusercontent.com/example/apps/main/store-package.json"
-    })]);
-    await expect(fetchStoreDocument(request, "https://raw.githubusercontent.com/example/apps/missing.json", new AbortController().signal))
-      .rejects.toBeInstanceOf(StoreSourceNotFoundError);
-  });
-
-  test("keeps website sources without a fallback", async () => {
-    const request = (async () => new Response(JSON.stringify({ storeError: "not-found" }), {
-      status: 404, headers: { "content-type": "application/json" }
-    })) as unknown as ShellRequest;
-    await expect(fetchStoreIndex(request, source, new AbortController().signal))
-      .rejects.toBeInstanceOf(StoreSourceNotFoundError);
-  });
-});

@@ -26,6 +26,14 @@ export interface ShellApp {
   service?: boolean;
 }
 
+/** Product names for shared runtime components. Older signed manifests still
+ * carry the previous display name, so the shell presents the current one
+ * without touching the installed manifest. */
+const SYSTEM_APP_TITLES: Readonly<Record<string, string>> = {
+  "com.rumahl.streaming": "rumahl Display Engine",
+  "com.rumahl.linux-runtime": "rumahl Linux Runtime"
+};
+
 /**
  * Single source of truth for the app tiles shown by the desktop, launcher,
  * start menu and app catalogue. Installed apps stay untrusted descriptors
@@ -60,7 +68,7 @@ export function useShellApps(options: { includeDisabled?: boolean } = {}): reado
         .filter((app) => app.system !== "service")
         .filter((app) => !firstPartyApps.some((system) => system.id === app.id)))
         .map((app): ShellApp => ({
-          id: app.id, title: app.title, path: appPath(app.id), launchable: app.launchable, system: false, kind: "app",
+          id: app.id, title: SYSTEM_APP_TITLES[app.id] ?? app.title, path: appPath(app.id), launchable: app.launchable, system: false, kind: "app",
           ...(app.installationId ? { installationId: app.installationId } : {}),
           ...(app.runtime ? { runtime: app.runtime } : {}),
           managePath: `/settings/apps/${encodeURIComponent(app.id)}`
@@ -91,7 +99,7 @@ export function useShellServices(options: { includeDisabled?: boolean } = {}): r
     .filter((app) => app.system === "service"))
     .map((app): ShellApp => ({
       id: app.id,
-      title: app.title,
+      title: SYSTEM_APP_TITLES[app.id] ?? app.title,
       path: appPath(app.id),
       launchable: false,
       system: true,

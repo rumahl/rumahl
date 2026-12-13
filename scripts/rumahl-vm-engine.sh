@@ -194,15 +194,25 @@ upstream_mount=""
 if [[ -n "$upstream_dir" && -d "$upstream_dir" ]]; then
   app_id="$(basename "$(dirname "$upstream_dir")")"
   remote_app="$remote_home/rumahl-vm/upstream/$app_id"
-  "${ssh_base[@]}" "rm -rf $(printf '%q' "$remote_app") && mkdir -p $(printf '%q' "$remote_app")"
-  rsync -a --delete -e "ssh -i $(printf '%q' "$key") -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
-    "$upstream_dir/" "$remote:$remote_app/"
-  "${ssh_base[@]}" "chmod -R a+rX $(printf '%q' "$remote_app")"
+  # The rootfs is hundreds of megabytes. Re-copying it on every launch made a
+  # window take a minute even though the installation had not changed. The
+  # installer rewrites app-run.sh/upstream.json and replaces rootfs on update,
+  # so their mtimes and sizes identify the installed revision.
+  fingerprint="$(cd "$upstream_dir" && stat -c '%n %s %Y' app-run.sh upstream.json rootfs 2>/dev/null | sha256sum | cut -d' ' -f1)"
+  remote_fingerprint="$("${ssh_base[@]}" "cat $(printf '%q' "$remote_app/.rumahl-fingerprint") 2>/dev/null || true")"
+  if [[ -z "$fingerprint" || "$fingerprint" != "$remote_fingerprint" ]]; then
+    "${ssh_base[@]}" "rm -rf $(printf '%q' "$remote_app") && mkdir -p $(printf '%q' "$remote_app")"
+    rsync -a --delete -e "ssh -i $(printf '%q' "$key") -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
+      "$upstream_dir/" "$remote:$remote_app/"
+    "${ssh_base[@]}" "chmod -R a+rX $(printf '%q' "$remote_app") && printf '%s\n' $(printf '%q' "$fingerprint") > $(printf '%q' "$remote_app/.rumahl-fingerprint")"
+  fi
   # Chrome/Edge create their sandbox helper as a root-owned setuid binary.
   # The writable dev copy lets the root init wrapper repair that ownership
   # before dropping to the unprivileged session user.
   upstream_mount="$remote_app:/opt/rumahl-app:rw"
-  session_command="/opt/rumahl-compositor/run.sh -- /opt/rumahl-app/app-run.sh"
+  if [[ -z "${RUMAHL_VM_SESSION_COMMAND:-}" ]]; then
+    session_command="/opt/rumahl-compositor/run.sh -- /opt/rumahl-app/app-run.sh"
+  fi
 fi
 
 container_args=(
@@ -233,6 +243,18 @@ if [[ -n "${remote_state:-}" ]]; then
   fi
 fi
 
+# Only one container may serve an installation. A previous launch whose SSH
+# forward died leaves the container running but its stream socket unreachable;
+# starting another one would duplicate Chrome and keep the old memory/CPU use.
+if [[ -n "${remote_app:-}" ]]; then
+  for container in $("${ssh_base[@]}" "docker ps -aq --filter name=rumahl-s-" 2>/dev/null || true); do
+    mounts="$("${ssh_base[@]}" "docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' '$container'" 2>/dev/null || true)"
+    case " $mounts " in
+      *" $remote_app "*) "${ssh_base[@]}" "docker rm -f '$container' >/dev/null 2>&1 || true" ;;
+    esac
+  done
+fi
+
 "${ssh_base[@]}" "docker rm -f '$name' >/dev/null 2>&1 || true"
 # WebRTC media needs a real interface address: on Docker's bridge the engine
 # would advertise the container's unreachable 172.x address. Host networking
@@ -261,9 +283,9 @@ if [[ "${RUMAHL_VM_TURN:-1}" != "0" && "$entrypoint" == "/usr/local/bin/selkies"
 set -euo pipefail
 turn_ip=""
 if command -v ip >/dev/null 2>&1; then
-  turn_ip="$(ip -4 -o addr show dev tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)"
+  turn_ip="$(ip -4 -o addr show dev tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1 || true)"
   if [[ -z "$turn_ip" ]]; then
-    turn_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)"
+    turn_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)"
   fi
 fi
 if [[ -z "$turn_ip" ]]; then

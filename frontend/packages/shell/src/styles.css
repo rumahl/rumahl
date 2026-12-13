@@ -11,8 +11,10 @@
 @import "./pages/settings.css" layer(presentation);
 @import "./components/controls.css";
 @import "./components/scrollbars.css";
+@import "./components/stream.css";
 @import "./shell/command-palette.css";
 @import "./shell/dock-indicators.css";
+@import "./shell/app-windows-menu.css";
 @import "./shell/glass-surfaces.css";
 @import "./shell/launcher/launcher.css";
 @import "./shell/folders.css";
@@ -1512,4 +1514,30 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Dock labels are shell chrome, not the browser's white native tooltip. */
+.os-dock .dock-item { position: relative; }
+.os-dock .dock-item[data-dock-label]::after {
+  content: attr(data-dock-label);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 60;
+  padding: 5px 10px;
+  border: 1px solid var(--rumahl-ui-color-outline, rgba(255, 255, 255, 0.14));
+  border-radius: 8px;
+  background: var(--rumahl-ui-color-panel-background, #1b1e1d);
+  color: var(--rumahl-ui-color-text-primary, #eef3ef);
+  box-shadow: 0 10px 28px #0007;
+  font: 500 12px/1.2 var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 120ms ease, transform 160ms ease;
+}
+.os-dock .dock-item[data-dock-label]:is(:hover, :focus-visible)::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
