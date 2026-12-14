@@ -437,6 +437,7 @@ function AppFrame({ app }: { app: InstalledApp }) {
   url.hash = `/${params["*"] ?? ""}${query.size ? `?${query}` : ""}`;
   return <>
     <iframe ref={frameRef} className="installed-app-frame" sandbox="allow-scripts" referrerPolicy="no-referrer"
+      onContextMenu={(event) => event.preventDefault()}
       title={app.title} src={url.href} onLoad={() => { if (!loaded.current && live) postReport(live.request, app.id, "launched"); loaded.current = true; }} onError={() => { cancel.current(); setFrame(null); setFailed(true); if (live) postReport(live.request, app.id, "crashed", app.installationId); }} />
     {filePicker
       ? <AppFilePickerDialog

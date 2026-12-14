@@ -279,6 +279,9 @@ impl AuditLog for SqliteAuditLog {
                 i64::try_from(since.as_seconds()).map_err(|_| AuditError::Unavailable)?,
             ));
         }
+        if query.skip_api_activity {
+            sql.push_str(" AND NOT (action = 'activity' AND (target LIKE 'POST /api/%' OR target LIKE 'PUT /api/%' OR target LIKE 'PATCH /api/%' OR target LIKE 'DELETE /api/%'))");
+        }
         sql.push_str(" ORDER BY sequence DESC LIMIT ? OFFSET ?");
         values.push(Box::new(limit_of(query.limit)?));
         values.push(Box::new(
@@ -453,6 +456,41 @@ mod tests {
             })
             .unwrap();
         assert_eq!(crashed.len(), 1);
+    }
+
+    #[test]
+    fn skips_routine_api_activity_when_requested() {
+        let log = SqliteAuditLog::open_in_memory().unwrap();
+        let user = UserId::new();
+        let api = event(AuditActor::User(user), AuditAction::Activity, AuditOutcome::Success)
+            .with_target("POST /api/v1/shell/streams/example/grant")
+            .unwrap();
+        let navigate = event(AuditActor::User(user), AuditAction::Activity, AuditOutcome::Success)
+            .with_target("navigate /activity")
+            .unwrap();
+        let crash = event(AuditActor::App("com.x".to_owned()), AuditAction::AppCrashed, AuditOutcome::Failure)
+            .with_target("com.x")
+            .unwrap();
+        for entry in [api, navigate, crash] {
+            log.record(entry).unwrap();
+        }
+        let visible = log
+            .query_system(&AuditQuery {
+                skip_api_activity: true,
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(visible.len(), 2);
+        assert!(visible.iter().all(|entry| entry.action != AuditAction::Activity
+            || entry.target.as_deref() != Some("POST /api/v1/shell/streams/example/grant")));
+        let all = log
+            .query_system(&AuditQuery {
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(all.len(), 3);
     }
 
     #[test]

@@ -18,6 +18,22 @@
 .shell .desktop-home:has(.desktop-widgets) .desktop-shortcuts {
   margin-inline-end: calc(var(--widget-rail) + 16px);
 }
+/* Overscan the shortcut scrollport by the icon hover/entrance scale and keep
+   the grid content at its original position, so enlarged desktop app icons
+   are not clipped at the top bar or dock. */
+@media (min-width: 641px) {
+  .shell .desktop-shortcuts {
+    box-sizing: border-box;
+    padding: 12px;
+    margin: -12px;
+  }
+  .shell .desktop-home:has(.desktop-widgets) .desktop-shortcuts {
+    margin-inline-end: calc(var(--widget-rail) + 4px);
+  }
+  .shell .desktop-shortcuts > .desktop-grid {
+    inset: 12px;
+  }
+}
 .shell .desktop-widgets {
   position: absolute;
   inset: 60px 16px 12px auto;

@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import { useShellPreferences } from "../preferences/ShellPreferences";
 import { useWorkspace } from "../preferences/Workspace";
 import { useShell } from "./ShellContext";
-import { useTopbarActions } from "./TopbarActions";
+import { useTopbarActions, type TopbarQuickAction } from "./TopbarActions";
 import { useDeviceViewport } from "./device";
 import { useClock } from "./clock";
 import { ControlCenter } from "./ControlCenter";
@@ -18,7 +18,7 @@ import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { AccountMenu } from "./AccountMenu";
 import { WeatherWarnings } from "./WeatherWarnings";
 
-type MenuId = "system" | "account" | "control";
+type MenuId = "system" | "account" | "control" | `app:${string}`;
 
 function ControlSheet({ children, close }: { children: ReactNode; close: () => void }) {
   const { t } = useI18n();
@@ -154,6 +154,17 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   // logo. An app without actions, an installed (iframe) app or no focused
   // window leaves the logo alone in its round island.
   const quickActions = useTopbarActions(phone && (atHome || state.appSwitcherOpen) ? null : state.focusedWindowId);
+  const appMenus = new Map<string, { label: string; actions: TopbarQuickAction[] }>();
+  const directActions = quickActions.filter(action => {
+    if (!action.menu) return true;
+    const group = appMenus.get(action.menu.id) ?? { label: action.menu.label, actions: [] };
+    group.actions.push(action);
+    appMenus.set(action.menu.id, group);
+    return false;
+  });
+  useEffect(() => {
+    setOpenMenu(current => current?.startsWith("app:") ? null : current);
+  }, [state.focusedWindowId]);
   const protection = snapshot.systemStatus.protection === "active" ? t("status.protection.value") : t("status.protection.attention");
   // Live clock after mount; falls back to the snapshot time for the first paint.
   const time = now ?? new Date(snapshot.systemStatus.observedAtUnixMs);
@@ -162,11 +173,50 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
 
   function menu(id: MenuId, label: ReactNode, entries: ReactNode) {
     const expanded = openMenu === id;
+    const appMenu = id.startsWith("app:");
+    const itemsId = `menubar-items-${id}`;
+    const focusItem = (last = false) => requestAnimationFrame(() => {
+      const buttons = document.getElementById(itemsId)?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+      if (buttons?.length) buttons[last ? buttons.length - 1 : 0]?.focus();
+    });
     return <div className="menubar__menu" key={id} ref={(element) => { anchors.current[id] = element; }}>
-      <button className="menubar__item" type="button" aria-haspopup="menu" aria-expanded={expanded}
-        onClick={() => setOpenMenu(expanded ? null : id)}>{label}</button>
-      <MenuDropdown anchor={{ current: anchors.current[id] ?? null }} open={expanded} className="menubar__dropdown">{entries}</MenuDropdown>
+      <button className={id === "system" ? "menubar__item menubar__system-trigger" : "menubar__item"}
+        aria-label={id === "system" ? "rumahl OS" : undefined}
+        type="button" aria-haspopup="menu" aria-expanded={expanded}
+        onKeyDown={event => {
+          if (!appMenu || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+          event.preventDefault();
+          setOpenMenu(id);
+          focusItem(event.key === "ArrowUp");
+        }}
+        onClick={event => {
+          setOpenMenu(expanded ? null : id);
+          if (!expanded && appMenu && event.detail === 0) focusItem();
+        }}>{label}</button>
+      <MenuDropdown anchor={{ current: anchors.current[id] ?? null }} open={expanded}
+        className={appMenu ? "menubar__dropdown menubar__dropdown--app" : "menubar__dropdown"}>
+        {appMenu ? <div id={itemsId} role="presentation" onKeyDown={event => {
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+          if (!buttons.length) return;
+          event.preventDefault();
+          const current = buttons.findIndex(button => button === event.target);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+            (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[next]?.focus();
+        }}>{entries}</div> : entries}
+      </MenuDropdown>
     </div>;
+  }
+
+  function appMenuItems(actions: readonly TopbarQuickAction[]) {
+    return actions.map(action => <button key={action.id} type="button"
+      role={action.selection?.role ?? "menuitem"} aria-checked={action.selection?.checked}
+      disabled={action.disabled} title={action.title} onClick={() => {
+        anchors.current[openMenu ?? ""]?.querySelector("button")?.focus();
+        close();
+        action.onSelect();
+      }}><span className="menubar__action">{action.icon}{action.label}</span></button>);
   }
 
   const controls = <ControlCenter protection={protection} state={snapshot.systemStatus.protection} error={preferences.error}
@@ -179,10 +229,17 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   return <header ref={bar} className={`menubar topbar${autoHide ? " is-auto-hide" : ""}${autoHide && topRevealedNow ? " is-revealed" : ""}`}>
     <div className="topbar__island topbar__island--left" data-quick={quickActions.length > 0 ? "" : undefined}>
       <nav className="menubar__menus" aria-label={t("menubar.label")}>
-        {menu("system", <span className="menubar__brand brand" aria-label="rumahl OS"><RumahlMark /><span className="menubar__wordmark" aria-hidden="true">rumahl</span></span>, <>
+        {menu("system", <RumahlMark aria-hidden="true" />, <>
           <p className="menubar__about">{t("menubar.about")}<small>{snapshot.shellBuildId.slice(0, 8)}</small></p>
           <div className="menubar__separator" role="separator" />
           <button role="menuitem" type="button" onClick={act(() => open("/settings"))}>{t("nav.settings")}</button>
+          {appMenus.size > 0 ? <div className="menubar__compact-app-actions">
+            {[...appMenus].map(([id, group]) => <div key={id} role="group" aria-label={group.label}>
+              <div className="menubar__separator" role="separator" />
+              <p className="menubar__section">{group.label}</p>
+              {appMenuItems(group.actions)}
+            </div>)}
+          </div> : null}
           <div className="menubar__separator" role="separator" />
           <p className="menubar__section">{t("menubar.go")}</p>
           <button role="menuitem" type="button" onClick={act(() => open("/"))}>{t("nav.home")}</button>
@@ -201,7 +258,8 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
           <div className="menubar__separator" role="separator" />
           <button role="menuitem" type="submit" form="rumahl-sign-out" disabled={!featureReady(features["session.signOut"])} title={!featureReady(features["session.signOut"]) ? t("features.demoUnavailable") : undefined}>{t("session.signOut")}</button>
         </>)}
-        {quickActions.map((action) => (
+        {[...appMenus].map(([id, group]) => menu(`app:${id}`, group.label, appMenuItems(group.actions)))}
+        {directActions.map((action) => (
           <button
             key={action.id}
             className="menubar__item menubar__quick"

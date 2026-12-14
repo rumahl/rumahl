@@ -29,6 +29,13 @@ export function App({ snapshot, live, theme, ...routing }: ShellRouterOptions & 
   const [current, setCurrent] = useState(snapshot);
   const [warningsRevision, setWarningsRevision] = useState(0);
   const redirecting = useRef(false);
+  // rumahl OS owns every right-click surface. Custom menus are implemented in
+  // React and still receive the event; only the browser's own menu is blocked.
+  useEffect(() => {
+    const blockBrowserMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("contextmenu", blockBrowserMenu, true);
+    return () => window.removeEventListener("contextmenu", blockBrowserMenu, true);
+  }, []);
   useEffect(() => {
     if (!live) return;
     return watchShellUpdates(snapshot.revision, live, setCurrent, () => {

@@ -266,6 +266,10 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     });
   }
 
+  // Installed apps run in their own frame; suppress the browser context menu
+  // there too. Custom app menus keep working because propagation is untouched.
+  const blockBrowserMenu = (event: Event): void => { event.preventDefault(); };
+  if (embedded) self?.addEventListener("contextmenu", blockBrowserMenu);
   if (typeof window !== "undefined") window.addEventListener("message", onMessage);
   if (embedded) startHandshake();
 
@@ -307,6 +311,7 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     },
     dispose: () => {
       stopHandshake();
+      self?.removeEventListener("contextmenu", blockBrowserMenu);
       if (typeof window !== "undefined") window.removeEventListener("message", onMessage);
       for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(new RumahlBridgeError("disposed", "The bridge was disposed.")); }
       pending.clear();

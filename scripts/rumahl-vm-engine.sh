@@ -15,6 +15,9 @@
 # filesystem, display or credential.
 set -euo pipefail
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+portal_source="$repo_root/guest/compositor/file-portal.py"
+
 remote="${RUMAHL_VM_SSH:-kaimdt@100.123.35.1}"
 key="${RUMAHL_VM_KEY:-$HOME/.ssh/rumahl-vm}"
 image="${RUMAHL_VM_IMAGE:-rumahl/streaming-engine:dev}"
@@ -175,6 +178,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 "${ssh_base[@]}" "mkdir -p '$remote_dir' '$remote_bridge_dir' && chmod 700 '$remote_dir' '$remote_bridge_dir'"
+
+# The dev image's baked file portal may lag behind the compositor sources in
+# this tree. Mount the current portal over it so sub-app icons and file dialogs
+# use the same code as the branch under test.
+portal_mount=""
+if [[ -f "$portal_source" ]]; then
+  scp -q -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$portal_source" "$remote:$remote_dir/file-portal.py"
+  "${ssh_base[@]}" "chmod 644 '$remote_dir/file-portal.py'"
+  portal_mount="$remote_dir/file-portal.py:/opt/rumahl-compositor/file-portal.py:ro"
+fi
 
 # The guest compositor connects as soon as sway starts, so the remote forward
 # must be ready before the container. A cold SSH handshake can take longer than
@@ -382,6 +395,7 @@ create=(
   -e "SELKIES_VIDEO_ON_START=${SELKIES_VIDEO_ON_START:-true}"
   -e "RUMAHL_BRIDGE_SOCKET=$remote_bridge"
   -e "RUMAHL_BRIDGE_TOKEN=${RUMAHL_BRIDGE_TOKEN:-}"
+  -e "RUMAHL_STREAM_FILE_PORTAL=${RUMAHL_STREAM_FILE_PORTAL:-0}"
   -e "RUMAHL_TURN_USER=$turn_user"
   -e "RUMAHL_TURN_PASS=$turn_password"
   -e "RUMAHL_TURN_PORT=$turn_port"
@@ -402,6 +416,9 @@ if [[ -n "$bridge_local" ]]; then
   # The bridge socket lives beside the engine runtime dir (which Selkies
   # empties), so mount its directory explicitly.
   create+=(-v "$remote_bridge_dir:$remote_bridge_dir")
+fi
+if [[ -n "$portal_mount" ]]; then
+  create+=(-v "$portal_mount")
 fi
 create+=(--label "rumahl.engine=$engine_token" --entrypoint "$entrypoint" "$image" "${container_args[@]}")
 

@@ -167,6 +167,11 @@
 .event-monitor__details dd { margin: 0; word-break: break-all; }
 .event-monitor__empty { color: #8a93a8; padding: 20px 0; }
 .event-monitor__pager { display: flex; gap: 10px; margin-top: 14px; }
+.event-monitor__summary { display: block; margin-top: 3px; max-width: 460px; color: #9aa3b8; font-size: 12px; font-weight: 400; line-height: 1.45; }
+.event-monitor__explain { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.045); }
+.event-monitor__explain span { display: block; margin-bottom: 3px; color: #8a93a8; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.event-monitor__explain p { margin: 0; color: #e8ecf6; font-size: 13.5px; line-height: 1.5; }
+.event-monitor__hint { margin: 10px 0 0; color: #7c869c; font-size: 12px; }
 
 /* Sensors */
 .emergency__sensorsMeta { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 16px; color: #8a93a8; font-size: 13px; }
@@ -182,7 +187,10 @@
 
 /* The shell's /activity page reuses the monitor inside a black card. */
 .activity-page { background: #000; color: #f2f4fa; border-radius: 16px; padding: clamp(18px, 3vw, 30px); }
-.activity-page h1 { margin: 0 0 16px; font-size: 20px; }
+.activity-page h1 { margin: 0; font-size: 20px; }
+.activity-page__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.activity-page__task-link { display: inline-flex; align-items: center; padding: 7px 13px; border: 1px solid var(--emg-line); border-radius: 999px; color: #f2f4fa; font-size: 12.5px; font-weight: 600; text-decoration: none; }
+.activity-page__task-link:hover { background: #1a1a1e; }
 
 /* Keyboard command overview (r ?) */
 .keyhelp { position: fixed; inset: 0; z-index: 190; display: grid; place-items: center; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(8px); }

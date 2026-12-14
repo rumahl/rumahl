@@ -37,6 +37,7 @@ import { Button, ButtonLink } from "../components/Button";
 import { RumahlButtonGroup } from "../components/RumahlButtonGroup";
 import { SearchIcon, HomeIcon, SettingsIcon, DesktopIcon, GridIcon, PulseIcon, ShieldIcon, InfoIcon, DocumentIcon, ExternalLinkIcon, PhoneIcon, StoreIcon, PlayIcon, StopIcon, RefreshIcon, UserIcon } from "../icons";
 import { useI18n } from "../i18n";
+import { describeAuditEvent } from "../shell/audit-copy";
 import { ShellLink } from "../routing/ShellLink";
 import { UnavailablePage } from "./UnavailablePage";
 import { useThemeTuning } from "../preferences/theme-tuning";
@@ -193,6 +194,8 @@ function useSystemRows() {
     { to: "/settings/system/device", icon: <DesktopIcon />, title: t("device.title"), subtitle: t("device.help") },
     { to: "/settings/system/version", icon: <InfoIcon />, title: t("settings.system.version"), subtitle: t("settings.system.versionHelp") },
     { to: "/settings/system/about", icon: <InfoIcon />, title: t("settings.system.about"), subtitle: t("settings.system.aboutHelp") },
+    { to: "/app/tasks", icon: <PulseIcon />, title: t("tasks.title"), subtitle: t("settings.tasksHelp") },
+    { to: "/activity", icon: <DocumentIcon />, title: t("nav.activity"), subtitle: t("settings.system.activityHelp") },
     { to: "/settings/system/licenses", icon: <DocumentIcon />, title: t("settings.system.licenses"), subtitle: t("settings.system.licensesHelp") }
   ];
 }
@@ -294,6 +297,7 @@ function AppsSettings() {
   const disabled = useDisabledApps();
   const managed = useShellApps({ includeDisabled: true });
   const apps = managed.filter((app) => app.managePath);
+  const subapps = managed.filter((app) => app.subapp);
   const systemApps = managed.filter((app) => app.system && app.kind === "app");
   return <section className="display-settings">
     <SettingsHeading title={t("settings.apps")} help={t("settings.appsHelp")} back="/settings" />
@@ -306,14 +310,22 @@ function AppsSettings() {
       ? <div className="settings-group settings-nav">
           {apps.map((app) => <NavRow key={app.id} to={app.managePath!} title={app.title}
             subtitle={disabled.includes(app.id) ? t("settings.appDisabled") : t("settings.appManage")}
-            icon={<span className="settings-nav__app" aria-hidden="true"><AppIcon app={app} /></span>} />)}
+            icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>} />)}
         </div>
       : <p className="settings-footnote">{t("settings.appsEmpty")}</p>}
+    {subapps.length ? <>
+      <h3 className="section-title">{t("stream.subapps")}</h3>
+      <div className="settings-group settings-nav">
+        {subapps.map(app => <NavRow key={app.id} to={app.path} title={app.title}
+          subtitle={managed.find(parent => parent.id === app.subapp?.parent)?.title ?? ""}
+          icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>} />)}
+      </div>
+    </> : null}
     {systemApps.length ? <>
       <h3 className="section-title">{t("settings.systemApps")}</h3>
       <div className="settings-group">
         {systemApps.map((app) => <div className="setting" key={app.id}>
-          <span className="settings-nav__app" aria-hidden="true"><AppIcon app={app} /></span>
+          <span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>
           <div className="copy"><strong>{app.title}</strong><p>{disabled.includes(app.id) ? t("settings.appDisabled") : t("settings.appEnabledHelp")}</p></div>
           <div className="visual"><input type="checkbox" role="switch" aria-label={app.title} checked={!disabled.includes(app.id)} onChange={(event) => { const enabled = event.target.checked; setAppEnabled(app.id, enabled); if (!enabled) dispatch({ type: "close-window", id: `app:${app.id}` }); }} /></div>
         </div>)}
@@ -341,6 +353,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   const { live, open, state, dispatch } = useShell();
   const policy = useOsModePolicy();
   const disabled = useDisabledApps();
+  const managedApps = useShellApps({ includeDisabled: true });
   const [ownSettings, setOwnSettings] = useState(false);
   const [runtime, setRuntime] = useState<AppRuntime["state"] | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
@@ -350,7 +363,6 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   const [logsError, setLogsError] = useState(false);
   const [logsRevision, setLogsRevision] = useState(0);
   const [logsOffset, setLogsOffset] = useState(0);
-  const [logsNext, setLogsNext] = useState<number | null>(null);
   const [logsView, setLogsView] = useState<"simple" | "detailed">("simple");
   const [sensors, setSensors] = useState<Sensors | null>(null);
   const [sensorsError, setSensorsError] = useState(false);
@@ -416,14 +428,32 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
     if (!logsOpen || !live || !details) return;
     const controller = new AbortController();
     const load = () => {
-      fetchAudit(live.request, { target: details.id, limit: 20, offset: logsOffset })
-        .then((value) => { if (!controller.signal.aborted) { setLogs(value.events); setLogsNext(value.nextOffset); setLogsError(false); } })
-        .catch(() => { if (!controller.signal.aborted) { setLogs([]); setLogsNext(null); setLogsError(true); } });
+      // App events arrive either from the app itself or from user actions
+      // that target it (runtime restart, install, permissions, ...).
+      const appActor = `app:${details.id}`;
+      void Promise.allSettled([
+        fetchAudit(live.request, { actor: appActor, limit: 200, offset: 0 }),
+        fetchAudit(live.request, { target: details.id, limit: 200, offset: 0 })
+      ]).then((results) => {
+        if (controller.signal.aborted) return;
+        const events = new Map<number, AuditEvent>();
+        let succeeded = false;
+        for (const result of results) {
+          if (result.status !== "fulfilled") continue;
+          succeeded = true;
+          for (const event of result.value.events) events.set(event.sequence, event);
+        }
+        setLogs([...events.values()].sort((left, right) => right.sequence - left.sequence));
+        setLogsError(!succeeded);
+      });
     };
     load();
     const timer = logsOffset === 0 ? window.setInterval(load, 5000) : undefined;
     return () => { controller.abort(); if (timer !== undefined) window.clearInterval(timer); };
   }, [logsOpen, live, details, logsRevision, logsOffset]);
+
+  const pageLogs = logs === null ? null : logs.slice(logsOffset, logsOffset + 20);
+  const hasOlderLogs = logs !== null && logs.length > logsOffset + 20;
 
   useEffect(() => {
     if (!logsOpen) return;
@@ -479,7 +509,6 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
     setLogs(null);
     setLogsError(false);
     setLogsOffset(0);
-    setLogsNext(null);
     setLogsOpen(true);
   }
 
@@ -489,7 +518,7 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
       <SettingsHeading title={app.title} help={t("settings.appManageHelp")} back="/settings/apps" />
       <div className="settings-group">
         <div className="setting app-management__identity">
-          <span className="app-management__icon" aria-hidden="true"><AppIcon app={app} /></span>
+          <span className="app-management__icon" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>
           <div className="copy"><strong>{app.title}</strong><p>{app.id}{details ? ` · ${t("settings.appVersion")} ${details.version}` : ""}</p></div>
           <div className="visual"><Button size="sm" variant="primary" disabled={!app.launchable} onClick={() => open(app.path)}>{t("settings.appOpen")}</Button></div>
         </div>
@@ -640,36 +669,48 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
             <button type="button" className="app-management-modal__close" aria-label={t("settings.appClose")} onClick={() => setLogsOpen(false)}>×</button>
           </header>
           <div className="app-management-modal__body" role="log" aria-live="polite">
-            {logs === null
+            {pageLogs === null
               ? <p className="settings-footnote"><LoadingStatus className="loading-status--inline" label={t("settings.appLogsLoading")} /></p>
-              : logs.length === 0
+              : pageLogs.length === 0
                 ? <p className="settings-footnote">{logsError ? t("settings.appLogsUnavailable") : t("settings.appLogsEmpty")}</p>
-                : logs.map((event) => logsView === "simple"
-                  ? <div className="app-management__log" key={event.sequence}>
-                      <div>
-                        <strong>{event.action.replaceAll("-", " ")}</strong>
-                        <p>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(event.at * 1000))}</p>
+                : pageLogs.map((event) => {
+                  const copy = describeAuditEvent(t, event, managedApps);
+                  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(event.at * 1000));
+                  return logsView === "simple"
+                    ? <div className="app-management__log" key={event.sequence}>
+                        <div className="app-management__log-copy">
+                          <strong>{copy.title}</strong>
+                          {copy.description ? <p className="app-management__log-description">{copy.description}</p> : null}
+                          {copy.advice ? <p className="app-management__log-advice">{copy.advice}</p> : null}
+                          <p>{when}</p>
+                        </div>
+                        <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{t(`recovery.level.${copy.level}`)}</span>
                       </div>
-                      <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{event.outcome}</span>
-                    </div>
-                  : <article className="app-management__log app-management__log--detailed" key={event.sequence}>
-                      <div className="app-management__log-head">
-                        <strong>{event.action.replaceAll("-", " ")}</strong>
-                        <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{event.outcome}</span>
-                      </div>
-                      <dl className="app-management__log-grid">
-                        <div><dt>{t("settings.appLogsTime")}</dt><dd>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(event.at * 1000))}</dd></div>
-                        <div><dt>{t("settings.appLogsActor")}</dt><dd>{event.actor || "—"}</dd></div>
-                        <div><dt>{t("settings.appLogsTarget")}</dt><dd>{event.target ?? "—"}</dd></div>
-                        <div><dt>{t("settings.appLogsSequence")}</dt><dd>{event.sequence}</dd></div>
-                      </dl>
-                    </article>)}
+                    : <article className="app-management__log app-management__log--detailed" key={event.sequence}>
+                        <div className="app-management__log-head">
+                          <strong>{copy.title}</strong>
+                          <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{t(`recovery.level.${copy.level}`)}</span>
+                        </div>
+                        {copy.description ? <div className="app-management__log-explain"><span>{t("recovery.explanation")}</span><p>{copy.description}</p></div> : null}
+                        {copy.advice ? <div className="app-management__log-explain"><span>{t("recovery.advice")}</span><p>{copy.advice}</p></div> : null}
+                        <dl className="app-management__log-grid">
+                          <div><dt>{t("settings.appLogsTime")}</dt><dd>{when}</dd></div>
+                          <div><dt>{t("recovery.col.source")}</dt><dd>{copy.source}</dd></div>
+                          <div><dt>{t("settings.appLogsTarget")}</dt><dd>{copy.target}</dd></div>
+                          {policy.terminal ? <>
+                            <div><dt>{t("settings.appLogsSequence")}</dt><dd>{event.sequence}</dd></div>
+                            <div><dt>{t("settings.appLogsActor")}</dt><dd><code>{event.actor}</code></dd></div>
+                            <div><dt>{t("recovery.technical")}</dt><dd><code>{copy.technical.action}{copy.technical.target ? ` · ${copy.technical.target}` : ""}</code></dd></div>
+                          </> : null}
+                        </dl>
+                      </article>;
+                })}
           </div>
           <footer className="app-management-modal__foot">
             <div className="app-management-modal__pager">
               <Button size="sm" disabled={logsOffset === 0} onClick={() => { setLogs(null); setLogsOffset(Math.max(0, logsOffset - 20)); }}>{t("settings.appLogsNewer")}</Button>
               <span>{t("settings.appLogsPage", { page: Math.floor(logsOffset / 20) + 1 })}</span>
-              <Button size="sm" disabled={logsNext === null} onClick={() => { setLogs(null); setLogsOffset(logsNext!); }}>{t("settings.appLogsOlder")}</Button>
+              <Button size="sm" disabled={!hasOlderLogs} onClick={() => { setLogs(null); setLogsOffset(logsOffset + 20); }}>{t("settings.appLogsOlder")}</Button>
             </div>
             <div className="app-management-modal__actions">
               <Button size="sm" onClick={() => setLogsRevision((value) => value + 1)}>{t("settings.appLogsRefresh")}</Button>

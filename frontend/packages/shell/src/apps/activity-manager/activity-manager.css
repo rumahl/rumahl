@@ -1,0 +1,167 @@
+/* Activity Manager: RUI AppNavLayout + Sidenav, RUI groups/tables/controls.
+   Only app-specific charts and small identity cells are styled here. */
+.shell-window__content:has(> .activity-manager-app) {
+  padding: 0;
+  overflow: hidden;
+}
+.shell-window:has(.activity-manager-app)::before { content: none; }
+
+.activity-manager-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-primary);
+  background: transparent;
+  container: activity-manager / inline-size;
+}
+.activity-manager-layout { flex: 1; min-height: 0; }
+.activity-manager-sidebar.rumahl-sidenav {
+  background: var(--material-sidebar, var(--surface-fill));
+  border-inline-end: 1px solid var(--material-line, var(--surface-edge));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.activity-manager-content { padding: 28px 30px 36px; }
+.activity-manager-content .rumahl-group { margin-bottom: 18px; }
+.activity-manager__page { display: block; }
+
+/* Custom window topbar (same pattern as Files, Editor and Store). */
+.activity-manager-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.activity-manager-topbar > * { pointer-events: auto; }
+.activity-manager-topbar--inline {
+  flex: none;
+  height: 56px;
+  border-bottom: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
+  background: var(--rumahl-ui-color-panel-background);
+  pointer-events: auto;
+}
+.activity-manager-topbar__brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.activity-manager-topbar__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, var(--rumahl-ui-color-accent), #488887));
+  color: var(--rumahl-ui-color-on-accent);
+  box-shadow: var(--control-button-shadow);
+}
+.activity-manager-topbar__mark svg { width: 17px; height: 17px; }
+.activity-manager-topbar__brand strong { overflow: hidden; font-size: 13px; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.activity-manager-topbar__spacer { flex: 1 1 auto; }
+.activity-manager-topbar__meta { overflow: hidden; color: var(--rumahl-ui-color-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+
+.activity-manager__sectionIntro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: -4px 2px 12px;
+}
+.activity-manager__sectionIntro p { margin: 0; color: var(--rumahl-ui-color-text-muted); font-size: 12.5px; line-height: 1.5; }
+.activity-manager__meta { color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
+.activity-manager__error {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 30%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 10%, transparent);
+  color: var(--rumahl-ui-color-danger, #b33a3a);
+  font-size: 13px;
+  font-weight: 600;
+}
+.activity-manager__empty { margin: 0 0 12px; color: var(--rumahl-ui-color-text-muted); font-size: 12.5px; line-height: 1.5; }
+
+.activity-manager__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.activity-manager__metric {
+  display: grid;
+  gap: 7px;
+  padding: 13px 14px;
+  border: var(--group-border);
+  border-radius: var(--group-radius);
+  background: var(--group-background);
+  box-shadow: var(--group-shadow);
+}
+.activity-manager__metricTop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.activity-manager__metricTop span { color: var(--rumahl-ui-color-text-muted); font-size: 12px; font-weight: 600; }
+.activity-manager__metricTop strong { font-size: 20px; font-weight: 680; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.activity-manager__chart { height: 66px; color: var(--rumahl-ui-color-accent); }
+.activity-manager__metric.is-compact .activity-manager__chart { height: 58px; }
+.activity-manager__chartSvg { display: block; width: 100%; height: 100%; overflow: visible; }
+.activity-manager__chartGrid { stroke: currentColor; stroke-opacity: .12; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.activity-manager__chartArea { fill: currentColor; fill-opacity: .14; }
+.activity-manager__chartLine { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.activity-manager__chartEmpty { display: grid; place-items: center; height: 100%; color: var(--rumahl-ui-color-text-muted); }
+.activity-manager__chartAxis { display: flex; justify-content: space-between; color: var(--rumahl-ui-color-text-muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.activity-manager__metric.is-warning .activity-manager__chart,
+.activity-manager__usageCard.is-warning .activity-manager__usagePlot { color: #b57b10; }
+.activity-manager__metric.is-error .activity-manager__chart,
+.activity-manager__usageCard.is-error .activity-manager__usagePlot { color: #c23f3f; }
+.activity-manager__metric.is-warning .activity-manager__metricTop strong,
+.activity-manager__usageCard.is-warning .activity-manager__usageHead strong { color: #b57b10; }
+.activity-manager__metric.is-error .activity-manager__metricTop strong,
+.activity-manager__usageCard.is-error .activity-manager__usageHead strong { color: #c23f3f; }
+.activity-manager__metricHint { color: var(--rumahl-ui-color-text-muted); font-size: 11px; }
+.activity-manager__metric--uptime { align-content: space-between; }
+
+.activity-manager__charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.activity-manager__usageCard {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: var(--group-border);
+  border-radius: var(--group-radius);
+  background: var(--group-background);
+  box-shadow: var(--group-shadow);
+  color: var(--rumahl-ui-color-accent);
+}
+.activity-manager__usageHead { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; color: var(--rumahl-ui-color-text-primary); }
+.activity-manager__usageHead > div:first-child { display: grid; gap: 2px; }
+.activity-manager__usageHead span { color: var(--rumahl-ui-color-text-muted); font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.activity-manager__usageHead strong { font-size: 25px; font-weight: 680; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.activity-manager__usageHead small { color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; }
+.activity-manager__usageStats { display: grid; gap: 3px; color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; text-align: right; }
+.activity-manager__usageStats b { color: var(--rumahl-ui-color-text-primary); font-weight: 620; font-variant-numeric: tabular-nums; }
+.activity-manager__usagePlot { height: 190px; color: inherit; }
+
+.activity-manager__facts.rumahl-group { margin-top: 8px; }
+.activity-manager__problems.rumahl-group { margin-bottom: 0; }
+.activity-manager__problemTitle { display: inline-flex; align-items: center; gap: 8px; }
+.activity-manager__problemDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #7fb2f0; }
+.activity-manager__problemDot.is-warning { background: #d79a2b; }
+.activity-manager__problemDot.is-error { background: #d14a4a; }
+
+.activity-manager__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.activity-manager__identity > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.activity-manager__identity strong { font-weight: 620; overflow-wrap: anywhere; }
+.activity-manager__identity small { color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; }
+.activity-manager__icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
+.activity-manager__icon svg { width: 20px; height: 20px; color: var(--rumahl-ui-color-accent); }
+.activity-manager__icon img.icon { width: 26px; height: 26px; object-fit: contain; }
+.activity-manager__state { display: inline-flex; align-items: center; gap: 6px; color: var(--rumahl-ui-color-text-muted); white-space: nowrap; }
+.activity-manager__state i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, currentColor 40%, transparent); }
+.activity-manager__state.is-active { color: var(--rumahl-ui-color-success, #2f9e68); font-weight: 600; }
+.activity-manager__state.is-active i { background: currentColor; }
+.activity-manager__rowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.activity-manager-content .rumahl-table-wrap { margin-bottom: 4px; }
+
+@container activity-manager (max-width: 760px) {
+  .activity-manager-content { padding: 20px 16px 28px; }
+}
+@container rumahl-group (max-width: 520px) {
+  .activity-manager__problems .rumahl-group__visual { max-width: 40%; }
+}

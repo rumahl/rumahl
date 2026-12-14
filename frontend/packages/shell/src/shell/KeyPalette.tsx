@@ -33,6 +33,7 @@ export function KeyPalette() {
       { id: "recovery.poweroff", title: t("keycmd.recoveryPoweroff"), keywords: "recovery poweroff herunterfahren shutdown test simulieren", feature: "recovery.offline", run: () => { closeKeyPalette(); window.location.assign("/offline?state=poweroff"); } },
       { id: "center", title: t("keycmd.center"), keywords: "center maintenance wartung", feature: "recovery.center", run: () => { closeKeyPalette(); openEmergency(); } },
       { id: "activity", title: t("keycmd.activity"), keywords: "log audit protokoll aktivitaet", feature: "activity", run: () => { closeKeyPalette(); open("/activity"); } },
+      { id: "tasks", title: t("keycmd.tasks"), keywords: "tasks task manager taskmanager prozesse process", run: () => { closeKeyPalette(); open("/app/tasks"); } },
       { id: "home", title: t("keycmd.home"), keywords: "home desktop start", run: () => { closeKeyPalette(); open("/"); } },
       { id: "settings", title: t("keycmd.settings"), keywords: "settings einstellungen", run: () => { closeKeyPalette(); open("/settings"); } },
       { id: "mode.launcher", title: t("keycmd.launcher"), keywords: "mode launcher springboard", run: () => { closeKeyPalette(); setMode("launcher"); } },

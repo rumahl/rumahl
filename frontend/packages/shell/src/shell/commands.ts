@@ -76,6 +76,7 @@ export function useShellCommands(): ShellCommand[] {
   return [
     { id: "open.settings", title: t("command.run.openSettings"), hint: "/settings", keywords: "settings einstellungen preferences personalization", run: () => open("/settings") },
     { id: "open.activity", title: t("command.run.openActivity"), hint: "/activity", keywords: "activity aktivitaet log", disabled: !featureReady(features.activity), run: () => open("/activity") },
+    { id: "open.tasks", title: t("command.run.openTasks"), hint: "/app/tasks", keywords: "tasks task manager taskmanager processes prozesse", run: () => open("/app/tasks") },
     { id: "open.home", title: t("command.run.openHome"), hint: "/", keywords: "home start startseite desktop", run: () => open("/") },
     { id: "theme.dark", title: t("command.run.darkMode"), hint: "dark", keywords: "dark dunkel night nacht", disabled: !supportsDark, run: () => tuning.setMode("dark") },
     { id: "theme.light", title: t("command.run.lightMode"), hint: "light", keywords: "light hell day tag", disabled: !supportsLight, run: () => tuning.setMode("light") },

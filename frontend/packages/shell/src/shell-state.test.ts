@@ -38,6 +38,31 @@ describe("shellReducer open-window", () => {
     expect(state.windows[0]?.frameless).toBe(true);
   });
 
+  test("restores a stale stream companion as its primary app window", () => {
+    const state = shellReducer(initialShellState, {
+      type: "restore-workspace",
+      windows: [{
+        id: "app:com.google.chrome#display3", title: "Google Chrome", subtitle: "",
+        location: "/app/com.google.chrome?display=3", minimized: false, guestWindowId: "w3", frameless: true
+      }]
+    });
+    expect(state.windows).toHaveLength(1);
+    expect(state.windows[0]).toMatchObject({ id: "app:com.google.chrome", location: "/app/com.google.chrome" });
+    expect(state.windows[0]?.guestWindowId).toBeUndefined();
+    expect(state.windows[0]?.frameless).toBeUndefined();
+  });
+
+  test("drops companions when the primary is restored", () => {
+    const state = shellReducer(initialShellState, {
+      type: "restore-workspace",
+      windows: [
+        { id: "app:com.google.chrome", title: "Google Chrome", subtitle: "", location: "/app/com.google.chrome", minimized: false },
+        { id: "app:com.google.chrome#display3", title: "Google Chrome", subtitle: "", location: "/app/com.google.chrome?display=3", minimized: false }
+      ]
+    });
+    expect(state.windows.map(window => window.id)).toEqual(["app:com.google.chrome"]);
+  });
+
   test("a repeated chrome decision leaves the state untouched", () => {
     let state = shellReducer(initialShellState, {
       type: "open-window",

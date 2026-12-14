@@ -191,6 +191,19 @@ pub(crate) fn record_audit(
     let _ = audit.record(event);
 }
 
+/// Endpoints that maintain their own domain audit events or run in the
+/// background (stream grants, launch renewals, runtime controls) must not add
+/// a generic "POST /api/..." activity row every few seconds.
+fn skip_activity_audit(path: &str) -> bool {
+    path == "/api/v1/shell/report"
+        || path == "/api/v1/recovery/restart"
+        || path.starts_with("/api/v1/shell/streams/")
+        || (path.starts_with("/api/v1/shell/apps/")
+            && (path.ends_with("/launch")
+                || path.ends_with("/runtime")
+                || path.ends_with("/subapps")))
+}
+
 /// Records every state-changing API action in the central audit log, so the
 /// activity monitor sees everything the OS does and not only named events.
 /// Best-effort: auditing never changes the response.
@@ -212,7 +225,7 @@ async fn audit_activity(
         None
     };
     let response = next.run(request).await;
-    if mutating && path.starts_with("/api/v1/") {
+    if mutating && path.starts_with("/api/v1/") && !skip_activity_audit(&path) {
         let actor = match token {
             Some(token) => match authenticate(&state, &token).await {
                 Ok(identity) => rumahl_core::AuditActor::User(identity.user_id),
@@ -2544,6 +2557,7 @@ async fn recovery_audit(
             .get("offset")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0),
+        skip_api_activity: true,
         ..Default::default()
     };
     if let Some(value) = query.get("action") {
@@ -3421,25 +3435,40 @@ async fn recovery_restart(
             let session = identity.session_id;
             let audit_id = app_id.clone();
             match tokio::task::spawn_blocking(move || {
-                apps.runtime(
+                match apps.runtime(
                     identity,
                     &app_id,
                     &installation_id,
                     crate::RuntimeAction::Stop,
-                )?;
-                apps.runtime(
-                    ShellIdentity {
-                        user_id: user,
-                        session_id: session,
-                    },
-                    &app_id,
-                    &installation_id,
-                    crate::RuntimeAction::Start,
-                )
+                ) {
+                    Ok(_) => apps
+                        .runtime(
+                            ShellIdentity {
+                                user_id: user,
+                                session_id: session,
+                            },
+                            &app_id,
+                            &installation_id,
+                            crate::RuntimeAction::Start,
+                        )
+                        .map(|runtime| Some(runtime.as_str())),
+                    Err(crate::AppAccessError::Unavailable) => {
+                        // Streamed programs have no container runtime. Ending
+                        // their app session is the restart: the open window
+                        // starts a fresh session on its next launch.
+                        let streamed = apps.stream_app(identity, &app_id, &installation_id)?;
+                        if !streamed {
+                            return Err(crate::AppAccessError::Unavailable);
+                        }
+                        apps.stop_stream(identity, &installation_id)?;
+                        Ok(None)
+                    }
+                    Err(error) => Err(error),
+                }
             })
             .await
             {
-                Ok(Ok(runtime)) => {
+                Ok(Ok(Some(runtime))) => {
                     record_audit(
                         &state,
                         rumahl_core::AuditActor::User(user),
@@ -3450,7 +3479,24 @@ async fn recovery_restart(
                     let mut response = axum::Json(serde_json::json!({
                         "recoveryVersion": 1,
                         "ok": true,
-                        "state": runtime.as_str(),
+                        "state": runtime,
+                    }))
+                    .into_response();
+                    secure_headers(&mut response);
+                    response
+                }
+                Ok(Ok(None)) => {
+                    record_audit(
+                        &state,
+                        rumahl_core::AuditActor::User(user),
+                        rumahl_core::AuditAction::AppRuntimeStopped,
+                        rumahl_core::AuditOutcome::Success,
+                        Some(audit_id.as_str()),
+                    );
+                    let mut response = axum::Json(serde_json::json!({
+                        "recoveryVersion": 1,
+                        "ok": true,
+                        "state": "stopped",
                     }))
                     .into_response();
                     secure_headers(&mut response);

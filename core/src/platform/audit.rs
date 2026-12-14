@@ -47,6 +47,7 @@ pub enum AuditAction {
     HostFileChanged,
     // Health, crashes and self-healing.
     AppCrashed,
+    AppBackgroundError,
     AppUnresponsive,
     ServiceStarted,
     ServiceStopped,
@@ -83,6 +84,7 @@ impl AuditAction {
             Self::AppFileAccess => "app-file-access",
             Self::HostFileChanged => "host-file-changed",
             Self::AppCrashed => "app-crashed",
+            Self::AppBackgroundError => "app-background-error",
             Self::AppUnresponsive => "app-unresponsive",
             Self::ServiceStarted => "service-started",
             Self::ServiceStopped => "service-stopped",
@@ -118,6 +120,7 @@ impl AuditAction {
             "app-file-access" => Self::AppFileAccess,
             "host-file-changed" => Self::HostFileChanged,
             "app-crashed" => Self::AppCrashed,
+            "app-background-error" => Self::AppBackgroundError,
             "app-unresponsive" => Self::AppUnresponsive,
             "service-started" => Self::ServiceStarted,
             "service-stopped" => Self::ServiceStopped,
@@ -278,6 +281,10 @@ pub struct AuditQuery {
     /// Bounded by the adapter; newest first.
     pub limit: usize,
     pub offset: usize,
+    /// Hide routine HTTP API activity. The gateway records every mutation as
+    /// `activity` ("POST /api/..."), which otherwise buries real user events
+    /// and failures in the activity log.
+    pub skip_api_activity: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

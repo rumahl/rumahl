@@ -186,9 +186,10 @@ export function DesktopHome() {
   }
 
   return <main className={`desktop-home${currentFolder ? " is-folder-open" : ""}`} aria-label={t("desktop.label")} onContextMenu={openShortcutsMenu}
+    onPointerDown={begin} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={endPointer}
     onDragOver={(event) => { if (Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault(); }}
     onDrop={(event) => { const dropped = event.dataTransfer?.files; if (!dropped || dropped.length === 0) return; event.preventDefault(); for (const file of Array.from(dropped)) void desktopFiles.upload(file); }}>
-    <div ref={shortcuts} className="desktop-shortcuts" onPointerDown={begin} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={endPointer}
+    <div ref={shortcuts} className="desktop-shortcuts"
       onKeyDown={event => { if (event.key === "Escape") setSelected(new Set()); }}>
       <div className="desktop-grid" role="group" aria-label={t("desktop.shortcuts")}>
         {items.map((item) => item.kind === "folder"
@@ -232,8 +233,8 @@ export function DesktopHome() {
             <span className="desktop-icon__label" data-adaptive-text="" title={item.app!.title}>{item.app!.title}</span>
           </ShellLink>)}
       </div>
-      {marquee}
     </div>
+    {marquee}
     {layout.layout.widgets ? <DesktopWidgets systemStatus={snapshot.systemStatus} /> : null}
     <div className="desktop-wordmark" aria-hidden="true" data-adaptive-text=""><span>rumahl</span><small>{t("desktop.tagline")}</small></div>
     <DesktopContextMenu

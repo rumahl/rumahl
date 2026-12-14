@@ -33,7 +33,6 @@ import { EmergencyShell } from "./EmergencyShell";
 import { KeyPalette } from "./KeyPalette";
 import { installShortcuts, useKeyPaletteOpen } from "./keyboard";
 import { useEmergencyOpen } from "./emergency";
-import { reportActivity } from "../apps/recovery-client";
 import { DesktopWindows } from "./DesktopWindows";
 import { shellSurfaces } from "../apps/shell-surfaces";
 import { InstalledSurfaces } from "./InstalledSurfaces";
@@ -506,7 +505,6 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   const features = useFeatures();
   // Hidden keyboard commands (leader `r`); the emergency chord goes to /recovery.
   useEffect(() => installShortcuts({ recovery: featureReady(features.recovery) }), [features.recovery.state]);
-  // Report shell activity (navigation, mode) into the central audit log.
   // Safari changes its visual viewport when the browser toolbar collapses. Use
   // that height instead of the layout viewport so the dock never sits behind it.
   useEffect(() => {
@@ -529,8 +527,6 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       window.removeEventListener("orientationchange", sync);
     };
   }, []);
-  useEffect(() => { if (live) reportActivity(live.request, `navigate ${path}`); }, [path, live]);
-  useEffect(() => { if (live) reportActivity(live.request, `mode ${mode}`); }, [mode, live]);
   // Mirror the base on <html> so portals (menus, context menus) can style themselves.
   useEffect(() => {
     const root = document.documentElement;

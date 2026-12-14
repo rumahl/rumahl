@@ -7,11 +7,11 @@
 .menubar__menu { position: relative; }
 .menubar__item { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; color: inherit; background: transparent; font-size: 13px; line-height: 1; white-space: nowrap; }
 .menubar__item:hover, .menubar__item[aria-expanded="true"] { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 16%, transparent); }
-.menubar__brand { display: grid; place-items: center; width: 16px; height: 26px; color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
-.menubar__brand svg { width: auto; height: 15px; }
 .menubar__dropdown { position: absolute; top: calc(100% + 5px); left: 0; z-index: 90; min-width: 232px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)) 98%, transparent); box-shadow: 0 18px 50px #0004; backdrop-filter: blur(24px); }
 .menubar__dropdown--right { left: auto; right: 0; }
 .menubar__dropdown button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; color: inherit; background: transparent; font-size: 13px; text-align: left; }
+.menubar__action { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.menubar__app-icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: contain; }
 .menubar__dropdown button:hover:not(:disabled) { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 14%, transparent); }
 .menubar__dropdown button:disabled { opacity: .45; cursor: default; }
 .menubar__dropdown button[role="menuitemradio"][aria-checked="true"]::after { margin-left: 12px; color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); content: "✓"; }
@@ -50,7 +50,7 @@
 .desktop-icon__art.is-system { background: linear-gradient(140deg, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)), #488887); }
 .desktop-icon__art svg { width: 26px; height: 26px; stroke: currentColor; stroke-width: 1.5; }
 .desktop-icon__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; max-height: 2.4em !important; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2 !important; white-space: normal; }
-.desktop-marquee { position: absolute; z-index: 3; border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 70%, transparent); background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 18%, transparent); border-radius: 6px; pointer-events: none; }
+.desktop-marquee { position: fixed; z-index: 5; border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 70%, transparent); background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 18%, transparent); border-radius: 6px; pointer-events: none; }
 .desktop-search { align-self: flex-start; display: flex; align-items: center; gap: 10px; width: min(340px, 100%); padding: 10px 14px; border: 1px solid #ffffff26; border-radius: 12px; color: #dbe8ea; background: #0d1c2299; backdrop-filter: blur(12px); text-align: left; }
 .desktop-search span { flex: 1; }
 .desktop-search svg { stroke: currentColor; stroke-width: 1.7; }
@@ -139,6 +139,7 @@
 .dock-windows i { position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
 .dock-windows .is-minimized { opacity: .6; }
 .start-menu { display: flex; flex-direction: column; width: min(720px, calc(100vw - 32px)); max-height: min(80dvh, 720px); margin: auto auto 100px; padding: 22px 26px 18px; border: 1px solid var(--line); border-radius: 24px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 24px 80px #0005; }
+.start-menu:has(.rumahl-context-menu) { overflow: visible; }
 .start-menu::backdrop { background: #06101880; backdrop-filter: blur(6px); }
 .start-menu > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .start-menu header button { border: 0; border-radius: 50%; width: 40px; height: 40px; font-size: 24px; background: var(--rumahl-ui-color-canvas-background, var(--rumahl-color-canvas-background)); }

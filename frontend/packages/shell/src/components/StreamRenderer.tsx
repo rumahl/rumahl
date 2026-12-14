@@ -1,3 +1,5 @@
+import { hasOsFileDrag, readOsDrag } from "../shell/os-drag";
+import { pinRuntimeSubapp, publishRuntimeSubapps, runtimeSubappPath, SUBAPP_ID, useRuntimeSubapps } from "../apps/runtime-subapps";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTheme } from "@rumahl/ui";
 import { Button } from "@rumahl/ui/components";
@@ -21,8 +23,12 @@ import { useDebugCommand } from "../preferences/debug-command";
 import { useOptionalOsModePolicy } from "../preferences/OsMode";
 import { useWindowLocation } from "../routing/routes";
 import { useWindowId } from "../routing/window-location";
+import { useOptionalWorkspace } from "../preferences/Workspace";
 import { readShellTheme } from "../apps/shell-theme";
 import { applyStreamChrome, applyStreamTheme } from "./stream-theme";
+import { StreamFilePicker } from "./StreamFilePicker";
+import { showToast } from "../shell/toasts";
+import { useRegisterTopbarActions } from "../shell/TopbarActions";
 import { StreamDebug } from "./StreamDebug";
 import { bindStreamDebugShortcut } from "./stream-debug-shortcut";
 import {
@@ -113,7 +119,11 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   onRelaunch?: (() => void) | undefined;
   loadingIcon?: ReactNode;
 }) {
+  const workspace = useOptionalWorkspace();
+  const windowButtonBehavior = workspace?.effective.fullscreenChrome.streamWindowButton ?? "menu";
   const { t } = useI18n();
+  const [filePicker, setFilePicker] = useState<string | null>(null);
+  const closeFilePicker = useCallback(() => setFilePicker(null), []);
   const connectingLabel = runtime === "container"
     ? t("apps.connectingContainer")
     : runtime === "upstream"
@@ -188,7 +198,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   // The guest's reported decoration mode wins for the primary window too: an
   // XWayland toplevel has server-side decorations, and app-only capture never
   // includes them, so hiding the Shell titlebar would leave no controls at all.
-  const primaryGuest = guestWindows.find((guest) => guest.display === display);
+  const primaryGuest = guestWindows.find((guest) => guest.display === display && !guest.dialog);
   const windowChrome = display > 0
     ? shellWindow?.frameless === true
     : guestChrome && primaryGuest?.csd === true;
@@ -205,8 +215,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   const pointerLastRef = useRef<{ screenX: number; screenY: number } | null>(null);
   const dragRef = useRef<{
     windowId: string;
-    screenX: number;
-    screenY: number;
+    guestOffset: { x: number; y: number } | null;
     x: number;
     y: number;
     width: number;
@@ -219,6 +228,30 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const claimKey = `${id}:${display}`;
   const active = claim?.id === claimKey;
+  const guestId = shellWindow?.guestWindowId
+    ?? guestWindows.find((window) => window.display === display && !window.dialog)?.id;
+  const minimized = shellWindow?.minimized === true;
+  const maximized = shellWindow?.placement === "maximized";
+  const windowStateRequests = useRef(Promise.resolve());
+
+  useEffect(() => {
+    if (!active || !windowBridge || !guestId) return;
+    let cancelled = false;
+    let retry: number | undefined;
+    const send = async (attempt = 0) => {
+      const request = requestRef.current;
+      if (cancelled || !request) return;
+      try {
+        await sendStreamWindowAction(request, id, "state", guestId, { minimized, maximized, fullscreen });
+      } catch {
+        if (!cancelled && attempt < 2) {
+          retry = window.setTimeout(() => { void send(attempt + 1); }, 400);
+        }
+      }
+    };
+    windowStateRequests.current = windowStateRequests.current.then(() => send());
+    return () => { cancelled = true; window.clearTimeout(retry); };
+  }, [active, windowBridge, guestId, minimized, maximized, fullscreen, id]);
 
   useEffect(() => {
     if (guestFocusRef.current || !active || !windowBridge) return;
@@ -619,8 +652,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
             frameless
           }
         });
-      } else if (existing.title !== title || existing.frameless !== frameless) {
-        shell.dispatch({ type: "open-window", window: { ...existing, title, frameless } });
+      } else if (existing.title !== title || existing.frameless !== frameless || existing.guestWindowId !== guest.id) {
+        shell.dispatch({ type: "open-window", window: { ...existing, title, frameless, guestWindowId: guest.id } });
       }
     }
   }, [display, guestWindows, shell, shellWindow]);
@@ -700,7 +733,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   // app") are queued by the session and drained here. They never carry a
   // credential; the guest only names an app and an optional route.
   useEffect(() => {
-    if (!active || !hasRequest) return;
+    if (!active || !hasRequest || display !== 0) return;
     let stopped = false;
     const poll = async () => {
       const request = requestRef.current;
@@ -709,6 +742,18 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
         const intents = await fetchStreamIntents(request, id);
         if (stopped) return;
         for (const intent of intents) {
+          if (intent.app === "file-picker" && intent.page && /^[a-f0-9]{32}$/.test(intent.page)) {
+            setFilePicker(intent.page);
+            continue;
+          }
+          if (intent.app === "file-sync") {
+            showToast({
+              id: `stream-files-${id}-${intent.page}`, title: t("stream.filesSyncTitle"),
+              message: t(intent.page === "conflict" ? "stream.filesSyncConflict" : "stream.filesUnavailable", { title }),
+              variant: "warning"
+            });
+            continue;
+          }
           const path = streamIntentPath(intent);
           if (path) shellRef.current?.open(path);
         }
@@ -736,7 +781,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [active, hasRequest, id, onRelaunch]);
+  }, [active, display, hasRequest, id, onRelaunch, t, title]);
 
   // Keep the host frame usable until the guest can draw its own controls.
   useEffect(() => {
@@ -793,8 +838,15 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     const move = (event: PointerEvent) => {
       pointerLastRef.current = { screenX: event.screenX, screenY: event.screenY };
     };
+    // The app frame is a same-origin document: its own context menu would be
+    // the browser's menu, not rumahl OS. The guest app inside the stream still
+    // receives right-clicks as normal input.
+    doc.addEventListener("contextmenu", (event) => event.preventDefault(), true);
     doc.addEventListener("pointerdown", down, true);
     doc.addEventListener("pointermove", move, true);
+    const release = () => { pointerDownRef.current = null; };
+    doc.addEventListener("pointerup", release, true);
+    doc.addEventListener("pointercancel", release, true);
   }, []);
 
   const endDrag = useCallback(() => {
@@ -822,11 +874,47 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     dragRef.current = null;
   }, []);
 
+  const moveDrag = useCallback((dx: number, dy: number) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.needsFloat) {
+      // Only a real gesture restores a maximized or snapped window; a bare
+      // press must not change its placement or floating rect.
+      drag.needsFloat = false;
+      shellRef.current?.dispatch({ type: "set-window-placement", id: drag.windowId, placement: "floating" });
+    }
+    if (drag.edges) {
+      let { x, y, width, height } = drag;
+      if (drag.edges.includes("e")) width = Math.max(320, drag.width + dx);
+      if (drag.edges.includes("s")) height = Math.max(240, drag.height + dy);
+      if (drag.edges.includes("w")) {
+        width = Math.max(320, drag.width - dx);
+        x = drag.x + (drag.width - width);
+      }
+      if (drag.edges.includes("n")) {
+        height = Math.max(240, drag.height - dy);
+        y = drag.y + (drag.height - height);
+      }
+      drag.live = { x, y, width, height };
+      const element = drag.element;
+      if (element) {
+        element.style.left = `${x}px`;
+        element.style.top = `${y}px`;
+        element.style.width = `${width}px`;
+        element.style.height = `${height}px`;
+      }
+      return;
+    }
+    drag.live = { x: drag.x + dx, y: drag.y + dy, width: drag.width, height: drag.height };
+    // Move on the compositor only; the Shell commits the rect on release.
+    drag.element!.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+  }, []);
+
   const startDrag = useCallback((edges?: string) => {
     const shell = shellRef.current;
     const windowId = shellWindowRef.current?.id;
     const down = pointerDownRef.current;
-    if (!shell || !windowId || !down) return;
+    if (!shell || !windowId) return;
     const element = [...document.querySelectorAll<HTMLElement>("[data-window-id]")]
       .find((candidate) => candidate.dataset.windowId === windowId);
     if (!element) return;
@@ -845,8 +933,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     };
     dragRef.current = {
       windowId,
-      screenX: down.screenX,
-      screenY: down.screenY,
+      guestOffset: down ? null : { x: 0, y: 0 },
       x: base.x,
       y: base.y,
       width: base.width,
@@ -857,44 +944,11 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       live: null
     };
     element.closest(".window-position")?.classList.add("is-dragging");
+    if (!down) return;
     const frameWindow = frameRef.current?.contentWindow;
     const frameDoc = frameRef.current?.contentDocument;
     const move = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      if (drag.needsFloat) {
-        // Only a real gesture restores a maximized or snapped window; a bare
-        // press must not change its placement or floating rect.
-        drag.needsFloat = false;
-        shellRef.current?.dispatch({ type: "set-window-placement", id: drag.windowId, placement: "floating" });
-      }
-      const dx = event.screenX - drag.screenX;
-      const dy = event.screenY - drag.screenY;
-      if (drag.edges) {
-        let { x, y, width, height } = drag;
-        if (drag.edges.includes("e")) width = Math.max(320, drag.width + dx);
-        if (drag.edges.includes("s")) height = Math.max(240, drag.height + dy);
-        if (drag.edges.includes("w")) {
-          width = Math.max(320, drag.width - dx);
-          x = drag.x + (drag.width - width);
-        }
-        if (drag.edges.includes("n")) {
-          height = Math.max(240, drag.height - dy);
-          y = drag.y + (drag.height - height);
-        }
-        drag.live = { x, y, width, height };
-        const element = drag.element;
-        if (element) {
-          element.style.left = `${x}px`;
-          element.style.top = `${y}px`;
-          element.style.width = `${width}px`;
-          element.style.height = `${height}px`;
-        }
-        return;
-      }
-      drag.live = { x: drag.x + dx, y: drag.y + dy, width: drag.width, height: drag.height };
-      // Move on the compositor only; the Shell commits the rect on release.
-      drag.element!.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      moveDrag(event.screenX - down.screenX, event.screenY - down.screenY);
     };
     const up = () => endDrag();
     const cleanup = () => {
@@ -915,9 +969,9 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     // gesture instead of waiting for a move event that has already happened.
     const last = pointerLastRef.current;
     if (last && (Math.abs(last.screenX - down.screenX) + Math.abs(last.screenY - down.screenY)) >= 3) {
-      move({ screenX: last.screenX, screenY: last.screenY } as PointerEvent);
+      moveDrag(last.screenX - down.screenX, last.screenY - down.screenY);
     }
-  }, [endDrag]);
+  }, [endDrag, moveDrag]);
 
   // Anchor the native menu over the streamed control. The guest reports a
   // normalized position inside its display; the video is letterboxed and
@@ -946,33 +1000,31 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     let stopped = false;
     const apply = (event: StreamWindowEvent) => {
       if (event.kind === "window_menu" && event.x !== undefined && event.y !== undefined) {
-        // The guest intercepts its own maximize/state control and reports the
-        // normalized position. A browser's native middle control is its
-        // maximize button, so toggle the OS window directly on the first
-        // press. Other guest topbars still get the full state menu here.
-        if (/chrome|chromium|edge|brave/i.test(appId ?? "")) {
-          const shell = shellRef.current;
-          const window = shellWindowRef.current;
-          if (shell && window) {
-            setWindowMenu(null);
-            if (window.fullscreen) {
-              shell.dispatch({ type: "set-window-fullscreen", id: window.id, fullscreen: false });
-              shell.dispatch({ type: "set-window-placement", id: window.id, placement: "floating" });
-            } else {
-              shell.dispatch({
-                type: "set-window-placement",
-                id: window.id,
-                placement: window.placement === "maximized" ? "floating" : "maximized"
-              });
-            }
-            return;
+        const shell = shellRef.current;
+        const window = shellWindowRef.current;
+        if (windowButtonBehavior !== "menu" && shell && window) {
+          setWindowMenu(null);
+          if (windowButtonBehavior === "fullscreen") {
+            shell.dispatch({ type: "set-window-fullscreen", id: window.id, fullscreen: !window.fullscreen });
+          } else {
+            const restore = window.fullscreen || window.placement === "maximized";
+            if (window.fullscreen) shell.dispatch({ type: "set-window-fullscreen", id: window.id, fullscreen: false });
+            shell.dispatch({ type: "set-window-placement", id: window.id, placement: restore ? "floating" : "maximized" });
           }
+          return;
         }
         openWindowMenu(event.x, event.y);
       }
       if (event.kind === "focus_changed") void syncFocusedWindow(event.id);
       if (event.kind === "move_started") startDrag();
-      else if (event.kind === "move_ended") endDrag();
+      else if (event.kind === "move_delta") {
+        const offset = dragRef.current?.guestOffset;
+        if (offset && event.x !== undefined && event.y !== undefined) {
+          offset.x += event.x;
+          offset.y += event.y;
+          moveDrag(offset.x, offset.y);
+        }
+      } else if (event.kind === "move_ended") endDrag();
       else if (event.kind === "resize_started") startDrag(event.edges);
       else if (event.kind === "resize_ended") endDrag();
       else if (event.kind === "minimize") {
@@ -1024,9 +1076,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
         }, 250);
       }
     };
-    // Window and OS state has its own channel: an event stream from the
-    // platform's guest bridge, independent of the video socket. The bridge
-    // queues events while the shell reconnects, so nothing is lost in between.
+    // The guest event stream stays independent of the video connection.
     // The guest bridge numbers outputs from zero; the companion is opened as
     // Selkies display N, so its OS/window channel must ask for guest N - 1.
     // `display` is already the guest output index (the window route stores
@@ -1046,7 +1096,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       source.close();
       endDrag();
     };
-  }, [active, appId, closeOwnWindowIfGuestGone, hasRequest, id, windowBridge, windowChrome, startDrag, endDrag, openWindowMenu, syncFocusedWindow]);
+  }, [active, appId, closeOwnWindowIfGuestGone, display, hasRequest, id, windowBridge, startDrag, endDrag, moveDrag, openWindowMenu, syncFocusedWindow, windowButtonBehavior]);
 
   useEffect(() => {
     const update = () => setDomFullscreen(document.fullscreenElement === surfaceRef.current);
@@ -1131,33 +1181,211 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     };
   }, [active, frameUrl, generation]);
 
+  const { owner: subappOwner, inventory } = useRuntimeSubapps();
+  const subapps = appId ? inventory[appId] ?? [] : [];
+  const search = new URLSearchParams(windowLocation?.split("?")[1]?.split("#")[0]);
+  const subappTarget = search.get("subapp");
+  const subappLaunch = search.get("launch");
+  useEffect(() => {
+    if (!active || !request || !appId || !subappOwner || display !== 0) return;
+    let stopped = false;
+    async function refresh() {
+      try {
+        const response = await request!(`${streamFramePath(id)}subapps`, { cache: "no-store" });
+        if (!response.ok || stopped) return;
+        const value = await response.json() as { apps?: unknown; ready?: boolean };
+        if (!stopped && value.ready) publishRuntimeSubapps(subappOwner!, appId!, value.apps);
+      } catch { /* Keep previously discovered shortcuts when the stream reconnects. */ }
+    }
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 2800);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [active, request, id, appId, subappOwner, display]);
+
+  useEffect(() => {
+    if (!active || !request || display !== 0 || !subappTarget || !SUBAPP_ID.test(subappTarget)) return;
+    const controller = new AbortController();
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    async function launch() {
+      try {
+        const response = await request!(`${streamFramePath(id)}subapps`, {
+          method: "POST", credentials: "same-origin", signal: controller.signal,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app: subappTarget })
+        });
+        if (response.ok || controller.signal.aborted) return;
+      } catch { /* The runtime may still be starting. */ }
+      if (!controller.signal.aborted && ++attempts < 16) timer = setTimeout(() => { void launch(); }, 1100);
+      else if (!controller.signal.aborted) showToast({
+        id: `stream-subapp-${id}`, title: t("stream.subapps"), message: t("stream.subappUnavailable"), variant: "warning"
+      });
+    }
+    void launch();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [active, request, display, id, subappTarget, subappLaunch, t]);
+
+  const shareDrop = useCallback(async (transfer: DataTransfer) => {
+    if (!request) return;
+    const item = readOsDrag(transfer);
+    if (item?.kind !== "file") return;
+    const path = `${streamFramePath(id)}file-picker`;
+    let key: string | undefined;
+    try {
+      const response = await request(`${path}/share`, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ directory: item.directory })
+      });
+      if (!response.ok) throw new Error("unavailable");
+      const result = await response.json() as { request?: unknown };
+      if (typeof result.request !== "string" || !/^[a-f0-9]{32}$/.test(result.request)) throw new Error("invalid");
+      key = result.request;
+      const reply = await request(path, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: key, selection: "open", ids: [item.id] })
+      });
+      if (!reply.ok) throw new Error("unavailable");
+      showToast({ id: `stream-drop-${id}`, title: t("stream.filesSyncTitle"), message: t("stream.dropShared", { title }), variant: "success" });
+    } catch {
+      if (key) void request(path, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: key, selection: "cancel" })
+      }).catch(() => undefined);
+      showToast({ id: `stream-drop-${id}`, title: t("stream.filesSyncTitle"), message: t("stream.filesUnavailable", { title }), variant: "warning" });
+    }
+  }, [id, request, t, title]);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    let document: Document | null = null;
+    const over = (event: DragEvent) => {
+      if (!event.dataTransfer || !hasOsFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      event.dataTransfer.dropEffect = "copy";
+    };
+    const drop = (event: DragEvent) => {
+      if (!event.dataTransfer || !hasOsFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void shareDrop(event.dataTransfer);
+    };
+    const unbind = () => {
+      document?.removeEventListener("dragover", over, true);
+      document?.removeEventListener("drop", drop, true);
+    };
+    const attach = () => {
+      unbind();
+      document = frame.contentDocument;
+      document?.addEventListener("dragover", over, true);
+      document?.addEventListener("drop", drop, true);
+    };
+    frame.addEventListener("load", attach);
+    attach();
+    return () => { frame.removeEventListener("load", attach); unbind(); };
+  }, [frameUrl, generation, shareDrop]);
+
+  async function shareFiles(directory: boolean) {
+    if (!request || filePicker) return;
+    try {
+      const response = await request(`${streamFramePath(id)}file-picker/share`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ directory })
+      });
+      if (!response.ok) throw new Error("unavailable");
+      const result: unknown = await response.json();
+      if (!result || typeof result !== "object" || !("request" in result) ||
+        typeof result.request !== "string" || !/^[a-f0-9]{32}$/.test(result.request)) throw new Error("invalid");
+      setFilePicker(result.request);
+    } catch {
+      showToast({ id: `stream-share-${id}`, title: t("stream.filesSyncTitle"), message: t("stream.filesUnavailable", { title }), variant: "warning" });
+    }
+  }
+
+  const filesMenu = { id: "linux-files", label: t("files.title") };
+  const windowActionsMenu = { id: "linux-window", label: t("menubar.window") };
+  const subappsMenu = { id: "linux-subapps", label: t("stream.subapps") };
+  const desktopMenu = { id: "linux-subapp-desktop", label: t("stream.subappsDesktop") };
+  useRegisterTopbarActions(active && request ? [
+    { id: "share-files", label: t("stream.shareFiles"), menu: filesMenu, disabled: !!filePicker, onSelect: () => void shareFiles(false) },
+    { id: "share-folder", label: t("stream.shareFolder"), menu: filesMenu, disabled: !!filePicker, onSelect: () => void shareFiles(true) },
+    { id: "fullscreen", menu: windowActionsMenu, label: t(shellWindow?.fullscreen ? "window.exitFullscreen" : "window.menuFullscreen"),
+      disabled: !shellWindow, onSelect: () => {
+        if (shellWindow) shell?.dispatch({ type: "set-window-fullscreen", id: shellWindow.id, fullscreen: !shellWindow.fullscreen });
+      } },
+    { id: "maximize", menu: windowActionsMenu, label: t(shellWindow?.placement === "maximized" ? "window.menuRestore" : "window.menuMaximize"),
+      disabled: !shellWindow || shellWindow.fullscreen === true, onSelect: () => {
+        if (shellWindow) shell?.dispatch({ type: "set-window-placement", id: shellWindow.id, placement: shellWindow.placement === "maximized" ? "floating" : "maximized" });
+      } },
+    { id: "minimize", menu: windowActionsMenu, label: t("window.minimize", { title }),
+      disabled: !shellWindow, onSelect: () => {
+        if (!shellWindow || !shell) return;
+        shell.dispatch({ type: "toggle-minimize", id: shellWindow.id });
+        shell.open("/");
+      } },
+    { id: "reconnect", menu: windowActionsMenu, label: t("stream.reconnect"), onSelect: reconnect },
+    ...subapps.flatMap(child => appId && subappOwner ? [
+      { id: `open-${child.id}`, menu: subappsMenu, label: child.title,
+        ...(child.icon ? {
+          iconKey: `${child.icon.length}:${child.icon.slice(0, 24)}:${child.icon.slice(-24)}`,
+          icon: <img className="menubar__app-icon" src={`data:image/png;base64,${child.icon}`} alt="" aria-hidden="true" />
+        } : {}),
+        onSelect: () => {
+          shell?.open(`${runtimeSubappPath(appId, child.id)}&launch=${Date.now()}`);
+        } },
+      { id: `pin-${child.id}`, menu: desktopMenu, label: child.title,
+        ...(child.icon ? {
+          iconKey: `${child.icon.length}:${child.icon.slice(0, 24)}:${child.icon.slice(-24)}`,
+          icon: <img className="menubar__app-icon" src={`data:image/png;base64,${child.icon}`} alt="" aria-hidden="true" />
+        } : {}),
+        selection: { role: "menuitemcheckbox" as const, checked: child.pinned },
+        onSelect: () => pinRuntimeSubapp(subappOwner, appId, child.id, !child.pinned) }
+    ] : [])
+  ] : null);
+
+  // The host picker stays mounted while the stream video reconnects.
+  const picker = filePicker && request && active ? <StreamFilePicker key={filePicker} request={request}
+    streamId={id} pickerId={filePicker} application={title} onClose={closeFilePicker} /> : null;
+
   if (!active) {
-    return <StreamState icon={<WindowStackIcon />} title={t("stream.alreadyOpen")} body={t("stream.alreadyOpenHelp")}>
+    return <StreamState icon={<WindowStackIcon />} title={t("stream.alreadyOpen", { title })} body={t("stream.alreadyOpenHelp", { title })}>
       <Button variant="secondary" onClick={() => setClaimRetry((value) => value + 1)}>{t("stream.retry")}</Button>
       {onRelaunch ? <Button variant="primary" onClick={onRelaunch}>{t("stream.restartApp")}</Button> : null}
     </StreamState>;
   }
 
   if (!request) {
-    return <StreamState icon={<WarningTriangleIcon />} title={t("stream.unavailableTitle")} body={t("stream.unavailable")} />;
+    return <StreamState icon={<WarningTriangleIcon />} title={t("stream.unavailableTitle", { title })} body={t("stream.unavailable")} />;
   }
 
   if (!frameUrl) {
     if (connection === "lost") {
-      return <StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle")} body={t("stream.lostHelp")}>
+      return <>{picker}<StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle", { title })} body={t("stream.lostHelp", { title })}>
         <Button variant="primary" onClick={reconnect}>{t("stream.reconnect")}</Button>
-      </StreamState>;
+      </StreamState></>;
     }
-    return <StreamLoading title={title} icon={loadingIcon} label={connectingLabel} detail={connectingDetail} />;
+    return <>{picker}<StreamLoading title={title} icon={loadingIcon} label={connectingLabel} detail={connectingDetail} /></>;
   }
 
-  return <div className={fullscreen ? "stream-surface is-fullscreen" : "stream-surface"} ref={surfaceRef}>
+  return <>{picker}<div className={fullscreen ? "stream-surface is-fullscreen" : "stream-surface"} ref={surfaceRef}
+    onDragOver={event => {
+      if (hasOsFileDrag(event.dataTransfer)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }
+    }}
+    onDrop={event => {
+      if (!hasOsFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void shareDrop(event.dataTransfer);
+    }}>
     <iframe
       key={`${id}:${generation}`}
       allow="autoplay; fullscreen; pointer-lock; focus-without-user-activation"
       allowFullScreen
       className="stream-frame"
       onLoad={() => { setConnection("connecting"); applyTheme(); attachPointer(); }}
+      onContextMenu={(event) => event.preventDefault()}
       ref={frameRef}
       referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-same-origin allow-downloads allow-pointer-lock"
@@ -1167,7 +1395,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
 
     {!framePainted ? <div className="stream-veil">
       {connection === "lost" || firstFrameTimedOut
-        ? <StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle")} body={t("stream.lostHelp")}>
+        ? <StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle", { title })} body={t("stream.lostHelp", { title })}>
             <Button onClick={onRelaunch ?? reconnect}>{t(onRelaunch ? "apps.retry" : "stream.reconnect")}</Button>
           </StreamState>
         : <StreamLoading title={title} icon={loadingIcon} label={connectingLabel} detail={connectingDetail} />}
@@ -1180,8 +1408,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     {connection === "lost" && framePainted ? <div className="stream-connection stream-connection--lost" role="alert">
       <span className="stream-connection__icon" aria-hidden="true"><WarningTriangleIcon /></span>
       <div className="stream-connection__copy">
-        <strong>{t("stream.lostTitle")}</strong>
-        <span>{t("stream.lostHelpShort")}</span>
+        <strong>{t("stream.lostTitle", { title })}</strong>
+        <span>{t("stream.lostHelpShort", { title })}</span>
       </div>
       <Button size="sm" variant="primary" onClick={reconnect}>{t("stream.reconnect")}</Button>
     </div> : connectionNotice ? <div
@@ -1200,7 +1428,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       </div>
     </div> : null}
 
-    {windowMenu && shellWindow ? (() => {
+    {windowButtonBehavior === "menu" && windowMenu && shellWindow ? (() => {
       const dispatch = (action: "restore" | "maximize" | "fullscreen" | "exit-fullscreen") => {
         const shell = shellRef.current;
         if (!shell) return;
@@ -1230,7 +1458,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
         </>}
       </div>;
     })() : null}
-  </div>;
+  </div></>;
 }
 
 export function StreamLoading({ title, icon, label, detail }: { title: string; icon?: ReactNode; label: string; detail?: string | undefined }) {

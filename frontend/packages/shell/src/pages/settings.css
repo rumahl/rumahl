@@ -611,9 +611,15 @@
   border-bottom: 1px solid var(--divider);
 }
 .app-management__log:last-child { border-bottom: 0; }
-.app-management__log strong { font-size: 12.5px; font-weight: 650; text-transform: capitalize; }
+.app-management__log strong { font-size: 12.5px; font-weight: 650; }
 .app-management__log p { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .app-management__log--detailed { display: block; }
+.app-management__log-copy { min-width: 0; }
+.app-management__log-description { color: var(--ink) !important; font-size: 12.5px !important; line-height: 1.5 !important; }
+.app-management__log-advice { color: var(--accent) !important; font-size: 12px !important; line-height: 1.5 !important; }
+.app-management__log-explain { margin-top: 9px; padding: 9px 11px; border-radius: 10px; background: color-mix(in srgb, currentColor 4%, transparent); }
+.app-management__log-explain span { display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.app-management__log-explain p { margin: 0; color: var(--ink); font-size: 12.5px; line-height: 1.5; }
 .app-management__log-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .app-management__log-grid {
   display: grid;

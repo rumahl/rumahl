@@ -16,7 +16,7 @@ export function useGridSelection() {
   }
 
   function begin(event: PointerEvent<HTMLElement>) {
-    if (event.button !== 0 || (event.target as Element).closest("[data-grid-id], button, input")) return;
+    if (event.button !== 0 || (event.target as Element).closest("[data-grid-id], button, input, select, textarea, a, .desktop-widgets")) return;
     const base = event.metaKey || event.ctrlKey || event.shiftKey ? selected : new Set<string>();
     setSelected(base);
     if (event.pointerType === "touch") return;
@@ -27,11 +27,13 @@ export function useGridSelection() {
     const origin = start.current;
     if (!origin || origin.pointer !== event.pointerId) return;
     const host = event.currentTarget;
-    const box = host.getBoundingClientRect();
+    // Keep the marquee in viewport coordinates: it lives in the desktop layer,
+    // behind all windows and beneath the top bar and dock, and is not clipped
+    // by the shortcut scrollport.
     const x = Math.min(origin.x, event.clientX), y = Math.min(origin.y, event.clientY);
     const width = Math.abs(event.clientX - origin.x), height = Math.abs(event.clientY - origin.y);
     if (!rect && width + height < 6) return;
-    setRect({ x: x - box.left + host.scrollLeft, y: y - box.top + host.scrollTop, width, height });
+    setRect({ x, y, width, height });
     const next = new Set(origin.base);
     for (const tile of host.querySelectorAll<HTMLElement>("[data-grid-id]")) {
       const area = tile.getBoundingClientRect();

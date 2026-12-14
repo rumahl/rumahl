@@ -54,7 +54,7 @@ export function AppFilePickerDialog({ app, request, onDone }: {
 
   return <ExplorerDialog mode="grant" busy={busy} onClose={() => onDone(null)}
     title={t(request.access === "read" ? "filesBridge.pickRead" : "filesBridge.pickWrite")}
-    application={app.title} description={t("filesBridge.pickHelp", { title: app.title })}
+    application={app.title} description={t(request.access === "read" ? "filesBridge.pickReadHelp" : "filesBridge.pickWriteHelp", { title: app.title })}
     disabled={needsPassword && !password} onGrant={items => void grant(items)}
     error={grantError ? t("filesBridge.grantFailed") : undefined}>
     <fieldset className="files-picker__validity">

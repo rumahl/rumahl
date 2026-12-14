@@ -1,0 +1,61 @@
+.shell {
+  --app-icon-tile: #e4e4e4;
+  --app-icon-tile-ink: #262626;
+  --app-icon-tile-detail: #adadad;
+  --app-icon-tone-lightness: 32%;
+}
+
+.shell[data-scheme="dark"] {
+  --app-icon-tile: #393939;
+  --app-icon-tile-ink: #ededed;
+  --app-icon-tile-detail: #595959;
+  --app-icon-tone-lightness: 76%;
+}
+
+:is([data-app-icon], [data-app-accent])[data-hue] {
+  --app-icon-tone: hsl(var(--app-hue) 66% var(--app-icon-tone-lightness));
+}
+
+[data-app-icon],
+.store-app-list-card {
+  --app-icon-tint: color-mix(
+    in srgb,
+    var(--app-icon-tone, var(--app-icon-fallback-tone)) 11%,
+    var(--store-surface, var(--rumahl-ui-color-surface-strong, var(--rumahl-ui-color-panel-background)))
+  );
+}
+
+.store-app-list-card { --app-icon-fallback-tone: var(--tone); }
+
+img.app-icon-image[data-fit="contain"]:where(:not(.app-icon-folder__art, .app-icon-pets)) {
+  box-sizing: border-box;
+  object-fit: contain;
+  padding: 18%;
+}
+
+:is(.desktop-icon__art, .dock-item, .app-tile__icon, .launcher-row__art, .launcher-card__art) img.app-icon-image {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+
+.store-art,
+.store-requirement-card__logo,
+.store-service-card__logo,
+.settings-nav__app,
+.app-management__icon,
+.app-icon-glyph.app-icon-initial {
+  background: var(--app-icon-tint, var(--app-icon-tile));
+  color: var(--app-icon-tile-ink);
+  text-shadow: none;
+  box-shadow: none;
+}
+
+:is(.settings-nav__app, .app-management__icon) > :is(.app-icon-glyph, .app-icon-stream) {
+  --glyph-dark: var(--app-icon-tile-detail);
+  --document-icon-foreground: var(--app-icon-tile-ink);
+  background: transparent;
+  color: inherit;
+  text-shadow: none;
+  box-shadow: none;
+}

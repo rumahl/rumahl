@@ -4,6 +4,7 @@ import { appPath } from "../routing/paths";
 import { useAppCatalog } from "./AppCatalog";
 import { firstPartyApps } from "./registry";
 import { useDisabledApps } from "../preferences/disabled-apps";
+import { runtimeSubappPath, useRuntimeSubapps } from "./runtime-subapps";
 
 export interface ShellApp {
   id: string;
@@ -24,6 +25,8 @@ export interface ShellApp {
   settingsPath?: string;
   /** System service (hidden from the app grid, listed in Settings). */
   service?: boolean;
+  desktopHidden?: boolean;
+  subapp?: { parent: string; id: string };
 }
 
 /** Product names for shared runtime components. Older signed manifests still
@@ -54,6 +57,7 @@ export function useShellApps(options: { includeDisabled?: boolean } = {}): reado
   const { t } = useI18n();
   const catalog = useAppCatalog();
   const disabled = useDisabledApps();
+  const { inventory } = useRuntimeSubapps();
   // Until the authorized catalog is fetched, render the server snapshot's apps
   // so the desktop/launcher are complete on the first paint.
   const installed = catalog.status === "ready" ? catalog.apps : catalog.preview;
@@ -74,16 +78,25 @@ export function useShellApps(options: { includeDisabled?: boolean } = {}): reado
           managePath: `/settings/apps/${encodeURIComponent(app.id)}`
         }))
     ].filter((app) => options.includeDisabled || !disabled.includes(app.id));
+    for (const [parent, children] of Object.entries(inventory)) {
+      if (!apps.some(app => app.id === parent && !app.system && app.launchable)) continue;
+      for (const child of children) apps.push({
+        id: `${parent}.subapp.${child.id}`, title: child.title, path: runtimeSubappPath(parent, child.id),
+        launchable: true, system: false, kind: "app", desktopHidden: !child.pinned, subapp: { parent, id: child.id },
+        ...(child.icon ? { icon: `data:image/png;base64,${child.icon}` } : {})
+      });
+    }
     // Two installed apps may legitimately share a title. A short origin suffix
     // keeps them distinguishable everywhere the shell renders app names.
     const counts = new Map<string, number>();
     for (const app of apps) counts.set(app.title, (counts.get(app.title) ?? 0) + 1);
     return apps.map((app) => {
       if ((counts.get(app.title) ?? 0) < 2 || app.system) return app;
-      const origin = app.id.split(".").slice(0, -1).at(-1) ?? app.id;
+      const origin = app.subapp ? apps.find(parent => parent.id === app.subapp?.parent)?.title ?? app.subapp.parent
+        : app.id.split(".").slice(0, -1).at(-1) ?? app.id;
       return { ...app, title: `${app.title} · ${origin}` };
     });
-  }, [t, installed, disabled, options.includeDisabled]);
+  }, [t, installed, disabled, inventory, options.includeDisabled]);
 }
 
 /**

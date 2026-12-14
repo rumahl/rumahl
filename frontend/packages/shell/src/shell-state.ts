@@ -49,13 +49,52 @@ export const initialShellState: ShellState = {
   appSwitcherOpen: false
 };
 
+/** Remove the companion display selector while preserving any other query. */
+function primaryLocation(location: string | undefined): string | undefined {
+  if (!location) return location;
+  const hash = location.indexOf("#");
+  const base = hash >= 0 ? location.slice(0, hash) : location;
+  const queryAt = base.indexOf("?");
+  if (queryAt < 0) return base;
+  const path = base.slice(0, queryAt);
+  const query = base.slice(queryAt + 1).split("&").filter(part => part && !part.startsWith("display="));
+  return query.length ? `${path}?${query.join("&")}` : path;
+}
+
+/** A companion window (`#displayN`, `?display=N`) only exists while its primary stream is alive. */
+function restoreWindows(windows: readonly ShellWindow[]): ShellWindow[] {
+  const primaryIds = new Set(windows.filter(window => !window.id.includes("#display")).map(window => window.id));
+  const promoted = new Set<string>();
+  const restored: ShellWindow[] = [];
+  for (const window of windows) {
+    const cut = window.id.indexOf("#display");
+    if (cut < 0) { restored.push(window); continue; }
+    const baseId = window.id.slice(0, cut);
+    // The primary is being restored; the companion is re-created by its stream.
+    if (primaryIds.has(baseId)) continue;
+    // A stale companion without a primary must not try to connect as a
+    // secondary display. Reopen its app as the primary window instead.
+    if (promoted.has(baseId)) continue;
+    promoted.add(baseId);
+    const location = primaryLocation(window.location);
+    const next: ShellWindow = { ...window, id: baseId };
+    if (location) next.location = location;
+    else delete next.location;
+    delete next.guestWindowId;
+    delete next.frameless;
+    delete next.streamId;
+    restored.push(next);
+  }
+  return restored;
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "restore-workspace": {
       // Workspace and snapshot restores recreate window descriptors. Keep a
       // guest-owned frameless flag for a window that is already on screen.
       const existing = new Map(state.windows.map((window) => [window.id, window]));
-      const windows = action.windows.map((window) => {
+      const windows = restoreWindows(action.windows).map((window) => {
         const previous = existing.get(window.id);
         return window.frameless === undefined && previous?.frameless !== undefined
           ? { ...window, frameless: previous.frameless }
