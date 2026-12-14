@@ -1,6 +1,6 @@
 {
-  "version": "2026.08.2",
-  "url": "https://buildroot.org/downloads/buildroot-2026.08.2.tar.gz",
-  "sha256": "8256118146429958ebb9695e7649233875efb5a9568cf7b192017200f7c5e9d2",
+  "version": "2026.11",
+  "url": "https://buildroot.org/downloads/buildroot-2026.11.tar.gz",
+  "sha256": "8e8004747786d7462516c84b710aec7190a0ca2a91d41253cb13413b4a08aaef",
   "prototypeReference": "https://github.com/kaimdt/rumahl-prototype/tree/ce9e5eb4333012d50a89c25f0ac4a8276e493eb2/rumahl-os"
 }
