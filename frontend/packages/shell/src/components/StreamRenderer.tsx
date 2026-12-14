@@ -70,6 +70,7 @@ type StreamTransport = {
   readyState?: number;
   addEventListener?: (type: string, listener: () => void) => void;
   removeEventListener?: (type: string, listener: () => void) => void;
+  close?: () => void;
 };
 type StreamWindow = Window & { selkiesTransport?: StreamTransport };
 
@@ -89,6 +90,38 @@ function releaseStreamClaim(key: string, token: symbol): void {
   if (!waiters) return;
   claimWaiters.delete(key);
   for (const waiter of waiters) waiter();
+}
+
+/**
+ * Close a replaced engine client before its successor connects. A same-tab
+ * display takeover otherwise races the old socket and the engine reports it as
+ * a killed connection in the outgoing frame.
+ */
+function closeStreamTransport(transport: StreamTransport | null | undefined): Promise<void> {
+  // A frame that never exposed its transport still needs a short grace period:
+  // its unload closes the socket asynchronously and a replacement may not
+  // connect before that close reaches the engine.
+  if (!transport || typeof transport.close !== "function") {
+    return new Promise((resolve) => window.setTimeout(resolve, 300));
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      transport.removeEventListener?.("close", finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 600);
+    const onClose = () => { window.clearTimeout(timer); finish(); };
+    transport.addEventListener?.("close", onClose);
+    try {
+      transport.close?.();
+    } catch {
+      onClose();
+    }
+    if (transport.readyState === 3) onClose();
+  });
 }
 
 function waitForStreamClaim(key: string, waiter: () => void): () => void {
@@ -166,6 +199,24 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   frameUrlRef.current = frameUrl;
   connectionRef.current = connection;
   const [generation, setGeneration] = useState(0);
+  const [grantRetry, setGrantRetry] = useState(0);
+  const remountingRef = useRef(false);
+  // Remount the existing authorized frame once. Closing the outgoing engine
+  // client first keeps the replacement from superseding a socket that is
+  // already on its way out (the engine calls that a killed connection).
+  const remountFrame = useCallback(() => {
+    if (remountingRef.current) return;
+    if (!frameUrlRef.current) {
+      setGrantRetry((value) => value + 1);
+      return;
+    }
+    remountingRef.current = true;
+    const transport = (frameRef.current?.contentWindow as StreamWindow | null)?.selkiesTransport;
+    void closeStreamTransport(transport).then(() => {
+      remountingRef.current = false;
+      setGeneration((value) => value + 1);
+    });
+  }, []);
   const [domFullscreen, setDomFullscreen] = useState(false);
   const [windowMenu, setWindowMenu] = useState<{ x: number; y: number; left: number; top: number } | null>(null);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -290,7 +341,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     return () => {
       disposed = true;
       unregisterWaiter?.();
-      releaseStreamClaim(claimKey, token);
+      const transport = (frameRef.current?.contentWindow as StreamWindow | null)?.selkiesTransport;
+      void closeStreamTransport(transport).finally(() => releaseStreamClaim(claimKey, token));
     };
   }, [claimKey, claimRetry]);
 
@@ -341,7 +393,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       stopped = true;
       clearInterval(timer);
     };
-  }, [active, id, hasRequest, generation]);
+  }, [active, id, hasRequest, grantRetry]);
 
   useEffect(() => {
     if (!frameUrl || !active) return;
@@ -436,7 +488,9 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
       if (lostTimer !== undefined) window.clearTimeout(lostTimer);
+      const outgoing = current;
       detach();
+      void closeStreamTransport(outgoing);
     };
   }, [frameUrl, generation, active]);
 
@@ -477,8 +531,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     if (now - resumeAtRef.current < 1500) return;
     resumeAtRef.current = now;
     setConnection("connecting");
-    setGeneration((value) => value + 1);
-  }, []);
+    remountFrame();
+  }, [remountFrame]);
 
   useEffect(() => {
     const onActive = () => {
@@ -725,9 +779,9 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     const attempt = autoRetryRef.current;
     if (attempt >= delays.length) return;
     autoRetryRef.current = attempt + 1;
-    const timer = window.setTimeout(() => setGeneration((value) => value + 1), delays[attempt]);
+    const timer = window.setTimeout(remountFrame, delays[attempt]);
     return () => window.clearTimeout(timer);
-  }, [connection, active, hasRequest]);
+  }, [connection, active, hasRequest, remountFrame]);
 
   // Host-bound actions from the guest (for example "open the native Files
   // app") are queued by the session and drained here. They never carry a
@@ -1106,8 +1160,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
 
   const reconnect = useCallback(() => {
     setConnection("connecting");
-    setGeneration((value) => value + 1);
-  }, []);
+    remountFrame();
+  }, [remountFrame]);
 
   const applyTheme = useCallback(() => {
     applyStreamTheme(frameRef.current, readShellTheme(tokens as Record<string, string>));
@@ -1381,7 +1435,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     }}>
     <iframe
       key={`${id}:${generation}`}
-      allow="autoplay; fullscreen; pointer-lock; focus-without-user-activation"
+      allow="autoplay; fullscreen; pointer-lock; focus-without-user-activation; clipboard-read; clipboard-write"
       allowFullScreen
       className="stream-frame"
       onLoad={() => { setConnection("connecting"); applyTheme(); attachPointer(); }}

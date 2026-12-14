@@ -14,6 +14,8 @@ pub const FILES_PERMISSION_PREFIX: &str = "rumahl.files.";
 pub const FILES_READ_PERMISSION: &str = "rumahl.files.read";
 /// Write access to user-selected personal files.
 pub const FILES_WRITE_PERMISSION: &str = "rumahl.files.write";
+/// Access to the user's clipboard through the OS bridge.
+pub const CLIPBOARD_PERMISSION: &str = "com.rumahl.os.clipboard";
 
 /// A permission the OS itself defines, with the scopes grants may use.
 pub struct OsPermission {
@@ -48,9 +50,14 @@ const WRITE: OsPermission = OsPermission {
     allowed_scopes: &[PermissionScope::UserSelected, PermissionScope::Explicit],
 };
 
+const CLIPBOARD: OsPermission = OsPermission {
+    id: CLIPBOARD_PERMISSION,
+    allowed_scopes: &[PermissionScope::UserOwn, PermissionScope::UserSelected],
+};
+
 /// Every OS-owned permission id the platform honors.
 pub fn os_permission_catalog() -> &'static [OsPermission] {
-    &[READ, WRITE]
+    &[READ, WRITE, CLIPBOARD]
 }
 
 /// Looks up an OS-owned permission id.
@@ -86,14 +93,13 @@ pub fn os_permission_catalog_validate(
 ) -> Result<(), OsPermissionCatalogError> {
     let permission = request.permission().as_str();
 
-    if !is_files_permission(permission) {
-        return Ok(());
-    }
-
     let Some(definition) = os_permission(permission) else {
-        return Err(OsPermissionCatalogError::UnknownPermission {
-            permission: permission.to_owned(),
-        });
+        if is_files_permission(permission) {
+            return Err(OsPermissionCatalogError::UnknownPermission {
+                permission: permission.to_owned(),
+            });
+        }
+        return Ok(());
     };
 
     if !definition.allows_scope(request.requested_scope()) {

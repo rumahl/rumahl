@@ -39,10 +39,16 @@ export async function startShell({
   if (typeof window !== "undefined") {
     try {
       const url = new URL(window.location.href);
+      let changed = false;
       if (url.searchParams.has("rumahl-shell")) {
         url.searchParams.delete("rumahl-shell");
-        window.history.replaceState(null, "", url);
+        changed = true;
       }
+      if (url.searchParams.get("source") === "pwa") {
+        url.searchParams.delete("source");
+        changed = true;
+      }
+      if (changed) window.history.replaceState(null, "", url);
     } catch {
       // A sandboxed frame may forbid history changes; the shell still boots.
     }

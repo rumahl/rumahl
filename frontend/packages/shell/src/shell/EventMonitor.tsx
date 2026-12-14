@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Button, GroupContainer, GroupRow, RumahlInput, RumahlSelect } from "@rumahl/ui/components";
 import { useShellApps } from "../apps/useShellApps";
 import { useI18n } from "../i18n";
 import type { ShellRequest } from "../snapshot-client";
@@ -61,32 +62,39 @@ export function EventMonitor({ request }: { request: ShellRequest }) {
   const selectedCopy = selected ? describeAuditEvent(t, selected, apps) : null;
   const selectedLevel = selectedCopy?.level ?? "information";
 
+  const levelOptions = [
+    { value: "", label: t("recovery.filter.any") },
+    { value: "success", label: t("recovery.level.information") },
+    { value: "denied", label: t("recovery.level.warning") },
+    { value: "failure", label: t("recovery.level.error") }
+  ];
+  const actionOptions = [
+    { value: "", label: t("recovery.filter.any") },
+    ...AUDIT_ACTIONS.map((value) => ({ value, label: auditActionLabel(t, value) }))
+  ];
+
   return <div className="event-monitor">
     <form className="event-monitor__filters" onSubmit={(event) => { event.preventDefault(); load(0); }}>
-      <label>{t("recovery.filter.level")}
-        <select value={level} onChange={(event) => setLevel(event.target.value)}>
-          <option value="">{t("recovery.filter.any")}</option>
-          <option value="success">{t("recovery.level.information")}</option>
-          <option value="denied">{t("recovery.level.warning")}</option>
-          <option value="failure">{t("recovery.level.error")}</option>
-        </select>
-      </label>
-      <label>{t("recovery.filter.action")}
-        <select value={action} onChange={(event) => setAction(event.target.value)}>
-          <option value="">{t("recovery.filter.any")}</option>
-          {AUDIT_ACTIONS.map((value) => <option key={value} value={value}>{auditActionLabel(t, value)}</option>)}
-        </select>
-      </label>
-      <label>{t("recovery.filter.actor")}
-        <input list={appSources} value={actor} onChange={(event) => setActor(event.target.value)} placeholder={t("recovery.filter.actorHint")} />
+      <div className="event-monitor__filter">
+        <span className="event-monitor__filterLabel">{t("recovery.filter.level")}</span>
+        <RumahlSelect label={t("recovery.filter.level")} size="sm" value={level} options={levelOptions} onChange={setLevel} />
+      </div>
+      <div className="event-monitor__filter">
+        <span className="event-monitor__filterLabel">{t("recovery.filter.action")}</span>
+        <RumahlSelect label={t("recovery.filter.action")} size="sm" value={action} options={actionOptions} onChange={setAction} />
+      </div>
+      <div className="event-monitor__filter">
+        <span className="event-monitor__filterLabel">{t("recovery.filter.actor")}</span>
+        <RumahlInput size="sm" list={appSources} value={actor} onChange={(event) => setActor(event.target.value)} placeholder={t("recovery.filter.actorHint")} aria-label={t("recovery.filter.actor")} />
         <datalist id={appSources}>
           {apps.filter(app => !app.subapp).map(app => <option key={app.id} value={`app:${app.id}`}>{app.title}</option>)}
         </datalist>
-      </label>
-      <label>{t("recovery.filter.target")}
-        <input value={target} onChange={(event) => setTarget(event.target.value)} placeholder={t("recovery.filter.targetHint")} />
-      </label>
-      <button type="submit" className="btn btn--primary">{t("recovery.filter.apply")}</button>
+      </div>
+      <div className="event-monitor__filter">
+        <span className="event-monitor__filterLabel">{t("recovery.filter.target")}</span>
+        <RumahlInput size="sm" value={target} onChange={(event) => setTarget(event.target.value)} placeholder={t("recovery.filter.targetHint")} aria-label={t("recovery.filter.target")} />
+      </div>
+      <Button type="submit" variant="primary" size="sm" className="event-monitor__apply">{t("recovery.filter.apply")}</Button>
     </form>
     {error ? <p role="alert" className="event-monitor__empty">{t("recovery.unavailable")}</p>
       : events.length === 0 && !loading ? <p className="event-monitor__empty">{t("recovery.noEvents")}</p>
@@ -100,7 +108,7 @@ export function EventMonitor({ request }: { request: ShellRequest }) {
             {events.map((event) => {
               const copy = describeAuditEvent(t, event, apps);
               return <tr key={event.sequence} data-level={copy.level} className={selected?.sequence === event.sequence ? "is-selected" : ""} onClick={() => setSelected(event)}>
-                <td data-label={t("recovery.col.level")} className={`event-monitor__level is-${copy.level}`}>{t(`recovery.level.${copy.level}`)}</td>
+                <td data-label={t("recovery.col.level")}><span className={`event-monitor__level is-${copy.level}`}>{t(`recovery.level.${copy.level}`)}</span></td>
                 <td data-label={t("recovery.col.time")} className="event-monitor__time">{formatTime(event.at)}</td>
                 <td data-label={t("recovery.col.source")} className="event-monitor__source">{copy.source}</td>
                 <td data-label={t("recovery.col.event")} className="event-monitor__action">
@@ -115,8 +123,11 @@ export function EventMonitor({ request }: { request: ShellRequest }) {
       </div>}
     {selected && selectedCopy ? <div className="event-monitor__details">
       <div className="event-monitor__detailsHead">
-        <strong>{selectedCopy.title}</strong>
-        <button type="button" className="btn" onClick={() => setSelected(null)}>{t("emergency.close")}</button>
+        <div>
+          <span className="event-monitor__detailsEyebrow">{t("recovery.details")}</span>
+          <strong>{selectedCopy.title}</strong>
+        </div>
+        <Button type="button" size="sm" variant="secondary" onClick={() => setSelected(null)}>{t("emergency.close")}</Button>
       </div>
       {selectedCopy.description ? <div className="event-monitor__explain">
         <span>{t("recovery.explanation")}</span>
@@ -126,24 +137,24 @@ export function EventMonitor({ request }: { request: ShellRequest }) {
         <span>{t("recovery.advice")}</span>
         <p>{selectedCopy.advice}</p>
       </div> : null}
-      <dl>
-        <dt>{t("recovery.col.time")}</dt><dd>{formatTime(selected.at)}</dd>
-        <dt>{t("recovery.col.level")}</dt><dd className={`is-${selectedLevel}`}>{t(`recovery.level.${selectedLevel}`)}</dd>
-        <dt>{t("recovery.col.source")}</dt><dd>{selectedCopy.source}</dd>
-        <dt>{t("recovery.col.target")}</dt><dd>{selectedCopy.target}</dd>
+      <GroupContainer className="event-monitor__facts">
+        <GroupRow title={t("recovery.col.time")} value={formatTime(selected.at)} />
+        <GroupRow title={t("recovery.col.level")} value={<span className={`event-monitor__detailsLevel is-${selectedLevel}`}>{t(`recovery.level.${selectedLevel}`)}</span>} />
+        <GroupRow title={t("recovery.col.source")} value={selectedCopy.source} />
+        <GroupRow title={t("recovery.col.target")} value={selectedCopy.target} />
         {technical ? <>
-          <dt>#</dt><dd>{selected.sequence}</dd>
-          <dt>{t("recovery.filter.actor")}</dt><dd><code>{selectedCopy.technical.actor}</code></dd>
-          <dt>{t("recovery.technical")}</dt><dd><code>{selectedCopy.technical.action}{selectedCopy.technical.target ? ` · ${selectedCopy.technical.target}` : ""}</code></dd>
+          <GroupRow title="#" value={selected.sequence} />
+          <GroupRow title={t("recovery.filter.actor")} value={<code>{selectedCopy.technical.actor}</code>} />
+          <GroupRow title={t("recovery.technical")} value={<code>{selectedCopy.technical.action}{selectedCopy.technical.target ? ` · ${selectedCopy.technical.target}` : ""}</code>} />
         </> : null}
-      </dl>
+      </GroupContainer>
       {!technical ? <p className="event-monitor__hint">{t("recovery.technicalHint")}</p> : null}
     </div> : null}
     <div className="event-monitor__pager">
-      <button type="button" className="btn" disabled={offset === 0 || loading} onClick={() => load(Math.max(0, offset - 100))}>{t("recovery.newer")}</button>
-      <button type="button" className="btn" disabled={next === null || loading} onClick={() => load(next ?? offset)}>{t("recovery.older")}</button>
-      <button type="button" className="btn" onClick={() => load(offset)} disabled={loading}>{t("recovery.refresh")}</button>
-      <button type="button" className="btn" disabled={events.length === 0} onClick={() => {
+      <Button type="button" size="sm" variant="secondary" disabled={offset === 0 || loading} onClick={() => load(Math.max(0, offset - 100))}>{t("recovery.newer")}</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={next === null || loading} onClick={() => load(next ?? offset)}>{t("recovery.older")}</Button>
+      <Button type="button" size="sm" variant="secondary" onClick={() => load(offset)} disabled={loading}>{t("recovery.refresh")}</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={events.length === 0} onClick={() => {
         const blob = new Blob([JSON.stringify(events, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -151,7 +162,7 @@ export function EventMonitor({ request }: { request: ShellRequest }) {
         link.download = `rumahl-activity-${Date.now()}.json`;
         link.click();
         URL.revokeObjectURL(url);
-      }}>{t("emergency.exportActivity")}</button>
+      }}>{t("emergency.exportActivity")}</Button>
     </div>
   </div>;
 }

@@ -29,6 +29,7 @@ export type BridgeMethod =
   | "os.info"
   | "os.theme.get"
   | "os.notification"
+  | "os.badge.set"
   | "os.window.close"
   | "os.window.minimize"
   | "os.window.focus"
@@ -40,6 +41,7 @@ export type BridgeMethod =
   | "os.files.request"
   | "os.files.read"
   | "os.files.write"
+  | "os.permissions.request"
   | "os.settings.get"
   | "os.settings.set"
   | "os.net.request"
@@ -52,6 +54,7 @@ export const BRIDGE_METHODS: readonly BridgeMethod[] = [
   "os.info",
   "os.theme.get",
   "os.notification",
+  "os.badge.set",
   "os.window.close",
   "os.window.minimize",
   "os.window.focus",
@@ -63,6 +66,7 @@ export const BRIDGE_METHODS: readonly BridgeMethod[] = [
   "os.files.request",
   "os.files.read",
   "os.files.write",
+  "os.permissions.request",
   "os.settings.get",
   "os.settings.set",
   "os.net.request",
@@ -81,6 +85,8 @@ export const BRIDGE_CAPABILITIES = {
   info: "com.rumahl.os.info",
   theme: "com.rumahl.os.theme",
   notification: "com.rumahl.os.notification",
+  /** Set the app icon's badge counter (0 clears it). */
+  badge: "com.rumahl.os.badge",
   window: "com.rumahl.os.window",
   capabilities: "com.rumahl.os.capabilities",
   /** Lets an app read the active pet, trigger interactions and add menu actions. */
@@ -97,6 +103,8 @@ export const BRIDGE_CAPABILITIES = {
    */
   filesRead: "rumahl.files.read",
   filesWrite: "rumahl.files.write",
+  /** Read and write the host clipboard through OS-brokered methods. */
+  clipboard: "com.rumahl.os.clipboard",
   /**
    * Read and write this installation's own manifest settings. The shell never
    * returns secret values, only whether they are configured.
@@ -128,6 +136,7 @@ export function capabilityForMethod(method: string): string | null {
   if (method === "os.info") return BRIDGE_CAPABILITIES.info;
   if (method === "os.theme.get") return BRIDGE_CAPABILITIES.theme;
   if (method === "os.notification") return BRIDGE_CAPABILITIES.notification;
+  if (method.startsWith("os.badge.")) return BRIDGE_CAPABILITIES.badge;
   if (method.startsWith("os.window.")) return BRIDGE_CAPABILITIES.window;
   if (method === "os.capabilities.invoke") return BRIDGE_CAPABILITIES.capabilities;
   if (method.startsWith("os.warnings.")) return BRIDGE_CAPABILITIES.warnings;
@@ -138,6 +147,9 @@ export function capabilityForMethod(method: string): string | null {
   // The picker is not tied to one permission: it is available to apps that
   // declared either filesystem permission. The shell gates it itself.
   if (method === "os.files.request") return BRIDGE_CAPABILITIES.filesRead;
+  // Permission prompts are installation-scoped: the bridge checks that the
+  // requested permission itself is declared by the app.
+  if (method === "os.permissions.request") return null;
   if (method.startsWith("pets.")) return BRIDGE_CAPABILITIES.pets;
   return null;
 }
@@ -228,6 +240,11 @@ export interface BridgeNotification {
   buttons?: BridgeNotificationButton[];
   /** Requires the separate `com.rumahl.os.emergency` capability. */
   emergency?: boolean;
+}
+
+/** Result of `os.badge.set`: the clamped counter stored for the app icon. */
+export interface BridgeBadgeResult {
+  count: number;
 }
 
 /** Bridge event sent to the source app when a notification button is clicked. */
@@ -392,6 +409,21 @@ export interface BridgeFilesWriteParams {
 export interface BridgeFilesWriteResult {
   name: string;
   size: number;
+}
+
+/** Params for `os.permissions.request`. */
+export interface BridgePermissionRequestParams {
+  /** A permission id the app declared in its manifest. */
+  permission: string;
+  /** Optional plain-language reason shown in the OS consent dialog. */
+  reason?: string;
+}
+
+/** Outcome of an accepted `os.permissions.request`. */
+export interface BridgePermissionResult {
+  permission: string;
+  granted: true;
+  validity: "session" | "durable";
 }
 
 /** A resource a capability is invoked against. */

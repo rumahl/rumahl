@@ -50,10 +50,11 @@
   align-items: stretch;
   gap: 4px;
   border-radius: 11px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 .window-menu__row:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .window-menu__main {
@@ -64,8 +65,10 @@
   min-width: 0;
   min-height: 48px;
   padding: 6px;
+  border: 0;
   border-radius: 10px;
   color: inherit;
+  font: inherit;
   text-align: left;
   background: transparent;
 }
@@ -149,22 +152,37 @@
   padding: 6px 4px 2px;
 }
 
-.window-menu__foot button {
+.shell .window-menu .window-menu__close-all {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
   min-height: 32px;
   padding: 0 10px;
-  border-radius: 9px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  box-shadow: none;
   color: inherit;
   font-size: 12px;
   font-weight: 600;
+  --control-tint: transparent;
 }
 
-.window-menu__foot .is-danger {
-  color: #f0a08a;
+.shell .window-menu .window-menu__close-all svg {
+  width: 14px;
+  height: 14px;
 }
 
-.window-menu__foot .is-danger:hover,
-.window-menu__foot .is-danger:focus-visible {
-  background: #e39a8c1f;
+.shell .window-menu .window-menu__close-all:is(:hover, :focus-visible):not(:disabled) {
+  color: #fff;
+  background: #d9534f;
+  border-color: transparent;
+  outline: none;
+}
+
+.shell .window-menu .window-menu__close-all:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
 }
 
 .window-menu--single > .window-menu__list .window-menu__main {

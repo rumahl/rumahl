@@ -187,6 +187,76 @@
 .window-resize-edge--nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nw-resize; }
 .window-resize-edge--se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: se-resize; }
 .window-resize-edge--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: sw-resize; }
+/* Desktop windows, including streamed runtime apps, advertise their resize
+   corners with a thicker iOS-style arc that follows the window border and its
+   exact corner radius. */
+/* Let the corner handles sit on the border and protrude slightly outside the
+   window like an iOS edit handle, while the inner titlebar/content keep the
+   window's rounded clipping. */
+.shell[data-shell-mode="desktop"] .shell-window { overflow: visible !important; }
+.shell[data-shell-mode="desktop"] .shell-window::before { border-radius: inherit; }
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__titlebar {
+  border-top-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-top-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__content {
+  border-bottom-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-bottom-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__titlebar[hidden] + .shell-window__content {
+  border-top-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-top-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--n { left: 28px; right: 28px; height: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--s { left: 28px; right: 28px; height: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--e { top: 28px; bottom: 28px; width: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--w { top: 28px; bottom: 28px; width: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw {
+  width: 28px;
+  height: 28px;
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-corner {
+  position: absolute;
+  width: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  height: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 58%, var(--rumahl-ui-color-text-muted, #8a93a8));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw > .window-resize-corner { top: -1px; left: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne > .window-resize-corner { top: -1px; right: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw > .window-resize-corner { bottom: -1px; left: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se > .window-resize-corner { bottom: -1px; right: -1px; }
+/* Reveal all four corner grips only while the pointer is on an edge or corner. */
+.shell[data-shell-mode="desktop"] .shell-window:has(.window-resize-edge:hover) .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window:has(.window-resize-edge:active) .window-resize-corner {
+  opacity: .9;
+  color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se:active > .window-resize-corner {
+  opacity: 1;
+  color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+}
+.shell[data-shell-mode="desktop"] .shell-window > .window-resize { background: none; }
+/* Keep titlebar controls above the corner resize hit zones. */
+.shell .shell-window__controls { position: relative; z-index: 8; }
 /* A streamed app keeps its own input: clicking an unfocused stream window must
    reach the guest and focus the OS window in the same press. Non-stream frames
    still wait for the first press to focus their window, so their content can

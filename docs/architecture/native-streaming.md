@@ -157,10 +157,11 @@ compositor/window to resolve size; engine v1 does not accept width or height
 in its supervisor JSON. Transport, codec, socket, executable, environment
 and all permission decisions are outside the app package contract.
 
-A stream starts with clipboard, file transfers, microphone, camera and printing
-off. Audio is separately controlled by the OS. Any future opt-ins must be
-explicit, scoped to the installation and user, and enforced server-side.
-Preferences must never silently open a capability.
+Text and image clipboard sync is enabled for the rumahl Linux runtime so copy
+and paste work between the host and streamed apps. File transfers, microphone,
+camera and printing stay off; audio is separately controlled by the OS. Any
+future opt-ins must be explicit, scoped to the installation and user, and
+enforced server-side. Preferences must never silently open a capability.
 
 ## One launch path, two presentations
 

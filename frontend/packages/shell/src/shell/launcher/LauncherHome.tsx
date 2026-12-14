@@ -15,7 +15,8 @@ import { useShell } from "../ShellContext";
 import { useClock } from "../clock";
 import { CheckIcon, EditIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, WarningTriangleIcon } from "../../icons";
 import { Button, RumahlInputGroup } from "@rumahl/ui/components";
-import { createCellStore, gridMetrics, moveCells, nearestFreeCell, resolveCells, useGridSize, type GridCell } from "../desktop/free-grid";
+import { createCellStore, gridMetrics, moveCells, nearestFreeCell, resolveCells, useGridSize, type GridCell, type GridSpan } from "../desktop/free-grid";
+import { useDashboardWidgets, WidgetCard } from "../desktop/DesktopWidgets";
 import { applyOrder, useLauncherOrder } from "./launcher-order";
 import { LauncherMenu, type LauncherMenuItem } from "./LauncherMenu";
 
@@ -90,6 +91,13 @@ export function LauncherHome() {
   };
   const launcherTile = (app: ShellApp, key?: string) => <AppTile key={key} app={app} minimal {...(statusIndicators ? { status: statusFor(app) } : {})} />;
   const { effective, save } = useWorkspace();
+  const dashboardWidgets = useDashboardWidgets();
+  const visibleWidgets = useMemo(() => effective.desktop.widgets ? dashboardWidgets : [], [dashboardWidgets, effective.desktop.widgets]);
+  const widgetById = useMemo(() => new Map(visibleWidgets.map((widget) => [widget.id, widget])), [visibleWidgets]);
+  const widgetSpans = useMemo<Record<string, GridSpan>>(
+    () => Object.fromEntries(visibleWidgets.map((widget) => [widget.id, widget.span])),
+    [visibleWidgets]
+  );
   const order = useLauncherOrder();
   const storedCells = launcherCells.use();
   const [query, setQuery] = useState("");
@@ -149,7 +157,10 @@ export function LauncherHome() {
 
   const byId = useMemo(() => new Map(apps.map((app) => [app.id, app])), [apps]);
   const folderIds = useMemo(() => effective.folders.map((item) => item.id), [effective.folders]);
-  const orderedTokens = useMemo(() => applyOrder([...apps.map((app) => app.id), ...folderIds], order), [apps, folderIds, order]);
+  const orderedTokens = useMemo(
+    () => [...applyOrder([...apps.map((app) => app.id), ...folderIds], order), ...visibleWidgets.map((widget) => widget.id)],
+    [apps, folderIds, order, visibleWidgets]
+  );
   const filedAppIds = useMemo(() => new Set(effective.folders.flatMap((item) => item.apps)), [effective.folders]);
   const normalized = query.trim().toLocaleLowerCase();
   const currentFolder = effective.folders.find((item) => item.id === folder);
@@ -161,20 +172,25 @@ export function LauncherHome() {
     [orderedTokens, byId, filedAppIds]
   );
   const pageSize = cols * pageRows;
-  const pageCount = useMemo(() => Math.max(1, Math.ceil(items.length / Math.max(1, pageSize))), [items.length, pageSize]);
+  const totalCells = useMemo(() => items.reduce((sum, token) => {
+    const span = widgetSpans[token];
+    return sum + (span ? Math.max(1, span.cols) * Math.max(1, span.rows) : 1);
+  }, 0), [items, widgetSpans]);
+  const pageCount = useMemo(() => Math.max(1, Math.ceil(totalCells / Math.max(1, pageSize))), [totalCells, pageSize]);
   const rows = pageCount * pageRows;
   const activePage = Math.min(page, pageCount - 1);
   const stepX = unit.width + unitGap, stepY = unit.height + unitGap;
   const gridOffset = Math.max(0, (size.width - (cols * stepX - unitGap)) / 2);
   const cellOf = useMemo(() => {
-    const cells = resolveCells(items, storedCells, cols, rows, "row");
-    // Centre a short last row on whole cells so the first drag doesn't shift its neighbours.
+    const cells = resolveCells(items, storedCells, cols, rows, "row", widgetSpans);
+    // Centre a short last row of app icons on whole cells so the first drag
+    // doesn't shift its neighbours. Widget slots keep their explicit alignment.
     const remainder = items.length % cols;
-    if (remainder && !items.some(id => storedCells[id])) {
+    if (remainder && !items.some(id => storedCells[id] || widgetById.has(id))) {
       for (const id of items.slice(-remainder)) cells[id]!.col += Math.floor((cols - remainder) / 2);
     }
     return cells;
-  }, [items, storedCells, cols, rows]);
+  }, [items, storedCells, cols, rows, widgetSpans, widgetById]);
   const pageItems = useMemo(
     () => items.filter((token) => {
       const cell = cellOf[token];
@@ -204,8 +220,19 @@ export function LauncherHome() {
       element.style.left = `${cell.col * stepX + gridOffset}px`;
       element.style.top = `${row * stepY}px`;
       element.style.opacity = drag?.moved && drag.id === id ? "0" : "";
+      element.style.zIndex = drag?.moved && drag.id === id ? "5" : "";
+      const span = widgetSpans[id];
+      if (span) {
+        const spanCols = Math.max(1, Math.min(span.cols, cols));
+        const spanRows = Math.max(1, Math.min(span.rows, rows));
+        element.style.width = `${spanCols * stepX - unitGap}px`;
+        element.style.height = `${spanRows * stepY - unitGap}px`;
+      } else {
+        element.style.removeProperty("width");
+        element.style.removeProperty("height");
+      }
     }
-  }, [pageItems, cellOf, activePage, pageRows, drag?.moved, drag?.id, stepX, stepY, gridOffset, unit.width, unit.height, normalized]);
+  }, [pageItems, cellOf, activePage, pageRows, drag?.moved, drag?.id, stepX, stepY, gridOffset, unit.width, unit.height, normalized, widgetSpans, cols, rows, unitGap]);
 
   const clock = now ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now) : "";
   const date = now ? new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(now) : "";
@@ -358,6 +385,8 @@ export function LauncherHome() {
   }
   /** The tile shown for a dragged token (app or folder) in the floating preview. */
   function dragTile(token: string) {
+    const widget = widgetById.get(token);
+    if (widget) return <WidgetCard widget={widget} className="launcher-widget-preview" />;
     const app = byId.get(token);
     if (app) return launcherTile(app);
     const folderItem = effective.folders.find((item) => item.id === token);
@@ -454,7 +483,7 @@ export function LauncherHome() {
           col: origin.col + Math.round((event.clientX - entry.x) / stepX),
           row: origin.row + Math.round((event.clientY - entry.y) / stepY)
         };
-        launcherCells.setMany(moveCells(cellOf, entry.group, entry.id, target, cols, pageRows, activePage * pageRows));
+        launcherCells.setMany(moveCells(cellOf, entry.group, entry.id, target, cols, pageRows, activePage * pageRows, widgetSpans));
       }
     }
     setDrag(null);
@@ -504,6 +533,30 @@ export function LauncherHome() {
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown} tabIndex={0}>
       <div className="springboard-grid" data-compact={compact || undefined}>
         {pageItems.map((token) => {
+          const widget = widgetById.get(token);
+          if (widget) {
+            return <div key={token} data-grid-id={token} data-widget-id={token}
+              className={`springboard-cell launcher-widget-cell${selection.selected.has(token) ? " is-selected" : ""}`}
+              onPointerDown={(event) => {
+                if ((event.target as Element).closest("button, a, input, select, textarea")) return;
+                if (!editing && event.pointerType !== "touch") beginDrag(token, event);
+              }}
+              onPointerMove={moveDrag} onPointerUp={endDrag}
+              onDragStart={(event) => event.preventDefault()}
+              onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+              onClickCapture={(event) => {
+                if ((event.target as Element).closest("button, a, input, select, textarea")) return;
+                const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+                if (!suppressClick.current && (!phone || !touch.current || editing)) selection.toggleSelected(token, additive);
+                if (suppressClick.current || editing || additive || (event.detail === 1 && !touch.current)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  suppressClick.current = false;
+                }
+              }}>
+              <WidgetCard widget={widget} />
+            </div>;
+          }
           const app = byId.get(token);
           const folderItem = app ? undefined : effective.folders.find((item) => item.id === token);
           if (!app && !folderItem) return null;

@@ -20,12 +20,14 @@ import {
   type BridgeWeatherWarning
 } from "@rumahl/contracts/bridge";
 import {
-  fetchAppSettings, invokeCapability as requestCapabilityInvocation, launchApp,
+  fetchAppGrantState, fetchAppSettings, invokeCapability as requestCapabilityInvocation, launchApp,
   readAppFileContent, requestAppNetwork, updateAppSettings, writeAppFileContent,
   NetworkConsentRequiredError, NetworkPrivateConsentRequiredError, SafeModeError, type InstalledApp
 } from "./client";
 import { AppFilePickerDialog, type FilePickerRequest } from "./FilePickerDialog";
 import { NetworkConsentDialog, type NetworkConsentRequest } from "./NetworkConsentDialog";
+import { PermissionConsentDialog, type PermissionConsentRequest } from "./PermissionConsentDialog";
+import { setAppBadge } from "../app-badges";
 import { decodeBridgeBase64, encodeBridgeBase64 } from "./bridge";
 import { clearWeatherWarnings, publishWeatherWarnings, registerWarningSource } from "./warnings-client";
 import { setLaunching } from "./launching";
@@ -97,6 +99,7 @@ function AppFrame({ app }: { app: InstalledApp }) {
   // the user picked files or declined.
   const [filePicker, setFilePicker] = useState<FilePickerRequest | null>(null);
   const [networkConsent, setNetworkConsent] = useState<NetworkConsentRequest | null>(null);
+  const [permissionConsent, setPermissionConsent] = useState<PermissionConsentRequest | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [stream, setStream] = useState<{ id: string; title: string; guestChrome: boolean; windowBridge: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -274,6 +277,7 @@ function AppFrame({ app }: { app: InstalledApp }) {
         ...(notification.emergency ? { emergency: true } : {})
       });
     },
+    badgeSet: (count) => { setAppBadge(app.id, count); },
     windowControl: (action) => {
       const id = `app:${app.id}`;
       if (action === "focus") dispatch({ type: "focus-window", id });
@@ -346,6 +350,20 @@ function AppFrame({ app }: { app: InstalledApp }) {
       setSettings: async (input) => {
         const settings = await updateAppSettings(live.request, app, input.values, new AbortController().signal);
         return { values: settings.values, secrets: [...settings.secrets] };
+      },
+      permissionRequest: async (permission, reason) => {
+        const state = await fetchAppGrantState(live.request, app, new AbortController().signal);
+        const now = Math.floor(Date.now() / 1000);
+        const existing = state.grants.find((grant) =>
+          grant.permission === permission && (grant.expiresAt === null || grant.expiresAt > now));
+        if (existing) return { permission, granted: true, validity: existing.validity };
+        const requested = state.requests.find((entry) => entry.permission === permission);
+        const why = reason ?? requested?.reason;
+        const result = await new Promise<{ granted: boolean; validity?: "session" | "durable" }>((resolve) => {
+          setPermissionConsent({ permission, ...(why ? { reason: why } : {}), resolve });
+        });
+        if (!result.granted || !result.validity) throw new Error("the user declined this permission");
+        return { permission, granted: true as const, validity: result.validity };
       },
       netRequest: async (input) => {
         const askConsent = (origin: string, requiresPrivate: boolean) => new Promise<boolean>((resolve) => {
@@ -456,6 +474,16 @@ function AppFrame({ app }: { app: InstalledApp }) {
           onDone={(granted) => {
             networkConsent.resolve(granted);
             setNetworkConsent(null);
+          }}
+        />
+      : null}
+    {permissionConsent
+      ? <PermissionConsentDialog
+          app={app}
+          request={permissionConsent}
+          onDone={(result) => {
+            permissionConsent.resolve(result);
+            setPermissionConsent(null);
           }}
         />
       : null}

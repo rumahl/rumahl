@@ -8,6 +8,12 @@ import { MenuDropdown } from "../shell/MenuDropdown";
 
 export type WindowResizeEdges = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 const RESIZE_EDGES: WindowResizeEdges[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
+const RESIZE_CORNER_PATHS: Partial<Record<WindowResizeEdges, string>> = {
+  nw: "M 0 50 A 50 50 0 0 1 50 0",
+  ne: "M 50 0 A 50 50 0 0 1 100 50",
+  se: "M 100 50 A 50 50 0 0 1 50 100",
+  sw: "M 50 100 A 50 50 0 0 1 0 50"
+};
 
 const AppTopbarHostContext = createContext<HTMLElement | null>(null);
 
@@ -263,7 +269,9 @@ export function ProtectedWindow({
           key={edges}
           className={`window-resize-edge window-resize-edge--${edges}`}
           onPointerDown={(event) => onResizeEdgePointerDown(edges, event)}
-        />)}
+        >{RESIZE_CORNER_PATHS[edges] ? <svg className="window-resize-corner" viewBox="0 0 100 100" aria-hidden="true">
+          <path d={RESIZE_CORNER_PATHS[edges]} vectorEffect="non-scaling-stroke" />
+        </svg> : null}</span>)}
       </div> : null}
       {onResizePointerDown ? <button hidden={frameless || maximized} className="window-resize" aria-label={t("window.resize", { title })} onPointerDown={onResizePointerDown} onKeyDown={onResizeKeyDown} type="button" /> : null}
     </section>

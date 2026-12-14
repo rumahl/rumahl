@@ -1041,6 +1041,22 @@
   font-size: 0.8rem;
   line-height: 1.4;
 }
+.permission-consent__reason-title {
+  margin: 0 0 3px;
+  color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.permission-consent__reason {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)) 5%, transparent);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .app-settings__path {
   margin: 8px 0;
   font-family: ui-monospace, monospace;

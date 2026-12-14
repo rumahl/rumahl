@@ -352,7 +352,7 @@ impl LocalStreamSupervisor {
             .arg("--microphone-enabled=false")
             .arg("--webcam-enabled=false")
             .arg("--gamepad-enabled=false")
-            .arg("--enable-clipboard=false")
+            .arg("--enable-clipboard=true")
             .arg("--file-transfers=none")
             .arg("--printing-enabled=false")
             .arg("--command-enabled=false")

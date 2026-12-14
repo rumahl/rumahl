@@ -64,9 +64,20 @@ self.addEventListener('fetch', event => {
   // device never shows the browser's own error page.
   if (/^\/(api|oauth2|logout)(\/|$)/.test(url.pathname)) return;
   // The splash warms the shell, then reloads with this flag. Never show the
-  // splash twice for the same navigation.
-  if (url.searchParams.has('rumahl-shell')) {
-    event.respondWith(fetch(request));
+  // splash twice for the same navigation. An installed PWA launch goes
+  // straight to the network so it starts in one clean navigation.
+  if (url.searchParams.has('rumahl-shell') || url.searchParams.get('source') === 'pwa') {
+    event.respondWith((async () => {
+      try {
+        return await fetch(request);
+      } catch {
+        const offline = await (await caches.open(CACHE)).match('/offline');
+        if (!offline) return Response.error();
+        const headers = new Headers(offline.headers);
+        headers.set('cache-control', 'no-store');
+        return new Response(await offline.blob(), { status: 503, statusText: 'Offline', headers });
+      }
+    })());
     return;
   }
   event.respondWith((async () => {
@@ -103,6 +114,55 @@ self.addEventListener('fetch', event => {
   })());
 });
 
+async function updateAppBadge(count) {
+  const value = Math.max(0, Math.min(9999, Math.floor(Number(count) || 0)));
+  const navigatorBadge = self.navigator;
+  const registrationBadge = self.registration;
+  try {
+    if (value > 0) {
+      if (typeof navigatorBadge?.setAppBadge === 'function') await navigatorBadge.setAppBadge(value);
+      else if (typeof registrationBadge?.setAppBadge === 'function') await registrationBadge.setAppBadge(value);
+    } else {
+      if (typeof navigatorBadge?.clearAppBadge === 'function') await navigatorBadge.clearAppBadge();
+      else if (typeof registrationBadge?.clearAppBadge === 'function') await registrationBadge.clearAppBadge();
+    }
+  } catch { /* Badging is optional and may be denied by the browser. */ }
+}
+
+// Push notifications and clicks focus an existing app window when possible.
+self.addEventListener('push', event => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch { payload = { body: event.data?.text?.() || '' }; }
+  const title = typeof payload.title === 'string' && payload.title.trim() ? payload.title.slice(0, 128) : 'rumahl OS';
+  const options = {
+    body: typeof payload.body === 'string' ? payload.body.slice(0, 512) : '',
+    icon: '/icon-512.png',
+    badge: '/icon-512.png',
+    tag: typeof payload.tag === 'string' ? payload.tag.slice(0, 64) : undefined,
+    data: { url: typeof payload.url === 'string' && payload.url.startsWith('/') ? payload.url : '/' }
+  };
+  event.waitUntil(Promise.all([
+    self.registration?.showNotification?.(title, options),
+    payload.badge === undefined ? Promise.resolve() : updateAppBadge(payload.badge)
+  ]));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = event.notification.data?.url || '/';
+  event.waitUntil((async () => {
+    if (!self.clients?.matchAll) return;
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const existing = windows.find(client => new URL(client.url).origin === self.location.origin);
+    if (existing) {
+      if (typeof existing.focus === 'function') await existing.focus();
+      if (typeof existing.navigate === 'function') await existing.navigate(url).catch(() => undefined);
+      return;
+    }
+    await self.clients.openWindow?.(url);
+  })());
+});
+
 // Read-only diagnostics: never include account or session data.
 self.addEventListener('message', event => {
   const data = event.data || {};
@@ -110,6 +170,14 @@ self.addEventListener('message', event => {
   // update. Nothing activates without that explicit reload request.
   if (data.type === 'RUMAHL_SKIP_WAITING') {
     event.waitUntil(self.skipWaiting());
+    return;
+  }
+  if (data.type === 'RUMAHL_SET_BADGE') {
+    event.waitUntil(updateAppBadge(data.count));
+    return;
+  }
+  if (data.type === 'RUMAHL_CLEAR_BADGE') {
+    event.waitUntil(updateAppBadge(0));
     return;
   }
   if (data.type === 'RUMAHL_CONNECTIVITY' && event.ports?.[0]) {

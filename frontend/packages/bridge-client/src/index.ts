@@ -25,9 +25,11 @@ import {
   type BridgeAppInfo,
   type BridgeCapabilityResource,
   type BridgeCapabilityResult,
+  type BridgeBadgeResult,
   type BridgeNetworkRequest,
   type BridgeNetworkResponse,
   type BridgeNotification,
+  type BridgePermissionResult,
   type BridgeProviderInvocation,
   type BridgeSettings,
   type BridgeSettingsWrite,
@@ -40,9 +42,11 @@ export type {
   BridgeAppInfo,
   BridgeCapabilityResource,
   BridgeCapabilityResult,
+  BridgeBadgeResult,
   BridgeNetworkRequest,
   BridgeNetworkResponse,
   BridgeNotification,
+  BridgePermissionResult,
   BridgeProviderInvocation,
   BridgeSettings,
   BridgeSettingsWrite,
@@ -73,6 +77,10 @@ export interface RumahlBridge {
   info(): Promise<BridgeAppInfo>;
   theme(): Promise<BridgeTheme>;
   notify(input: BridgeNotification): Promise<void>;
+  /** Sets this app's icon badge counter (0 clears it). */
+  setBadge(count: number): Promise<BridgeBadgeResult>;
+  /** Clears this app's icon badge counter. */
+  clearBadge(): Promise<BridgeBadgeResult>;
   /** Invokes a capability provided by another installed app, on the user's behalf. */
   invokeCapability(capability: string, resource?: BridgeCapabilityResource): Promise<BridgeCapabilityResult>;
   /** Reads this app's own non-secret settings and configured secret keys. */
@@ -81,6 +89,8 @@ export interface RumahlBridge {
   setSettings(input: BridgeSettingsWrite): Promise<BridgeSettings>;
   /** Performs one HTTP(S) request through the OS to a user-approved origin. */
   requestNetwork(input: BridgeNetworkRequest): Promise<BridgeNetworkResponse>;
+  /** Asks the OS to grant a manifest-declared permission such as clipboard access. */
+  requestPermission(permission: string, reason?: string): Promise<BridgePermissionResult>;
   /** Applies the current OS theme and every change to `handler`. Returns an unsubscribe. */
   watchTheme(handler: (theme: BridgeTheme) => void): () => void;
   /** Registers a handler for a capability this app provides. Returns an unregister. */
@@ -281,11 +291,15 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     info: () => request<BridgeAppInfo>("os.info"),
     theme: () => request<BridgeTheme>("os.theme.get"),
     notify: async (input) => { await request("os.notification", input); },
+    setBadge: (count) => request<BridgeBadgeResult>("os.badge.set", { count }),
+    clearBadge: () => request<BridgeBadgeResult>("os.badge.set", { count: 0 }),
     invokeCapability: (capability, resource) =>
       request<BridgeCapabilityResult>("os.capabilities.invoke", resource ? { capability, resource } : { capability }),
     settings: () => request<BridgeSettings>("os.settings.get"),
     setSettings: (input) => request<BridgeSettings>("os.settings.set", input),
     requestNetwork: (input) => request<BridgeNetworkResponse>("os.net.request", input),
+    requestPermission: (permission, reason) =>
+      request<BridgePermissionResult>("os.permissions.request", reason ? { permission, reason } : { permission }),
     watchTheme: (handler) => {
       const set = listeners.get("os.theme.changed") ?? new Set<BridgeEventHandler>();
       const listener: BridgeEventHandler = (payload) => { if (isBridgeTheme(payload)) handler(payload); };

@@ -3,9 +3,12 @@ import { SettingsHeading } from "../components/SettingsHeading";
 import { Button } from "../components/Button";
 import { useI18n } from "../i18n";
 import { registerServiceWorker, serviceWorkerError, workerDetails } from "../service-worker";
+import { installPwa, usePwaState } from "../pwa";
 
 export function DeviceSettings() {
   const { t } = useI18n();
+  const pwa = usePwaState();
+  const [installing, setInstalling] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration>();
   const [details, setDetails] = useState<Awaited<ReturnType<typeof workerDetails>>>();
   const [error, setError] = useState(serviceWorkerError);
@@ -72,6 +75,11 @@ export function DeviceSettings() {
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); refresh(value => value + 1); }
   };
+  const install = async () => {
+    if (installing) return;
+    setInstalling(true);
+    try { await installPwa(); } finally { setInstalling(false); refresh(value => value + 1); }
+  };
   const row = (label: string, value: ReactNode) => <div className="setting setting--value"><div className="copy"><strong>{label}</strong></div><div className="visual"><span style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{value}</span></div></div>;
   const supported = browser.supported;
   const secure = browser.secure;
@@ -84,9 +92,19 @@ export function DeviceSettings() {
       {row(t("device.browser"), browser.agent)}
       {row(t("device.language"), browser.language)}
       {row(t("device.screen"), browser.screen)}
-      {row(t("device.mode"), t(`device.${browser.mode as "browser" | "fullscreen" | "standalone"}`))}
+      {row(t("device.mode"), t(`device.${pwa.displayMode === "window-controls-overlay" ? "controlsOverlay" : pwa.displayMode === "minimal-ui" ? "minimalUi" : pwa.displayMode}`))}
       {row(t("device.connection"), t(browser.online ? "device.online" : "device.offline"))}
     </div>
+    <h3 className="section-title">{t("device.pwa")}</h3>
+    <div className="settings-group">
+      {row(t("device.installState"), t(pwa.installed ? "device.installed" : "device.notInstalled"))}
+      {row(t("device.appBadges"), !pwa.badgeSupported ? t("device.unsupported") : pwa.badgeCount > 0 ? t("device.badgeCount", { count: pwa.badgeCount }) : t("device.badgeNone"))}
+      <div className="setting">
+        <div className="copy"><strong>{t("device.installApp")}</strong><p>{t(pwa.installed ? "device.installAppInstalledHelp" : pwa.canInstall ? "device.installAppHelp" : "device.installAppUnavailableHelp")}</p></div>
+        <div className="visual"><Button size="sm" disabled={installing || !pwa.canInstall} onClick={() => void install()}>{t(installing ? "device.installingApp" : pwa.installed ? "device.appInstalled" : pwa.canInstall ? "device.installNow" : "device.installUnavailable")}</Button></div>
+      </div>
+    </div>
+    <p className="settings-footnote">{t("device.pwaHelp")}</p>
     {addresses.length > 0 && <>
       <h3 className="section-title">{t("device.addresses")}</h3>
       <div className="settings-group">

@@ -16,7 +16,7 @@ export function useGridSelection() {
   }
 
   function begin(event: PointerEvent<HTMLElement>) {
-    if (event.button !== 0 || (event.target as Element).closest("[data-grid-id], button, input, select, textarea, a, .desktop-widgets")) return;
+    if (event.button !== 0 || (event.target as Element).closest("[data-grid-id], button, input, select, textarea, a")) return;
     const base = event.metaKey || event.ctrlKey || event.shiftKey ? selected : new Set<string>();
     setSelected(base);
     if (event.pointerType === "touch") return;

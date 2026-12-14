@@ -759,7 +759,7 @@ export async function fetchAppGrantState(request: ShellRequest, app: AppRuntimeT
   ), 4096), app);
 }
 export interface GrantIssueInput {
-  permission: "rumahl.files.read" | "rumahl.files.write";
+  permission: string;
   resources: string[];
   validity: "session" | "durable";
   /** Seconds from now; only valid with `durable`. */

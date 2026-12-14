@@ -13,6 +13,7 @@ import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { rememberRecent } from "./recents";
 import type { ShellApp } from "./useShellApps";
+import { badgeForApp, badgeLabel, useAppBadges } from "../app-badges";
 
 function DocumentIcon() {
   return <svg viewBox="0 0 40 40" aria-hidden="true">
@@ -56,12 +57,15 @@ export function AppTile({ app, onNavigate, minimal = false, status }: {
   status?: "running" | "stopped" | "unknown";
 }) {
   const { t } = useI18n();
+  const badges = useAppBadges();
+  const badge = badgeForApp(badges, app.id);
   const settingsTarget = app.managePath ?? app.settingsPath;
   return <div className="app-tile-item">
     <ShellLink className="app-tile" data-app-id={app.id} to={app.path} onClick={() => { rememberRecent(app.path); onNavigate?.(app.path); }}>
       <span className={`app-tile__icon${app.system ? " is-system" : ""}`} aria-hidden="true">
         <AppIcon app={app} />
         {status ? <i className={`app-tile__status app-tile__status--${status}`} /> : null}
+        {badge > 0 ? <span className="app-tile__badge" aria-hidden="true">{badgeLabel(badge)}</span> : null}
       </span>
       <span>{app.title}</span>{!minimal && !app.launchable ? <small>{t("apps.notLaunchable")}</small> : null}
     </ShellLink>

@@ -72,7 +72,7 @@ function browserEntry(browser: AlphaBrowser): StoreAppEntry {
     rating: null,
     downloads: null,
     featured: browser.featured === true,
-    permissions: ["com.rumahl.os.network"]
+    permissions: ["com.rumahl.os.network", "com.rumahl.os.clipboard"]
   };
 }
 

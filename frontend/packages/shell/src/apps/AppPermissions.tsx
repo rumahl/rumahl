@@ -69,8 +69,9 @@ export function AppPermissions({ app }: { app: InstalledApp }) {
                       {grant.expiresAt !== null
                         ? ` · ${t("appPermissions.expires")}: ${new Intl.DateTimeFormat().format(new Date(grant.expiresAt * 1000))}`
                         : ""}
-                      {" · "}
-                      {t("appPermissions.resources", { count: grant.resources.length })}
+                      {grant.resources.length > 0
+                        ? <>{" · "}{t("appPermissions.resources", { count: grant.resources.length })}</>
+                        : null}
                     </span>
                     <Button
                       className="app-permissions__revoke"

@@ -98,3 +98,30 @@
   box-shadow: 0 2px 6px #0004;
   pointer-events: none;
 }
+
+/* App badge counters (bridge-set or unread notifications). */
+.shell .os-dock .dock-item .dock-badge,
+.shell .app-tile__badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-danger, #e5484d);
+  color: #fff;
+  font: 700 9px/1 var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  letter-spacing: .01em;
+  box-shadow: 0 2px 7px #0005, 0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-panel-background, #1b1e1d) 82%, transparent);
+  pointer-events: none;
+}
+.shell .os-dock .dock-item:has(.dock-badge) .dock-count {
+  right: auto;
+  left: -4px;
+}
+.shell .app-tile__icon { position: relative; }
+.shell .app-tile__badge { top: -4px; right: -6px; }

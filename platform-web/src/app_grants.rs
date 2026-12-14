@@ -26,7 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use rumahl_core::{AuditAction, AuditOutcome, InstallationId};
+use rumahl_core::{AuditAction, AuditOutcome, InstallationId, is_files_permission};
 use std::{collections::HashMap, sync::Arc};
 
 /// Longest accepted consent body, plenty for 64 resource keys plus a password.
@@ -246,7 +246,9 @@ async fn issue(
     let Some(resources) = value.get("resources").and_then(|v| v.as_array()) else {
         return error(StatusCode::BAD_REQUEST);
     };
-    if resources.is_empty() || resources.len() > MAX_RESOURCES {
+    // Filesystem consent names the exact files. Other OS permissions (for
+    // example clipboard access) are installation-wide and carry no resources.
+    if (is_files_permission(&permission) && resources.is_empty()) || resources.len() > MAX_RESOURCES {
         return error(StatusCode::BAD_REQUEST);
     }
     let mut keys = Vec::with_capacity(resources.len());

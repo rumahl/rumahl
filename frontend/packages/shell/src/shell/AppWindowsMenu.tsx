@@ -10,6 +10,7 @@ import {
   type ReactNode
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@rumahl/ui/components";
 import { useI18n } from "../i18n";
 import { WindowCloseIcon, WindowStackIcon } from "../icons";
 import type { ShellWindow } from "../shell-state";
@@ -178,9 +179,11 @@ export function AppWindowsMenu({ windows, title, hoverPreview = false, streamId,
     }
   };
 
+  const portalTarget = menu ? (menu.anchor.closest<HTMLElement>(".shell") ?? document.body) : null;
+
   return <>
     {children(handlers)}
-    {menu ? createPortal(
+    {menu && portalTarget ? createPortal(
       <WindowMenuCard
         windows={windows}
         title={title}
@@ -192,9 +195,28 @@ export function AppWindowsMenu({ windows, title, hoverPreview = false, streamId,
         onKeepOpen={keepOpen}
         onScheduleClose={scheduleClose}
       />,
-      document.body
+      portalTarget
     ) : null}
   </>;
+}
+
+/** Maps an OS stream window to the guest output it displays (0 = primary). */
+function outerWindowDisplay(item: ShellWindow): number {
+  const hash = /#display(\d+)$/.exec(item.id);
+  const displayNumber = hash
+    ? Number(hash[1])
+    : Number(new URLSearchParams(item.location?.split("?")[1]?.split("#")[0] ?? "").get("display") ?? "0");
+  return Number.isInteger(displayNumber) && displayNumber >= 2 ? displayNumber - 1 : 0;
+}
+
+/** Guest toplevels that do not already have an OS window of their own. */
+export function extraGuestWindows(
+  windows: readonly ShellWindow[],
+  guests: readonly StreamWindowInfo[]
+): readonly StreamWindowInfo[] {
+  if (windows.length === 0 || guests.length === 0) return guests;
+  const represented = new Set(windows.map(outerWindowDisplay));
+  return guests.filter((guest) => !represented.has(guest.display));
 }
 
 function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClose, onKeepOpen, onScheduleClose }: {
@@ -284,13 +306,8 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
     onClose();
   };
 
-  const outerDisplay = (window: ShellWindow) => {
-    const query = new URLSearchParams(window.location?.split("?")[1]?.split("#")[0] ?? "");
-    const displayNumber = Number(query.get("display") ?? "0");
-    return Number.isInteger(displayNumber) && displayNumber >= 2 ? displayNumber - 1 : 0;
-  };
   const showGuest = (guest: StreamWindowInfo) => {
-    const outer = windows.find((window) => outerDisplay(window) === guest.display) ?? windows[0];
+    const outer = windows.find((window) => outerWindowDisplay(window) === guest.display) ?? windows[0];
     if (outer) {
       dispatch({ type: "focus-window", id: outer.id });
       if (outer.location && !outer.id.includes("#")) open(outer.location);
@@ -308,11 +325,11 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
       .catch(() => undefined);
   };
 
-  const guestWindows = streamId ? guests : [];
+  const guestWindows = streamId ? extraGuestWindows(windows, guests) : [];
 
   return <div
     ref={root}
-    className={`window-menu${windows.length === 1 ? " window-menu--single" : ""}${guestWindows.length > 1 ? " window-menu--has-guests" : ""}${hover ? " window-menu--hover" : ""}`}
+    className={`window-menu${windows.length === 1 ? " window-menu--single" : ""}${guestWindows.length > 0 ? " window-menu--has-guests" : ""}${hover ? " window-menu--hover" : ""}`}
     role="dialog"
     aria-label={title}
     style={pos ? { left: `${pos.left}px`, top: `${pos.top}px`, position: "fixed" } : { left: "-10000px", top: "-10000px", position: "fixed" }}
@@ -338,7 +355,7 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
         </button>
       </div>)}
     </div>
-    {guestWindows.length > 1 ? <div className="window-menu__guests">
+    {guestWindows.length > 0 ? <div className="window-menu__guests">
       <p className="window-menu__subhead">{t("dock.appWindows")}</p>
       {guestWindows.slice(0, 8).map((guest) => <div className="window-menu__row" key={guest.id}>
         <button type="button" className="window-menu__main window-menu__main--guest" onClick={() => showGuest(guest)} aria-label={t("dock.showWindow", { title: guest.title || guest.id })}>
@@ -351,7 +368,9 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
       </div>)}
     </div> : null}
     {windows.length > 1 ? <footer className="window-menu__foot">
-      <button type="button" className="is-danger" onClick={closeAll}>{t("dock.closeAll")}</button>
+      <Button variant="danger" size="sm" className="window-menu__close-all" leftIcon={<WindowCloseIcon aria-hidden="true" />} onClick={closeAll}>
+        {t("dock.closeAll")}
+      </Button>
     </footer> : null}
   </div>;
 }

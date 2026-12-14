@@ -392,14 +392,7 @@
   font-size: 12px;
 }
 
-/* Content scrollbars */
-.shell .shell-window__content::-webkit-scrollbar {
-  width: 6px;
-}
-.shell .shell-window__content::-webkit-scrollbar-thumb {
-  background: rgba(145, 155, 172, 0.3);
-  border-radius: 20px;
-}
+/* Content scrollbars use the shared rumahl OS scrollbar material. */
 
 /* Settings composition → design window-body (sidebar + content). */
 .shell .settings-layout {

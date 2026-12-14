@@ -17,6 +17,7 @@ import { GLASS_MATERIALS, glassColorTint, glassMaterialWithTint } from "@rumahl/
 import { useTheme } from "@rumahl/ui";
 import { resolveThemeScheme, useThemeTuning } from "../preferences/theme-tuning";
 import { useSystemMode } from "./system-scheme";
+import { badgeForApp, badgeLabel, useAppBadges } from "../app-badges";
 
 export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined }) {
   const dockRef = useRef<HTMLElement>(null);
@@ -33,6 +34,7 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
   }, [tint]);
   const { t } = useI18n();
   const apps = useShellApps();
+  const badges = useAppBadges();
   const { state, dispatch, open, mode } = useShell();
   useLaunching();
   const location = useLocation();
@@ -122,6 +124,7 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
         const focused = target ? !target.minimized && state.focusedWindowId === target.id : active === describeRoute(link.to).id;
         const running = items.length > 0;
         const streamId = items.find(window => window.streamId)?.streamId;
+        const badge = badgeForApp(badges, link.id);
         return <AppWindowsMenu key={link.to} windows={items} title={link.label} hoverPreview {...(streamId ? { streamId } : {})}>
           {(handlers) => <ShellLink className={`dock-item dock-icon${magnify(link.to)}${running ? " is-running" : ""}${items.length > 0 && items.every(window => window.minimized) ? " is-minimized" : ""}`}
             to={target?.location ?? link.to} aria-label={link.label} {...(running ? {} : { "data-dock-label": link.label })} data-dock-app={link.id}
@@ -132,7 +135,7 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
             onKeyDown={handlers.onKeyDown}
             onPointerLeave={handlers.onPointerLeave}
             onPointerEnter={(event) => { setHover(link.to); handlers.onPointerEnter(event); }}
-            onClick={event => { if (target && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(target); } }}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}{items.length > 1 ? <em className="dock-count" aria-hidden="true">{items.length}</em> : null}</ShellLink>}
+            onClick={event => { if (target && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); activate(target); } }}>{link.icon}{running ? <i className="dock-dot" aria-hidden="true" /> : null}{items.length > 1 ? <em className="dock-count" aria-hidden="true">{items.length}</em> : null}{badge > 0 ? <span className="dock-badge" aria-hidden="true">{badgeLabel(badge)}</span> : null}</ShellLink>}
         </AppWindowsMenu>;
       })}
       {mode === "mobile" && windows.length > 0 ? <button type="button" className="dock-item dock-icon phone-recent"
@@ -154,6 +157,7 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
             const target = focusedItem ?? items.find((item) => !item.minimized) ?? first;
             const bouncing = appId !== undefined && isLaunching(appId);
             const streamId = items.find((item) => item.streamId)?.streamId;
+            const badge = badgeForApp(badges, appId ?? key.replace(/^app:/, ""));
             return <AppWindowsMenu key={key} windows={items} title={app?.title ?? first.title} hoverPreview {...(streamId ? { streamId } : {})}>
               {(handlers) => <button type="button" aria-label={app?.title ?? first.title} data-dock-app={appId}
                 data-open="true" data-focused={focusedItem ? true : undefined} aria-pressed={focusedItem ? true : undefined}
@@ -168,6 +172,7 @@ export function OsDock({ autoHide = false }: { autoHide?: boolean | undefined })
                 <span aria-hidden="true">{app ? <AppIcon app={app}/> : systemLink?.icon ?? <GridIcon/>}</span>
                 <i className={`dock-dot${items.every((item) => item.minimized) ? " is-minimized" : ""}`} aria-hidden="true" />
                 {items.length > 1 ? <em className="dock-count" aria-hidden="true">{items.length}</em> : null}
+                {badge > 0 ? <span className="dock-badge" aria-hidden="true">{badgeLabel(badge)}</span> : null}
               </button>}
             </AppWindowsMenu>;
           });

@@ -27,7 +27,7 @@ use rumahl_core::{
     InMemoryGrantStore, OperationContext, OsPermissionCatalogError, PermissionGrant, PermissionId,
     PermissionScope, PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, ResourceKey,
     ResourceKind, ResourceNamespace, ResourceRef, UnixTimestamp, UserId, UserIdentity, UserRole,
-    os_permission_catalog_validate,
+    is_files_permission, os_permission_catalog_validate,
 };
 use rumahl_persistence_sqlite::SqliteAccountRoles;
 use rumahl_platform_web::{
@@ -290,28 +290,53 @@ impl PersistentApps {
                 return Err(AppAccessError::Denied);
             }
         }
-        if requested.requested_scope() != PermissionScope::UserSelected
+        if issue.resources.len() > MAX_GRANT_RESOURCES {
+            return Err(AppAccessError::Denied);
+        }
+        let files_grant = is_files_permission(&issue.permission);
+        if files_grant
+            && requested.requested_scope() != PermissionScope::UserSelected
             && requested.requested_scope() != PermissionScope::Explicit
         {
             // The app asked for a scope the consent flow cannot materialize.
             return Err(AppAccessError::Denied);
         }
 
-        // Consent is explicit: it names the exact files. Each key must exist
-        // in the consenting user's personal files, so ids cannot be guessed
-        // into a future file.
-        if issue.resources.is_empty() || issue.resources.len() > MAX_GRANT_RESOURCES {
-            return Err(AppAccessError::Denied);
-        }
-        let files = self.files.as_ref().ok_or(AppAccessError::Unavailable)?;
-        let mut resources = Vec::with_capacity(issue.resources.len());
-        for key in &issue.resources {
-            let resource = file_resource(key).ok_or(AppAccessError::Denied)?;
-            files
-                .read(identity.user_id, key)
-                .map_err(|_| AppAccessError::Denied)?;
-            resources.push(resource);
-        }
+        let (resources, grant_scope) = if files_grant {
+            // Consent is explicit: it names the exact files. Each key must
+            // exist in the consenting user's personal files, so ids cannot be
+            // guessed into a future file.
+            if issue.resources.is_empty() {
+                return Err(AppAccessError::Denied);
+            }
+            let files = self.files.as_ref().ok_or(AppAccessError::Unavailable)?;
+            let mut resources = Vec::with_capacity(issue.resources.len());
+            for key in &issue.resources {
+                let resource = file_resource(key).ok_or(AppAccessError::Denied)?;
+                files
+                    .read(identity.user_id, key)
+                    .map_err(|_| AppAccessError::Denied)?;
+                resources.push(resource);
+            }
+            (resources, PermissionScope::Explicit)
+        } else {
+            // Other OS permissions are installation-wide app capabilities. They
+            // cannot smuggle resource keys and must not request a system scope
+            // the user cannot consent to.
+            if !issue.resources.is_empty() {
+                return Err(AppAccessError::Denied);
+            }
+            let scope = match requested.requested_scope() {
+                PermissionScope::UserOwn | PermissionScope::UserSelected => {
+                    requested.requested_scope()
+                }
+                PermissionScope::Explicit => PermissionScope::UserOwn,
+                PermissionScope::AppPrivate
+                | PermissionScope::FamilyShared
+                | PermissionScope::System => return Err(AppAccessError::Denied),
+            };
+            (Vec::new(), scope)
+        };
 
         let role = issuer_role(&self.roles, identity.user_id)?;
         let mut policy = GrantIssuerPolicy::new();
@@ -338,7 +363,7 @@ impl PersistentApps {
                 Identity::User(UserIdentity::new(identity.user_id)),
                 Identity::App(app.identity().clone()),
                 permission,
-                PermissionScope::Explicit,
+                grant_scope,
                 resources,
                 validity,
             )
