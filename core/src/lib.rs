@@ -99,7 +99,7 @@ pub use runtime::{
 
 pub use permissions::{
     AuthorizationDecision, AuthorizationDenyReason, AuthorizationEngine, AuthorizationRequest,
-    CLIPBOARD_PERMISSION, FILES_READ_PERMISSION, FILES_WRITE_PERMISSION, GrantAuthority,
+    BACKGROUND_PERMISSION, CLIPBOARD_PERMISSION, FILES_READ_PERMISSION, FILES_WRITE_PERMISSION, GrantAuthority,
     GrantAuthorityError, GrantId, GrantIdError, GrantIssuerPolicy, GrantIssuerPolicyError,
     GrantValidity, InMemoryGrantStore, OsPermission, OsPermissionCatalogError, PermissionGrant,
     PermissionGrantError, PermissionId, PermissionIdError, PermissionRequest, PermissionScope,

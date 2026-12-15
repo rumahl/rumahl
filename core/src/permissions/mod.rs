@@ -17,7 +17,7 @@ pub use authorization::{AuthorizationDecision, AuthorizationDenyReason, Authoriz
 pub use authority::{GrantAuthority, GrantAuthorityError};
 
 pub use catalog::{
-    CLIPBOARD_PERMISSION, FILES_PERMISSION_PREFIX, FILES_READ_PERMISSION, FILES_WRITE_PERMISSION,
+    BACKGROUND_PERMISSION, CLIPBOARD_PERMISSION, FILES_PERMISSION_PREFIX, FILES_READ_PERMISSION, FILES_WRITE_PERMISSION,
     OsPermission, OsPermissionCatalogError, is_files_permission, os_permission,
     os_permission_catalog, os_permission_catalog_validate,
 };

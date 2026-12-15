@@ -16,6 +16,9 @@ pub const FILES_READ_PERMISSION: &str = "rumahl.files.read";
 pub const FILES_WRITE_PERMISSION: &str = "rumahl.files.write";
 /// Access to the user's clipboard through the OS bridge.
 pub const CLIPBOARD_PERMISSION: &str = "com.rumahl.os.clipboard";
+/// Allows a streamed/runtime app to keep running after its last window closes
+/// so background sync and notification work can continue.
+pub const BACKGROUND_PERMISSION: &str = "com.rumahl.os.background";
 
 /// A permission the OS itself defines, with the scopes grants may use.
 pub struct OsPermission {
@@ -55,9 +58,14 @@ const CLIPBOARD: OsPermission = OsPermission {
     allowed_scopes: &[PermissionScope::UserOwn, PermissionScope::UserSelected],
 };
 
+const BACKGROUND: OsPermission = OsPermission {
+    id: BACKGROUND_PERMISSION,
+    allowed_scopes: &[PermissionScope::UserOwn],
+};
+
 /// Every OS-owned permission id the platform honors.
 pub fn os_permission_catalog() -> &'static [OsPermission] {
-    &[READ, WRITE, CLIPBOARD]
+    &[READ, WRITE, CLIPBOARD, BACKGROUND]
 }
 
 /// Looks up an OS-owned permission id.

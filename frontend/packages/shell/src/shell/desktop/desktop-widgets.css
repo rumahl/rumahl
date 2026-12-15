@@ -9,8 +9,9 @@
   padding-bottom: 12px;
 }
 .shell .desktop-shortcuts {
-  overflow: hidden auto;
-  scrollbar-width: thin;
+  overflow: hidden;
+  overscroll-behavior: none;
+  scrollbar-width: none;
 }
 /* Overscan the shortcut scrollport by the icon hover/entrance scale and keep
    the grid content at its original position, so enlarged desktop app icons

@@ -84,7 +84,10 @@
   position: absolute;
   top: -4px;
   right: -4px;
+  bottom: auto;
+  left: auto;
   display: grid;
+  width: max-content;
   min-width: 16px;
   height: 16px;
   place-items: center;
@@ -105,7 +108,10 @@
   position: absolute;
   top: -5px;
   right: -5px;
+  bottom: auto;
+  left: auto;
   display: grid;
+  width: max-content;
   min-width: 18px;
   height: 18px;
   place-items: center;

@@ -19,6 +19,7 @@ const PERMISSION_NAMES: Readonly<Record<string, MessageKey>> = {
   "com.rumahl.os.network": "permissionBridge.name.network",
   "com.rumahl.os.settings": "permissionBridge.name.settings",
   "com.rumahl.os.window": "permissionBridge.name.window",
+  "com.rumahl.os.background": "permissionBridge.name.background",
   "rumahl.files.read": "permissionBridge.name.filesRead",
   "rumahl.files.write": "permissionBridge.name.filesWrite"
 };

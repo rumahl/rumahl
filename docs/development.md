@@ -458,7 +458,7 @@ RUMAHL_STREAM_ENGINE="$PWD/scripts/rumahl-vm-engine.sh" \
 RUMAHL_VM_SSH=kaimdt@100.123.35.1 \
 RUMAHL_VM_KEY="$HOME/.ssh/rumahl-vm" \
 RUMAHL_VM_IMAGE=rumahl/streaming-engine:dev \
-RUMAHL_VM_SESSION_COMMAND='/opt/rumahl-compositor/run.sh -- /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage --start-maximized --restore-last-session' \
+RUMAHL_VM_SESSION_COMMAND='/opt/rumahl-compositor/run.sh -- /usr/bin/google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session' \
   node frontend/packages/ssr/dev/start.js --port 8450
 ```
 
@@ -653,3 +653,19 @@ Native rumahl OS windows use the same three-control pattern: the maximize and
 fullscreen actions moved into one window-state button with a small menu. The
 first demo (`Stream Demo`) keeps Chrome's client-side topbar, because a
 compositor cannot remove controls that the client draws itself.
+
+### Terminal
+
+Set `RUMAHL_TERMINAL_IMAGE` on the platform service to a locally available Docker
+image with `/usr/bin/python3` and `/bin/bash`. The service must be able to reach
+its Docker daemon, for example through a configured Docker context. The VM
+development launcher sets the image and the SSH Docker adapter automatically.
+The terminal container has no networking or host mounts and runs as an
+unprivileged user. Its home is discarded when the session ends.
+
+To offer native host access on a Linux development instance, set
+`RUMAHL_TERMINAL_HOST=1` on the non-root platform service. `scripts/dev-vm.sh`
+does this by default for the developer instance. This starts Bash with the
+permissions of that service account on the machine where the platform process
+runs. The web API also requires Developer mode, an Owner or Administrator
+account, and password reauthentication for each connection.

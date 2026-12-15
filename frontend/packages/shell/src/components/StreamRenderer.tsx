@@ -82,6 +82,56 @@ type StreamWindow = Window & { selkiesTransport?: StreamTransport };
  */
 const activeStreams = new Map<string, symbol>();
 const claimWaiters = new Map<string, Set<() => void>>();
+/** Last good picture per stream window, kept in memory while reconnecting. */
+const lastStreamFrames = new Map<string, string>();
+let captureCanvas: HTMLCanvasElement | null = null;
+const MAX_STREAM_FRAMES = 12;
+
+function rememberStreamFrame(key: string, dataUrl: string): void {
+  if (lastStreamFrames.has(key)) lastStreamFrames.delete(key);
+  lastStreamFrames.set(key, dataUrl);
+  while (lastStreamFrames.size > MAX_STREAM_FRAMES) {
+    const oldest = lastStreamFrames.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    lastStreamFrames.delete(oldest);
+  }
+}
+
+/** Snapshots the current decoded guest picture from the same-origin stream frame. */
+function captureStreamFrame(frame: HTMLIFrameElement | null): string | null {
+  try {
+    const doc = frame?.contentDocument;
+    if (!doc) return null;
+    const video = doc.querySelector<HTMLVideoElement>("video");
+    const canvas = doc.querySelector<HTMLCanvasElement>("#videoCanvas");
+    let source: CanvasImageSource | null = null;
+    let width = 0;
+    let height = 0;
+    if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+      source = video;
+      width = video.videoWidth;
+      height = video.videoHeight;
+    } else if (canvas && canvas.width > 0 && canvas.height > 0) {
+      source = canvas;
+      width = canvas.width;
+      height = canvas.height;
+    }
+    if (!source) return null;
+    const scale = Math.min(1, 1280 / Math.max(width, 1));
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+    if (!captureCanvas) captureCanvas = document.createElement("canvas");
+    if (captureCanvas.width !== targetWidth) captureCanvas.width = targetWidth;
+    if (captureCanvas.height !== targetHeight) captureCanvas.height = targetHeight;
+    const context = captureCanvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(source, 0, 0, targetWidth, targetHeight);
+    return captureCanvas.toDataURL("image/webp", 0.72) || captureCanvas.toDataURL("image/jpeg", 0.78);
+  } catch {
+    captureCanvas = null;
+    return null;
+  }
+}
 
 function releaseStreamClaim(key: string, token: symbol): void {
   if (activeStreams.get(key) !== token) return;
@@ -176,9 +226,13 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Streamed apps keep their own topbar; the streaming host's default topbar is
   // the rumahl-styled one for apps that do not draw controls themselves.
+  const streamKey = `${id}:${display}`;
   const [claim, setClaim] = useState<{ id: string; token: symbol } | null>(null);
   const [claimRetry, setClaimRetry] = useState(0);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  const [lastFrame, setLastFrame] = useState<string | null>(() => lastStreamFrames.get(streamKey) ?? null);
+  const lastFrameRef = useRef<string | null>(lastFrame);
+  const lastCaptureRef = useRef(0);
   const [connection, setConnection] = useState<Connection>("connecting");
   // Decoded pixels, not the transport handshake: a socket opens well before the
   // engine paints its first Chrome frame, and a black stage is not "live".
@@ -277,6 +331,21 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     live: { x: number; y: number; width: number; height: number } | null;
   } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const rememberFrame = useCallback((show = false) => {
+    const snapshot = captureStreamFrame(frameRef.current);
+    if (snapshot) {
+      lastFrameRef.current = snapshot;
+      rememberStreamFrame(streamKey, snapshot);
+      if (show) setLastFrame(snapshot);
+    } else if (show && lastFrameRef.current) {
+      setLastFrame(lastFrameRef.current);
+    }
+  }, [streamKey]);
+  useEffect(() => {
+    const cached = lastStreamFrames.get(streamKey) ?? null;
+    lastFrameRef.current = cached;
+    setLastFrame(cached);
+  }, [streamKey]);
   const claimKey = `${id}:${display}`;
   const active = claim?.id === claimKey;
   const guestId = shellWindow?.guestWindowId
@@ -419,6 +488,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
     };
     const lost = () => {
       if (stopped) return;
+      rememberFrame(true);
       // A reconnect opens a fresh transport after the old one closes. Keep the
       // native status in "connecting" during that grace period; only a session
       // that stays down becomes a visible disconnect.
@@ -470,7 +540,14 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       // before the engine's first decoded frame (and stays open across it), so
       // never gate the loading veil on the socket branch alone.
       const painted = (video !== null && video.readyState >= 2 && video.videoWidth > 0 && !video.paused) || canvasPainted;
-      if (painted) setFramePainted(true);
+      if (painted) {
+        setFramePainted(true);
+        const now = Date.now();
+        if (now - lastCaptureRef.current >= 1500) {
+          lastCaptureRef.current = now;
+          rememberFrame(false);
+        }
+      }
       if (candidate && wsOpen && candidate !== current) {
         detach();
         current = candidate;
@@ -492,7 +569,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       detach();
       void closeStreamTransport(outgoing);
     };
-  }, [frameUrl, generation, active]);
+  }, [frameUrl, generation, active, rememberFrame]);
 
   // Routine connection transitions are reported here, in the OS's own glass
   // toast; the engine bar keeps only failures the transport cannot see.
@@ -521,6 +598,15 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       }
     };
   }, [connection, framePainted]);
+
+  useEffect(() => {
+    if (connection === "live" && framePainted) return;
+    const cached = lastFrameRef.current ?? lastStreamFrames.get(streamKey) ?? null;
+    if (cached) {
+      lastFrameRef.current = cached;
+      setLastFrame(cached);
+    }
+  }, [connection, framePainted, frameUrl, generation, streamKey]);
 
   // Resume without a click when the tab or the OS window becomes active again.
   // The engine stops its video pipeline for a hidden tab; rebuilding the
@@ -1160,8 +1246,9 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
 
   const reconnect = useCallback(() => {
     setConnection("connecting");
+    rememberFrame(true);
     remountFrame();
-  }, [remountFrame]);
+  }, [remountFrame, rememberFrame]);
 
   const applyTheme = useCallback(() => {
     applyStreamTheme(frameRef.current, readShellTheme(tokens as Record<string, string>));
@@ -1415,6 +1502,25 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
   }
 
   if (!frameUrl) {
+    if (lastFrame) {
+      return <>{picker}<div className="stream-surface">
+        <img className="stream-last-frame" src={lastFrame} alt="" aria-hidden="true" draggable={false} />
+        {connection === "lost" ? <div className="stream-connection stream-connection--lost" role="alert">
+          <span className="stream-connection__icon" aria-hidden="true"><WarningTriangleIcon /></span>
+          <div className="stream-connection__copy">
+            <strong>{t("stream.lostTitle", { title })}</strong>
+            <span>{t("stream.lostHelpShort", { title })}</span>
+          </div>
+          <Button size="sm" variant="primary" onClick={reconnect}>{t("stream.reconnect")}</Button>
+        </div> : <div className="stream-connection stream-connection--status is-reconnecting" role="status">
+          <span className="stream-connection__icon" aria-hidden="true"><span className="stream-connection__spinner" /></span>
+          <div className="stream-connection__copy">
+            <strong>{t("stream.reconnecting")}</strong>
+            <span>{t("stream.connecting")}</span>
+          </div>
+        </div>}
+      </div></>;
+    }
     if (connection === "lost") {
       return <>{picker}<StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle", { title })} body={t("stream.lostHelp", { title })}>
         <Button variant="primary" onClick={reconnect}>{t("stream.reconnect")}</Button>
@@ -1433,6 +1539,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       event.stopPropagation();
       void shareDrop(event.dataTransfer);
     }}>
+    {lastFrame && (!framePainted || connection !== "live") ? <img className="stream-last-frame" src={lastFrame} alt="" aria-hidden="true" draggable={false} /> : null}
     <iframe
       key={`${id}:${generation}`}
       allow="autoplay; fullscreen; pointer-lock; focus-without-user-activation; clipboard-read; clipboard-write"
@@ -1447,8 +1554,8 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       title={title}
     />
 
-    {!framePainted ? <div className="stream-veil">
-      {connection === "lost" || firstFrameTimedOut
+    {!framePainted ? <div className={`stream-veil${lastFrame ? " has-still-frame" : ""}`}>
+      {lastFrame ? null : connection === "lost" || firstFrameTimedOut
         ? <StreamState icon={<WarningTriangleIcon />} title={t("stream.lostTitle", { title })} body={t("stream.lostHelp", { title })}>
             <Button onClick={onRelaunch ?? reconnect}>{t(onRelaunch ? "apps.retry" : "stream.reconnect")}</Button>
           </StreamState>
@@ -1459,7 +1566,7 @@ export function StreamRenderer({ id, title, request, appId, runtime, guestChrome
       frameUrl={frameUrl} windows={guestWindows} shellWindow={shellWindow}
       onReconnect={reconnect} onClose={() => setDebugOpen(false)} /> : null}
 
-    {connection === "lost" && framePainted ? <div className="stream-connection stream-connection--lost" role="alert">
+    {connection === "lost" && (framePainted || lastFrame) ? <div className="stream-connection stream-connection--lost" role="alert">
       <span className="stream-connection__icon" aria-hidden="true"><WarningTriangleIcon /></span>
       <div className="stream-connection__copy">
         <strong>{t("stream.lostTitle", { title })}</strong>

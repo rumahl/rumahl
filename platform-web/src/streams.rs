@@ -475,6 +475,15 @@ impl RegisteredStreamProvider {
             .map(|window| window.id.clone())
     }
 
+    /// True while a stream still has at least one mapped non-dialog toplevel.
+    pub fn has_windows(&self, id: &str) -> bool {
+        self.windows.lock().is_ok_and(|windows| {
+            windows
+                .get(id)
+                .is_some_and(|entries| entries.iter().any(|window| !window.dialog))
+        })
+    }
+
     pub fn set_windows(&self, id: &str, windows: Vec<StreamWindowInfo>) {
         if !self
             .sessions

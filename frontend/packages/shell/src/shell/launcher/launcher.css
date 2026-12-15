@@ -518,12 +518,12 @@
   max-height: calc(100% - 16px);
 }
 
-/* Desktop overflow: extra columns become swipeable pages, never a scrollbar. */
+/* The desktop is a fixed surface: items stay inside the visible viewport and
+   never turn the workspace into a scrollport or swipeable page strip. */
 .shell .desktop-workspace {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  overscroll-behavior-x: contain;
+  overflow: hidden;
+  scroll-snap-type: none;
+  overscroll-behavior: none;
   scrollbar-width: none;
 }
 .shell .desktop-workspace::-webkit-scrollbar {

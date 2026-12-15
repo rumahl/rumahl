@@ -221,6 +221,43 @@ fn issuer_role(
 }
 
 impl PersistentApps {
+    /// Whether this user currently holds an active `com.rumahl.os.background`
+    /// grant for the installation (durable or bound to this login session).
+    pub(crate) fn background_granted(
+        &self,
+        identity: ShellIdentity,
+        installation: rumahl_core::InstallationId,
+    ) -> bool {
+        let Ok(Some(snapshot)) = self.platform.load() else {
+            return false;
+        };
+        let Some(app) = installed_app(Some(snapshot.clone()), installation) else {
+            return false;
+        };
+        let Some((_, durable)) = recovered(Some(snapshot)) else {
+            return false;
+        };
+        let now = UnixTimestamp::now().map_or(0, |value| value.as_seconds());
+        let active = |grant: &PermissionGrant| {
+            grant.subject() == &Identity::App(app.identity().clone())
+                && grant.permission().as_str() == rumahl_core::BACKGROUND_PERMISSION
+                && matches!(grant.granted_by(), Identity::User(issuer) if issuer.id() == &identity.user_id)
+                && match grant.validity() {
+                    GrantValidity::Durable { expires_at: Some(expires) } => {
+                        expires.as_seconds() > now
+                    }
+                    GrantValidity::Durable { expires_at: None } => true,
+                    GrantValidity::Session { session } => *session == identity.session_id,
+                }
+        };
+        durable.grants().iter().any(active)
+            || self
+                .session_grants
+                .grants_for(identity.session_id)
+                .iter()
+                .any(active)
+    }
+
     /// The consent state of one installed app as the calling user sees it.
     pub fn app_grant_state(
         &self,
@@ -387,7 +424,12 @@ impl PersistentApps {
             }
         }
 
-        Ok(grant_info(&grant))
+        let info = grant_info(&grant);
+        if issue.permission == rumahl_core::BACKGROUND_PERMISSION {
+            let enabled = self.background_granted(identity, installation);
+            self.set_stream_background(identity, installation, enabled);
+        }
+        Ok(info)
     }
 
     /// Drops the session's memory-only grants when the browser session ends.
@@ -413,6 +455,8 @@ impl PersistentApps {
         // Session grants live in this session only; revoking one never
         // touches the snapshot.
         if self.session_grants.remove(identity.session_id, &id) {
+            let enabled = self.background_granted(identity, installation);
+            self.set_stream_background(identity, installation, enabled);
             return Ok(());
         }
 
@@ -425,6 +469,8 @@ impl PersistentApps {
         self.platform
             .store(&PlatformSnapshot::capture(&state, &durable))
             .map_err(|_| AppAccessError::Unavailable)?;
+        let enabled = self.background_granted(identity, installation);
+        self.set_stream_background(identity, installation, enabled);
         Ok(())
     }
 

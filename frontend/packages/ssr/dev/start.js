@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import { watch } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
@@ -370,6 +370,9 @@ try {
     RUMAHL_STREAM_WAYLAND: "true",
     ...(vmSsh ? {
       RUMAHL_VM_SSH: vmSsh,
+      RUMAHL_VM_KEY: process.env.RUMAHL_VM_KEY || join(homedir(), ".ssh", "rumahl-vm"),
+      RUMAHL_TERMINAL_IMAGE: process.env.RUMAHL_TERMINAL_IMAGE ?? process.env.RUMAHL_VM_IMAGE ?? "rumahl/streaming-engine:dev",
+      RUMAHL_TERMINAL_DOCKER: process.env.RUMAHL_TERMINAL_DOCKER || join(repo, "scripts", "rumahl-vm-terminal-docker.sh"),
       // WebRTC needs the VM's real interfaces; Docker's bridge hides them.
       RUMAHL_VM_NETWORK: process.env.RUMAHL_VM_NETWORK || "host"
     } : {}),

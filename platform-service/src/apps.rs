@@ -214,6 +214,19 @@ impl PersistentApps {
         self
     }
 
+    /// Pushes a changed background permission to any live streamed session
+    /// for this installation.
+    pub(crate) fn set_stream_background(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        enabled: bool,
+    ) {
+        if let Some(streams) = &self.streams {
+            streams.set_background(&identity, installation, enabled);
+        }
+    }
+
     /// Enables runtime status/start/stop through the registered adapters.
     pub fn with_runtime_adapters(
         mut self,
@@ -648,6 +661,7 @@ impl AppProvider for PersistentApps {
         installation: InstallationId,
     ) -> Result<Option<StreamProfile>, AppAccessError> {
         let app = self.app(identity, installation)?;
+        let background = self.background_granted(identity, *app.installation_id());
         Ok(app
             .manifest()
             .stream_presentation()
@@ -659,6 +673,7 @@ impl AppProvider for PersistentApps {
                 height: stream.preferred_size().map(|size| size.height()),
                 frame_rate: stream.preferred_frame_rate(),
                 downloads_dir: None,
+                background,
             }))
     }
     fn start_stream(

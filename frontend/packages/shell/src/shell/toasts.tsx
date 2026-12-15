@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import defaultAppIcon from "../apps/default-icons/default-app.svg";
+import { AppIcon } from "../apps/AppTile";
+import { useShellApps } from "../apps/useShellApps";
 import { useI18n } from "../i18n";
 
 export type ToastVariant = "success" | "warning" | "info" | "normal" | "error" | "loading";
@@ -43,6 +45,8 @@ export interface Toast extends ToastOptions {
   variant: ToastVariant;
   count: number;
   createdAt: number;
+  /** Explicit notification ids merged into this group, for selective removal. */
+  memberIds?: string[];
 }
 export interface ToastConfiguration {
   position: ToastPosition;
@@ -53,7 +57,7 @@ export interface ToastConfiguration {
 const POSITIONS: readonly ToastPosition[] = [
   "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"
 ];
-const DEFAULT_CONFIG: ToastConfiguration = { position: "top-right", maxVisible: 3 };
+const DEFAULT_CONFIG: ToastConfiguration = { position: "top-right", maxVisible: 5 };
 
 let toasts: readonly Toast[] = [];
 let config: ToastConfiguration = DEFAULT_CONFIG;
@@ -63,7 +67,15 @@ const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
 
 /** Enables/disables toast motion (performance mode / reduce animations). */
-export function setToastAnimations(value: boolean): void { animationsOn = value; }
+export function setToastAnimations(value: boolean): void {
+  if (animationsOn === value) return;
+  animationsOn = value;
+  emit();
+}
+
+function useToastAnimations(): boolean {
+  return useSyncExternalStore(subscribe, () => animationsOn, () => true);
+}
 
 function safeImage(value: unknown): string | undefined {
   return typeof value === "string" && value.length <= 2048 &&
@@ -130,29 +142,61 @@ export function showToast(options: ToastOptions): string {
     ...(safeMeta(options.meta) ? { meta: safeMeta(options.meta) } : {}),
     ...(safeDescription(options.description) ? { description: safeDescription(options.description) } : {}),
     ...(safeImage(options.image) ? { image: safeImage(options.image) } : {}),
-    ...(safeProgress(options.progress) !== undefined ? { progress: safeProgress(options.progress) } : {})
+    ...(safeProgress(options.progress) !== undefined ? { progress: safeProgress(options.progress) } : {}),
+    memberIds: [id]
   };
 
-  if (!options.id) {
-    // Ding only collapses a repeat of the live/newest toast.
-    const newest = toasts[toasts.length - 1];
-    const duplicate = newest &&
-      newest.title === toast.title && newest.message === toast.message &&
-      newest.description === toast.description && newest.variant === toast.variant
-      ? newest
-      : undefined;
-    if (duplicate) {
-      const bumped: Toast = {
-        ...duplicate,
-        count: duplicate.count + 1,
-        createdAt: Date.now(),
-        duration: toast.duration,
-        ...(buttons ? { buttons } : {})
-      };
-      toasts = [...toasts.filter((entry) => entry.id !== duplicate.id), bumped];
-      emit();
-      return duplicate.id;
+  const sameNotification = (candidate: Toast) =>
+    candidate.title === toast.title && candidate.message === toast.message &&
+    candidate.description === toast.description && candidate.variant === toast.variant &&
+    candidate.source?.appId === toast.source?.appId;
+  // A repeated explicit id with changed content is an in-place update (for
+  // example a loading toast turning into success). The same notification sent
+  // again, even with a reused id (OS/portal notification tags do this), is a
+  // repeat and joins the group. Unique-id repeats are matched by content and
+  // source app as before.
+  const existing = toasts.find((entry) => entry.id === id);
+  let duplicate: Toast | undefined;
+  if (existing) {
+    if (sameNotification(existing)) duplicate = existing;
+  } else {
+    for (let index = toasts.length - 1; index >= 0; index -= 1) {
+      const candidate = toasts[index]!;
+      if (sameNotification(candidate)) {
+        duplicate = candidate;
+        break;
+      }
     }
+  }
+  if (duplicate) {
+    // Callbacks kept on the toast contract by notification hosts travel with
+    // the group so dismissing or opening the merged card handles all copies.
+    type NotificationCallbacks = { onDismiss?: () => void; onActivate?: () => void };
+    const previous = duplicate as Toast & NotificationCallbacks;
+    const incoming = toast as Toast & NotificationCallbacks;
+    const chainedDismiss = previous.onDismiss && incoming.onDismiss
+      ? () => { previous.onDismiss?.(); incoming.onDismiss?.(); }
+      : incoming.onDismiss ?? previous.onDismiss;
+    const chainedActivate = previous.onActivate && incoming.onActivate
+      ? () => { previous.onActivate?.(); incoming.onActivate?.(); }
+      : incoming.onActivate ?? previous.onActivate;
+    const members = duplicate.memberIds ?? [duplicate.id];
+    const mergedMembers = members.includes(id) ? members : [...members, id].slice(-64);
+    const bumped = {
+      ...duplicate,
+      count: duplicate.count + 1,
+      createdAt: duplicate.createdAt,
+      duration: duplicate.duration,
+      memberIds: [...mergedMembers],
+      ...(buttons ? { buttons } : {}),
+      ...(source ? { source } : {}),
+      ...(toast.image ? { image: toast.image } : {}),
+      ...(chainedDismiss ? { onDismiss: chainedDismiss } : {}),
+      ...(chainedActivate ? { onActivate: chainedActivate } : {})
+    } as Toast;
+    toasts = [...toasts.filter((entry) => entry.id !== duplicate.id), bumped];
+    emit();
+    return duplicate.id;
   }
 
   toasts = [...toasts.filter((entry) => entry.id !== id), toast];
@@ -181,9 +225,58 @@ export function updateToast(id: string, patch: Partial<ToastOptions>): void {
   emit();
 }
 
-/** Dismisses one toast, or all toasts when called without an id. */
-export function dismissToast(id?: string): void {
-  toasts = id === undefined ? [] : toasts.filter((entry) => entry.id !== id);
+/**
+ * Dismisses one toast, or all toasts when called without an id.
+ * Background removal of one merged notification occurrence (`force` false and
+ * not user-initiated) only shrinks a grouped toast while other source entries
+ * remain; explicit UI dismissal and expiry remove the whole group.
+ */
+export function dismissToast(id?: string, userInitiated = false, force = false): void {
+  let dismissed: (Toast & { onDismiss?: () => void }) | undefined;
+  if (id === undefined) {
+    toasts = [];
+  } else {
+    const primary = toasts.find((entry) => entry.id === id);
+    if (primary) {
+      if (!force && !userInitiated && (primary.memberIds?.length ?? 0) > 1) {
+        const remaining = primary.memberIds!.filter((member) => member !== id);
+        const count = primary.count - 1;
+        toasts = count <= 0
+          ? toasts.filter((entry) => entry.id !== id)
+          : toasts.map((entry) => entry.id === id ? { ...entry, count, memberIds: remaining } : entry);
+      } else {
+        dismissed = userInitiated ? primary : undefined;
+        toasts = toasts.filter((entry) => entry.id !== id);
+      }
+    } else {
+      const group = toasts.find((entry) => entry.memberIds?.includes(id));
+      if (group) {
+        const remaining = (group.memberIds ?? []).filter((member) => member !== id);
+        const count = group.count - 1;
+        toasts = count <= 0
+          ? toasts.filter((entry) => entry.id !== group.id)
+          : toasts.map((entry) => entry.id === group.id ? { ...entry, count, memberIds: remaining } : entry);
+      }
+    }
+  }
+  emit();
+  dismissed?.onDismiss?.();
+}
+
+/** Expires the visible top occurrence; stacked copies activate one by one. */
+export function expireToast(id: string): void {
+  const entry = toasts.find((candidate) => candidate.id === id);
+  if (!entry) return;
+  if (entry.count > 1) {
+    const members = entry.memberIds ?? [entry.id];
+    const remaining = members.length > 1 ? members.slice(0, members.length - 1) : members;
+    toasts = toasts.map((candidate) => candidate.id === id
+      ? { ...candidate, count: entry.count - 1, createdAt: Date.now(), memberIds: remaining }
+      : candidate);
+    emit();
+    return;
+  }
+  toasts = toasts.filter((candidate) => candidate.id !== id);
   emit();
 }
 
@@ -267,7 +360,7 @@ export const toast = {
     });
   },
   update: updateToast,
-  dismiss: dismissToast,
+  dismiss: (id?: string) => dismissToast(id, false, true),
   configure: configureToasts,
   list: getToasts,
   promise: async <T,>(task: Promise<T>, messages: {
@@ -299,9 +392,11 @@ export function installToastApi(): void {
 }
 
 function ToastIcon({ toast }: { toast: Toast }) {
+  const apps = useShellApps();
   if (toast.source) {
+    const app = apps.find((entry) => entry.id === toast.source?.appId);
     return <span className={`toast__app-icon${toast.emergency ? " is-emergency" : ""}`}>
-      <img src={toast.source.icon ?? defaultAppIcon} alt="" />
+      {app ? <AppIcon app={app} /> : <img src={toast.source.icon ?? defaultAppIcon} alt="" />}
       <i className={`toast__app-status toast__app-status--${toast.variant}`} aria-hidden="true" />
     </span>;
   }
@@ -331,27 +426,28 @@ function ToastIcon({ toast }: { toast: Toast }) {
   </svg>;
 }
 
-function ToastItem({ toast: item, active }: { toast: Toast; active: boolean }) {
+function ToastItem({ toast: item, active, hold = false }: { toast: Toast; active: boolean; hold?: boolean }) {
   const { t } = useI18n();
   const [paused, setPaused] = useState(false);
+  const held = paused || hold;
   const duration = typeof item.duration === "number" && item.duration > 0 ? item.duration : null;
   const primary = item.title ?? item.message;
   const secondary = item.title && item.message && item.message !== item.title ? item.message : "";
   const closable = item.variant !== "loading" && (item.duration === null || !!item.buttons?.length);
   useEffect(() => {
-    if (duration === null || paused || !active) return;
-    const timer = setTimeout(() => dismissToast(item.id), duration);
+    if (duration === null || held || !active) return;
+    const timer = setTimeout(() => expireToast(item.id), duration);
     return () => clearTimeout(timer);
-  }, [item.id, duration, paused, active]);
+  }, [item.id, item.createdAt, duration, held, active]);
   const footerActions = Boolean(item.source && item.buttons?.length);
   const actions = item.buttons?.length ? <div className="toast__actions">
     {item.buttons.map((button, index) => (
       <button key={index} type="button" className={button.variant === "primary" ? "toast__button toast__button--primary" : "toast__button"}
-        onClick={() => { button.onClick?.(); dismissToast(item.id); }}>{button.label}</button>
+        onClick={() => { button.onClick?.(); dismissToast(item.id, false, true); }}>{button.label}</button>
     ))}
   </div> : null;
   const close = closable
-    ? <button type="button" className="toast__close" aria-label="Dismiss" onClick={() => dismissToast(item.id)}>✕</button>
+    ? <button type="button" className="toast__close" aria-label="Dismiss" onClick={() => dismissToast(item.id, false, true)}>✕</button>
     : null;
   const eyebrow = item.source || item.emergency
     ? <div className="toast__eyebrow">
@@ -361,7 +457,7 @@ function ToastItem({ toast: item, active }: { toast: Toast; active: boolean }) {
       </div>
     : null;
   return <div
-    className={`toast toast--${item.variant}${item.source ? " toast--app" : ""}${item.source && item.image ? " toast--media" : ""}${item.emergency ? " toast--emergency" : ""}${paused ? " is-paused" : ""}`}
+    className={`toast toast--${item.variant}${item.source ? " toast--app" : ""}${item.source && item.image ? " toast--media" : ""}${item.emergency ? " toast--emergency" : ""}${held ? " is-paused" : ""}${item.count > 1 ? " is-bumping" : ""}`}
     role={item.emergency ? "alert" : "status"}
     onPointerEnter={() => setPaused(true)}
     onPointerLeave={() => setPaused(false)}
@@ -376,11 +472,8 @@ function ToastItem({ toast: item, active }: { toast: Toast; active: boolean }) {
         <div className="toast__copy">
           {eyebrow}
           {item.source && item.image && !item.title ? <span className="toast__media"><img src={item.image} alt="" /></span> : null}
-          <div className="toast__head">
-            <strong className="toast__title">
-              {primary}
-              {item.count > 1 ? <span className="toast__count">×{item.count}</span> : null}
-            </strong>
+          <div className="toast__head" key={`${item.count}:${item.createdAt}`}>
+            <strong className="toast__title">{primary}</strong>
             {!item.source && item.meta ? <span className="toast__meta">{item.meta}</span> : null}
           </div>
           {item.source && item.image && item.title ? <span className="toast__media"><img src={item.image} alt="" /></span> : null}
@@ -400,17 +493,40 @@ function ToastItem({ toast: item, active }: { toast: Toast; active: boolean }) {
   </div>;
 }
 
-function ToastEntry({ item, extra, animationsOn: motionOn }: { item: Toast; extra: number; animationsOn: boolean }) {
+const MAX_DUPLICATE_LAYERS = 4;
+const DUPLICATE_GAP = 8;
+
+const ToastEntry = forwardRef<HTMLDivElement, { item: Toast; index: number; extra: number; animationsOn: boolean; position: ToastPosition }>(function ToastEntry({ item, index, extra, animationsOn: motionOn, position }, ref) {
   const card = useRef<HTMLDivElement>(null);
   const isPresent = useIsPresent();
-  const [size, setSize] = useState({ width: 44, height: 44 });
+  const initialIndex = useRef(index);
+  const [size, setSize] = useState({ width: 46, height: 46 });
   const [opened, setOpened] = useState(false);
   const [settled, setSettled] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [shedding, setShedding] = useState(false);
+  const previousCount = useRef(item.count);
+  const [deckMaxHeight, setDeckMaxHeight] = useState(320);
+  const totalDupes = item.count > 1 ? item.count - 1 : 0;
+  const dupeCount = Math.min(totalDupes, MAX_DUPLICATE_LAYERS);
+  const deckCount = Math.min(totalDupes, 64);
+  const opensUp = position.startsWith("bottom-");
+  const hoverProps = totalDupes > 0 ? {
+    onPointerEnter: () => setExpanded(true),
+    onPointerLeave: () => setExpanded(false),
+    onFocusCapture: () => setExpanded(true),
+    onBlurCapture: (event: FocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setExpanded(false);
+    }
+  } : {};
+  const openDelay = 180 + Math.min(initialIndex.current, 3) * 55;
   useEffect(() => {
     if (!motionOn) { setOpened(true); return; }
-    const timer = setTimeout(() => setOpened(true), 450);
+    // Freeze the opening delay per entry: notifications arriving while this
+    // one is opening must not restart its timer.
+    const timer = setTimeout(() => setOpened(true), openDelay);
     return () => clearTimeout(timer);
-  }, [motionOn]);
+  }, [motionOn, openDelay]);
   useLayoutEffect(() => {
     const element = card.current;
     if (!element) return;
@@ -429,9 +545,85 @@ function ToastEntry({ item, extra, animationsOn: motionOn }: { item: Toast; extr
     const timer = setTimeout(() => setSettled(true), 1400);
     return () => clearTimeout(timer);
   }, [motionOn]);
+  useEffect(() => {
+    if (item.count < previousCount.current) {
+      previousCount.current = item.count;
+      setShedding(true);
+      const timer = setTimeout(() => setShedding(false), 320);
+      return () => clearTimeout(timer);
+    }
+    previousCount.current = item.count;
+    setShedding(false);
+  }, [item.count]);
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const update = () => {
+      const rect = card.current?.getBoundingClientRect();
+      if (!rect) return;
+      const space = opensUp ? rect.top - 16 : window.innerHeight - rect.bottom - 16;
+      setDeckMaxHeight(Math.max(size.height + DUPLICATE_GAP, Math.min(560, space)));
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [expanded, opensUp, size.height]);
   const spring = { type: "spring" as const, stiffness: 340, damping: 27, mass: 0.9 };
+  const dupeLayers = Array.from({ length: dupeCount }, (_, position) => position + 1);
+  const badge = item.count > 1
+    ? <span className="toast-entry__badge" key={item.count} aria-label={`${item.count}`}>
+        {item.count > 99 ? "99+" : item.count}
+      </span>
+    : null;
+  const peekLayers = dupeLayers.map((layer) => {
+    const scale = Math.max(0.86, 1 - layer * 0.03).toFixed(3);
+    const offset = (opensUp ? -1 : 1) * layer * 5;
+    return <div key={layer} className="toast-entry__dupe" aria-hidden="true" inert
+      style={{
+        width: `${size.width}px`,
+        height: `${size.height + DUPLICATE_GAP}px`,
+        transform: `translateY(${offset}px) scale(${scale})`
+      } as CSSProperties}>
+      <div className="toast-entry__card"><ToastItem toast={item} active={false} /></div>
+    </div>;
+  });
+  const ghostTop = shedding
+    ? <div className="toast-entry__ghost-top" aria-hidden="true" inert
+        style={{ width: `${size.width}px`, height: `${size.height}px` }}>
+        <div className="toast-entry__card"><ToastItem toast={item} active={false} /></div>
+      </div>
+    : null;
+  const deck = expanded && deckCount > 0
+    ? <div className="toast-entry__deck" aria-label={`${item.count}`}
+        style={{
+          ...(opensUp
+            ? { bottom: `${size.height + DUPLICATE_GAP}px` }
+            : { top: `${size.height + DUPLICATE_GAP}px` }),
+          width: `${size.width + 8}px`,
+          maxHeight: `${deckMaxHeight}px`,
+          "--toast-card-width": `${size.width}px`
+        } as unknown as CSSProperties}>
+        {Array.from({ length: deckCount }, (_, copy) => (
+          <div key={copy} className="toast-entry__card" aria-hidden="true" inert>
+            <ToastItem toast={item} active={false} />
+          </div>
+        ))}
+      </div>
+    : null;
+  const entryClass = `toast-entry${opened ? " is-open" : ""}${settled ? " is-settled" : ""}${dupeCount > 0 ? " is-stacked" : ""}${expanded ? " is-expanded" : ""}${shedding ? " is-shedding" : ""}${!isPresent ? " is-leaving" : ""}`;
+  if (!motionOn) {
+    return <div ref={ref} className={`${entryClass} is-static`} {...hoverProps}>
+      {extra > 0 ? <div className="toast-stack__ghosts" aria-hidden="true">
+        <span key={extra} className="toast-stack__count">+{extra}</span>
+      </div> : null}
+      {expanded ? deck : peekLayers}
+      {ghostTop}
+      <div ref={card} className="toast-entry__card"><ToastItem toast={item} active hold={expanded} />{badge}</div>
+    </div>;
+  }
   return <motion.div
-    className={`toast-entry${opened ? " is-open" : ""}${settled ? " is-settled" : ""}${!isPresent ? " is-leaving" : ""}`}
+    ref={ref}
+    className={entryClass}
+    {...hoverProps}
     style={{ transformPerspective: 900 }}
     layout={motionOn ? "position" : false}
     drag={motionOn ? "x" : false}
@@ -439,13 +631,13 @@ function ToastEntry({ item, extra, animationsOn: motionOn }: { item: Toast; extr
     dragElastic={0.2}
     whileDrag={{ scale: 0.985, opacity: 0.92 }}
     onDragEnd={(_, info) => {
-      if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 620) dismissToast(item.id);
+      if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 620) dismissToast(item.id, false, true);
     }}
     {...(motionOn ? {
-      initial: { opacity: 0, y: -70, scale: 0.5, width: 44, height: 44 },
+      initial: { opacity: 0, y: -70, scale: 0.5, width: 46, height: 46 },
       exit: {
-        width: 44,
-        height: 44,
+        width: 46,
+        height: 46,
         opacity: 0,
         y: -8,
         scale: 0.92,
@@ -463,22 +655,28 @@ function ToastEntry({ item, extra, animationsOn: motionOn }: { item: Toast; extr
       y: 0,
       x: 0,
       scale: 1,
-      width: opened ? size.width : 44,
-      height: opened ? size.height : 44
+      width: opened ? size.width : 46,
+      height: opened ? size.height : 46
     }}
-    transition={motionOn ? spring : { duration: 0 }}
+    transition={motionOn ? {
+      width: spring,
+      height: { duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }
+    } : { duration: 0 }}
   >
     {extra > 0 ? <div className="toast-stack__ghosts" aria-hidden="true">
       <span key={extra} className="toast-stack__count">+{extra}</span>
     </div> : null}
-    <div ref={card} className="toast-entry__card"><ToastItem toast={item} active={opened && isPresent} /></div>
+    {expanded ? deck : peekLayers}
+    {ghostTop}
+    <div ref={card} className="toast-entry__card"><ToastItem toast={item} active={opened && isPresent} hold={expanded} />{badge}</div>
   </motion.div>;
-}
+});
 
 /** Stackable toast surface. The newest card is nearest the screen corner. */
 export function ToastStack() {
   const list = useToasts();
   const configuration = useToastConfig();
+  const motionOn = useToastAnimations();
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHost(document.body); }, []);
   useEffect(() => {
@@ -495,13 +693,13 @@ export function ToastStack() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  if (!host || !list.length) return null;
+  if (!host) return null;
   const visible = list.slice(-configuration.maxVisible).reverse();
   const extra = list.length - visible.length;
   return createPortal(<div className="toast-stack" data-position={configuration.position} aria-label="Notifications">
-    <AnimatePresence initial={false} mode="popLayout">
+    <AnimatePresence initial={false} mode={motionOn ? "popLayout" : "sync"}>
       {visible.map((item, index) => (
-        <ToastEntry key={item.id} item={item} extra={index === visible.length - 1 ? extra : 0} animationsOn={animationsOn} />
+        <ToastEntry key={item.id} item={item} index={index} extra={index === visible.length - 1 ? extra : 0} animationsOn={motionOn} position={configuration.position} />
       ))}
     </AnimatePresence>
   </div>, host);

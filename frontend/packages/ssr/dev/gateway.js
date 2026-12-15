@@ -165,7 +165,8 @@ export async function startGateway({ repo, runtime, state, cert, key, port, host
     }
     const streamSocket = /^\/api\/v1\/shell\/streams\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/api\/(?:websockets|webrtc\/signaling)\/?$/
       .test(request.url.split("?")[0]);
-    if (request.url !== "/api/v1/shell/events" && !streamSocket) {
+    const terminalSocket = request.url.split("?")[0] === "/api/v1/shell/terminal/session";
+    if (request.url !== "/api/v1/shell/events" && !streamSocket && !terminalSocket) {
       socket.destroy();
       return;
     }

@@ -673,6 +673,10 @@ pub struct StreamProfile {
     pub frame_rate: Option<u8>,
     /// Standard OS home folder the app's Downloads path should use.
     pub downloads_dir: Option<String>,
+    /// The user granted this installation permission to keep running in the
+    /// background after its last window closes. The display stream may stop,
+    /// but the runtime instance and its app process stay alive.
+    pub background: bool,
 }
 /// An installed app that would be stranded if a system component was removed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

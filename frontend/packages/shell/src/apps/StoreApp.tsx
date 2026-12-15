@@ -382,7 +382,14 @@ const NETWORK_PERMISSION = {
 function StorePermissionCard({ id, runtime }: { id: string; runtime?: string | undefined }) {
   const { t } = useI18n();
   const known = id === "com.rumahl.os.network";
-  const detail = known
+  const detail = id === "com.rumahl.os.background"
+    ? {
+        title: "Run in the background",
+        summary: "The app may keep running after its last window closes so background sync and notifications can continue.",
+        can: ["Finish sync, uploads and background events while no window is open.", "Reopen quickly with its state intact."],
+        cannot: ["Show a window or capture the screen while it runs in the background.", "Continue after the task or the permission is revoked."]
+      }
+    : known
     ? NETWORK_PERMISSION[runtime === "native" ? "native" : runtime === "web" ? "web" : "container"]
     : { title: id.replace(/^com\.rumahl\.os\./, "").replace(/[._-]+/g, " "), summary: t("store.permissionsHelp"), can: [] as string[], cannot: [] as string[] };
   return <article className="store-permission-card">

@@ -103,6 +103,12 @@ struct ManagedSession {
     /// The guest reported that the app window closed; stop the engine even if
     /// Selkies would otherwise restart the session command.
     close: Arc<AtomicBool>,
+    /// The app command itself exited; this ends the session even when
+    /// background execution was allowed.
+    app_exited: Arc<AtomicBool>,
+    /// The installation held `com.rumahl.os.background`: closing the display
+    /// window leaves the engine and app process running without a stream.
+    background: Arc<AtomicBool>,
 }
 
 /// The TURN endpoint the engine and its pages share, plus the local process
@@ -240,6 +246,10 @@ impl LocalStreamSupervisor {
                     continue;
                 }
                 if matches!(session.child.try_wait(), Ok(None)) {
+                    session.background.store(profile.background, Ordering::Relaxed);
+                    if profile.background {
+                        session.close.store(false, Ordering::Relaxed);
+                    }
                     return Ok(StreamSession {
                         id: id.clone(),
                         title: title.to_owned(),
@@ -264,9 +274,17 @@ impl LocalStreamSupervisor {
                 .lock()
                 .map_err(|_| StreamSupervisorError::State)?;
             let reusable = sessions.get_mut(previous).is_some_and(|session| {
-                session.identity.user_id == identity.user_id
-                    && session.installation == installation
-                    && matches!(session.child.try_wait(), Ok(None))
+                if session.identity.user_id != identity.user_id
+                    || session.installation != installation
+                    || !matches!(session.child.try_wait(), Ok(None))
+                {
+                    return false;
+                }
+                session.background.store(profile.background, Ordering::Relaxed);
+                if profile.background {
+                    session.close.store(false, Ordering::Relaxed);
+                }
+                true
             });
             if reusable {
                 return Ok(StreamSession {
@@ -529,6 +547,8 @@ impl LocalStreamSupervisor {
         }
         let bridge = Arc::new(AtomicBool::new(false));
         let close = Arc::new(AtomicBool::new(false));
+        let app_exited = Arc::new(AtomicBool::new(false));
+        let background = Arc::new(AtomicBool::new(profile.background));
         spawn_bridge_listener(
             bridge_listener,
             bridge_token,
@@ -536,6 +556,8 @@ impl LocalStreamSupervisor {
             self.provider.clone(),
             bridge.clone(),
             close.clone(),
+            app_exited.clone(),
+            background.clone(),
         );
 
         let mut sessions = self
@@ -553,6 +575,8 @@ impl LocalStreamSupervisor {
                 bridge,
                 turn,
                 close,
+                app_exited,
+                background,
             },
         );
         drop(sessions);
@@ -567,7 +591,7 @@ impl LocalStreamSupervisor {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (exited, closed) = {
+                let (exited, closed, app_exited, background) = {
                     let Ok(mut sessions) = monitor_sessions.lock() else {
                         return;
                     };
@@ -575,11 +599,13 @@ impl LocalStreamSupervisor {
                         Some(session) => (
                             matches!(session.child.try_wait(), Ok(Some(_)) | Err(_)),
                             session.close.load(Ordering::Relaxed),
+                            session.app_exited.load(Ordering::Relaxed),
+                            session.background.load(Ordering::Relaxed),
                         ),
                         None => return,
                     }
                 };
-                if !exited && !closed {
+                if !exited && !app_exited && (!closed || background) {
                     continue;
                 }
                 if let Some(window) = monitor_provider.primary_window(&monitor_id) {
@@ -663,6 +689,34 @@ impl LocalStreamSupervisor {
             true
         } else {
             false
+        }
+    }
+
+    /// Updates the live background authorization of this user's session for
+    /// one installation. Enabling it cancels a pending windowless shutdown;
+    /// revoking it ends a windowless session like a normal close.
+    pub fn set_background(
+        &self,
+        identity: &ShellIdentity,
+        installation: InstallationId,
+        enabled: bool,
+    ) {
+        let Ok(_lifecycle) = self.lifecycle.lock() else {
+            return;
+        };
+        let Ok(mut sessions) = self.sessions.lock() else {
+            return;
+        };
+        for session in sessions.values_mut() {
+            if session.identity.user_id != identity.user_id || session.installation != installation {
+                continue;
+            }
+            session.background.store(enabled, Ordering::Relaxed);
+            if enabled {
+                session.close.store(false, Ordering::Relaxed);
+            } else if !self.provider.has_windows(&session.id) {
+                session.close.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -963,6 +1017,8 @@ fn spawn_bridge_listener(
     provider: Arc<RegisteredStreamProvider>,
     shutdown: Arc<AtomicBool>,
     close: Arc<AtomicBool>,
+    app_exited: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         while !shutdown.load(Ordering::Relaxed) {
@@ -972,8 +1028,10 @@ fn spawn_bridge_listener(
                     let id = id.clone();
                     let provider = provider.clone();
                     let close = close.clone();
+                    let app_exited = app_exited.clone();
+                    let background = background.clone();
                     std::thread::spawn(move || {
-                        handle_bridge_connection(stream, token, id, provider, close)
+                        handle_bridge_connection(stream, token, id, provider, close, app_exited, background)
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -1024,6 +1082,8 @@ fn handle_bridge_connection(
     id: String,
     provider: Arc<RegisteredStreamProvider>,
     close: Arc<AtomicBool>,
+    app_exited: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     let mut writer = stream.try_clone().ok();
@@ -1111,6 +1171,7 @@ fn handle_bridge_connection(
                     display: Some(0),
                 },
             );
+            app_exited.store(true, Ordering::Relaxed);
             close.store(true, Ordering::Relaxed);
             continue;
         }
@@ -1176,7 +1237,9 @@ fn handle_bridge_connection(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            if windowless_past_grace(&mut pending_close, &close_epoch, &windows, Instant::now()) {
+            if background.load(Ordering::Relaxed) {
+                cancel_pending_close(&mut pending_close, &close_epoch);
+            } else if windowless_past_grace(&mut pending_close, &close_epoch, &windows, Instant::now()) {
                 close.store(true, Ordering::Relaxed);
             }
             // The main toplevel is the first non-dialog window; the guest
@@ -1265,6 +1328,24 @@ fn handle_bridge_connection(
                     continue;
                 }
                 primary = None;
+                if background.load(Ordering::Relaxed) {
+                    // The window disappears while the engine, app process and
+                    // background sync keep running without the display stream.
+                    provider.push_window_event(
+                        &id,
+                        StreamWindowEvent {
+                            kind: "window_closed".into(),
+                            id: window,
+                            axis: None,
+                            edges: None,
+                            value: None,
+                            x: None,
+                            y: None,
+                            display: Some(0),
+                        },
+                    );
+                    continue;
+                }
                 // A snapshot with no app window only ends the session once it
                 // outlives the grace period; a remapped toplevel cancels it.
                 let ticket = close_epoch.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1274,10 +1355,13 @@ fn handle_bridge_connection(
                 );
                 let close = close.clone();
                 let close_epoch = close_epoch.clone();
+                let background = background.clone();
                 let id = id.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(CLOSE_GRACE);
-                    if close_epoch.load(Ordering::Relaxed) == ticket {
+                    if close_epoch.load(Ordering::Relaxed) == ticket
+                        && !background.load(Ordering::Relaxed)
+                    {
                         eprintln!("rumahl stream {id}: no toplevel after the grace period, ending");
                         close.store(true, Ordering::Relaxed);
                     }
@@ -1491,6 +1575,7 @@ while True:
             app_id: Some("com.example.demo".into()),
             guest_chrome: false,
             downloads_dir: None,
+            background: false,
             width: None,
             height: None,
             frame_rate: Some(30),
@@ -1548,6 +1633,7 @@ while True:
             app_id: Some("com.example.demo".into()),
             guest_chrome: false,
             downloads_dir: None,
+            background: false,
             width: None,
             height: None,
             frame_rate: Some(30),

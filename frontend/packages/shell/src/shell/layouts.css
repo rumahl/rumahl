@@ -1,5 +1,5 @@
 /* First-party layout mechanics. Theme tokens continue to own colors and chrome. */
-.shell { display: block; height: 100dvh; min-height: 320px; background: #0c1720; }
+.shell { display: block; height: 100dvh; min-height: 320px; overflow: hidden; background: #0c1720; }
 .shell__workspace { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .shell .menubar { position: relative; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 34px; padding: 0 10px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)) 78%, transparent); border-bottom: 1px solid var(--line); backdrop-filter: blur(24px) saturate(160%); z-index: 70; font-size: 13px; }
 .menubar__menus, .menubar__status { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -30,16 +30,17 @@
 .menubar__user:hover { filter: brightness(1.08); }
 .menubar__error { color: #a64335; font-size: 12px; }
 .workspace-surfaces { position: relative; flex: 1; min-height: 0; margin: 12px 16px 94px; isolation: isolate; }
-.desktop-workspace, .launcher-workspace { position: absolute; inset: 0; overflow: auto; min-height: 0; padding: 0; }
-.desktop-workspace { background: radial-gradient(ellipse at 65% 70%, #42666e66, transparent 60%); }
+.desktop-workspace, .launcher-workspace { position: absolute; inset: 0; min-height: 0; padding: 0; }
+.launcher-workspace { overflow: auto; }
+.desktop-workspace { overflow: hidden; overscroll-behavior: none; background: radial-gradient(ellipse at 65% 70%, #42666e66, transparent 60%); }
 /* Keeps the home surface (and its widget iframes) alive while a page or app
    window covers it. `display: contents` avoids changing the desktop layout. */
 .desktop-surface { display: contents; }
 .desktop-surface[data-hidden] { display: none; }
 .desktop-orbit { pointer-events: none; position: absolute; width: 75%; height: 85%; right: -8%; top: 7%; border: 1px solid #afced230; border-radius: 50%; transform: rotate(-26deg); }
 .desktop-orbit::after { content: ""; position: absolute; inset: 12% -15%; border: 1px solid #afced230; border-radius: 50%; transform: rotate(40deg); }
-.desktop-home { min-height: 100%; position: relative; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
-.desktop-shortcuts { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; touch-action: pan-y; }
+.desktop-home { min-height: 100%; position: relative; overflow: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.desktop-shortcuts { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: hidden; overscroll-behavior: none; touch-action: none; }
 .desktop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; align-content: start; }
 .desktop-icon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 4px; border: 1px solid transparent; border-radius: 14px; color: var(--rumahl-ui-color-on-wallpaper, #eef5f6); text-decoration: none; text-align: center; font-size: 12px; line-height: 1.25; cursor: default; }
 .desktop-icon:hover { background: #ffffff14; border-color: #ffffff1f; }

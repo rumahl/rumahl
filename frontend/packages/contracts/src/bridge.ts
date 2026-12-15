@@ -115,7 +115,9 @@ export const BRIDGE_CAPABILITIES = {
    * approved for this installation. Requests are brokered server-side; the
    * app itself never gains a socket to the target.
    */
-  network: "com.rumahl.os.network"
+  network: "com.rumahl.os.network",
+  /** Keep the app's runtime alive after its last window closes. */
+  background: "com.rumahl.os.background"
 } as const;
 
 /**

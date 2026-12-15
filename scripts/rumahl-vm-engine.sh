@@ -29,7 +29,12 @@ if [[ -n "${RUMAHL_VM_DOCKER_ARGS:-}" ]]; then
   read -r -a docker_extra <<< "${RUMAHL_VM_DOCKER_ARGS}"
 fi
 entrypoint="${RUMAHL_VM_ENTRYPOINT:-/usr/local/bin/selkies}"
-session_command="${RUMAHL_VM_SESSION_COMMAND:-${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session}}"
+session_command="${RUMAHL_VM_SESSION_COMMAND:-${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session --enable-features=PeriodicBackgroundSync}}"
+case "$session_command" in
+  *google-chrome*|*chromium*|*microsoft-edge*|*brave*|*app-run.sh*)
+    case "$session_command" in *PeriodicBackgroundSync*) ;; *) session_command="$session_command --enable-features=PeriodicBackgroundSync" ;; esac
+    ;;
+esac
 # Development target mapping: the "default" entrypoint is the demo whose app
 # has no client-side topbar; the streaming host draws the rumahl default one.
 if [[ "${RUMAHL_STREAM_APP_ENTRYPOINT:-}" == "default" ]]; then
@@ -188,6 +193,15 @@ if [[ -f "$portal_source" ]]; then
   "${ssh_base[@]}" "chmod 644 '$remote_dir/file-portal.py'"
   portal_mount="$remote_dir/file-portal.py:/opt/rumahl-compositor/file-portal.py:ro"
 fi
+
+# Managed browser policy (also overrides older baked dev images): keep Chrome
+# alive after its last window closes so background sync can run while the app
+# has permission to stay in the background. Downloads still land in the OS home.
+local_policy="$(mktemp /tmp/rumahl-engine-policy.XXXXXX)"
+printf '%s\n' '{"DownloadDirectory":"/home/rumahl/Downloads","PromptForDownload":false,"BackgroundModeEnabled":true}' > "$local_policy"
+scp -q -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$local_policy" "$remote:$remote_dir/rumahl-policy.json"
+rm -f "$local_policy"
+"${ssh_base[@]}" "chmod 644 '$remote_dir/rumahl-policy.json'"
 
 # The guest compositor connects as soon as sway starts, so the remote forward
 # must be ready before the container. A cold SSH handshake can take longer than
@@ -396,6 +410,7 @@ create=(
   -e "RUMAHL_BRIDGE_SOCKET=$remote_bridge"
   -e "RUMAHL_BRIDGE_TOKEN=${RUMAHL_BRIDGE_TOKEN:-}"
   -e "RUMAHL_STREAM_FILE_PORTAL=${RUMAHL_STREAM_FILE_PORTAL:-0}"
+  -e "RUMAHL_STREAM_SUBAPP=${RUMAHL_STREAM_SUBAPP:-}"
   -e "RUMAHL_TURN_USER=$turn_user"
   -e "RUMAHL_TURN_PASS=$turn_password"
   -e "RUMAHL_TURN_PORT=$turn_port"
@@ -420,6 +435,8 @@ fi
 if [[ -n "$portal_mount" ]]; then
   create+=(-v "$portal_mount")
 fi
+create+=(-v "$remote_dir/rumahl-policy.json:/etc/opt/chrome/policies/managed/rumahl.json:ro"
+  -v "$remote_dir/rumahl-policy.json:/etc/chromium/policies/managed/rumahl.json:ro")
 create+=(--label "rumahl.engine=$engine_token" --entrypoint "$entrypoint" "$image" "${container_args[@]}")
 
 remote_command=""
