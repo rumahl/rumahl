@@ -368,7 +368,7 @@ function advisories(value: unknown): StoreAppAdvisory[] {
   if (!Array.isArray(value)) return [];
   const result: StoreAppAdvisory[] = [];
   const seen = new Set<string>();
-  for (const item of value.slice(0, 32)) {
+  for (const item of value.slice(0, 128)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const entry = item as Record<string, unknown>;
     const id = optionalText(entry.id, 128);
