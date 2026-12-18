@@ -20,7 +20,7 @@
 use crate::apps::{AppNetworkRequest, GrantValidityChoice};
 use crate::{
     AppAccessError, AppNetworkError, GatewayState, ShellBackendError, ShellIdentity,
-    server::{authenticate, credential, error, record_audit, secure_headers, valid_origin},
+    server::{authenticate, credential, error, record_audit, secure_headers},
 };
 use axum::{
     Router,
@@ -31,7 +31,7 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::StreamExt;
-use rumahl_core::network::{allowed, private};
+use rumahl_core::network::{allowed, blocked, internal, lan, private};
 use rumahl_core::{AuditAction, AuditActor, AuditOutcome, InstallationId};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -112,6 +112,8 @@ fn app_error(value: AppAccessError) -> Response {
         AppAccessError::Denied => error(StatusCode::NOT_FOUND),
         AppAccessError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE),
         AppAccessError::SystemComponentRequired { .. } => error(StatusCode::SERVICE_UNAVAILABLE),
+        AppAccessError::ConsentRequired => error(StatusCode::CONFLICT),
+        value @ AppAccessError::Action { .. } => crate::app_error(value),
     }
 }
 
@@ -166,7 +168,7 @@ async fn grant_origin(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {
@@ -302,7 +304,7 @@ async fn revoke_origin(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {
@@ -354,7 +356,7 @@ async fn forward(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {
@@ -511,6 +513,13 @@ async fn forward(
     };
     match execute(prepared).await {
         Ok((status, content_type, body, truncated)) => {
+            record_audit(
+                &state,
+                AuditActor::App(id.clone()),
+                AuditAction::CapabilityInvoked,
+                AuditOutcome::Success,
+                Some("network"),
+            );
             let mut response = json_response(
                 serde_json::json!({
                     "networkVersion": 1,
@@ -535,14 +544,43 @@ async fn forward(
             }),
             StatusCode::FORBIDDEN,
         ),
-        Err(ExecuteError::Blocked) => denied("blocked-target"),
-        Err(ExecuteError::Unavailable) => denied("upstream-unavailable"),
+        Err(ExecuteError::Blocked) => {
+            record_audit(
+                &state,
+                AuditActor::App(id.clone()),
+                AuditAction::CapabilityDenied,
+                AuditOutcome::Denied,
+                Some("network"),
+            );
+            denied("blocked-target")
+        }
+        Err(ExecuteError::Denied) => {
+            record_audit(
+                &state,
+                AuditActor::App(id.clone()),
+                AuditAction::CapabilityDenied,
+                AuditOutcome::Denied,
+                Some("network"),
+            );
+            denied("not-permitted")
+        }
+        Err(ExecuteError::Unavailable) => {
+            record_audit(
+                &state,
+                AuditActor::App(id.clone()),
+                AuditAction::AppBackgroundError,
+                AuditOutcome::Failure,
+                Some("network"),
+            );
+            denied("upstream-unavailable")
+        }
     }
 }
 
 #[derive(Debug)]
 enum ExecuteError {
     Blocked,
+    Denied,
     PrivateConsent { origin: String },
     Unavailable,
 }
@@ -564,12 +602,35 @@ async fn execute(
             .map_err(|_| ExecuteError::Unavailable)?
             .collect()
     };
-    if !request.allow_private && addresses.iter().any(|address| private(address.ip())) {
+    let permitted: Vec<SocketAddr> = addresses
+        .iter()
+        .copied()
+        .filter(|address| {
+            let ip = address.ip();
+            if blocked(ip) {
+                false
+            } else if internal(ip) {
+                request.allow_internal_network
+            } else if lan(ip) {
+                request.allow_private_network
+            } else {
+                request.allow_public_network
+            }
+        })
+        .collect();
+    if permitted.is_empty() {
+        return Err(if addresses.iter().any(|address| !blocked(address.ip())) {
+            ExecuteError::Denied
+        } else {
+            ExecuteError::Blocked
+        });
+    }
+    if !request.allow_private && permitted.iter().any(|address| private(address.ip())) {
         return Err(ExecuteError::PrivateConsent {
             origin: url.origin().ascii_serialization(),
         });
     }
-    let address = addresses
+    let address = permitted
         .into_iter()
         .find(|address| allowed(address.ip(), request.allow_private))
         .ok_or(ExecuteError::Blocked)?;

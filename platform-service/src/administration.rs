@@ -8,16 +8,18 @@ use rumahl_core::{
     UnixTimestamp, UserId, UserRole,
 };
 use rumahl_persistence_sqlite::{
-    BrowserSessionError, PolicyStoreError, SqliteAccountRoles, SqliteAccountStateRepository,
-    SqliteBrowserSessionRepository, SqliteLocalAccountAdministrationRepository, SqlitePolicyStore,
+    BrowserSessionError, PolicyStoreError, SessionClientRecord, SqliteAccountRoles,
+    SqliteAccountStateRepository, SqliteBrowserSessionRepository,
+    SqliteLocalAccountAdministrationRepository, SqlitePolicyStore,
 };
 use rumahl_platform_web::{
     AdminAuditEntry, AdminError, AdminGroup, AdminPolicyAssignment, AdminSession, AdminUser,
     Administration,
 };
 use rumahl_ui_contracts::ShellUserRole;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::linux_login::{LinuxLoginStore, password_hash, reserved_linux_username};
 use crate::{LocalPasswordBlocklist, ServiceError, shell_role};
 
 type PasswordAdministration = LocalAccountAdministrationService<
@@ -35,6 +37,8 @@ pub struct LocalAdministration {
     /// Home root for new accounts; `None` leaves home creation to the
     /// deployment.
     home_root: Option<std::path::PathBuf>,
+    /// TSV store consumed by the root boot helper for Linux console logins.
+    linux_login_file: Option<PathBuf>,
 }
 
 impl LocalAdministration {
@@ -49,14 +53,22 @@ impl LocalAdministration {
             audit,
             policies: SqlitePolicyStore::open(path)?,
             home_root: None,
+            linux_login_file: None,
         })
     }
 
-    /// Creates `/home/<username>` with the standard directories for every new
+    /// Creates `/user/<username>` with the standard directories for every new
     /// account. Best effort: an account whose home cannot be created stays
     /// usable, and the home area reports absent.
     pub fn with_home_root(mut self, home_root: impl Into<std::path::PathBuf>) -> Self {
         self.home_root = Some(home_root.into());
+        self
+    }
+
+    /// Enables synchronisation of Linux console-login records into the
+    /// platform-owned TSV consumed at the next boot.
+    pub fn with_linux_login_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.linux_login_file = Some(path.into());
         self
     }
 
@@ -126,6 +138,12 @@ impl LocalAdministration {
         }
         Ok(count)
     }
+
+    fn sync_linux_login(&self) {
+        if self.linux_login_file.is_some() {
+            let _ = rumahl_platform_web::sync_linux_login_accounts();
+        }
+    }
 }
 
 impl Administration for LocalAdministration {
@@ -167,6 +185,15 @@ impl Administration for LocalAdministration {
         if role == ShellUserRole::Owner {
             return Err(AdminError::Invalid);
         }
+        let normalized_username = username.trim().to_ascii_lowercase();
+        if reserved_linux_username(&normalized_username) {
+            return Err(AdminError::Invalid);
+        }
+        let linux_hash = if self.linux_login_file.is_some() {
+            Some(password_hash(&password).map_err(|_| AdminError::Unavailable)?)
+        } else {
+            None
+        };
         let mut state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
         let user_id = self
             .passwords()?
@@ -187,8 +214,19 @@ impl Administration for LocalAdministration {
             .get(&user_id)
             .ok_or(AdminError::Unavailable)?;
         if let Some(home_root) = self.home_root.as_deref() {
-            let _ = crate::user_homes::ensure_user_home(home_root, username);
+            let _ = crate::user_homes::ensure_user_home(home_root, account.username().as_str());
         }
+        if let (Some(path), Some(hash)) = (&self.linux_login_file, linux_hash) {
+            LinuxLoginStore::new(path)
+                .upsert_hash(
+                    account.username().as_str(),
+                    account.display_name(),
+                    &hash,
+                    true,
+                )
+                .map_err(|_| AdminError::Unavailable)?;
+        }
+        self.sync_linux_login();
         Ok(self.admin_user(account, core_role))
     }
 
@@ -219,6 +257,11 @@ impl Administration for LocalAdministration {
         let next_display_name = display_name.unwrap_or_else(|| current_display_name.clone());
         let profile_changed =
             next_username != current_username || next_display_name != current_display_name;
+        if next_username.trim().to_ascii_lowercase() != current_username
+            && reserved_linux_username(&next_username.trim().to_ascii_lowercase())
+        {
+            return Err(AdminError::Invalid);
+        }
         if profile_changed {
             if state.accounts().accounts().iter().any(|account| {
                 account.user_id() != &user_id
@@ -278,6 +321,24 @@ impl Administration for LocalAdministration {
                 .store(&state)
                 .map_err(|_| AdminError::Unavailable)?;
         }
+        if next_username.trim().to_ascii_lowercase() != current_username {
+            if let Some(home_root) = self.home_root.as_deref() {
+                let next_name = next_username.trim().to_ascii_lowercase();
+                let old_home = home_root.join(&current_username);
+                let new_home = home_root.join(&next_name);
+                if old_home.is_dir()
+                    && !std::fs::symlink_metadata(&old_home)
+                        .map(|meta| meta.file_type().is_symlink())
+                        .unwrap_or(true)
+                    && !new_home.exists()
+                {
+                    let _ = std::fs::rename(&old_home, &new_home);
+                }
+                if !new_home.exists() {
+                    let _ = crate::user_homes::ensure_user_home(home_root, &next_name);
+                }
+            }
+        }
         if next_role != current_role {
             self.roles
                 .set_role(user_id, next_role)
@@ -287,6 +348,17 @@ impl Administration for LocalAdministration {
             .accounts()
             .get(&user_id)
             .ok_or(AdminError::Unavailable)?;
+        if let Some(path) = &self.linux_login_file {
+            LinuxLoginStore::new(path)
+                .update_identity(
+                    &current_username,
+                    account.username().as_str(),
+                    account.display_name(),
+                    account.status() == AccountStatus::Active,
+                )
+                .map_err(|_| AdminError::Unavailable)?;
+        }
+        self.sync_linux_login();
         Ok(self.admin_user(account, next_role))
     }
 
@@ -296,9 +368,13 @@ impl Administration for LocalAdministration {
             return Err(AdminError::Conflict);
         }
         let state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
-        if state.accounts().get(&user_id).is_none() {
-            return Err(AdminError::NotFound);
-        }
+        let username = state
+            .accounts()
+            .get(&user_id)
+            .ok_or(AdminError::NotFound)?
+            .username()
+            .as_str()
+            .to_owned();
         let actor_role = self
             .roles
             .role(actor)
@@ -319,6 +395,12 @@ impl Administration for LocalAdministration {
         {
             return Err(AdminError::NotFound);
         }
+        if let Some(path) = &self.linux_login_file {
+            LinuxLoginStore::new(path)
+                .remove(&username)
+                .map_err(|_| AdminError::Unavailable)?;
+        }
+        self.sync_linux_login();
         Ok(())
     }
 
@@ -330,6 +412,14 @@ impl Administration for LocalAdministration {
     ) -> Result<(), AdminError> {
         self.require_admin(actor)?;
         let mut state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
+        let account = state.accounts().get(&user_id).ok_or(AdminError::NotFound)?;
+        let username = account.username().as_str().to_owned();
+        let display_name = account.display_name().to_owned();
+        let linux_hash = if self.linux_login_file.is_some() {
+            Some(password_hash(&password).map_err(|_| AdminError::Unavailable)?)
+        } else {
+            None
+        };
         self.passwords()?
             .reset_password(
                 &mut state,
@@ -341,6 +431,16 @@ impl Administration for LocalAdministration {
         self.accounts
             .store(&state)
             .map_err(|_| AdminError::Unavailable)?;
+        if let (Some(path), Some(hash)) = (&self.linux_login_file, linux_hash) {
+            let active = state
+                .accounts()
+                .get(&user_id)
+                .is_some_and(rumahl_core::LocalAccount::can_authenticate);
+            LinuxLoginStore::new(path)
+                .upsert_hash(&username, &display_name, &hash, active)
+                .map_err(|_| AdminError::Unavailable)?;
+        }
+        self.sync_linux_login();
         Ok(())
     }
 
@@ -348,11 +448,14 @@ impl Administration for LocalAdministration {
         self.require_admin(actor)?;
         let state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
         let now = UnixTimestamp::now().map_err(|_| AdminError::Unavailable)?;
+        let clients = self.sessions.client_records().unwrap_or_default();
         let mut sessions = state
             .sessions()
             .sessions()
             .iter()
-            .map(|session| session_view(&state, session, now))
+            .map(|session| {
+                session_view(&state, session, now, clients.get(session.session_id()))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         sessions.sort_by_key(|session| std::cmp::Reverse(session.last_seen_at));
         Ok(sessions)
@@ -364,6 +467,43 @@ impl Administration for LocalAdministration {
         session_id: rumahl_core::SessionId,
     ) -> Result<(), AdminError> {
         self.require_admin(actor)?;
+        let now = UnixTimestamp::now().map_err(|_| AdminError::Unavailable)?;
+        match self.sessions.revoke_by_id(session_id, now) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AdminError::NotFound),
+            Err(BrowserSessionError::InvalidProof | BrowserSessionError::Storage) => {
+                Err(AdminError::Unavailable)
+            }
+        }
+    }
+
+    fn list_user_sessions(&self, actor: UserId) -> Result<Vec<AdminSession>, AdminError> {
+        let state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
+        let now = UnixTimestamp::now().map_err(|_| AdminError::Unavailable)?;
+        let clients = self.sessions.client_records().unwrap_or_default();
+        let mut sessions = state
+            .sessions()
+            .sessions_for_user(&actor)
+            .map(|session| {
+                session_view(&state, session, now, clients.get(session.session_id()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        sessions.sort_by_key(|session| std::cmp::Reverse(session.last_seen_at));
+        Ok(sessions)
+    }
+
+    fn revoke_user_session(
+        &self,
+        actor: UserId,
+        session_id: rumahl_core::SessionId,
+    ) -> Result<(), AdminError> {
+        let state = self.accounts.load().map_err(|_| AdminError::Unavailable)?;
+        let Some(session) = state.sessions().get(&session_id) else {
+            return Err(AdminError::NotFound);
+        };
+        if *session.user_id() != actor {
+            return Err(AdminError::NotFound);
+        }
         let now = UnixTimestamp::now().map_err(|_| AdminError::Unavailable)?;
         match self.sessions.revoke_by_id(session_id, now) {
             Ok(true) => Ok(()),
@@ -543,6 +683,7 @@ fn session_view(
     state: &rumahl_core::AccountState,
     session: &AccountSession,
     now: UnixTimestamp,
+    client: Option<&SessionClientRecord>,
 ) -> Result<AdminSession, AdminError> {
     let account = state
         .accounts()
@@ -558,6 +699,10 @@ fn session_view(
         expires_at: session.expires_at().as_seconds(),
         revoked_at: session.revoked_at().map(|at| at.as_seconds()),
         active: session.is_active_at(now),
+        current: false,
+        user_agent: client.and_then(|client| client.user_agent.clone()),
+        ip_address: client.and_then(|client| client.ip_address.clone()),
+        mac_address: client.and_then(|client| client.mac_address.clone()),
     })
 }
 

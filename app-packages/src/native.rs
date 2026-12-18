@@ -148,7 +148,8 @@ fn native_files(
             entrypoints.iter().any(|entrypoint| {
                 matches!(
                     entrypoint.target(),
-                    RuntimeEntrypointTarget::NativeArtifact(path) if path == file.path()
+                    RuntimeEntrypointTarget::NativeArtifact(artifact)
+                        if artifact.path() == file.path()
                 )
             })
         })

@@ -1,0 +1,8 @@
+# Keep the hardware MAC address of physical NICs untouched. Persistent
+# machine-ids generated early in boot could make a derived MAC change between
+# boots; DHCPv4 stability is pinned separately with a persisted ClientIdentifier.
+[Match]
+OriginalName=en* eth* wl*
+
+[Link]
+MACAddressPolicy=keep

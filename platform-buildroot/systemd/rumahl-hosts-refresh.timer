@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch device addresses for shell host allowlist and certificate updates
+ConditionPathExists=/usr/libexec/rumahl-hosts.sh
+
+[Timer]
+OnBootSec=2s
+OnUnitActiveSec=2s
+AccuracySec=1s
+Unit=rumahl-hosts-refresh.service
+
+[Install]
+WantedBy=timers.target

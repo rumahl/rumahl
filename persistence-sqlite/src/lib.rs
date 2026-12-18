@@ -49,7 +49,7 @@ pub use password_credential_repository::{
     SqlitePasswordCredentialRepository, SqlitePasswordCredentialRepositoryError,
 };
 pub use repository::{SqliteSnapshotRepository, SqliteSnapshotRepositoryError};
-pub use schema::{SCHEMA_VERSION, SchemaVersionError, verify_schema};
+pub use schema::{SCHEMA_VERSION, SchemaVersionError, schema_version, verify_schema};
 pub use secret_store::{
     SecretEncryptionKey, SecretEncryptionKeyId, SecretEncryptionKeyIdError,
     SecretEncryptionKeyProvider, SqliteSecretStore, SqliteSecretStoreError,
@@ -59,7 +59,9 @@ pub use session_credential_repository::{
 };
 
 mod browser_session_repository;
-pub use browser_session_repository::{BrowserSessionError, SqliteBrowserSessionRepository};
+pub use browser_session_repository::{
+    BrowserSessionError, SessionClientRecord, SqliteBrowserSessionRepository,
+};
 
 mod shell_preferences;
 pub use shell_preferences::SqliteShellPreferences;

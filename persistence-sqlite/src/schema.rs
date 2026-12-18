@@ -29,6 +29,21 @@ pub enum SchemaVersionError {
     Storage(rusqlite::Error),
 }
 
+/// Reads the recorded schema version of an existing database without modifying it.
+pub fn schema_version(path: impl AsRef<Path>) -> Result<i64, SchemaVersionError> {
+    let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(SchemaVersionError::Storage)?;
+    connection
+        .busy_timeout(BUSY_TIMEOUT)
+        .map_err(SchemaVersionError::Storage)?;
+    connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(SchemaVersionError::Storage)
+}
+
 /// Verifies (and stamps) the schema version of a database file.
 pub fn verify_schema(path: impl AsRef<Path>) -> Result<(), SchemaVersionError> {
     let connection = Connection::open(path).map_err(SchemaVersionError::Storage)?;
@@ -134,6 +149,24 @@ mod tests {
         assert_eq!(version, SCHEMA_VERSION);
         // Reopening the same database is accepted.
         verify_schema(&path).unwrap();
+    }
+
+    #[test]
+    fn reads_the_schema_version_without_changing_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("database.sqlite");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("PRAGMA user_version = 7")
+                .unwrap();
+        }
+        assert_eq!(schema_version(&path).unwrap(), 7);
+        let connection = Connection::open(&path).unwrap();
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 7);
     }
 
     #[test]

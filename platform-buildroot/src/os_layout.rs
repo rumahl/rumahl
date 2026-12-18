@@ -3,11 +3,11 @@
 //! rumahl addresses files with real host paths and defines a small, protected
 //! top-level layout:
 //!
-//! * `/rumahl` — the protected system tree (mode `0700` on the read-only system
-//!   disk). It holds the system services and the admin home `/rumahl/root`,
+//! * `/system` — the protected system tree (mode `0700` on the read-only system
+//!   disk). It holds the system services and the admin home `/system/root`,
 //!   which replaces the classic `/root`.
 //! * `/apps` — installed applications, one directory per app id.
-//! * `/home` — user homes; every account gets the standard subdirectories below.
+//! * `/user` — user homes; every account gets the standard subdirectories below.
 //!
 //! `/root` is intentionally absent. The roots are fixed for the first milestone;
 //! Buildroot will make them configurable later.
@@ -15,29 +15,30 @@
 use std::path::{Path, PathBuf};
 
 /// Protected system tree that replaces `/root`.
-pub const SYSTEM_ROOT: &str = "/rumahl";
+pub const SYSTEM_ROOT: &str = "/system";
 
 /// The admin home that replaces `/root`.
-pub const ADMIN_HOME: &str = "/rumahl/root";
+pub const ADMIN_HOME: &str = "/system/root";
 
 /// Installed applications, one directory per app id.
 pub const APPS_ROOT: &str = "/apps";
 
 /// User homes.
-pub const HOME_ROOT: &str = "/home";
+pub const HOME_ROOT: &str = "/user";
 
 /// Private system state: databases and secrets, never mounted into the
 /// user- or app-visible path namespace.
 pub const STATE_ROOT: &str = "/var/lib/rumahl";
 
-/// Standard subdirectories created for every account.
+/// Standard directories created for every account. `Shared` is a link to the
+/// shared `/user/shared` directory.
 pub const USER_DIRECTORIES: &[&str] = &[
     "Desktop",
     "Documents",
     "Downloads",
     "Music",
     "Pictures",
-    "Public",
+    "Shared",
     "Templates",
     "Videos",
 ];
@@ -133,10 +134,10 @@ mod tests {
     #[test]
     fn default_layout_matches_the_documented_paths() {
         let layout = FilesystemLayout::system();
-        assert_eq!(layout.system_root(), Path::new("/rumahl"));
-        assert_eq!(layout.admin_home(), Path::new("/rumahl/root"));
+        assert_eq!(layout.system_root(), Path::new("/system"));
+        assert_eq!(layout.admin_home(), Path::new("/system/root"));
         assert_eq!(layout.apps_root(), Path::new("/apps"));
-        assert_eq!(layout.home_root(), Path::new("/home"));
+        assert_eq!(layout.home_root(), Path::new("/user"));
         assert_eq!(layout.state_root(), Path::new("/var/lib/rumahl"));
     }
 
@@ -147,7 +148,7 @@ mod tests {
             layout.app_dir("com.example.notes"),
             Path::new("/apps/com.example.notes")
         );
-        assert_eq!(layout.user_home("alice"), Path::new("/home/alice"));
+        assert_eq!(layout.user_home("alice"), Path::new("/user/alice"));
     }
 
     #[test]
@@ -158,6 +159,8 @@ mod tests {
             "Downloads",
             "Music",
             "Pictures",
+            "Shared",
+            "Templates",
             "Videos",
         ] {
             assert!(USER_DIRECTORIES.contains(&directory), "missing {directory}");
@@ -167,7 +170,7 @@ mod tests {
     #[test]
     fn rejects_relative_roots() {
         assert_eq!(
-            FilesystemLayout::new("rumahl", "/apps", "/home", "/var/lib/rumahl").unwrap_err(),
+            FilesystemLayout::new("rumahl", "/apps", "/user", "/var/lib/rumahl").unwrap_err(),
             LayoutError::RootMustBeAbsolute
         );
     }

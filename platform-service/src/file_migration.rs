@@ -191,14 +191,23 @@ fn walk(
         .list(owner, parent)
         .map_err(FileMigrationError::Store)?;
     for entry in entries {
+        // The OS home uses the capitalized `Desktop` folder. Older stores may
+        // have a lowercase entry from an intermediate release; normalize it so
+        // the migration merges into the canonical folder instead of creating a
+        // second desktop directory.
+        let name = if home_parent == "root" && entry.name.eq_ignore_ascii_case("desktop") {
+            "Desktop"
+        } else {
+            entry.name.as_str()
+        };
         if entry.directory {
-            match home.create(owner, home_parent, &entry.name, None) {
+            match home.create(owner, home_parent, name, None) {
                 Ok(()) => report.directories += 1,
                 // Standard folders already exist in a provisioned home; the
                 // store's folder merges into the user's own one.
                 Err(_) => report.existing += 1,
             }
-            let home_id = find_id(home, owner, home_parent, &entry.name)?;
+            let home_id = find_id(home, owner, home_parent, name)?;
             migration.old_ids.insert(entry.id.clone(), home_id.clone());
             if let Some(home_id) = home_id {
                 walk(
@@ -217,12 +226,12 @@ fn walk(
         let (_, content) = store
             .read(owner, &entry.id)
             .map_err(FileMigrationError::Store)?;
-        match home.create(owner, home_parent, &entry.name, Some(content)) {
+        match home.create(owner, home_parent, name, Some(content)) {
             Ok(()) => report.files += 1,
             // An existing file is kept: no data is ever overwritten.
             Err(_) => report.existing += 1,
         }
-        let home_id = find_id(home, owner, home_parent, &entry.name)?;
+        let home_id = find_id(home, owner, home_parent, name)?;
         migration.old_ids.insert(entry.id, home_id);
     }
     Ok(())

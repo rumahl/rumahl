@@ -28,8 +28,8 @@ pub const APP_NETWORK_PERMISSION: &str = "com.rumahl.os.network";
 pub use connector::{ConnectorDeclaration, ConnectorTarget, ConnectorTargetError};
 
 pub use settings::{
-    AppSettingDeclaration, AppSettingError, AppSettingKey, AppSettingKind, AppSettingOption,
-    MAX_APP_SETTINGS,
+    AppSettingDeclaration, AppSettingDefault, AppSettingError, AppSettingKey, AppSettingKind,
+    AppSettingOption, MAX_APP_SETTINGS,
 };
 
 pub use stream_presentation::{

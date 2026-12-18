@@ -65,6 +65,14 @@ pub(super) fn initialize(connection: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS session_credential_session_id
          ON session_credential(session_id);
 
+         CREATE TABLE IF NOT EXISTS session_client (
+             session_id TEXT PRIMARY KEY,
+             user_agent TEXT,
+             ip_address TEXT,
+             mac_address TEXT,
+             updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
+         );
+
          CREATE TABLE IF NOT EXISTS account_group (
              group_id TEXT PRIMARY KEY,
              name TEXT NOT NULL UNIQUE COLLATE NOCASE

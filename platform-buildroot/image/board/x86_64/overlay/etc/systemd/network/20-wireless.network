@@ -1,0 +1,20 @@
+[Match]
+Name=wl*
+
+[Network]
+DHCP=yes
+
+# Keep IPv6 privacy addresses and link-local identity stable across boots.
+IPv6PrivacyExtensions=false
+IPv6LinkLocalAddressGenerationMode=eui64
+
+# Wireless DHCP is handled by systemd-networkd (not iwd's internal client) with
+# the same hardware-bound identity and without the setup hostname, so the
+# address stays stable across boots, setup restarts and reinstalls.
+[DHCPv4]
+ClientIdentifier=mac
+SendHostname=no
+
+[DHCPv6]
+DUIDType=link-layer
+SendHostname=no

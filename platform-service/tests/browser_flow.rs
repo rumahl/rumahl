@@ -20,6 +20,7 @@ fn test_password() -> String {
 fn app(root: &Path) -> Router {
     let accounts = root.join("accounts.sqlite");
     router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new("https://rumahl.test", root.join("ssr.sock")).unwrap(),
@@ -31,7 +32,9 @@ fn app(root: &Path) -> Router {
         audit: None,
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,

@@ -105,25 +105,17 @@ form { width: 100%; text-align: left; }
 label { display: block; min-width: 0; margin: 0; }
 form > label { margin-bottom: 12px; }
 /* All input appearance, including glass, is owned by shared controls.css. */
-.login-profiles input.rumahl-input { display: block; width: 100%; min-height: 44px; color: inherit; --control-fill: color-mix(in srgb, currentColor 12%, transparent); }
-.login-profiles input.rumahl-input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.login-profiles :not(.rumahl-input-group) > input.rumahl-input { display: block; width: 100%; min-height: 44px; color: inherit; }
+.login-profiles :not(.rumahl-input-group) > input.rumahl-input:not([data-floating]) { --control-fill: color-mix(in srgb, currentColor 12%, transparent); }
+.login-profiles :not(.rumahl-input-group) > input.rumahl-input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .login-field-label { display: block; margin-bottom: 7px; color: var(--rumahl-ui-color-on-wallpaper); font-size: 12px; font-weight: 600; line-height: 1.3; text-shadow: 0 1px 8px #0008; }
-.password-row { display: flex; align-items: flex-end; gap: 8px; }
-.password-row label { flex: 1; }
-.shell .password-row .btn { flex: none; display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
-.shell .password-row .btn svg { width: 20px; height: 20px; }
 @media (max-width: 520px) {
   .login-profiles input.rumahl-input { min-height: var(--rumahl-ui-target-min, 44px); }
-  .shell .password-row .btn { width: var(--rumahl-ui-target-min, 44px); min-height: var(--rumahl-ui-target-min, 44px); }
   .shell .login-action { min-height: var(--rumahl-ui-target-min, 44px); }
 }
 footer a:hover { background: #ffffff18; }
 .error { max-width: 300px; border: 1px solid var(--rumahl-ui-color-outline); border-radius: var(--rumahl-ui-shape-radius-window); color: var(--rumahl-ui-color-text-primary); background: var(--rumahl-ui-color-surface-strong); padding: 12px 16px; font-size: 13px; margin: 0 0 20px; }
 footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 12px 24px; font-size: 13px; text-shadow: 0 1px 8px #0008; }
-.login-addresses { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 6px 10px; text-align: center; text-shadow: 0 1px 6px #0009; }
-.login-addresses h2 { font-size: 12px; font-weight: 500; margin: 0; }
-.login-addresses ul { list-style: none; padding: 0; margin: 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 12px; }
-.login-addresses code { font-size: 12px; overflow-wrap: anywhere; }
 .brand { display: flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 650; letter-spacing: -.05em; }
 .brand img { border-radius: 50%; margin-right: 4px; }
 .brand span { font-weight: 400; }
@@ -153,18 +145,8 @@ footer a { padding: 8px 12px; border-radius: var(--rumahl-ui-shape-radius-window
 .login-profiles[aria-busy="true"] { cursor: progress; }
 
 
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-}
 ::view-transition-group(root) { animation-duration: 240ms; }
 html[data-login-transition] .login-profiles, .login-profiles[data-transitioned] { animation: none; }
-.login-profiles form[aria-busy="true"] .password-row .btn > svg { display: none; }
-.login-profiles form[aria-busy="true"] .password-row .btn::after {
-  content: ""; width: 16px; height: 16px; border: 2px solid currentColor;
-  border-right-color: transparent; border-radius: 50%; animation: login-spin 700ms linear infinite;
-}
 @keyframes login-spin { to { transform: rotate(360deg); } }
 .login-status { min-height: 1.5em; margin: 12px 0 0; font-size: 12px; text-align: center; color: var(--rumahl-ui-color-on-wallpaper); }
 .login-status:empty { margin: 0; min-height: 0; }
@@ -174,7 +156,6 @@ html[data-login-transition] .login-profiles, .login-profiles[data-transitioned] 
 
 /* Entrance and view-transition choreography. */
 @media (prefers-reduced-motion: no-preference) {
-  body::before { animation: login-wallpaper-drift 26s ease-in-out infinite alternate; }
   .lock-clock { animation: login-rise 760ms cubic-bezier(.16,1,.3,1) both; }
   .account { animation: login-account-in 520ms cubic-bezier(.16,1,.3,1) both; }
   .account:nth-child(2) { animation-delay: 45ms; }
@@ -185,10 +166,6 @@ html[data-login-transition] .login-profiles, .login-profiles[data-transitioned] 
   .account:nth-child(7) { animation-delay: 270ms; }
   .account:nth-child(8) { animation-delay: 315ms; }
   footer { animation: login-rise 680ms 260ms cubic-bezier(.16,1,.3,1) both; }
-}
-@keyframes login-wallpaper-drift {
-  from { transform: scale(1.015) translate3d(-.4%, 0, 0); }
-  to { transform: scale(1.055) translate3d(.4%, -.45%, 0); }
 }
 @keyframes login-rise {
   from { opacity: 0; transform: translateY(14px); }
@@ -239,8 +216,7 @@ html[data-theme="com.rumahl.hallows"] :is(h1, #login-time, #login-date) {
 @media (prefers-reduced-motion: no-preference) {
   html[data-theme="com.rumahl.hallows"] body::before {
     animation:
-      login-wallpaper-drift 26s ease-in-out infinite alternate,
-      hallows-login-candle 9.5s ease-in-out infinite;
+      hallows-login-candle 9.5s ease-in-out 1;
   }
 }
 @keyframes hallows-login-candle {
@@ -257,3 +233,178 @@ html[data-theme="com.rumahl.hallows"] :is(h1, #login-time, #login-date) {
   84% { filter: brightness(1.03) saturate(1.07); }
   90% { filter: brightness(0.99) saturate(1.04); }
 }
+
+/* The stock gateway theme exposes these values under the older shell names. */
+html[data-login] {
+  --rumahl-ui-color-canvas-background: var(--rumahl-color-canvas-background);
+  --rumahl-ui-color-panel-background: var(--rumahl-color-panel-background);
+  --rumahl-ui-color-text-primary: var(--rumahl-color-text-primary);
+  --rumahl-ui-color-text-muted: var(--rumahl-color-text-muted);
+  --rumahl-ui-shape-radius-window: var(--rumahl-radius-window);
+}
+
+/* The greeter lays out a floating identity and shared RUI controls over wallpaper. */
+.login-screen {
+  --login-ease: cubic-bezier(.2, .75, .25, 1);
+}
+.login-screen::before { transform: scale(1.015); }
+.login-screen::after {
+  background:
+    linear-gradient(180deg, #07131358, transparent 38%),
+    linear-gradient(0deg, #0611109e, transparent 70%);
+}
+.login-screen .login-main {
+  display: grid;
+  grid-template-rows: auto minmax(min-content, 1fr);
+  justify-items: center;
+  align-items: start;
+  gap: clamp(24px, 5svh, 52px);
+  padding: clamp(24px, 7svh, 86px) 20px clamp(20px, 9svh, 100px);
+}
+.login-screen .lock-clock { padding: 0; }
+.login-screen .lock-clock:has(time:empty) { display: none; }
+.login-screen .login-main:has(time:empty) { grid-template-rows: 1fr; }
+.login-screen #login-time {
+  font-size: clamp(64px, min(22vw, 15svh), 124px);
+  font-weight: 570;
+  line-height: 1;
+  white-space: nowrap;
+}
+.login-screen #login-date { margin-bottom: 5px; }
+.login-clock-period {
+  margin-inline-start: .22em;
+  font-size: .29em;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.login-screen .login-profiles {
+  min-width: 0;
+  align-self: end;
+  view-transition-name: login-panel;
+  color: var(--rumahl-ui-color-on-wallpaper, white);
+}
+.login-screen .login-main:has(time:empty) .login-profiles { align-self: center; }
+.login-screen .login-profiles[data-login-view="picker"] h1 {
+  font-size: clamp(17px, 3.8vw, 21px);
+  margin: 0 0 8px;
+}
+.login-screen .accounts { padding-block: 10px; }
+.login-screen .account {
+  justify-content: flex-start;
+  border-radius: var(--rumahl-ui-shape-radius-window, 20px);
+}
+.login-screen .account:hover,
+.login-screen .account:focus-visible {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+.login-screen .account:active { scale: .96; }
+.login-screen .account .rumahl-avatar { width: clamp(54px, 14vw, 76px); height: clamp(54px, 14vw, 76px); }
+.login-screen .account > span:not(.rumahl-avatar) { margin-top: 9px; font-size: 15px; }
+.login-screen .account small { line-height: 1.3; }
+.shell .login-screen .login-profiles[data-login-view="credentials"] {
+  width: min(100%, 300px);
+  padding: 0;
+  color: var(--rumahl-ui-color-on-wallpaper, white);
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.login-screen .selected-avatar { width: clamp(64px, 19vw, 88px); height: clamp(64px, 19vw, 88px); flex: none; }
+.login-screen h1 { margin: 10px 0 16px; }
+.login-screen .login-entry-field .rumahl-input-group { width: 100%; }
+.login-screen .login-user { margin-bottom: 8px; }
+.login-screen [data-login-reveal][hidden] { display: none; }
+.login-reveal__slash { visibility: hidden; }
+[data-login-reveal][data-revealed] .login-reveal__slash { visibility: visible; }
+.shell .login-screen [data-login-submit] {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  gap: 8px;
+  justify-content: center;
+}
+.shell .login-screen [data-login-submit].login-continue {
+  width: fit-content;
+  margin-inline: auto;
+}
+.login-screen [data-login-submit] > svg { width: 15px; height: 15px; }
+.login-screen form[aria-busy="true"] [data-login-submit] > svg { display: none; }
+.login-screen form[aria-busy="true"] [data-login-submit]::after {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: login-spin 700ms linear infinite;
+}
+.login-screen .error {
+  width: 100%;
+  max-width: none;
+  text-align: start;
+  border-radius: 12px;
+  margin-bottom: 10px;
+}
+.login-screen .login-status {
+  color: var(--rumahl-ui-color-on-wallpaper, white);
+  text-shadow: 0 1px 5px #0008;
+}
+.shell .login-screen .login-profiles[data-login-view="credentials"] .login-action.btn--secondary {
+  color: var(--rumahl-ui-color-on-wallpaper, white);
+  margin-top: 10px;
+}
+.login-screen .login-footer {
+  min-height: 56px;
+  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.login-screen .login-footer a { min-height: 44px; display: inline-flex; align-items: center; }
+.shell .login-screen .login-action svg { width: 16px; height: 16px; flex: none; }
+
+@media (max-height: 640px) {
+  .login-screen .login-main { gap: 14px; padding-block: 14px 10px; }
+  .login-screen #login-time { font-size: 56px; }
+}
+@media (max-height: 510px) {
+  .login-screen .login-main { grid-template-rows: 1fr; }
+  .login-screen .login-profiles { align-self: center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .login-screen .login-profiles { animation: login-panel-enter 380ms var(--login-ease) both; }
+  html[data-login-transition] .login-screen .login-profiles,
+  .login-screen .login-profiles[data-transitioned] { animation: none; }
+  .login-screen[data-login-leaving] .login-profiles {
+    pointer-events: none;
+    animation: login-panel-exit 160ms ease-in both;
+  }
+}
+@keyframes login-panel-enter { from { opacity: 0; transform: translateY(9px) scale(.985); } }
+@keyframes login-panel-exit { to { opacity: 0; transform: translateY(-4px) scale(.99); } }
+::view-transition-group(login-panel) { animation-duration: 280ms; }
+html[data-login-transition]::view-transition-old(root) { animation: none; opacity: 0; }
+html[data-login-transition]::view-transition-new(root) { animation: none; }
+::view-transition-old(login-panel) { animation: login-panel-exit 180ms ease-in both; }
+::view-transition-new(login-panel) { animation: login-panel-enter 280ms cubic-bezier(.2,.75,.25,1) both; }
+html[data-login-motion="reduced"] .login-screen *,
+html[data-login-motion="reduced"] .login-screen *::before,
+html[data-login-motion="reduced"] .login-screen *::after,
+html[data-login-motion="reduced"] .login-screen::before {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html[data-login-motion="reduced"]::view-transition-group(*),
+html[data-login-motion="reduced"]::view-transition-old(*),
+html[data-login-motion="reduced"]::view-transition-new(*) { animation-duration: 0s !important; }
+@media (prefers-reduced-motion: reduce) {
+  .login-screen::before, .login-screen *::after { animation: none !important; }
+  ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0s !important; }
+}
+@media (forced-colors: active) {
+  .login-screen .account, .login-screen .login-reveal { border: 1px solid ButtonText; }
+}
+
+.login-footer-links { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }

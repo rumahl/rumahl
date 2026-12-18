@@ -17,12 +17,12 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rand::RngCore;
-use rumahl_core::InstallationId;
+use rumahl_core::{AuditAction, AuditOutcome, InstallationId};
 use rumahl_platform_web::{
     RegisteredStreamProvider, ShellIdentity, StreamEndpoint, StreamEndpointError, StreamIntent,
     StreamProfile, StreamProvider, StreamProviderError, StreamSession, StreamWindowEvent,
@@ -93,6 +93,8 @@ struct ManagedSession {
     id: String,
     identity: ShellIdentity,
     installation: InstallationId,
+    startup_subapp: Option<String>,
+    started_at: std::time::Instant,
     child: Child,
     runtime: PathBuf,
     bridge: Arc<AtomicBool>,
@@ -102,10 +104,7 @@ struct ManagedSession {
     turn: SessionTurn,
     /// The guest reported that the app window closed; stop the engine even if
     /// Selkies would otherwise restart the session command.
-    close: Arc<AtomicBool>,
-    /// The app command itself exited; this ends the session even when
-    /// background execution was allowed.
-    app_exited: Arc<AtomicBool>,
+    close: Arc<AtomicU8>,
     /// The installation held `com.rumahl.os.background`: closing the display
     /// window leaves the engine and app process running without a stream.
     background: Arc<AtomicBool>,
@@ -172,8 +171,15 @@ impl LocalStreamSupervisor {
         // App/profile state must outlive a session. The production platform
         // points this at the installation's data root; the default keeps it
         // beside the runtime root for local development.
+        // Upstream installs and the supervisor share one persistent app state
+        // root. Production deployments set RUMAHL_STATE_DIR (/var/lib/rumahl),
+        // so keep the default there instead of the disposable runtime root.
         let state_root = env::var_os("RUMAHL_STREAM_STATE_ROOT")
             .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("RUMAHL_STATE_DIR")
+                    .map(|dir| PathBuf::from(dir).join("streaming-state"))
+            })
             .unwrap_or_else(|| runtime_root.join("state"));
         if !state_root.is_absolute() {
             return None;
@@ -246,15 +252,20 @@ impl LocalStreamSupervisor {
                     continue;
                 }
                 if matches!(session.child.try_wait(), Ok(None)) {
-                    session.background.store(profile.background, Ordering::Relaxed);
+                    session
+                        .background
+                        .store(profile.background, Ordering::Relaxed);
                     if profile.background {
-                        session.close.store(false, Ordering::Relaxed);
+                        session.close.store(0, Ordering::Relaxed);
                     }
                     return Ok(StreamSession {
                         id: id.clone(),
                         title: title.to_owned(),
                         guest_chrome: profile.guest_chrome,
                         window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
+                        subapp_started: profile.startup_subapp.is_some()
+                            && profile.startup_subapp == session.startup_subapp
+                            && session.started_at.elapsed() < Duration::from_secs(20),
                     });
                 }
                 stale.push(id.clone());
@@ -280,9 +291,11 @@ impl LocalStreamSupervisor {
                 {
                     return false;
                 }
-                session.background.store(profile.background, Ordering::Relaxed);
+                session
+                    .background
+                    .store(profile.background, Ordering::Relaxed);
                 if profile.background {
-                    session.close.store(false, Ordering::Relaxed);
+                    session.close.store(0, Ordering::Relaxed);
                 }
                 true
             });
@@ -292,6 +305,7 @@ impl LocalStreamSupervisor {
                     title: title.to_owned(),
                     guest_chrome: profile.guest_chrome,
                     window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
+                    subapp_started: false,
                 });
             }
             if let Some(session) = sessions.remove(previous) {
@@ -435,9 +449,10 @@ impl LocalStreamSupervisor {
                     .arg("800");
             }
             command
-                // The guest compositor runs the app alone; do not let the
-                // session shell add a second desktop panel on top of it.
-                .arg("--desktop=false");
+                // The guest compositor runs the app alone; lock the choice so
+                // a desktop saved in the persistent profile cannot reopen a
+                // panel behind the streamed app.
+                .arg("--desktop=false|locked");
         } else {
             // Manage the app's toplevels inside the capture compositor. The
             // app-only mode needs the window manager explicitly; without it the
@@ -445,8 +460,9 @@ impl LocalStreamSupervisor {
             command
                 .arg("--wm")
                 // A streamed app is presented as that app, not as an extra
-                // desktop with its own panel and launcher behind it.
-                .arg("--desktop=false");
+                // desktop with its own panel and launcher behind it. Lock the
+                // choice against the profile's saved session switch.
+                .arg("--desktop=false|locked");
         }
         command
             .env("SELKIES_MASTER_TOKEN", &master_token)
@@ -469,6 +485,18 @@ impl LocalStreamSupervisor {
             // forwards this socket; the guest agent receives the same token.
             .env("RUMAHL_STREAM_BRIDGE_SOCKET", &bridge_socket)
             .env("RUMAHL_BRIDGE_TOKEN", &bridge_token)
+            .env(
+                "RUMAHL_STREAM_FILE_PORTAL",
+                if self.provider.file_picker_enabled() {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
+            .env(
+                "RUMAHL_STREAM_SUBAPP",
+                profile.startup_subapp.as_deref().unwrap_or_default(),
+            )
             // The Shell owns the presentation; start the display stream on
             // connect instead of leaving the engine's own play overlay up.
             .env("SELKIES_VIDEO_ON_START", "true")
@@ -534,7 +562,8 @@ impl LocalStreamSupervisor {
         }
 
         let endpoint = StreamEndpoint::new(&id, title, identity, &socket)
-            .map_err(StreamSupervisorError::Endpoint)?;
+            .map_err(StreamSupervisorError::Endpoint)?
+            .for_installation(installation, profile.app_id.as_deref());
         if let Err(error) = provision_token(&socket, &master_token, &id, endpoint.token()) {
             kill(&mut child);
             remove_session_files(&runtime, &log_path);
@@ -546,9 +575,18 @@ impl LocalStreamSupervisor {
             return Err(StreamSupervisorError::Provider(error));
         }
         let bridge = Arc::new(AtomicBool::new(false));
-        let close = Arc::new(AtomicBool::new(false));
-        let app_exited = Arc::new(AtomicBool::new(false));
+        let close = Arc::new(AtomicU8::new(0));
         let background = Arc::new(AtomicBool::new(profile.background));
+        let audit_target = profile
+            .startup_subapp
+            .as_deref()
+            .map(|subapp| format!("subapp:{subapp}"));
+        self.provider.audit_session(
+            &id,
+            AuditAction::AppRuntimeStarted,
+            AuditOutcome::Success,
+            audit_target.as_deref().unwrap_or(title),
+        );
         spawn_bridge_listener(
             bridge_listener,
             bridge_token,
@@ -556,7 +594,6 @@ impl LocalStreamSupervisor {
             self.provider.clone(),
             bridge.clone(),
             close.clone(),
-            app_exited.clone(),
             background.clone(),
         );
 
@@ -567,6 +604,8 @@ impl LocalStreamSupervisor {
         sessions.insert(
             id.clone(),
             ManagedSession {
+                startup_subapp: profile.startup_subapp.clone(),
+                started_at: std::time::Instant::now(),
                 id: id.clone(),
                 identity,
                 installation,
@@ -575,7 +614,6 @@ impl LocalStreamSupervisor {
                 bridge,
                 turn,
                 close,
-                app_exited,
                 background,
             },
         );
@@ -591,22 +629,46 @@ impl LocalStreamSupervisor {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (exited, closed, app_exited, background) = {
+                let (exit_failed, close_status, background) = {
                     let Ok(mut sessions) = monitor_sessions.lock() else {
                         return;
                     };
                     match sessions.get_mut(&monitor_id) {
                         Some(session) => (
-                            matches!(session.child.try_wait(), Ok(Some(_)) | Err(_)),
+                            match session.child.try_wait() {
+                                Ok(Some(status)) => Some(!status.success()),
+                                Ok(None) => None,
+                                Err(_) => Some(true),
+                            },
                             session.close.load(Ordering::Relaxed),
-                            session.app_exited.load(Ordering::Relaxed),
                             session.background.load(Ordering::Relaxed),
                         ),
                         None => return,
                     }
                 };
-                if !exited && !app_exited && (!closed || background) {
+                // A background-authorized app stays alive without its display
+                // window. Status 3/2 means the app command itself exited (clean
+                // or failed), which always ends the session; status 1 is only
+                // the windowless display teardown.
+                if exit_failed.is_none() && (close_status == 0 || (close_status == 1 && background))
+                {
                     continue;
+                }
+                let failed = close_status == 2 || (close_status == 0 && exit_failed == Some(true));
+                if failed {
+                    monitor_provider.audit_session(
+                        &monitor_id,
+                        AuditAction::AppCrashed,
+                        AuditOutcome::Failure,
+                        audit_target.as_deref().unwrap_or("linux-runtime"),
+                    );
+                } else {
+                    monitor_provider.audit_session(
+                        &monitor_id,
+                        AuditAction::AppRuntimeStopped,
+                        AuditOutcome::Success,
+                        audit_target.as_deref().unwrap_or("linux-runtime"),
+                    );
                 }
                 if let Some(window) = monitor_provider.primary_window(&monitor_id) {
                     monitor_provider.push_window_event(
@@ -646,6 +708,7 @@ impl LocalStreamSupervisor {
             title: title.to_owned(),
             guest_chrome: profile.guest_chrome,
             window_bridge: profile.guest_chrome || self.config.host_display.is_some(),
+            subapp_started: profile.startup_subapp.is_some(),
         })
     }
 
@@ -659,6 +722,12 @@ impl LocalStreamSupervisor {
             .ok()
             .and_then(|mut sessions| sessions.remove(id));
         if let Some(session) = session {
+            self.provider.audit_session(
+                id,
+                AuditAction::AppRuntimeStopped,
+                AuditOutcome::Success,
+                "linux-runtime",
+            );
             self.cleanup(session);
             true
         } else {
@@ -692,6 +761,34 @@ impl LocalStreamSupervisor {
         }
     }
 
+    /// Recovery-only: stops every live session for one installation without
+    /// needing a valid account session identity.
+    pub fn stop_installation_any(&self, installation: InstallationId) -> bool {
+        let Ok(_lifecycle) = self.lifecycle.lock() else {
+            return false;
+        };
+        let sessions = self
+            .sessions
+            .lock()
+            .ok()
+            .map(|mut sessions| {
+                let ids: Vec<String> = sessions
+                    .iter()
+                    .filter(|(_, session)| session.installation == installation)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|id| sessions.remove(&id))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let stopped = !sessions.is_empty();
+        for session in sessions {
+            self.cleanup(session);
+        }
+        stopped
+    }
+
     /// Updates the live background authorization of this user's session for
     /// one installation. Enabling it cancels a pending windowless shutdown;
     /// revoking it ends a windowless session like a normal close.
@@ -708,14 +805,15 @@ impl LocalStreamSupervisor {
             return;
         };
         for session in sessions.values_mut() {
-            if session.identity.user_id != identity.user_id || session.installation != installation {
+            if session.identity.user_id != identity.user_id || session.installation != installation
+            {
                 continue;
             }
             session.background.store(enabled, Ordering::Relaxed);
             if enabled {
-                session.close.store(false, Ordering::Relaxed);
+                session.close.store(0, Ordering::Relaxed);
             } else if !self.provider.has_windows(&session.id) {
-                session.close.store(true, Ordering::Relaxed);
+                session.close.store(1, Ordering::Relaxed);
             }
         }
     }
@@ -1016,8 +1114,7 @@ fn spawn_bridge_listener(
     id: String,
     provider: Arc<RegisteredStreamProvider>,
     shutdown: Arc<AtomicBool>,
-    close: Arc<AtomicBool>,
-    app_exited: Arc<AtomicBool>,
+    close: Arc<AtomicU8>,
     background: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
@@ -1028,10 +1125,9 @@ fn spawn_bridge_listener(
                     let id = id.clone();
                     let provider = provider.clone();
                     let close = close.clone();
-                    let app_exited = app_exited.clone();
                     let background = background.clone();
                     std::thread::spawn(move || {
-                        handle_bridge_connection(stream, token, id, provider, close, app_exited, background)
+                        handle_bridge_connection(stream, token, id, provider, close, background)
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -1081,8 +1177,7 @@ fn handle_bridge_connection(
     token: String,
     id: String,
     provider: Arc<RegisteredStreamProvider>,
-    close: Arc<AtomicBool>,
-    app_exited: Arc<AtomicBool>,
+    close: Arc<AtomicU8>,
     background: Arc<AtomicBool>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
@@ -1101,7 +1196,7 @@ fn handle_bridge_connection(
     let close_epoch = Arc::new(AtomicU64::new(0));
     loop {
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match std::io::Read::take(&mut reader, 64 * 1024 + 1).read_line(&mut line) {
             Ok(0) => return,
             Ok(_) => {}
             Err(error)
@@ -1127,14 +1222,52 @@ fn handle_bridge_connection(
             if !hello || !token_ok {
                 return;
             }
+            if value.get("client").and_then(|value| value.as_str()) == Some("files") {
+                if let Some(mut writer) = writer.take() {
+                    let _ = reader
+                        .get_ref()
+                        .set_read_timeout(Some(Duration::from_secs(30)));
+                    let _ = writer.set_write_timeout(Some(Duration::from_secs(30)));
+                    let mut request = String::new();
+                    let mut limited = BufReader::new(std::io::Read::take(
+                        reader,
+                        rumahl_platform_web::BRIDGE_FILE_MESSAGE_LIMIT + 1,
+                    ));
+                    if limited.read_line(&mut request).is_ok()
+                        && request.ends_with('\n')
+                        && request.len() as u64 <= rumahl_platform_web::BRIDGE_FILE_MESSAGE_LIMIT
+                        && let Ok(payload) = serde_json::from_str(&request)
+                    {
+                        let reply = match provider.guest_file_request(&id, payload) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                serde_json::json!({"error": rumahl_platform_web::file_error_code(error)})
+                            }
+                        };
+                        let _ = serde_json::to_writer(&mut writer, &reply);
+                        let _ = writer.write_all(b"\n");
+                    }
+                }
+                return;
+            }
             topbar = value.get("client").and_then(|value| value.as_str()) == Some("topbar");
             authenticated = true;
-            if !topbar && let Some(writer) = writer.take() {
+            if value.get("client").is_none()
+                && let Some(writer) = writer.take()
+            {
                 // Host actions (focus/close a guest toplevel) need a writable
                 // half while the same connection keeps reporting events.
                 let _ = writer.set_write_timeout(Some(Duration::from_secs(2)));
                 let (sender, receiver) = std::sync::mpsc::channel::<String>();
-                provider.register_host_actions(&id, sender);
+                let window_state = value
+                    .get("capabilities")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|capabilities| {
+                        capabilities
+                            .iter()
+                            .any(|entry| entry.as_str() == Some("window-state"))
+                    });
+                provider.register_host_actions(&id, sender, window_state);
                 std::thread::spawn(move || {
                     let mut writer = writer;
                     while let Ok(line) = receiver.recv() {
@@ -1171,8 +1304,14 @@ fn handle_bridge_connection(
                     display: Some(0),
                 },
             );
-            app_exited.store(true, Ordering::Relaxed);
-            close.store(true, Ordering::Relaxed);
+            close.fetch_max(
+                if value.get("failed").and_then(|failed| failed.as_bool()) == Some(true) {
+                    2
+                } else {
+                    3
+                },
+                Ordering::Relaxed,
+            );
             continue;
         }
         if kind == "windows" {
@@ -1192,6 +1331,11 @@ fn handle_bridge_connection(
                                     .to_owned(),
                                 app_id: window
                                     .get("appId")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                app_instance: window
+                                    .get("appInstance")
                                     .and_then(|value| value.as_str())
                                     .unwrap_or_default()
                                     .to_owned(),
@@ -1239,8 +1383,13 @@ fn handle_bridge_connection(
                 .unwrap_or_default();
             if background.load(Ordering::Relaxed) {
                 cancel_pending_close(&mut pending_close, &close_epoch);
-            } else if windowless_past_grace(&mut pending_close, &close_epoch, &windows, Instant::now()) {
-                close.store(true, Ordering::Relaxed);
+            } else if windowless_past_grace(
+                &mut pending_close,
+                &close_epoch,
+                &windows,
+                Instant::now(),
+            ) {
+                close.fetch_max(1, Ordering::Relaxed);
             }
             // The main toplevel is the first non-dialog window; the guest
             // floats every toplevel, so floating itself cannot identify a
@@ -1258,6 +1407,10 @@ fn handle_bridge_connection(
                     .map(|window| window.id.clone());
             }
             provider.set_windows(&id, windows);
+            continue;
+        }
+        if kind == "drag_state" || kind == "drag_result" {
+            provider.guest_drag_event(&id, &value);
             continue;
         }
         if kind == "intent" {
@@ -1308,14 +1461,12 @@ fn handle_bridge_connection(
             } else {
                 window.to_owned()
             };
-            // A dialog's state must not minimize or maximize the OS window.
-            // The host-drawn default topbar is its own bridge client and may
-            // not have seen the window list yet, so it is not bound to a
-            // primary id; other clients (the compositor) are.
+            // A dialog shares its parent's output. Other normal toplevels
+            // have their own OS windows and can report state independently.
             if matches!(
                 kind,
                 "minimize" | "maximize" | "fullscreen" | "window_menu" | "toggle_maximize"
-            ) && primary.as_deref().is_some_and(|primary| primary != window)
+            ) && provider.guest_window_is_dialog(&id, &window)
             {
                 continue;
             }
@@ -1363,7 +1514,7 @@ fn handle_bridge_connection(
                         && !background.load(Ordering::Relaxed)
                     {
                         eprintln!("rumahl stream {id}: no toplevel after the grace period, ending");
-                        close.store(true, Ordering::Relaxed);
+                        close.fetch_max(1, Ordering::Relaxed);
                     }
                 });
                 continue;
@@ -1444,6 +1595,8 @@ mod tests {
             r#"#!/usr/bin/env python3
 import os, socket, sys, threading, time
 args = sys.argv
+with open(os.path.join(os.path.dirname(__file__), "engine-args.txt"), "a") as log:
+    log.write("\n".join(args) + "\n---\n")
 def value(name):
     return args[args.index(name) + 1] if name in args else None
 path = value("--unix-socket")
@@ -1496,6 +1649,7 @@ while True:
             id: id.into(),
             title: String::new(),
             app_id: String::new(),
+            app_instance: String::new(),
             csd: false,
             x: 0,
             y: 0,
@@ -1575,10 +1729,11 @@ while True:
             app_id: Some("com.example.demo".into()),
             guest_chrome: false,
             downloads_dir: None,
-            background: false,
+            startup_subapp: Some("0123456789abcdef0123456789abcdef".into()),
             width: None,
             height: None,
             frame_rate: Some(30),
+            background: false,
         };
         let first = supervisor
             .start(first_identity, installation, "Stream Demo", &profile, None)
@@ -1587,6 +1742,7 @@ while True:
             .start(second_identity, installation, "Stream Demo", &profile, None)
             .unwrap();
         assert_eq!(first.id, second.id);
+        assert!(first.subapp_started && second.subapp_started);
         assert!(
             provider
                 .resolve(first_identity, &first.id)
@@ -1606,8 +1762,15 @@ while True:
 
     #[test]
     fn starts_registers_reuses_and_stops_one_isolated_session() {
+        use rumahl_core::AuditLog;
+
         let directory = tempfile::tempdir().unwrap();
         let provider = Arc::new(RegisteredStreamProvider::new());
+        let audit = Arc::new(
+            rumahl_persistence_sqlite::SqliteAuditLog::open(directory.path().join("audit.sqlite"))
+                .unwrap(),
+        );
+        provider.set_audit(audit.clone());
         let supervisor = LocalStreamSupervisor {
             config: LocalStreamSupervisorConfig {
                 engine: fake_engine(directory.path()),
@@ -1633,10 +1796,11 @@ while True:
             app_id: Some("com.example.demo".into()),
             guest_chrome: false,
             downloads_dir: None,
-            background: false,
+            startup_subapp: None,
             width: None,
             height: None,
             frame_rate: Some(30),
+            background: false,
         };
 
         let session = supervisor
@@ -1660,6 +1824,10 @@ while True:
             std::thread::sleep(Duration::from_millis(50));
         };
         assert_eq!(intents, vec![StreamIntent::new("files")]);
+        let args = fs::read_to_string(directory.path().join("engine-args.txt")).unwrap();
+        assert!(args.lines().any(|arg| arg == "--wm"));
+        assert!(args.lines().any(|arg| arg == "--desktop=false|locked"));
+        assert!(!args.lines().any(|arg| arg == "--desktop=false"));
         let reused = supervisor
             .start(
                 identity,
@@ -1672,5 +1840,55 @@ while True:
         assert_eq!(reused.id, session.id);
         assert!(supervisor.stop(&session.id));
         assert!(provider.resolve(identity, &session.id).unwrap().is_none());
+        let events = audit.recent_system(4).unwrap();
+        assert_eq!(events[0].action, AuditAction::AppRuntimeStopped);
+        assert_eq!(events[1].action, AuditAction::AppRuntimeStarted);
+    }
+
+    #[test]
+    fn a_host_display_session_also_locks_the_application_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let provider = Arc::new(RegisteredStreamProvider::new());
+        let supervisor = LocalStreamSupervisor {
+            config: LocalStreamSupervisorConfig {
+                engine: fake_engine(directory.path()),
+                session_command: "true".into(),
+                runtime_root: directory.path().join("streaming"),
+                state_root: directory.path().join("streaming-state"),
+                host_display: Some("wayland-2".into()),
+                wayland: true,
+                max_frame_rate: 60,
+                max_sessions_per_user: 2,
+            },
+            provider: provider.clone(),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            lifecycle: Mutex::new(()),
+        };
+        let identity = ShellIdentity {
+            user_id: UserId::new(),
+            session_id: SessionId::new(),
+        };
+        let installation = InstallationId::new();
+        let profile = StreamProfile {
+            app_entrypoint: "main".into(),
+            app_id: Some("com.google.chrome".into()),
+            guest_chrome: true,
+            downloads_dir: None,
+            startup_subapp: None,
+            width: None,
+            height: None,
+            frame_rate: Some(30),
+            background: false,
+        };
+
+        let session = supervisor
+            .start(identity, installation, "Google Chrome", &profile, None)
+            .unwrap();
+        let args = fs::read_to_string(directory.path().join("engine-args.txt")).unwrap();
+        assert!(args.lines().any(|arg| arg == "--wayland-host-display"));
+        assert!(args.lines().any(|arg| arg == "wayland-2"));
+        assert!(args.lines().any(|arg| arg == "--desktop=false|locked"));
+        assert!(!args.lines().any(|arg| arg == "--desktop=false"));
+        assert!(supervisor.stop(&session.id));
     }
 }

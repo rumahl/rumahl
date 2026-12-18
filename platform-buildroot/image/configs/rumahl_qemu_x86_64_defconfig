@@ -12,6 +12,7 @@ BR2_TARGET_GENERIC_ISSUE="rumahl OS development image"
 # BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
 BR2_INIT_SYSTEMD=y
 BR2_INIT_SYSTEMD_VAR_NONE=y
+BR2_PACKAGE_SYSTEMD_LOGIND=y
 BR2_PACKAGE_SYSTEMD_NETWORKD=y
 BR2_PACKAGE_SYSTEMD_RESOLVED=y
 BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"
@@ -40,8 +41,23 @@ BR2_PACKAGE_NGINX_HTTP_MAP_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_PROXY_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_REWRITE_MODULE=y
 BR2_PACKAGE_NGINX_HTTP_LIMIT_REQ_MODULE=y
+# Container app proxy blocks authorize each request through the platform.
+BR2_PACKAGE_NGINX_HTTP_AUTH_REQUEST_MODULE=y
+# Inject the rumahl OS file-picker bridge into proxied app HTML documents.
+BR2_PACKAGE_NGINX_HTTP_SUB_MODULE=y
 BR2_PACKAGE_CA_CERTIFICATES=y
+# Verify vendor apt repository metadata for upstream app downloads.
+BR2_PACKAGE_GNUPG2=y
+BR2_PACKAGE_ACL=y
 BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
+BR2_PACKAGE_UTIL_LINUX=y
+BR2_PACKAGE_UTIL_LINUX_BINARIES=y
+BR2_PACKAGE_UTIL_LINUX_PARTX=y
+BR2_PACKAGE_UTIL_LINUX_ZRAMCTL=y
+# A/B system updates decompress bundles and edit the FAT boot partition.
+BR2_PACKAGE_ZSTD=y
+BR2_PACKAGE_MTOOLS=y
 BR2_PACKAGE_IPROUTE2=y
 # The runtime supervisor hosts app containers through the Docker engine and
 # reads TPM-sealed platform keys through the tpm2-tools CLI.
@@ -49,6 +65,8 @@ BR2_PACKAGE_DOCKER_ENGINE=y
 # docker-engine ships only dockerd and docker-proxy; the supervisor and the
 # app-network unit invoke the separate Docker CLI.
 BR2_PACKAGE_DOCKER_CLI=y
+# Native apps run inside bubblewrap sandboxes managed by the supervisor.
+BR2_PACKAGE_BUBBLEWRAP=y
 BR2_PACKAGE_TPM2_TOOLS=y
 # rumahl-host-config signs the device certificate with the openssl CLI.
 BR2_PACKAGE_LIBOPENSSL_BIN=y

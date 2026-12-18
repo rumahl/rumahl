@@ -112,6 +112,7 @@ fn gateway(root: &std::path::Path) -> axum::Router {
     let config = GatewayConfig::new(ORIGIN, root.join("ssr.sock")).unwrap();
     let sessions = Arc::new(LocalBrowserSessions::open(&accounts).unwrap());
     router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new(ORIGIN, root.join("ssr.sock")).unwrap(),
@@ -122,7 +123,9 @@ fn gateway(root: &std::path::Path) -> axum::Router {
         audit: None,
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: Some(Arc::new(
@@ -771,7 +774,7 @@ async fn channel_paths_resolve_only_the_callers_home() {
     // the same store id; consent still applies to that id.
     assert_eq!(
         access
-            .resolve(identity, installation, "/home/alice/Documents/notes.txt")
+            .resolve(identity, installation, "/user/alice/Documents/notes.txt")
             .unwrap(),
         expected
     );
@@ -784,7 +787,7 @@ async fn channel_paths_resolve_only_the_callers_home() {
     // Another account's home, an unowned area and a missing file all deny.
     assert!(
         access
-            .resolve(identity, installation, "/home/bob/Documents/notes.txt")
+            .resolve(identity, installation, "/user/bob/Documents/notes.txt")
             .is_err()
     );
     assert!(
@@ -794,12 +797,12 @@ async fn channel_paths_resolve_only_the_callers_home() {
     );
     assert!(
         access
-            .resolve(identity, installation, "/home/alice/missing.txt")
+            .resolve(identity, installation, "/user/alice/missing.txt")
             .is_err()
     );
     assert!(
         access
-            .resolve(identity, installation, "/home/alice/../etc/passwd")
+            .resolve(identity, installation, "/user/alice/../etc/passwd")
             .is_err()
     );
 }

@@ -10,6 +10,21 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+/// True when GRUB booted the dedicated recovery boot entry. The exact kernel
+/// token is required so a crafted `rumahl.recovery=10` or similar cannot
+/// unlock full root access in the boot Recovery Environment.
+pub fn recovery_boot_requested(cmdline: &str) -> bool {
+    cmdline
+        .split_whitespace()
+        .any(|token| token == "rumahl.recovery=1")
+}
+
+/// True when the running system was started through the boot Recovery
+/// Environment entry. Live RRE access from a normal boot never sets this.
+pub fn recovery_boot() -> bool {
+    text("/proc/cmdline").is_some_and(|cmdline| recovery_boot_requested(&cmdline))
+}
+
 /// Runs a short-lived command and returns its stdout on success.
 fn run(args: &[&str]) -> Option<String> {
     let output = std::process::Command::new(args[0])
@@ -384,4 +399,25 @@ pub fn read_system() -> Value {
         "machineId": text("/etc/machine-id").map(|value| value.trim().to_owned()),
         "hostname": text("/proc/sys/kernel/hostname").map(|value| value.trim().to_owned()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recovery_boot_requested;
+
+    #[test]
+    fn recovery_boot_requires_the_exact_kernel_token() {
+        assert!(recovery_boot_requested(
+            "root=PARTUUID=x rumahl.slot=A rumahl.recovery=1 panic=10"
+        ));
+        assert!(!recovery_boot_requested(
+            "root=PARTUUID=x rumahl.slot=A panic=10"
+        ));
+        assert!(!recovery_boot_requested(
+            "root=PARTUUID=x rumahl.slot=A rumahl.recovery=10"
+        ));
+        assert!(!recovery_boot_requested(
+            "rumahl.recovery=1x root=PARTUUID=x"
+        ));
+    }
 }

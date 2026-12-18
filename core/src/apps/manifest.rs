@@ -3,7 +3,7 @@ use std::fmt;
 
 use crate::{
     AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PublisherId,
-    RuntimeDescriptor,
+    RuntimeDescriptor, RuntimeDescriptorError, ServiceProvider,
 };
 
 use super::settings::{self, AppSettingDeclaration};
@@ -58,6 +58,7 @@ pub struct AppManifest {
     oidc_client: Option<OidcClientDeclaration>,
     stream_presentation: Option<StreamPresentation>,
     system: Option<SystemAppKind>,
+    service_provider: Option<ServiceProvider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,8 @@ pub enum AppManifestError {
     DuplicateOidcClientDeclaration,
     DuplicateStreamPresentation,
     DuplicateSystemKind,
+    DuplicateServiceProvider,
+    InvalidRuntime(RuntimeDescriptorError),
 }
 
 impl AppManifest {
@@ -104,6 +107,10 @@ impl AppManifest {
             return Err(AppManifestError::DisplayNameTooLong);
         }
 
+        runtime
+            .validate_services()
+            .map_err(AppManifestError::InvalidRuntime)?;
+
         Ok(Self {
             app_id,
             publisher_id,
@@ -122,6 +129,7 @@ impl AppManifest {
             oidc_client: None,
             stream_presentation: None,
             system: None,
+            service_provider: None,
         })
     }
 
@@ -373,6 +381,21 @@ impl AppManifest {
         self.system.is_some()
     }
 
+    pub fn declare_service_provider(
+        &mut self,
+        provider: ServiceProvider,
+    ) -> Result<(), AppManifestError> {
+        if self.service_provider.is_some() {
+            return Err(AppManifestError::DuplicateServiceProvider);
+        }
+        self.service_provider = Some(provider);
+        Ok(())
+    }
+
+    pub fn service_provider(&self) -> Option<&ServiceProvider> {
+        self.service_provider.as_ref()
+    }
+
     /// System component requirements are resolved by the installer, not by an
     /// app at runtime. Multiple engine implementations may provide the same API.
     pub fn required_system_capabilities(&self) -> impl Iterator<Item = CapabilityId> + '_ {
@@ -473,6 +496,12 @@ impl fmt::Display for AppManifestError {
             }
             Self::DuplicateSystemKind => {
                 write!(f, "app manifest cannot declare more than one system kind")
+            }
+            Self::DuplicateServiceProvider => {
+                write!(f, "app manifest cannot declare more than one service provider")
+            }
+            Self::InvalidRuntime(error) => {
+                write!(f, "app runtime descriptor is invalid: {error}")
             }
         }
     }

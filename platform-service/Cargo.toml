@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 axum = "0.8.9"
+base64 = "0.23.1"
 rumahl-account-auth = { path = "../account-auth" }
 rumahl-app-operations = { path = "../app-operations" }
 rumahl-core = { path = "../core" }

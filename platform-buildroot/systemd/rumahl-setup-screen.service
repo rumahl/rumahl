@@ -1,0 +1,21 @@
+[Unit]
+Description=rumahl OS full-screen setup assistant
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=local-fs.target rumahl-first-boot.service
+Before=getty@tty1.service serial-getty@ttyS0.service nginx.service
+ConditionPathExists=!/var/lib/rumahl/.provisioned
+# getty@tty1/serial-getty are gated by the same .provisioned marker via their
+# own ConditionPathExists drop-in. Do not use Conflicts here: even a skipped
+# setup-screen unit would otherwise cancel getty@tty1 in the boot transaction.
+
+[Service]
+Type=simple
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /usr/libexec/rumahl-setup-screen.py
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

@@ -42,6 +42,6 @@ pub use sign::{
 };
 pub use signature::{
     MAX_SIGNATURE_BYTES, MAX_TRUST_STORE_BYTES, SIGNATURE_FILE, SignatureEnvelope,
-    SignatureEnvelopeError, TrustStore, TrustStoreError, TrustedKey,
+    SignatureEnvelopeError, SignatureVerificationError, TrustStore, TrustStoreError, TrustedKey,
 };
 pub use verifier::{PackageVerificationError, PackageVerifier, VerifiedFile, VerifiedPackage};

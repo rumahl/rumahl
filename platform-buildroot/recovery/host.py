@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Privileged RRE broker. No paths or commands are accepted from browser clients."""
+import base64
 import hashlib
 import fcntl
+import hmac
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -23,12 +25,22 @@ import time
 import uuid
 
 ROOTS = {
-    'state': Path('/var/lib/rumahl'), 'home': Path('/home'), 'apps': Path('/apps'),
+    'state': Path('/var/lib/rumahl'), 'user': Path('/user'), 'apps': Path('/apps'),
     'docker': Path('/var/lib/docker'), 'images': Path('/var/lib/rumahl-runtime-images'),
 }
 STORE = Path('/var/lib/rumahl-recovery')
 CONFIG = Path('/etc/rumahl/recovery.json')
+AUTH_FILE = Path(os.environ.get('RUMAHL_RECOVERY_AUTH_FILE', '/var/lib/rumahl/recovery-auth.json'))
 UNITS = ['rumahl-platform.service', 'rumahl-shell.service', 'rumahl-runtime-supervisor.service', 'docker.service', 'docker.socket']
+CORE_SERVICES = {'platform', 'renderer', 'apps'}
+SERVICE_UNITS = {
+    'renderer': ['rumahl-shell.service'],
+    'apps': ['rumahl-runtime-supervisor.service'],
+    'docker': ['docker.socket', 'docker.service'],
+    'network': ['systemd-networkd.service', 'iwd.service'],
+    'platform': ['rumahl-platform.service'],
+}
+SYSTEMCTL = shutil.which('systemctl') or '/usr/bin/systemctl'
 ID = re.compile(r'[0-9a-f]{32}')
 LOCK = threading.Lock()
 MAX_SETTINGS_BYTES = 256 * 1024
@@ -36,6 +48,89 @@ MAX_SETTINGS_BYTES = 256 * 1024
 
 def command(args, timeout=300):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout).stdout
+
+
+def verify_rre_token(token):
+    """Validate the independent recovery-session cookie token issued by the
+    platform gateway. The shared session secret lives in the dedicated recovery auth
+    file on the persistent data volume, outside the account store."""
+    if not isinstance(token, str) or not 0 < len(token) <= 256:
+        return False
+    try:
+        raw = AUTH_FILE.read_bytes()
+        if len(raw) > 8192:
+            return False
+        document = json.loads(raw)
+        if not isinstance(document, dict) or document.get('version') != 1:
+            return False
+        encoded_secret = document.get('sessionSecret')
+        if not isinstance(encoded_secret, str) or not encoded_secret:
+            return False
+        secret = base64.urlsafe_b64decode(encoded_secret + '=' * (-len(encoded_secret) % 4))
+        parts = token.split('.')
+        if len(parts) != 4 or parts[0] != 'v1':
+            return False
+        expires_at = int(parts[1])
+        now = int(time.time())
+        if expires_at <= now or expires_at > now + 12 * 3600 + 60:
+            return False
+        if not parts[2] or len(parts[2]) > 64:
+            return False
+        payload = '.'.join(parts[:3]).encode('utf-8')
+        expected = hmac.new(secret, payload, hashlib.sha256).digest()
+        encoded_signature = parts[3]
+        provided = base64.urlsafe_b64decode(encoded_signature + '=' * (-len(encoded_signature) % 4))
+        return hmac.compare_digest(expected, provided)
+    except Exception:
+        return False
+
+
+def unit_loaded(unit):
+    try:
+        output = subprocess.run(
+            [SYSTEMCTL, 'show', '--property=LoadState', '--value', unit],
+            check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+        ).stdout.decode().strip()
+        return output == 'loaded'
+    except Exception:
+        return False
+
+
+def unit_active_state(unit):
+    try:
+        return subprocess.run(
+            [SYSTEMCTL, 'show', '--property=ActiveState', '--value', unit],
+            check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+        ).stdout.decode().strip()
+    except Exception:
+        return 'unknown'
+
+
+def service_state(service):
+    states = []
+    for unit in SERVICE_UNITS.get(service, []):
+        if not unit_loaded(unit):
+            continue
+        active = unit_active_state(unit)
+        if active in ('active', 'reloading'):
+            states.append('running')
+        elif active in ('failed', 'deactivating'):
+            states.append('failed')
+        elif active in ('inactive', 'dead'):
+            states.append('stopped')
+        else:
+            states.append('unknown')
+    if 'failed' in states:
+        return 'failed'
+    if 'running' in states:
+        return 'running'
+    if 'stopped' in states:
+        return 'stopped'
+    return 'unknown' if 'unknown' in states else 'stopped'
+
+
+def service_units(service):
+    return list(SERVICE_UNITS.get(service, []))
 
 
 def atomic_write(path, data, mode=0o600, owner=None):
@@ -67,6 +162,17 @@ def write_lifecycle(intent):
     """Record why writers are being stopped so the platform can tell every
     client whether the whole system restarts or powers off."""
     atomic_write(ROOTS['state'] / 'lifecycle', intent.encode('utf-8'), mode=0o644)
+    if intent in ('restarting', 'shutting-down'):
+        try:
+            directory = Path('/run/nginx')
+            if directory.is_dir():
+                atomic_write(
+                    directory / 'rumahl-lifecycle.json',
+                    json.dumps({'state': intent}).encode('utf-8') + b'\n',
+                    mode=0o644,
+                )
+        except OSError:
+            pass
 
 
 def digest(path):
@@ -310,20 +416,81 @@ def mounted_devices():
     return result
 
 
-def fsck_report():
-    """Read-only filesystem check. Mounted or busy filesystems are reported as
-    needing a maintenance reboot rather than being checked live."""
+def swapped_devices():
+    """Block devices currently used as swap."""
+    result = set()
+    try:
+        lines = Path('/proc/swaps').read_text().splitlines()
+    except OSError:
+        return result
+    for line in lines[1:]:
+        fields = line.split()
+        if fields and fields[0].startswith('/dev/'):
+            result.add(fields[0])
+    return result
+
+
+def block_devices():
+    """Leaf block devices from sysfs, excluding loop/ram/zram devices and whole
+    disks that only carry partitions. Works without util-linux lsblk."""
+    root = Path('/sys/class/block')
+    if not root.is_dir():
+        return []
+    result = []
+    for entry in sorted(root.iterdir()):
+        name = entry.name
+        if name.startswith(('loop', 'ram', 'zram', 'fd')):
+            continue
+        try:
+            children = list(entry.iterdir())
+        except OSError:
+            continue
+        # Whole disks with partition children are not filesystem containers
+        # themselves; check each partition instead.
+        if any(child.is_dir() and (child / 'partition').exists() for child in children):
+            continue
+        device = Path('/dev') / name
+        if device.exists() or (entry / 'partition').exists() or (entry / 'dev').exists():
+            result.append(str(device))
+    return result
+
+
+def fsck_command():
+    for candidate in (
+        '/sbin/fsck.ext4', '/usr/sbin/fsck.ext4',
+        '/sbin/e2fsck', '/usr/sbin/e2fsck',
+        '/sbin/fsck', '/usr/sbin/fsck',
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which('fsck.ext4') or shutil.which('e2fsck') or shutil.which('fsck')
+
+
+def fsck_report(repair=False):
+    """Filesystem check (or explicit in-place repair when requested for
+    unmounted devices). Mounted or busy filesystems are reported as needing a
+    maintenance reboot rather than being modified live."""
     mounted = mounted_devices()
+    swapped = swapped_devices()
+    devices = sorted(set(mounted) | swapped | set(block_devices()))
+    tool = fsck_command()
     results = []
-    for device, mounts in sorted(mounted.items()):
+    for device in devices:
+        mounts = mounted.get(device, [])
+        if device in swapped:
+            results.append({'device': device, 'state': 'mounted', 'ok': None, 'detail': 'swap'})
+            continue
         if mounts and any(mount not in ('none', '') for mount in mounts):
             results.append({'device': device, 'state': 'mounted', 'ok': None, 'detail': ', '.join(sorted(set(mounts)))})
             continue
+        if not tool:
+            results.append({'device': device, 'state': 'unavailable', 'ok': None, 'detail': None})
+            continue
         try:
-            output = command(['/sbin/fsck', '-n', '-f', device], timeout=1800)
+            output = command([tool, '-y' if repair else '-n', '-f', device], timeout=1800)
             results.append({'device': device, 'state': 'checked', 'ok': True, 'detail': output.decode(errors='replace')[-2000:]})
         except subprocess.CalledProcessError as error:
-            detail = (error.stdout or b'').decode(errors='replace')[-2000:]
+            detail = (error.stdout or error.stderr or b'').decode(errors='replace')[-2000:]
             results.append({'device': device, 'state': 'checked', 'ok': False, 'detail': detail})
         except Exception:
             results.append({'device': device, 'state': 'unavailable', 'ok': None, 'detail': None})
@@ -450,6 +617,39 @@ def run_job(request):
             status['state'] = 'complete'
             atomic_json(STORE / 'job.json', status)
             return
+        if action == 'fsck-repair':
+            status['report'] = fsck_report(repair=True)
+            status['state'] = 'complete'
+            atomic_json(STORE / 'job.json', status)
+            return
+        if action == 'restart-service':
+            service = request.get('service')
+            if service in CORE_SERVICES:
+                raise ValueError('core-service-protected')
+            units = [unit for unit in service_units(service) if unit_loaded(unit)]
+            if not units:
+                raise ValueError('service unavailable')
+            status['service'] = service
+            for unit in units:
+                command([SYSTEMCTL, 'restart', unit], timeout=120)
+            status['state'] = 'complete'
+            atomic_json(STORE / 'job.json', status)
+            return
+        if action == 'restart-services':
+            raise ValueError('core-service-protected')
+        if action == 'start-platform':
+            # Starting a failed platform service is an explicit repair step.
+            # Stopping or restarting a healthy core service remains forbidden.
+            if unit_active_state('rumahl-platform.service') in ('active', 'activating', 'reloading'):
+                raise ValueError('already-running')
+            try:
+                command([SYSTEMCTL, 'reset-failed', 'rumahl-platform.service'], timeout=30)
+            except Exception:
+                pass
+            command([SYSTEMCTL, 'start', 'rumahl-platform.service'], timeout=120)
+            status['state'] = 'complete'
+            atomic_json(STORE / 'job.json', status)
+            return
         if action == 'restore':
             verify(request['backupId'], binding())
         active = [unit for unit in UNITS if subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', unit], check=False).returncode == 0]
@@ -508,19 +708,64 @@ def run_job(request):
                 atomic_json(STORE / 'job.json', status)
 
 
+def operator_allowed(user_id, operators):
+    """Explicit operators replace the role fallback. With the shipped empty
+    operator list, active device owners and administrators may use RRE host
+    maintenance; the role store is root-owned on the data volume."""
+    if not isinstance(user_id, str):
+        return False
+    if operators:
+        return user_id in operators
+    try:
+        uuid.UUID(user_id)
+    except (ValueError, AttributeError, TypeError):
+        return False
+    path = ROOTS['state'] / 'accounts.sqlite'
+    query = (
+        "SELECT 1 FROM account_role r JOIN local_account a ON a.user_id = r.user_id "
+        "WHERE r.user_id = ? AND r.role IN ('owner', 'administrator') AND a.status = 'active' LIMIT 1"
+    )
+    # A live WAL database may reject a read-only URI connection when the
+    # platform service owns the -wal/-shm files. The broker runs as root and
+    # uses query_only so it never mutates the account store.
+    for connect in (
+        lambda: sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=2),
+        lambda: sqlite3.connect(str(path), timeout=2),
+    ):
+        try:
+            with closing(connect()) as connection:
+                connection.execute("PRAGMA query_only = ON")
+                row = connection.execute(query, (user_id,)).fetchone()
+            return row is not None
+        except (sqlite3.Error, OSError):
+            continue
+    return False
+
+
 def handle(request, operators):
-    if request.get('userId') not in operators:
+    if 'rreToken' in request:
+        if not verify_rre_token(request.get('rreToken')):
+            return {'status': 403, 'error': 'recovery permission required'}
+    elif not operator_allowed(request.get('userId'), operators):
         return {'status': 403, 'error': 'operator permission required'}
     action = request.get('action')
     allowed = {
         'status': {'userId', 'action'}, 'backup': {'userId', 'action'},
         'reboot': {'userId', 'action', 'safeMode'}, 'restore': {'userId', 'action', 'backupId'},
-        'fsck': {'userId', 'action'}, 'reset': {'userId', 'action'},
+        'fsck': {'userId', 'action'}, 'fsck-repair': {'userId', 'action'},
+        'restart-service': {'userId', 'action', 'service'},
+        'restart-services': {'userId', 'action'},
+        'reset': {'userId', 'action'},
         'reinstall': {'userId', 'action'}, 'rollback': {'userId', 'action'},
         'poweroff': {'userId', 'action'},
+        'start-platform': {'userId', 'action'},
         'schedule': {'userId', 'action', 'enabled', 'intervalHours', 'keep'},
     }
-    if action not in allowed or set(request) != allowed[action]:
+    keys = set(request)
+    if action not in allowed:
+        return {'status': 400, 'error': 'invalid action'}
+    base = allowed[action] - {'userId'}
+    if not base.issubset(keys) or not keys.issubset(allowed[action] | {'rreToken'}) or not (keys & {'userId', 'rreToken'}):
         return {'status': 400, 'error': 'invalid action'}
     if action == 'status':
         backups = []
@@ -539,11 +784,17 @@ def handle(request, operators):
                     break
         status = json.loads((STORE / 'job.json').read_text()) if (STORE / 'job.json').exists() else None
         pending = (STORE / 'restore-pending.json').exists()
-        return {'status': 200, 'backups': backups, 'job': status, 'busy': LOCK.locked(), 'restorePending': pending, 'safeMode': (STORE / 'safe-mode').exists(), 'schedule': load_schedule(), 'backupAvailable': all(root.is_dir() and not root.is_symlink() for root in ROOTS.values())}
+        return {'status': 200, 'backups': backups, 'job': status, 'busy': LOCK.locked(), 'restorePending': pending, 'safeMode': (STORE / 'safe-mode').exists(), 'schedule': load_schedule(), 'backupAvailable': all(root.is_dir() and not root.is_symlink() for root in ROOTS.values()), 'services': {name: service_state(name) for name in SERVICE_UNITS}}
     if action == 'reboot' and type(request['safeMode']) is not bool:
         return {'status': 400}
     if action == 'restore' and (not isinstance(request['backupId'], str) or not ID.fullmatch(request['backupId'])):
         return {'status': 400}
+    if action == 'restart-service' and request.get('service') not in SERVICE_UNITS:
+        return {'status': 400}
+    if action == 'restart-services' or (action == 'restart-service' and request.get('service') in CORE_SERVICES):
+        return {'status': 403, 'error': 'core-service-protected'}
+    if action == 'start-platform' and unit_active_state('rumahl-platform.service') in ('active', 'activating', 'reloading'):
+        return {'status': 409, 'error': 'already-running'}
     if action == 'schedule':
         enabled, interval, keep = request['enabled'], request['intervalHours'], request['keep']
         if type(enabled) is not bool or type(interval) is not int or type(keep) is not int or not 1 <= interval <= 720 or not 1 <= keep <= 30:
@@ -570,7 +821,7 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(5)
         _, uid, _ = struct.unpack('3i', self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        if uid != self.server.platform_uid:
+        if uid != self.server.platform_uid and uid != 0:
             self.wfile.write(b'{"status":403}\n')
             return
         try:

@@ -29,6 +29,7 @@ pub struct PackageImporterConfig {
     assets: WebAssetPublisherConfig,
     native_root: Option<PathBuf>,
     upstream: Option<UpstreamInstallerConfig>,
+    allow_unsigned: bool,
 }
 
 #[derive(Debug)]
@@ -112,7 +113,14 @@ impl PackageImporterConfig {
             assets,
             native_root: None,
             upstream: None,
+            allow_unsigned: false,
         })
+    }
+
+    /// Allows an unsigned non-system package after explicit user consent.
+    pub fn with_allow_unsigned(mut self, allow: bool) -> Self {
+        self.allow_unsigned = allow;
+        self
     }
 
     /// Enables signed system apps and services with a separate trust store.
@@ -156,7 +164,8 @@ impl<I> PackageImporter<I> {
             fs::read(&config.trust_store).map_err(PackageImporterConfigError::TrustStoreRead)?;
         let trust_store =
             TrustStore::from_bytes(&bytes).map_err(PackageImporterConfigError::TrustStore)?;
-        let mut verifier = PackageVerifier::new(trust_store);
+        let mut verifier =
+            PackageVerifier::new(trust_store).with_allow_unsigned(config.allow_unsigned);
         if let Some(path) = &config.system_trust_store {
             match fs::read(path) {
                 Ok(bytes) => {
@@ -240,6 +249,23 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                 DistributionKind::Upstream,
             )),
             RuntimeKind::Container => {
+                let runtime = package.manifest().app().runtime();
+                if runtime.has_services() {
+                    let mut first: Option<DockerImageReference> = None;
+                    for service in runtime.services() {
+                        let image = DockerImageReference::parse(service.image().as_str())
+                            .map_err(|error| PackageImportError::ImageImport(Box::new(error)))?;
+                        if first.is_none() {
+                            first = Some(image);
+                        }
+                    }
+                    let image = first.ok_or(PackageImportError::MissingContainerArtifact)?;
+                    return Ok(PublishedInstall::Container {
+                        images: runtime.services().len(),
+                        image,
+                        environment: Vec::new(),
+                    });
+                }
                 let artifacts = container_artifacts(package)?;
                 let mut staged: Option<StagedImage> = None;
                 for artifact in &artifacts {
@@ -356,10 +382,28 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
             return Err(PackageImportError::PublisherNotAllowed);
         }
         let app_id = verified.manifest().app().app_id().clone();
-        let update_from = state
-            .installed_apps()
-            .get_by_app_id(&app_id)
-            .map(|app| *app.installation_id());
+        let existing = state.installed_apps().get_by_app_id(&app_id).cloned();
+        cleanup_stale_install_operations(
+            runner,
+            &app_id,
+            existing.as_ref().map(|app| *app.installation_id()),
+            state,
+            grants,
+        )?;
+        if existing
+            .as_ref()
+            .is_some_and(|app| app.manifest().version() == manifest.version())
+        {
+            return Err(PackageImportError::AlreadyInstalled(app_id));
+        }
+        let update_from = existing.map(|app| *app.installation_id());
+        let before_operations: std::collections::HashSet<String> = runner
+            .journal()
+            .list_incomplete()
+            .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?
+            .into_iter()
+            .map(|operation| operation.id().to_string())
+            .collect();
 
         // An existing installation is updated in place; the lifecycle rejects
         // versions that do not move forward.
@@ -385,13 +429,18 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .journal()
                     .list_incomplete()
                     .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
-                let Some(operation) = select_incomplete_operation(operations, &app_id) else {
+                let Some(operation) = select_new_incomplete_operation(
+                    operations,
+                    &app_id,
+                    &before_operations,
+                ) else {
                     return Err(PackageImportError::Install(Box::new(error)));
                 };
+                let operation_id = *operation.id();
                 let installation_id = *operation.installation_id();
                 let published = self.publish(&installation_id, package_root, &verified)?;
                 runner
-                    .recover_incomplete(state, grants)
+                    .recover_operation(&operation_id, state, grants)
                     .map_err(|error| PackageImportError::Install(Box::new(error)))?;
                 Ok(InstalledPackage {
                     installation_id,
@@ -448,6 +497,13 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
             ));
         }
 
+        let before_operations: std::collections::HashSet<String> = runner
+            .journal()
+            .list_incomplete()
+            .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?
+            .into_iter()
+            .map(|operation| operation.id().to_string())
+            .collect();
         match runner.update(&installation_id, manifest, state, grants) {
             Ok(_) => {
                 let published = self.replace_payload(&installation_id, package_root, &verified)?;
@@ -461,13 +517,18 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .journal()
                     .list_incomplete()
                     .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
-                let Some(operation) = select_incomplete_operation(operations, &app_id) else {
+                let Some(operation) = select_new_incomplete_operation(
+                    operations,
+                    &app_id,
+                    &before_operations,
+                ) else {
                     return Err(PackageImportError::Install(Box::new(error)));
                 };
+                let operation_id = *operation.id();
                 let installation_id = *operation.installation_id();
                 let published = self.replace_payload(&installation_id, package_root, &verified)?;
                 let report = runner
-                    .recover_incomplete(state, grants)
+                    .recover_operation(&operation_id, state, grants)
                     .map_err(|error| PackageImportError::Install(Box::new(error)))?;
                 if report.committed() == 0 && report.compensated() > 0 {
                     return Err(PackageImportError::UpdateRolledBack(
@@ -483,18 +544,70 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
     }
 }
 
-fn select_incomplete_operation(
+/// Compensates stale incomplete install operations left by older failed
+/// attempts for the same app id before starting a new install/update. Their
+/// resources are keyed by their own installation id, so cleaning them never
+/// touches a currently installed copy of the app.
+fn cleanup_stale_install_operations<J, D, U, R, O, P, S, T>(
+    runner: &AppOperationRunner<J, D, U, R, O, P, S, T>,
+    app_id: &AppId,
+    current_installation: Option<InstallationId>,
+    state: &mut PlatformState,
+    grants: &mut InMemoryGrantStore,
+) -> Result<(), PackageImportError>
+where
+    J: AppOperationRepository,
+    D: AppDatabaseProvider,
+    U: AppRuntimeProvider,
+    R: OidcClientRepository,
+    O: InstalledAppOriginResolver,
+    P: PlatformSnapshotRepository,
+    S: SecretStore,
+    T: RuntimeSecretDelivery,
+{
+    let operations = runner
+        .journal()
+        .list_incomplete()
+        .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
+    for operation in operations {
+        if operation.kind() != AppOperationKind::Install {
+            continue;
+        }
+        let Some(target) = operation.target_app() else {
+            continue;
+        };
+        if target.identity().app_id() != app_id {
+            continue;
+        }
+        if current_installation == Some(*operation.installation_id()) {
+            continue;
+        }
+        runner
+            .compensate_install(operation.id(), state, grants)
+            .map_err(|error| PackageImportError::Install(Box::new(error)))?;
+    }
+    Ok(())
+}
+
+/// Only the operation created by the current call may be recovered. Older
+/// incomplete entries belong to previous attempts and must not be replayed
+/// against the current state (that could resurrect a stale installation id
+/// and report "app is already installed" for a different installation).
+fn select_new_incomplete_operation(
     operations: Vec<AppOperation>,
     app_id: &AppId,
+    before: &std::collections::HashSet<String>,
 ) -> Option<AppOperation> {
     operations.into_iter().find(|operation| {
-        matches!(
-            operation.kind(),
-            AppOperationKind::Install | AppOperationKind::Update
-        ) && operation
-            .target_app()
-            .map(|target| target.identity().app_id() == app_id)
-            .unwrap_or(false)
+        !before.contains(&operation.id().to_string())
+            && matches!(
+                operation.kind(),
+                AppOperationKind::Install | AppOperationKind::Update
+            )
+            && operation
+                .target_app()
+                .map(|target| target.identity().app_id() == app_id)
+                .unwrap_or(false)
     })
 }
 
@@ -698,7 +811,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
+        ContainerImageSource, DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
         StagedDockerImageResolver, StagedDockerImageResolverConfig, StagedDockerImageWriter,
         test_support::unique_test_root,
     };
@@ -1047,8 +1160,9 @@ mod tests {
             AppVersion::new(1, 0, 0),
             RuntimeDescriptor::container(),
         );
+        let artifact = PackagePath::parse("runtime/server.oci").unwrap();
         let image = resolver
-            .resolve_image(&spec, &PackagePath::parse("runtime/server.oci").unwrap())
+            .resolve_image(&spec, ContainerImageSource::Artifact(&artifact))
             .unwrap();
         assert_eq!(image.as_str(), format!("sha256:{}", "a".repeat(64)));
 

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
@@ -12,11 +12,19 @@ use hyper::client::conn::http1;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use rand::Rng;
-use rumahl_core::{SessionId, UserId};
+use rumahl_core::{
+    AuditAction, AuditActor, AuditLog, AuditOutcome, FileError, InstallationId, NewAuditEvent,
+    PersonalFiles, SessionId, UserId,
+};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
-use crate::backend::ShellIdentity;
+use crate::runtime_notifications::{NotificationRequest, RuntimeNotifications};
+use crate::{
+    PolicyEngine,
+    backend::ShellIdentity,
+    stream_files::{PickerReply, StreamFiles},
+};
 
 const GRANT_LIFETIME: Duration = Duration::from_secs(60);
 
@@ -75,6 +83,12 @@ pub struct StreamWindowInfo {
     pub title: String,
     #[serde(rename = "appId", default)]
     pub app_id: String,
+    #[serde(
+        rename = "appInstance",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub app_instance: String,
     #[serde(default)]
     pub csd: bool,
     #[serde(default)]
@@ -115,6 +129,8 @@ impl StreamWindowInfo {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
             && self.title.len() <= 256
             && self.app_id.len() <= 256
+            && self.app_instance.len() <= 256
+            && !self.app_instance.chars().any(char::is_control)
             && !self.title.chars().any(char::is_control)
             && !self.app_id.chars().any(char::is_control)
     }
@@ -129,13 +145,22 @@ impl StreamWindowInfo {
 pub enum StreamWindowAction {
     Focus,
     Close,
+    State(StreamWindowState),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StreamWindowState {
+    pub minimized: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
 }
 
 impl StreamWindowAction {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "focus" => Some(Self::Focus),
-            "close" => Some(Self::Close),
+    pub fn parse(value: &str, state: Option<StreamWindowState>) -> Option<Self> {
+        match (value, state) {
+            ("focus", None) => Some(Self::Focus),
+            ("close", None) => Some(Self::Close),
+            ("state", Some(state)) => Some(Self::State(state)),
             _ => None,
         }
     }
@@ -144,6 +169,7 @@ impl StreamWindowAction {
         match self {
             Self::Focus => "focus",
             Self::Close => "close",
+            Self::State(_) => "state",
         }
     }
 }
@@ -230,6 +256,8 @@ pub struct StreamEndpoint {
     pub title: String,
     pub owner: ShellIdentity,
     pub socket: PathBuf,
+    installation: Option<InstallationId>,
+    app_id: Option<String>,
     token: Arc<Zeroizing<String>>,
 }
 
@@ -269,12 +297,20 @@ impl StreamEndpoint {
             title: title.to_owned(),
             owner,
             socket,
+            installation: None,
+            app_id: None,
             token: Arc::new(Zeroizing::new(hex_token(&random))),
         })
     }
 
     pub fn token(&self) -> &str {
         self.token.as_str()
+    }
+
+    pub fn for_installation(mut self, installation: InstallationId, app_id: Option<&str>) -> Self {
+        self.installation = Some(installation);
+        self.app_id = app_id.map(str::to_owned);
+        self
     }
 }
 
@@ -307,7 +343,129 @@ pub trait StreamProvider: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    fn runtime_notifications(
+        &self,
+        _identity: ShellIdentity,
+    ) -> Result<serde_json::Value, FileError> {
+        Ok(serde_json::json!({"notifications": []}))
+    }
+
+    fn remove_runtime_notification(
+        &self,
+        _identity: ShellIdentity,
+        _id: uuid::Uuid,
+        _open: bool,
+    ) -> Result<(), FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn runtime_subapps(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn installed_subapps(
+        &self,
+        _user: UserId,
+        _installation: InstallationId,
+        _app: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        Ok(serde_json::json!({"ready": false, "apps": []}))
+    }
+
+    fn launch_runtime_subapp(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _app: &str,
+    ) -> Result<(), FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn begin_file_share(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _directory: bool,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn file_picker_info(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _request: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn file_picker_reply(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _reply: PickerReply,
+    ) -> Result<(), FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn begin_file_drag(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _file_id: &str,
+        _display: u32,
+        _x: f64,
+        _y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn move_file_drag(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _token: &str,
+        _x: f64,
+        _y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn drop_file_drag(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _token: &str,
+        _x: f64,
+        _y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn cancel_file_drag(
+        &self,
+        _identity: ShellIdentity,
+        _stream: &str,
+        _token: &str,
+    ) -> Result<(), FileError> {
+        Err(FileError::Unavailable)
+    }
+
+    fn guest_drag_event(&self, _stream: &str, _event: &serde_json::Value) {}
+
     fn push_window_event(&self, _id: &str, _event: StreamWindowEvent) {}
+
+    fn subscribe_window_events(
+        &self,
+        _identity: ShellIdentity,
+        _id: &str,
+    ) -> Result<tokio::sync::broadcast::Receiver<StreamWindowEvent>, StreamProviderError> {
+        Err(StreamProviderError::Unavailable)
+    }
 
     fn take_window_events(
         &self,
@@ -345,15 +503,41 @@ pub trait StreamProvider: Send + Sync + 'static {
 pub struct RegisteredStreamProvider {
     sessions: RwLock<HashMap<String, StreamEndpoint>>,
     intents: Mutex<HashMap<String, VecDeque<StreamIntent>>>,
-    window_events: Mutex<HashMap<String, VecDeque<StreamWindowEvent>>>,
+    window_events: Mutex<HashMap<String, WindowEventQueue>>,
     windows: Mutex<HashMap<String, Vec<StreamWindowInfo>>>,
     /// Last known main window id. Kept after the compositor reports an empty
     /// list so an app crash can still close the OS window.
     primary: Mutex<HashMap<String, String>>,
     /// Writable bridge channels (one per live compositor connection). Host
     /// actions for a guest toplevel go through these.
-    host_actions: Mutex<HashMap<String, std::sync::mpsc::Sender<String>>>,
+    host_actions: Mutex<HashMap<String, HostActionChannel>>,
     registration: tokio::sync::Mutex<()>,
+    file_access: OnceLock<StreamFiles>,
+    subapp_root: OnceLock<PathBuf>,
+    notification_root: OnceLock<PathBuf>,
+    notifications: RuntimeNotifications,
+    subapp_profiles: OnceLock<PathBuf>,
+    audit: OnceLock<Arc<dyn AuditLog>>,
+}
+
+#[derive(Clone)]
+struct HostActionChannel {
+    sender: std::sync::mpsc::Sender<String>,
+    window_state: bool,
+}
+
+struct WindowEventQueue {
+    pending: VecDeque<StreamWindowEvent>,
+    live: tokio::sync::broadcast::Sender<StreamWindowEvent>,
+}
+
+impl Default for WindowEventQueue {
+    fn default() -> Self {
+        Self {
+            pending: VecDeque::new(),
+            live: tokio::sync::broadcast::channel(64).0,
+        }
+    }
 }
 
 impl RegisteredStreamProvider {
@@ -366,7 +550,153 @@ impl RegisteredStreamProvider {
             primary: Mutex::new(HashMap::new()),
             host_actions: Mutex::new(HashMap::new()),
             registration: tokio::sync::Mutex::new(()),
+            file_access: OnceLock::new(),
+            subapp_root: OnceLock::new(),
+            notification_root: OnceLock::new(),
+            notifications: RuntimeNotifications::default(),
+            subapp_profiles: OnceLock::new(),
+            audit: OnceLock::new(),
         }
+    }
+
+    pub fn enable_file_picker(
+        &self,
+        files: Arc<dyn PersonalFiles>,
+        policies: Arc<dyn PolicyEngine>,
+    ) {
+        let _ = self.file_access.set(StreamFiles::new(files, policies));
+    }
+
+    pub fn file_picker_enabled(&self) -> bool {
+        self.file_access.get().is_some()
+    }
+
+    pub fn set_notification_root(&self, root: PathBuf) {
+        let _ = self.notification_root.set(root);
+    }
+
+    pub fn set_subapp_index(&self, root: PathBuf) {
+        let _ = self.subapp_root.set(root);
+    }
+
+    pub fn set_subapp_profiles(&self, root: PathBuf) {
+        if let Ok(root) = root.canonicalize() {
+            let _ = self.subapp_profiles.set(root);
+        }
+    }
+
+    pub fn set_audit(&self, audit: Arc<dyn AuditLog>) {
+        let _ = self.audit.set(audit);
+    }
+
+    fn subapp_index(&self, user: UserId, installation: InstallationId) -> Option<PathBuf> {
+        self.subapp_root.get().map(|root| {
+            root.join(user.to_string())
+                .join(format!("{installation}.json"))
+        })
+    }
+
+    pub fn audit_runtime(
+        &self,
+        app: &str,
+        action: AuditAction,
+        outcome: AuditOutcome,
+        target: &str,
+    ) {
+        let Some(audit) = self.audit.get() else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Ok(event) = NewAuditEvent::new(
+            rumahl_core::UnixTimestamp::from_seconds(at),
+            AuditActor::App(app.to_owned()),
+            action,
+            outcome,
+        )
+        .with_target(target)
+        {
+            let _ = audit.record(event);
+        }
+    }
+
+    pub fn audit_session(
+        &self,
+        stream: &str,
+        action: AuditAction,
+        outcome: AuditOutcome,
+        target: &str,
+    ) {
+        let app = self.sessions.read().ok().and_then(|sessions| {
+            sessions
+                .get(stream)
+                .and_then(|session| session.app_id.clone())
+        });
+        if let Some(app) = app {
+            self.audit_runtime(&app, action, outcome, target);
+        }
+    }
+
+    /// The authenticated guest bridge passes the session id from its listener.
+    /// Guest requests cannot supply or override the account.
+    pub fn guest_file_request(
+        &self,
+        stream: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, FileError> {
+        let endpoint = self
+            .sessions
+            .read()
+            .map_err(|_| FileError::Unavailable)?
+            .get(stream)
+            .cloned()
+            .ok_or(FileError::Missing)?;
+        if body
+            .get("op")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|op| {
+                matches!(
+                    op,
+                    "notification_show" | "notification_close" | "notification_actions"
+                )
+            })
+        {
+            let root = self.notification_root.get().ok_or(FileError::Unavailable)?;
+            let app = endpoint.app_id.as_deref().ok_or(FileError::Missing)?;
+            let request: NotificationRequest =
+                serde_json::from_value(body).map_err(|_| FileError::Invalid)?;
+            return self
+                .notifications
+                .guest(root, endpoint.owner.user_id, stream, app, request);
+        }
+        let access = self.file_access.get().ok_or(FileError::Unavailable)?;
+        let index = endpoint
+            .installation
+            .and_then(|installation| self.subapp_index(endpoint.owner.user_id, installation));
+        let (reply, intent) = access.guest(stream, endpoint.owner, body, index.as_deref())?;
+        if let Some(intent) = intent {
+            self.push_intent(stream, intent);
+        }
+        Ok(reply)
+    }
+
+    fn file_picker_access(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+    ) -> Result<&StreamFiles, FileError> {
+        if !self
+            .sessions
+            .read()
+            .map_err(|_| FileError::Unavailable)?
+            .get(stream)
+            .is_some_and(|endpoint| endpoint.owner == identity)
+        {
+            return Err(FileError::Missing);
+        }
+        self.file_access.get().ok_or(FileError::Unavailable)
     }
 
     /// Provision a server-only Selkies token before publishing the session.
@@ -430,6 +760,10 @@ impl RegisteredStreamProvider {
         if let Ok(mut sessions) = self.sessions.write() {
             sessions.remove(id);
         }
+        if let Some(access) = self.file_access.get() {
+            access.forget(id);
+        }
+        self.notifications.clear_actions(id);
         if let Ok(mut intents) = self.intents.lock() {
             intents.remove(id);
         }
@@ -448,9 +782,72 @@ impl RegisteredStreamProvider {
     }
 
     /// Registers the compositor's writable bridge half for host actions.
-    pub fn register_host_actions(&self, id: &str, sender: std::sync::mpsc::Sender<String>) {
+    pub fn register_host_actions(
+        &self,
+        id: &str,
+        sender: std::sync::mpsc::Sender<String>,
+        window_state: bool,
+    ) {
         if let Ok(mut actions) = self.host_actions.lock() {
-            actions.insert(id.to_owned(), sender);
+            actions.insert(
+                id.to_owned(),
+                HostActionChannel {
+                    sender,
+                    window_state,
+                },
+            );
+        }
+    }
+
+    fn send_host_message(
+        &self,
+        id: &str,
+        message: &serde_json::Value,
+    ) -> Result<(), StreamProviderError> {
+        let message = message.to_string();
+        let channel = self
+            .host_actions
+            .lock()
+            .map_err(|_| StreamProviderError::Unavailable)?
+            .get(id)
+            .cloned()
+            .ok_or(StreamProviderError::Unavailable)?;
+        if channel.sender.send(message).is_err() {
+            self.remove_host_actions(id);
+            return Err(StreamProviderError::Unavailable);
+        }
+        Ok(())
+    }
+
+    pub fn guest_drag_event(&self, id: &str, event: &serde_json::Value) {
+        if !self
+            .sessions
+            .read()
+            .is_ok_and(|sessions| sessions.contains_key(id))
+        {
+            return;
+        }
+        let Some(access) = self.file_access.get() else {
+            return;
+        };
+        let Some(token) = event.get("token").and_then(|value| value.as_str()) else {
+            return;
+        };
+        if token.len() != 32 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return;
+        }
+        let accepted = event
+            .get("accepted")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let action = event
+            .get("action")
+            .and_then(|value| value.as_str())
+            .unwrap_or("none");
+        match event.get("type").and_then(|value| value.as_str()) {
+            Some("drag_state") => access.set_drop_state(id, token, accepted, action),
+            Some("drag_result") => access.set_drop_result(id, token, accepted, action),
+            _ => {}
         }
     }
 
@@ -473,15 +870,6 @@ impl RegisteredStreamProvider {
             .get(id)?
             .first()
             .map(|window| window.id.clone())
-    }
-
-    /// True while a stream still has at least one mapped non-dialog toplevel.
-    pub fn has_windows(&self, id: &str) -> bool {
-        self.windows.lock().is_ok_and(|windows| {
-            windows
-                .get(id)
-                .is_some_and(|entries| entries.iter().any(|window| !window.dialog))
-        })
     }
 
     pub fn set_windows(&self, id: &str, windows: Vec<StreamWindowInfo>) {
@@ -511,6 +899,25 @@ impl RegisteredStreamProvider {
         if let Ok(mut map) = self.windows.lock() {
             map.insert(id.to_owned(), windows);
         }
+    }
+
+    /// True while a stream still has at least one mapped non-dialog toplevel.
+    pub fn has_windows(&self, id: &str) -> bool {
+        self.windows.lock().is_ok_and(|windows| {
+            windows
+                .get(id)
+                .is_some_and(|entries| entries.iter().any(|window| !window.dialog))
+        })
+    }
+
+    pub fn guest_window_is_dialog(&self, id: &str, window: &str) -> bool {
+        self.windows.lock().is_ok_and(|windows| {
+            windows.get(id).is_some_and(|windows| {
+                windows
+                    .iter()
+                    .any(|entry| entry.id == window && entry.dialog)
+            })
+        })
     }
 }
 
@@ -579,17 +986,324 @@ impl StreamProvider for RegisteredStreamProvider {
         identity: ShellIdentity,
         id: &str,
     ) -> Result<Vec<StreamIntent>, StreamProviderError> {
-        if self.resolve(identity, id)?.is_none() {
+        let Some(endpoint) = self.resolve(identity, id)? else {
             return Ok(Vec::new());
-        }
+        };
         let mut intents = self
             .intents
             .lock()
             .map_err(|_| StreamProviderError::Unavailable)?;
-        Ok(intents
-            .get_mut(id)
-            .map(|queue| queue.drain(..).collect())
-            .unwrap_or_default())
+        let Some(queue) = intents.get_mut(id) else {
+            return Ok(Vec::new());
+        };
+        let (deliver, retain) = queue
+            .drain(..)
+            .partition(|intent| intent.app != "file-picker" || identity == endpoint.owner);
+        *queue = retain;
+        Ok(deliver.into())
+    }
+
+    fn runtime_notifications(
+        &self,
+        identity: ShellIdentity,
+    ) -> Result<serde_json::Value, FileError> {
+        let root = self.notification_root.get().ok_or(FileError::Unavailable)?;
+        self.notifications.list(root, identity.user_id)
+    }
+
+    fn remove_runtime_notification(
+        &self,
+        identity: ShellIdentity,
+        id: uuid::Uuid,
+        open: bool,
+    ) -> Result<(), FileError> {
+        let root = self.notification_root.get().ok_or(FileError::Unavailable)?;
+        self.notifications
+            .remove(root, identity.user_id, id, open, |stream| {
+                self.sessions.read().is_ok_and(|sessions| {
+                    sessions
+                        .get(stream)
+                        .is_some_and(|endpoint| endpoint.owner.user_id == identity.user_id)
+                })
+            })
+    }
+
+    fn runtime_subapps(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        self.file_picker_access(identity, stream)?.subapps(stream)
+    }
+
+    fn installed_subapps(
+        &self,
+        user: UserId,
+        installation: InstallationId,
+        app: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        if let Some(path) = self.subapp_index(user, installation) {
+            let saved = crate::stream_files::read_subapp_index(&path)?;
+            if saved["ready"] == true {
+                return Ok(saved);
+            }
+        }
+        let entries = self
+            .subapp_profiles
+            .get()
+            .filter(|_| rumahl_core::AppId::parse(app).is_ok())
+            .map(|root| {
+                crate::stream_files::read_legacy_web_apps(&root.join(app).join(user.to_string()))
+            })
+            .unwrap_or_default();
+        Ok(serde_json::json!({"ready": !entries.is_empty(), "apps": entries}))
+    }
+
+    fn launch_runtime_subapp(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        app: &str,
+    ) -> Result<(), FileError> {
+        let result = self
+            .file_picker_access(identity, stream)?
+            .launch_subapp(stream, app);
+        if result.is_ok() {
+            self.audit_session(
+                stream,
+                AuditAction::AppLaunched,
+                AuditOutcome::Success,
+                &format!("subapp:{app}"),
+            );
+        }
+        result
+    }
+
+    fn begin_file_share(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        directory: bool,
+    ) -> Result<serde_json::Value, FileError> {
+        self.file_picker_access(identity, stream)?
+            .begin_share(stream, directory)
+    }
+
+    fn file_picker_info(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        request: &str,
+    ) -> Result<serde_json::Value, FileError> {
+        self.file_picker_access(identity, stream)?
+            .picker_info(stream, request)
+    }
+
+    fn file_picker_reply(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        reply: PickerReply,
+    ) -> Result<(), FileError> {
+        let cancelled = reply.is_cancelled();
+        let result =
+            self.file_picker_access(identity, stream)?
+                .reply(stream, identity.user_id, reply);
+        let outcome = match &result {
+            Ok(()) if cancelled => AuditOutcome::Denied,
+            Ok(()) => AuditOutcome::Success,
+            Err(_) => AuditOutcome::Failure,
+        };
+        let action = if outcome == AuditOutcome::Success {
+            AuditAction::GrantIssued
+        } else {
+            AuditAction::AppFileAccess
+        };
+        self.audit_session(stream, action, outcome, "runtime-file-picker");
+        result
+    }
+
+    fn begin_file_drag(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        file_id: &str,
+        display: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        if display > 32 || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return Err(FileError::Invalid);
+        }
+        let access = self.file_picker_access(identity, stream)?;
+        let started = access.begin_drop(identity.user_id, stream, file_id)?;
+        let token = started
+            .get("token")
+            .and_then(|value| value.as_str())
+            .ok_or(FileError::Unavailable)?
+            .to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let path = loop {
+            match access.drop_stage(stream, &token)? {
+                Some(path) => break path,
+                None if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                None => {
+                    access.cancel_drop(stream, &token);
+                    return Err(FileError::Unavailable);
+                }
+            }
+        };
+        let directory = started
+            .get("directory")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let message = serde_json::json!({
+            "type": "drag_begin",
+            "token": token,
+            "path": path,
+            "directory": directory,
+            "display": display,
+            "x": x,
+            "y": y,
+            "actions": "copyMove",
+        });
+        if self.send_host_message(stream, &message).is_err() {
+            access.cancel_drop(stream, &token);
+            return Err(FileError::Unavailable);
+        }
+        Ok(serde_json::json!({
+            "token": token,
+            "name": started.get("name").cloned().unwrap_or(serde_json::Value::Null),
+            "directory": directory,
+        }))
+    }
+
+    fn move_file_drag(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        token: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        if token.len() != 32
+            || !token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
+            return Err(FileError::Invalid);
+        }
+        let access = self.file_picker_access(identity, stream)?;
+        let _ = access.drop_snapshot(stream, token)?;
+        self.send_host_message(
+            stream,
+            &serde_json::json!({"type": "drag_move", "token": token, "x": x, "y": y}),
+        )
+        .map_err(|_| FileError::Unavailable)?;
+        access.drop_snapshot(stream, token)
+    }
+
+    fn drop_file_drag(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        token: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<serde_json::Value, FileError> {
+        if token.len() != 32
+            || !token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
+            return Err(FileError::Invalid);
+        }
+        let access = self.file_picker_access(identity, stream)?;
+        let _ = access.drop_snapshot(stream, token)?;
+        if self
+            .send_host_message(
+                stream,
+                &serde_json::json!({"type": "drag_move", "token": token, "x": x, "y": y}),
+            )
+            .is_err()
+        {
+            access.cancel_drop(stream, token);
+            return Err(FileError::Unavailable);
+        }
+        if self
+            .send_host_message(
+                stream,
+                &serde_json::json!({"type": "drag_drop", "token": token}),
+            )
+            .is_err()
+        {
+            access.cancel_drop(stream, token);
+            return Err(FileError::Unavailable);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            if let Some(result) = access.finalize_drop(stream, token)? {
+                let accepted = result
+                    .get("accepted")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                self.audit_session(
+                    stream,
+                    if accepted {
+                        AuditAction::GrantIssued
+                    } else {
+                        AuditAction::AppFileAccess
+                    },
+                    if accepted {
+                        AuditOutcome::Success
+                    } else {
+                        AuditOutcome::Denied
+                    },
+                    "runtime-file-drag",
+                );
+                return Ok(result);
+            }
+            if std::time::Instant::now() >= deadline {
+                access.cancel_drop(stream, token);
+                let _ = self.send_host_message(
+                    stream,
+                    &serde_json::json!({"type": "drag_cancel", "token": token}),
+                );
+                self.audit_session(
+                    stream,
+                    AuditAction::AppFileAccess,
+                    AuditOutcome::Denied,
+                    "runtime-file-drag",
+                );
+                return Ok(serde_json::json!({"accepted": false, "action": "none"}));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn cancel_file_drag(
+        &self,
+        identity: ShellIdentity,
+        stream: &str,
+        token: &str,
+    ) -> Result<(), FileError> {
+        if token.len() != 32 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(FileError::Invalid);
+        }
+        let access = self.file_picker_access(identity, stream)?;
+        if access.cancel_drop(stream, token) {
+            let _ = self.send_host_message(
+                stream,
+                &serde_json::json!({"type": "drag_cancel", "token": token}),
+            );
+        }
+        Ok(())
+    }
+
+    fn guest_drag_event(&self, stream: &str, event: &serde_json::Value) {
+        RegisteredStreamProvider::guest_drag_event(self, stream, event);
     }
 
     fn push_window_event(&self, id: &str, event: StreamWindowEvent) {
@@ -605,10 +1319,29 @@ impl StreamProvider for RegisteredStreamProvider {
             return;
         };
         let queue = events.entry(id.to_owned()).or_default();
-        if queue.len() >= 64 {
-            queue.pop_front();
+        if queue.pending.len() >= 64 {
+            queue.pending.pop_front();
         }
-        queue.push_back(event);
+        let _ = queue.live.send(event.clone());
+        queue.pending.push_back(event);
+    }
+
+    fn subscribe_window_events(
+        &self,
+        identity: ShellIdentity,
+        id: &str,
+    ) -> Result<tokio::sync::broadcast::Receiver<StreamWindowEvent>, StreamProviderError> {
+        if self.resolve(identity, id)?.is_none() {
+            return Err(StreamProviderError::NotFound);
+        }
+        Ok(self
+            .window_events
+            .lock()
+            .map_err(|_| StreamProviderError::Unavailable)?
+            .entry(id.to_owned())
+            .or_default()
+            .live
+            .subscribe())
     }
 
     fn take_window_events(
@@ -629,16 +1362,15 @@ impl StreamProvider for RegisteredStreamProvider {
         };
         let mut selected = Vec::new();
         let mut remaining = VecDeque::new();
-        for event in queue.drain(..) {
-            let matches =
-                display.is_none_or(|wanted| event.display.is_none_or(|actual| actual == wanted));
+        for event in queue.pending.drain(..) {
+            let matches = display.is_none_or(|wanted| event.display.unwrap_or(0) == wanted);
             if matches {
                 selected.push(event);
             } else {
                 remaining.push_back(event);
             }
         }
-        *queue = remaining;
+        queue.pending = remaining;
         Ok(selected)
     }
 
@@ -672,15 +1404,22 @@ impl StreamProvider for RegisteredStreamProvider {
         if !valid_window_id(window) {
             return Err(StreamProviderError::NotFound);
         }
-        let message = serde_json::json!({"type": action.as_str(), "id": window}).to_string();
-        let sender = self
+        let mut message = serde_json::json!({"type": action.as_str(), "id": window});
+        if let StreamWindowAction::State(state) = action {
+            message["state"] = serde_json::json!(state);
+        }
+        let message = message.to_string();
+        let channel = self
             .host_actions
             .lock()
             .map_err(|_| StreamProviderError::Unavailable)?
             .get(id)
             .cloned()
             .ok_or(StreamProviderError::Unavailable)?;
-        if sender.send(message).is_err() {
+        if matches!(action, StreamWindowAction::State(_)) && !channel.window_state {
+            return Err(StreamProviderError::Unavailable);
+        }
+        if channel.sender.send(message).is_err() {
             self.remove_host_actions(id);
             return Err(StreamProviderError::Unavailable);
         }
@@ -956,7 +1695,15 @@ mod tests {
             y: None,
             display: None,
         };
+        assert!(matches!(
+            provider.subscribe_window_events(other, id),
+            Err(StreamProviderError::NotFound)
+        ));
+        let mut live = provider.subscribe_window_events(owner, id).unwrap();
+        let mut second_view = provider.subscribe_window_events(owner, id).unwrap();
         provider.push_window_event(id, event.clone());
+        assert_eq!(live.try_recv().unwrap(), event);
+        assert_eq!(second_view.try_recv().unwrap(), event);
         provider.push_window_event(
             id,
             StreamWindowEvent {
@@ -1012,6 +1759,7 @@ mod tests {
                     id: "w1".into(),
                     title: "Chrome".into(),
                     app_id: "google-chrome".into(),
+                    app_instance: String::new(),
                     csd: true,
                     x: 0,
                     y: 0,
@@ -1025,6 +1773,7 @@ mod tests {
                     id: "../bad".into(),
                     title: "bad".into(),
                     app_id: String::new(),
+                    app_instance: String::new(),
                     csd: false,
                     x: 0,
                     y: 0,
@@ -1065,6 +1814,7 @@ mod tests {
                 id: "w1".into(),
                 title: "Chrome".into(),
                 app_id: "google-chrome".into(),
+                app_instance: String::new(),
                 csd: true,
                 x: 0,
                 y: 0,
@@ -1117,7 +1867,18 @@ mod tests {
             Err(StreamProviderError::Unavailable)
         );
         let (sender, receiver) = std::sync::mpsc::channel();
-        provider.register_host_actions(id, sender);
+        provider.register_host_actions(id, sender.clone(), false);
+        let state = StreamWindowState {
+            minimized: true,
+            maximized: true,
+            fullscreen: false,
+        };
+        assert_eq!(
+            provider.window_action(owner, id, StreamWindowAction::State(state), "w2"),
+            Err(StreamProviderError::Unavailable)
+        );
+        assert!(receiver.try_recv().is_err());
+        provider.register_host_actions(id, sender, true);
         assert_eq!(
             provider.window_action(owner, id, StreamWindowAction::Focus, "w1"),
             Ok(())
@@ -1129,6 +1890,14 @@ mod tests {
         );
         assert_eq!(receiver.recv().unwrap(), r#"{"id":"w2","type":"close"}"#);
         assert_eq!(
+            provider.window_action(owner, id, StreamWindowAction::State(state), "w2"),
+            Ok(())
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&receiver.recv().unwrap()).unwrap(),
+            serde_json::json!({"id": "w2", "type": "state", "state": state})
+        );
+        assert_eq!(
             provider.window_action(other, id, StreamWindowAction::Focus, "w1"),
             Err(StreamProviderError::NotFound)
         );
@@ -1139,16 +1908,26 @@ mod tests {
     }
 
     #[test]
-    fn stream_window_action_parses_only_focus_and_close() {
+    fn stream_window_action_requires_state_only_for_state_commands() {
         assert_eq!(
-            StreamWindowAction::parse("focus"),
+            StreamWindowAction::parse("focus", None),
             Some(StreamWindowAction::Focus)
         );
         assert_eq!(
-            StreamWindowAction::parse("close"),
+            StreamWindowAction::parse("close", None),
             Some(StreamWindowAction::Close)
         );
-        assert_eq!(StreamWindowAction::parse("minimize"), None);
+        assert_eq!(StreamWindowAction::parse("state", None), None);
+        let state = StreamWindowState {
+            minimized: true,
+            maximized: false,
+            fullscreen: false,
+        };
+        assert_eq!(
+            StreamWindowAction::parse("state", Some(state)),
+            Some(StreamWindowAction::State(state))
+        );
+        assert_eq!(StreamWindowAction::parse("close", Some(state)), None);
     }
 
     #[test]
@@ -1171,6 +1950,7 @@ mod tests {
                     id: "w1".into(),
                     title: "Terms".into(),
                     app_id: String::new(),
+                    app_instance: String::new(),
                     csd: false,
                     x: 0,
                     y: 0,
@@ -1184,6 +1964,7 @@ mod tests {
                     id: "w2".into(),
                     title: "Chrome".into(),
                     app_id: "google-chrome".into(),
+                    app_instance: String::new(),
                     csd: true,
                     x: 0,
                     y: 0,

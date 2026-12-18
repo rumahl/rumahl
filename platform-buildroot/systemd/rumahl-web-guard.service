@@ -1,0 +1,35 @@
+[Unit]
+Description=rumahl OS web availability guard and fallback server
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=local-fs.target var.mount rumahl-hosts.service rumahl-host-config.service nginx.service
+Wants=nginx.service
+RequiresMountsFor=/var /run/nginx
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/libexec/rumahl-web-guard.py
+Restart=always
+RestartSec=1s
+TimeoutStopSec=15s
+RuntimeDirectory=rumahl-web-guard
+RuntimeDirectoryMode=0755
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# The fallback Recovery Environment stores the auto-repair preference.
+ReadWritePaths=-/var/lib/rumahl
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+LockPersonality=yes
+OOMScoreAdjust=-900
+MemoryMin=16M
+MemoryLow=32M
+
+[Install]
+WantedBy=multi-user.target

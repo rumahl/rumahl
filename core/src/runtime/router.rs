@@ -8,13 +8,13 @@ use crate::{
 
 use super::{
     RuntimeAdapterError, RuntimeAdapterRegistry, RuntimeCapabilityResult, RuntimeKind,
-    RuntimeStatus,
+    RuntimeProgressReporter, RuntimeStatus,
 };
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RuntimeRouter;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeRoutingError {
     TargetIsNotApp,
     AppNotInstalled,
@@ -58,6 +58,21 @@ impl RuntimeRouter {
             .map_err(RuntimeRoutingError::AdapterFailed)
     }
 
+    pub fn start_app_with_progress(
+        &self,
+        context: &OperationContext,
+        installation_id: &InstallationId,
+        state: &PlatformState,
+        adapters: &RuntimeAdapterRegistry,
+        progress: &RuntimeProgressReporter,
+    ) -> Result<RuntimeStatus, RuntimeRoutingError> {
+        let app = self.resolve_installed_app(installation_id, state)?;
+        let adapter = self.resolve_adapter(app, adapters)?;
+        adapter
+            .start_with_progress(context, app, progress)
+            .map_err(RuntimeRoutingError::AdapterFailed)
+    }
+
     pub fn stop_app(
         &self,
         context: &OperationContext,
@@ -87,6 +102,48 @@ impl RuntimeRouter {
 
         adapter
             .status(context, app)
+            .map_err(RuntimeRoutingError::AdapterFailed)
+    }
+
+    pub fn usage(
+        &self,
+        installation_id: &InstallationId,
+        state: &PlatformState,
+        adapters: &RuntimeAdapterRegistry,
+    ) -> Result<Option<crate::RuntimeUsage>, RuntimeRoutingError> {
+        let app = self.resolve_installed_app(installation_id, state)?;
+        self.resolve_adapter(app, adapters)?
+            .usage(app)
+            .map_err(RuntimeRoutingError::AdapterFailed)
+    }
+
+    pub fn update_memory_limit(
+        &self,
+        context: &OperationContext,
+        installation_id: &InstallationId,
+        limit_bytes: u64,
+        state: &PlatformState,
+        adapters: &RuntimeAdapterRegistry,
+    ) -> Result<(), RuntimeRoutingError> {
+        let app = self.resolve_installed_app(installation_id, state)?;
+        let adapter = self.resolve_adapter(app, adapters)?;
+        adapter
+            .update_memory_limit(context, app, limit_bytes)
+            .map_err(RuntimeRoutingError::AdapterFailed)
+    }
+
+    pub fn logs(
+        &self,
+        context: &OperationContext,
+        installation_id: &InstallationId,
+        state: &PlatformState,
+        adapters: &RuntimeAdapterRegistry,
+        query: &super::RuntimeLogQuery,
+    ) -> Result<super::RuntimeLogPage, RuntimeRoutingError> {
+        let app = self.resolve_installed_app(installation_id, state)?;
+        let adapter = self.resolve_adapter(app, adapters)?;
+        adapter
+            .logs(context, app, query)
             .map_err(RuntimeRoutingError::AdapterFailed)
     }
 
@@ -236,8 +293,8 @@ mod tests {
             _context: &OperationContext,
             _app: &InstalledApp,
         ) -> Result<RuntimeStatus, RuntimeAdapterError> {
-            if let Some(error) = self.failure {
-                return Err(error);
+            if let Some(error) = &self.failure {
+                return Err(error.clone());
             }
 
             let mut status = self.status.lock().unwrap();
@@ -252,8 +309,8 @@ mod tests {
             _context: &OperationContext,
             _app: &InstalledApp,
         ) -> Result<RuntimeStatus, RuntimeAdapterError> {
-            if let Some(error) = self.failure {
-                return Err(error);
+            if let Some(error) = &self.failure {
+                return Err(error.clone());
             }
 
             let mut status = self.status.lock().unwrap();
@@ -268,8 +325,8 @@ mod tests {
             _context: &OperationContext,
             _app: &InstalledApp,
         ) -> Result<RuntimeStatus, RuntimeAdapterError> {
-            if let Some(error) = self.failure {
-                return Err(error);
+            if let Some(error) = &self.failure {
+                return Err(error.clone());
             }
 
             Ok(*self.status.lock().unwrap())
@@ -280,8 +337,8 @@ mod tests {
             _app: &InstalledApp,
             _execution: &CapabilityExecution,
         ) -> Result<crate::RuntimeCapabilityResult, RuntimeAdapterError> {
-            if let Some(error) = self.failure {
-                return Err(error);
+            if let Some(error) = &self.failure {
+                return Err(error.clone());
             }
 
             self.executions.fetch_add(1, Ordering::Relaxed);
@@ -294,8 +351,8 @@ mod tests {
             _app: &InstalledApp,
             _delivery: &EventDelivery,
         ) -> Result<(), RuntimeAdapterError> {
-            if let Some(error) = self.failure {
-                return Err(error);
+            if let Some(error) = &self.failure {
+                return Err(error.clone());
             }
 
             self.deliveries.fetch_add(1, Ordering::Relaxed);

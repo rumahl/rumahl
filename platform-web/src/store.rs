@@ -7,7 +7,7 @@
 //! explicit decision, like a browser. A trusted certificate is pinned by its
 //! SHA-256 fingerprint for the current OS account and host; a changed
 //! certificate triggers the prompt again.
-use crate::server::{authenticate, credential, error, secure_headers, valid_origin};
+use crate::server::{authenticate, credential, error, secure_headers};
 use crate::{GatewayState, ShellIdentity};
 use axum::{
     Router,
@@ -15,11 +15,12 @@ use axum::{
     extract::{Query, State},
     http::{
         HeaderMap, StatusCode,
-        header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE},
+        header::{ACCEPT, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE},
     },
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::stream;
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -71,6 +72,8 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
 #[derive(Debug, Clone, serde::Deserialize)]
 struct FetchQuery {
     url: String,
+    #[serde(default)]
+    stream: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -579,13 +582,44 @@ fn remote_error(failure: RemoteFailure) -> Response {
     }
 }
 
+struct RemoteDownload {
+    response: reqwest::Response,
+    permit: SemaphorePermit<'static>,
+    received: usize,
+}
+
+impl RemoteDownload {
+    fn into_stream_response(self) -> Response {
+        let total = self.response.content_length();
+        let body = Body::from_stream(stream::unfold(Some(self), |download| async move {
+            let mut download = download?;
+            match download.response.chunk().await {
+                Ok(Some(chunk))
+                    if chunk.len() <= download.permit.num_permits() - download.received =>
+                {
+                    download.received += chunk.len();
+                    Some((Ok(chunk), Some(download)))
+                }
+                Ok(None) => None,
+                Ok(Some(_)) => Some((Err(std::io::Error::other("store response too large")), None)),
+                Err(error) => Some((Err(std::io::Error::other(error)), None)),
+            }
+        }));
+        let mut response = Response::new(body);
+        if let Some(total) = total {
+            response.headers_mut().insert(CONTENT_LENGTH, total.into());
+        }
+        response
+    }
+}
+
 async fn fetch_remote(
     state: &Arc<GatewayState>,
     identity: &ShellIdentity,
     target: &Url,
     accept: &str,
     maximum: usize,
-) -> Result<RemoteResponse, RemoteFailure> {
+) -> Result<RemoteDownload, RemoteFailure> {
     let permit = STORE_BUDGET
         .try_acquire_many(maximum as u32)
         .map_err(|_| RemoteFailure::Unavailable)?;
@@ -642,20 +676,26 @@ async fn fetch_remote(
     if response.status() != reqwest::StatusCode::OK {
         return Err(RemoteFailure::BadGateway);
     }
-    read_remote(response, permit).await
-}
-
-async fn read_remote(
-    mut response: reqwest::Response,
-    permit: SemaphorePermit<'static>,
-) -> Result<RemoteResponse, RemoteFailure> {
-    let maximum = permit.num_permits();
     if response
         .content_length()
         .is_some_and(|length| length > maximum as u64)
     {
         return Err(RemoteFailure::TooLarge);
     }
+    Ok(RemoteDownload {
+        response,
+        permit,
+        received: 0,
+    })
+}
+
+async fn read_remote(download: RemoteDownload) -> Result<RemoteResponse, RemoteFailure> {
+    let RemoteDownload {
+        mut response,
+        permit,
+        ..
+    } = download;
+    let maximum = permit.num_permits();
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
@@ -717,7 +757,14 @@ async fn fetch(
         Err(failure) => return remote_error(failure),
     };
 
-    let mut response = Response::new(Body::from(remote.bytes));
+    let mut response = if query.stream {
+        remote.into_stream_response()
+    } else {
+        match read_remote(remote).await {
+            Ok(remote) => Response::new(Body::from(remote.bytes)),
+            Err(failure) => return remote_error(failure),
+        }
+    };
     response.headers_mut().insert(
         CONTENT_TYPE,
         axum::http::HeaderValue::from_static("application/json"),
@@ -758,6 +805,10 @@ async fn image(
         Ok(remote) => remote,
         Err(failure) => return remote_error(failure),
     };
+    let remote = match read_remote(remote).await {
+        Ok(remote) => remote,
+        Err(failure) => return remote_error(failure),
+    };
     let Some(content_type) = remote.content_type.filter(|value| {
         IMAGE_TYPES
             .iter()
@@ -783,7 +834,7 @@ async fn trust(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     if headers
@@ -900,7 +951,11 @@ mod tests {
         let read = |chunks: Vec<std::io::Result<&'static [u8]>>| {
             let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
             let response = axum::http::Response::new(body).into();
-            super::read_remote(response, BUDGET.try_acquire_many(4).unwrap())
+            super::read_remote(super::RemoteDownload {
+                response,
+                permit: BUDGET.try_acquire_many(4).unwrap(),
+                received: 0,
+            })
         };
         let interrupted = || std::io::Error::other("interrupted");
         assert!(matches!(
@@ -1051,6 +1106,35 @@ mod tests {
             trusted_fingerprint(Some(directory.path()), "user-a", "store.example"),
             Some("c".repeat(64))
         );
+    }
+
+    #[tokio::test]
+    async fn streams_chunks_and_rejects_an_oversized_unknown_length_body() {
+        use futures_util::{StreamExt, stream};
+        static BUDGET: super::Semaphore = super::Semaphore::const_new(6);
+        let (resume, paused) = tokio::sync::oneshot::channel();
+        let body = reqwest::Body::wrap_stream(
+            stream::iter([Ok::<_, std::io::Error>(&b"abc"[..])]).chain(stream::once(async {
+                paused.await.unwrap();
+                Ok(&b"defg"[..])
+            })),
+        );
+        let remote = super::RemoteDownload {
+            response: axum::http::Response::new(body).into(),
+            permit: BUDGET.try_acquire_many(6).unwrap(),
+            received: 0,
+        };
+        let response = remote.into_stream_response();
+        assert!(!response.headers().contains_key(super::CONTENT_LENGTH));
+        let mut chunks = response.into_body().into_data_stream();
+        let first = tokio::time::timeout(std::time::Duration::from_secs(2), chunks.next())
+            .await
+            .unwrap();
+        assert_eq!(first.unwrap().unwrap(), "abc");
+        assert_eq!(BUDGET.available_permits(), 0);
+        resume.send(()).unwrap();
+        assert!(chunks.next().await.unwrap().is_err());
+        assert_eq!(BUDGET.available_permits(), 6);
     }
 
     #[tokio::test]

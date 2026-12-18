@@ -9,6 +9,10 @@ pub struct PersonalFile {
     pub size: u64,
     /// Direct children for folders; zero for files.
     pub children: u32,
+    pub modified: u64,
+    pub created: u64,
+    pub accessed: u64,
+    pub mode: u32,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
@@ -58,9 +62,32 @@ pub trait PersonalFiles: Send + Sync {
     fn read(&self, user: UserId, id: &str) -> Result<(String, Vec<u8>), FileError>;
     /// Replaces a file's content in place. Directories are never writable.
     fn write(&self, user: UserId, id: &str, data: Vec<u8>) -> Result<(), FileError>;
+    /// Replaces the content from a synchronized copy if the entry has not
+    /// moved or changed. Writable repositories should serialize this comparison
+    /// with their other mutations.
+    fn replace_if_unchanged(
+        &self,
+        user: UserId,
+        expected_entry: &PersonalFile,
+        expected_bytes: &[u8],
+        data: Vec<u8>,
+    ) -> Result<(), FileError> {
+        let current = self.entry(user, &expected_entry.id)?;
+        if current.parent != expected_entry.parent
+            || current.name != expected_entry.name
+            || self.read(user, &expected_entry.id)?.1 != expected_bytes
+        {
+            return Err(FileError::Conflict);
+        }
+        self.write(user, &expected_entry.id, data)
+    }
     fn relocate(&self, user: UserId, id: &str, parent: &str, name: &str) -> Result<(), FileError>;
     /// Directories must be empty; deletion never follows paths or recursively deletes.
     fn delete(&self, user: UserId, id: &str) -> Result<(), FileError>;
+    /// Changes the POSIX permission bits (0..=0o777) of a real home entry.
+    fn set_mode(&self, _user: UserId, _id: &str, _mode: u32) -> Result<(), FileError> {
+        Err(FileError::Unavailable)
+    }
     /// Resolves a home-relative path to the entries from the root to the
     /// target. An empty path resolves to the root and yields an empty trail.
     /// Every entry before the last must be a directory.

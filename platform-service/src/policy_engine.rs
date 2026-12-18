@@ -58,7 +58,9 @@ fn unavailable_value(key: &PolicyKey) -> PolicyValue {
         "rumahl.password.lockout_seconds" => PolicyValue::Number(2_592_000),
         // An empty list means all trusted publishers. An empty identifier can
         // never name a publisher, so this sentinel denies package imports.
-        "rumahl.apps.allowed_publishers" => PolicyValue::List(vec![String::new()]),
+        "rumahl.apps.allowed_publishers" | "rumahl.apps.native_publishers" => {
+            PolicyValue::List(vec![String::new()])
+        }
         _ => PolicyValue::Boolean(false),
     }
 }

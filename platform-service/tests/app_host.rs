@@ -181,6 +181,7 @@ async fn catalog_and_launch_require_session_origin_and_current_installation() {
         .unwrap(),
     );
     let app = router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config,
@@ -191,7 +192,9 @@ async fn catalog_and_launch_require_session_origin_and_current_installation() {
         audit: None,
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: Some(apps.clone()),

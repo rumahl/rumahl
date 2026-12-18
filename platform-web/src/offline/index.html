@@ -26,6 +26,7 @@ var lifecycleState=null;
 try{var stored=JSON.parse(localStorage.getItem('rumahl.lifecycle')||'null');if(stored&&Date.now()-stored.at<600000)lifecycleState=stored.state;}catch(e){}
 var title=document.getElementById('title'),description=document.getElementById('description'),tips=document.getElementById('tips'),actions=document.getElementById('actions'),status=document.getElementById('status'),spinner=document.getElementById('spinner');
 var online=navigator.onLine!==false,checking=false,connectivity='unknown',last='';
+function timeoutSignal(ms){try{if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);}catch(e){}var c=new AbortController();setTimeout(function(){try{c.abort();}catch(e){}},ms);return c.signal;}
 function classify(){
   return new Promise(function(resolve){
     if(!online)return resolve('device');
@@ -39,7 +40,7 @@ function classify(){
 function phase(){
   if(forced)return forced==='offline'||forced==='device'?'device':forced==='error'||forced==='server'?'unreachable':forced==='reboot'||forced==='restart'?'restarting':forced==='poweroff'?'poweroff':forced;
   if(!online||connectivity==='device')return 'device';
-  if(lifecycleState==='shutting-down')return 'poweroff';
+  if(lifecycleState==='shutting-down')return 'shutting-down';
   if(lifecycleState==='restarting')return 'restarting';
   var elapsed=Date.now()-start;
   if(elapsed<15000)return 'connecting';
@@ -50,13 +51,15 @@ function copy(state){
   if(state==='device')return[t('This device is offline'),t('There is no network connection. rumahl OS cannot be reached this way right now.')];
   if(state==='connecting')return[t('Connecting…'),t('One moment while we connect you to rumahl OS.')];
   if(state==='slow')return[t('This is taking a little longer…'),t('The system is not responding yet. We keep trying.')];
-  if(state==='restarting')return[t('rumahl is restarting…'),t('The device is restarting. This usually takes under a minute.')];
+  if(state==='shutting-down')return[t('rumahl OS is shutting down…'),t('Apps are closing safely and the device will power off in a moment.')];
+  if(state==='restarting')return[t('rumahl OS is restarting…'),t('Apps are closing safely and the device is starting again.')];
   if(state==='poweroff')return[t('rumahl OS has shut down'),t('The device is powered off. Turn it back on to continue.')];
   return[t('rumahl OS is not reachable'),connectivity==='server'?t('Your connection seems fine, but the device itself is not responding.'):t('The device is not responding even after a longer time.')];
 }
 function tipsFor(state){
   if(state==='device')return[t('Check this device\'s Wi-Fi or the network cable.'),t('Check that your router or switch is powered on.'),t('Test another device or a mobile connection.')];
   if(state==='connecting'||state==='slow')return[t('Please give it a moment.'),t('A restart can take up to a minute.')];
+  if(state==='shutting-down')return[t('A shutdown in progress can take up to a minute.'),t('Do not switch off the device while the indicator is still active.')];
   if(state==='restarting')return[t('A restart in progress can take up to a minute.'),t('Do not cut power while the indicator is still active.')];
   if(state==='poweroff')return[t('Turn the device back on.'),t('Check the power supply.')];
   return[t('Check that the rumahl device is powered on.'),t('Check the device\'s network connection (cable or Wi-Fi).'),t('Open the recovery tools to inspect the state.')];
@@ -69,9 +72,17 @@ function show(state){
   actions.replaceChildren();
   var retry=document.createElement('button');retry.type='button';retry.textContent=t('Try again');retry.addEventListener('click',function(){location.reload();});actions.appendChild(retry);
   if(state!=='device'&&state!=='poweroff'){var link=document.createElement('a');link.href='/recovery';link.className='primary';link.textContent=t('Open recovery tools');actions.appendChild(link);}
+  if(state==='connecting'||state==='slow'||state==='unreachable'){var reset=document.createElement('button');reset.type='button';reset.textContent=t('Reset connection');reset.addEventListener('click',resetConnection);actions.appendChild(reset);}
   status.textContent=state==='device'?t('We keep checking the connection automatically.'):t('We reconnect automatically once the system is ready.');
 }
-function probe(){if(checking||document.hidden||forced||lifecycleState==='shutting-down')return;checking=true;fetch(destination,{method:'GET',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(8000)}).then(function(r){var c=r.headers.get('content-type')||'';if(r.ok&&c.indexOf('text/html')===0){try{localStorage.removeItem('rumahl.lifecycle');}catch(e){}location.replace(destination);}}).catch(function(){}).finally(function(){checking=false;});}
+async function resetConnection(){
+  try{if(navigator.serviceWorker){var registrations=await navigator.serviceWorker.getRegistrations();await Promise.all(registrations.map(function(registration){return registration.unregister();}));}}catch(e){}
+  try{if(window.caches){var keys=await caches.keys();await Promise.all(keys.filter(function(key){return key.indexOf('rumahl-os-offline-')===0;}).map(function(key){return caches.delete(key);}));}}catch(e){}
+  location.replace(destination);
+}
+function probe(){if(checking||document.hidden||forced||lifecycleState==='shutting-down')return;checking=true;var finished=false;function finish(){if(finished)return;finished=true;checking=false;}
+  try{fetch(destination,{method:'GET',cache:'no-store',credentials:'same-origin',signal:timeoutSignal(8000)}).then(function(r){var c=r.headers.get('content-type')||'';if(r.ok&&c.indexOf('text/html')===0){try{localStorage.removeItem('rumahl.lifecycle');}catch(e){}finish();location.replace(destination);}}).catch(function(){}).finally(finish);}catch(e){finish();}
+}
 function refresh(){classify().then(function(value){connectivity=value;});}
 function tick(){show(phase());probe();}
 window.addEventListener('online',function(){online=true;refresh();tick();});window.addEventListener('offline',function(){online=false;connectivity='device';tick();});document.addEventListener('visibilitychange',function(){if(!document.hidden){refresh();tick();}});

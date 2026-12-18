@@ -56,6 +56,25 @@ impl SqlitePasswordCredentialRepository {
     fn database_error(error: rusqlite::Error) -> SqlitePasswordCredentialRepositoryError {
         SqlitePasswordCredentialRepositoryError::Database(error)
     }
+
+    /// Current stored verifier without touching the attempt counters.
+    pub fn stored_hash(
+        &self,
+        user_id: &UserId,
+    ) -> Result<Option<String>, SqlitePasswordCredentialRepositoryError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SqlitePasswordCredentialRepositoryError::LockPoisoned)?;
+        connection
+            .query_row(
+                "SELECT password_hash FROM password_credential WHERE user_id = ?1",
+                [user_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Self::database_error)
+    }
 }
 
 impl PasswordCredentialRepository for SqlitePasswordCredentialRepository {

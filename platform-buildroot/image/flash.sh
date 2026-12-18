@@ -15,7 +15,7 @@ usage: flash.sh IMAGE DEVICE [--grow] [--yes]
 
   IMAGE    disk image produced by build.sh (images/rumahl-disk.img)
   DEVICE   whole block device to overwrite, e.g. /dev/sdb (NOT a partition)
-  --grow   grow partition 3 and its filesystem to fill the device
+  --grow   also grow partition 3 and its filesystem now (normally automatic on boot)
   --yes    skip the confirmation prompt
 
 This is destructive. The device must not have mounted partitions.

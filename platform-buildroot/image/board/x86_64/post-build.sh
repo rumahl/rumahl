@@ -10,11 +10,12 @@ else
     test ! -e "$target/etc/rumahl/tls"
     ln -s /var/lib/rumahl-tls "$target/etc/rumahl/tls"
 fi
-# rumahl OS layout: protected system tree and bind-mount targets for /home and
+# rumahl OS layout: protected system tree and bind-mount targets for /user and
 # /apps from the data partition.
 rm -rf "$target/root"
-install -d -m 0700 "$target/rumahl" "$target/rumahl/root"
-install -d -m 0755 "$target/home" "$target/apps"
+install -d -m 0755 "$target/system"
+install -d -m 0700 "$target/system/root"
+install -d -m 0755 "$target/user" "$target/apps"
 mkdir -p "$target/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/nginx.service "$target/etc/systemd/system/multi-user.target.wants/nginx.service"
 if [ -e "$target/usr/lib/systemd/system/docker.service" ]; then
@@ -39,6 +40,41 @@ if [ -e "$target/usr/lib/systemd/system/avahi-daemon.socket" ]; then
     ln -sf /usr/lib/systemd/system/avahi-daemon.socket "$target/etc/systemd/system/sockets.target.wants/avahi-daemon.socket"
 fi
 
-# Headless installations need a serial login after first-boot setup.
+# Linux login databases and the machine identity are bind-mounted from the
+# data volume at boot; make sure all mount targets exist even on minimal
+# Buildroot skeletons.
+for name in passwd group shadow; do
+    [ -e "$target/etc/$name" ] || : > "$target/etc/$name"
+done
+[ -e "$target/etc/machine-id" ] || : > "$target/etc/machine-id"
+chmod 0444 "$target/etc/machine-id"
+chmod 0644 "$target/etc/passwd" "$target/etc/group"
+chmod 0600 "$target/etc/shadow"
+if [ -e "$target/etc/gshadow" ]; then
+    chmod 0600 "$target/etc/gshadow"
+fi
+
+# Local display login (tty1) is always available; the serial console stays
+# optional for headless debugging.
 mkdir -p "$target/etc/systemd/system/getty.target.wants"
-ln -sf /usr/lib/systemd/system/serial-getty@.service "$target/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"
+if [ -e "$target/usr/lib/systemd/system/getty@.service" ]; then
+    ln -sf /usr/lib/systemd/system/getty@.service "$target/etc/systemd/system/getty.target.wants/getty@tty1.service"
+fi
+if [ -e "$target/usr/lib/systemd/system/getty.target" ]; then
+    mkdir -p "$target/etc/systemd/system/multi-user.target.wants"
+    ln -sf /usr/lib/systemd/system/getty.target "$target/etc/systemd/system/multi-user.target.wants/getty.target"
+fi
+if [ -e "$target/usr/lib/systemd/system/serial-getty@.service" ]; then
+    ln -sf /usr/lib/systemd/system/serial-getty@.service "$target/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"
+fi
+
+# Resolve public host names reliably on simple router/QEMU DNS servers: glibc
+# resolves through /etc/resolv.conf directly, and systemd-resolved must not
+# force opportunistic DNS-over-TLS/DNSSEC against servers that reject it.
+sed -i 's|^hosts:.*|hosts:         files myhostname dns|' "$target/etc/nsswitch.conf"
+mkdir -p "$target/etc/systemd/resolved.conf.d"
+cat > "$target/etc/systemd/resolved.conf.d/10-rumahl.conf" <<'CONF'
+[Resolve]
+DNSOverTLS=no
+DNSSEC=no
+CONF

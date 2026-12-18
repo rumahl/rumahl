@@ -135,6 +135,10 @@ impl PersonalFiles for SqlitePersonalFiles {
                 directory: r.get(3)?,
                 size: r.get::<_, i64>(4)? as u64,
                 children: r.get::<_, i64>(5)?.try_into().unwrap_or(0),
+                modified: 0,
+                created: 0,
+                accessed: 0,
+                mode: 0,
             })
         })
         .map_err(db)?
@@ -175,6 +179,10 @@ impl PersonalFiles for SqlitePersonalFiles {
                     directory: r.get(3)?,
                     size: r.get::<_, i64>(4)? as u64,
                     children: r.get::<_, i64>(5)?.try_into().unwrap_or(0),
+                    modified: 0,
+                    created: 0,
+                    accessed: 0,
+                    mode: 0,
                 })
             })
             .map_err(db)?
@@ -186,7 +194,7 @@ impl PersonalFiles for SqlitePersonalFiles {
         if !name_valid(n) {
             return Err(E::Invalid);
         }
-        if data.as_ref().is_some_and(|v| v.len() > 16 * 1024 * 1024) {
+        if data.as_ref().is_some_and(|v| v.len() > rumahl_core::MAX_PERSONAL_FILE_BYTES as usize) {
             return Err(E::Limit);
         }
         let is_directory = data.is_none();
@@ -248,7 +256,7 @@ impl PersonalFiles for SqlitePersonalFiles {
         Ok((name, content))
     }
     fn write(&self, u: UserId, id: &str, data: Vec<u8>) -> Result<(), E> {
-        if data.len() > 16 * 1024 * 1024 {
+        if data.len() > rumahl_core::MAX_PERSONAL_FILE_BYTES as usize {
             return Err(E::Limit);
         }
         let mut c = self.connect().map_err(db)?;
@@ -364,6 +372,10 @@ impl PersonalFiles for SqlitePersonalFiles {
                         directory: r.get(3)?,
                         size: r.get::<_, i64>(4)? as u64,
                         children: r.get::<_, i64>(5)?.try_into().unwrap_or(0),
+                        modified: 0,
+                        created: 0,
+                        accessed: 0,
+                        mode: 0,
                     })
                 },
             )
@@ -403,6 +415,10 @@ impl PersonalFiles for SqlitePersonalFiles {
                             directory: r.get(3)?,
                             size: r.get::<_, i64>(4)? as u64,
                             children: r.get::<_, i64>(5)?.try_into().unwrap_or(0),
+                            modified: 0,
+                            created: 0,
+                            accessed: 0,
+                            mode: 0,
                         })
                     },
                 )

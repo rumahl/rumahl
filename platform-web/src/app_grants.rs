@@ -16,7 +16,7 @@
 use crate::apps::{AppFileAccess, AppFileAction, AppFileOutcome, GrantIssue, GrantValidityChoice};
 use crate::{
     AppAccess, AppAccessError, AppFileDeny, GatewayState, ShellBackendError, ShellIdentity,
-    server::{authenticate, credential, error, record_audit, secure_headers, valid_origin},
+    server::{authenticate, credential, error, record_audit, secure_headers},
 };
 use axum::{
     Router,
@@ -131,6 +131,8 @@ fn app_error(value: AppAccessError) -> Response {
         AppAccessError::Denied => error(StatusCode::NOT_FOUND),
         AppAccessError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE),
         AppAccessError::SystemComponentRequired { .. } => error(StatusCode::SERVICE_UNAVAILABLE),
+        AppAccessError::ConsentRequired => error(StatusCode::CONFLICT),
+        value @ AppAccessError::Action { .. } => crate::app_error(value),
     }
 }
 
@@ -203,7 +205,7 @@ async fn issue(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {
@@ -248,7 +250,8 @@ async fn issue(
     };
     // Filesystem consent names the exact files. Other OS permissions (for
     // example clipboard access) are installation-wide and carry no resources.
-    if (is_files_permission(&permission) && resources.is_empty()) || resources.len() > MAX_RESOURCES {
+    if (is_files_permission(&permission) && resources.is_empty()) || resources.len() > MAX_RESOURCES
+    {
         return error(StatusCode::BAD_REQUEST);
     }
     let mut keys = Vec::with_capacity(resources.len());
@@ -397,7 +400,7 @@ async fn revoke(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {
@@ -539,7 +542,7 @@ async fn write(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match identity_of(&state, &headers).await {

@@ -3,7 +3,8 @@ use std::fmt;
 
 use crate::{
     CapabilityId, ContributionId, OidcClientType, OsPermissionCatalogError, PermissionScope,
-    RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind, os_permission_catalog_validate,
+    RuntimeDescriptorError, RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind,
+    os_permission_catalog_validate,
 };
 
 use super::{
@@ -21,6 +22,12 @@ pub enum AppManifestValidationError {
         required: RuntimeEntrypointKind,
     },
     NativeRuntimeUnsupported,
+    NativeOidcUnsupported,
+    NativeDatabaseUnsupported,
+    MultipleNativeArtifacts,
+    MultipleContainerArtifacts,
+    MultipleContainerEndpoints,
+    InvalidRuntime(RuntimeDescriptorError),
     SystemAppRequiresSystemPublisher,
     SystemServiceRequiresAlwaysOn,
     ReservedCapabilityRequiresSystemApp(CapabilityId),
@@ -70,8 +77,15 @@ impl AppManifestValidator {
     }
 
     pub fn validate(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
+        manifest
+            .runtime()
+            .validate_services()
+            .map_err(AppManifestValidationError::InvalidRuntime)?;
         self.validate_runtime(manifest)?;
         self.validate_system(manifest)?;
+        if manifest.runtime().kind() == RuntimeKind::Native && !manifest.databases().is_empty() {
+            return Err(AppManifestValidationError::NativeDatabaseUnsupported);
+        }
         self.validate_lifecycle(manifest)?;
         self.validate_connectors(manifest)?;
         self.validate_stream_presentation(manifest)?;
@@ -226,7 +240,7 @@ impl AppManifestValidator {
             RuntimeKind::Web => OidcClientType::Public,
             RuntimeKind::Container => OidcClientType::Confidential,
             RuntimeKind::Native | RuntimeKind::Upstream => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                return Err(AppManifestValidationError::NativeOidcUnsupported);
             }
         };
 
@@ -248,7 +262,7 @@ impl AppManifestValidator {
             RuntimeKind::Web => RuntimeEntrypointKind::WebAsset,
             RuntimeKind::Container => RuntimeEntrypointKind::Endpoint,
             RuntimeKind::Native | RuntimeKind::Upstream => {
-                return Err(AppManifestValidationError::NativeRuntimeUnsupported);
+                return Err(AppManifestValidationError::NativeOidcUnsupported);
             }
         };
 
@@ -285,18 +299,51 @@ impl AppManifestValidator {
             RuntimeKind::Upstream => return Ok(()),
         };
 
-        if runtime
+        if runtime.kind() == RuntimeKind::Container && runtime.has_services() {
+            // A container stack declares its images as services instead of a
+            // package-embedded artifact. `validate_services` checks that every
+            // endpoint maps to a service.
+        } else if !runtime
             .entrypoints()
             .iter()
             .any(|entrypoint| entrypoint.kind() == required)
         {
-            return Ok(());
+            return Err(AppManifestValidationError::MissingRuntimeEntrypoint {
+                runtime: runtime.kind(),
+                required,
+            });
         }
 
-        Err(AppManifestValidationError::MissingRuntimeEntrypoint {
-            runtime: runtime.kind(),
-            required,
-        })
+        if runtime.kind() == RuntimeKind::Container
+            && runtime
+                .entrypoints()
+                .iter()
+                .filter(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::ContainerArtifact)
+                .count()
+                > 1
+        {
+            return Err(AppManifestValidationError::MultipleContainerArtifacts);
+        }
+        if runtime.kind() == RuntimeKind::Native
+            && runtime
+                .entrypoints()
+                .iter()
+                .filter(|entrypoint| entrypoint.kind() == RuntimeEntrypointKind::NativeArtifact)
+                .count()
+                > 1
+        {
+            return Err(AppManifestValidationError::MultipleNativeArtifacts);
+        }
+        if runtime
+            .entrypoints()
+            .iter()
+            .filter(|entrypoint| entrypoint.target().http_endpoint().is_some())
+            .count()
+            > 1
+        {
+            return Err(AppManifestValidationError::MultipleContainerEndpoints);
+        }
+        Ok(())
     }
 
     fn validate_system(&self, manifest: &AppManifest) -> Result<(), AppManifestValidationError> {
@@ -367,6 +414,33 @@ impl fmt::Display for AppManifestValidationError {
                     f,
                     "native runtime is reserved for signed system apps and system services"
                 )
+            }
+
+            Self::NativeOidcUnsupported => {
+                write!(f, "a native app cannot declare an OIDC client")
+            }
+
+            Self::NativeDatabaseUnsupported => {
+                write!(f, "a native app cannot declare an app database")
+            }
+
+            Self::MultipleNativeArtifacts => {
+                write!(f, "a native app must declare exactly one native artifact")
+            }
+
+            Self::MultipleContainerArtifacts => {
+                write!(
+                    f,
+                    "a container app must declare exactly one container artifact"
+                )
+            }
+
+            Self::MultipleContainerEndpoints => {
+                write!(f, "a container app must declare at most one HTTP endpoint")
+            }
+
+            Self::InvalidRuntime(error) => {
+                write!(f, "runtime descriptor is invalid: {error}")
             }
 
             Self::SystemAppRequiresSystemPublisher => write!(

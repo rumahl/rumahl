@@ -239,7 +239,9 @@ impl AuditLog for SqliteAuditLog {
             .map_err(|_| AuditError::Unavailable)?;
         let mut statement = connection
             .prepare(&format!(
-                "SELECT {EVENT_COLUMNS} FROM audit_event WHERE target = ?1 ORDER BY sequence DESC LIMIT ?2"
+                "SELECT {EVENT_COLUMNS} FROM audit_event \
+                 WHERE target = ?1 OR substr(target, 1, length(?1) + 3) = ?1 || ' · ' \
+                 ORDER BY sequence DESC LIMIT ?2"
             ))
             .map_err(|_| AuditError::Unavailable)?;
         let rows = statement
@@ -270,7 +272,13 @@ impl AuditLog for SqliteAuditLog {
             values.push(Box::new(outcome.as_str().to_owned()));
         }
         if let Some(target) = &query.target {
-            sql.push_str(" AND target = ?");
+            // App targets can carry a concrete failure reason after " · ".
+            // Filtering by the app id still has to find those failed actions.
+            sql.push_str(
+                " AND (target = ? OR substr(target, 1, length(?) + 3) = ? || ' · ')",
+            );
+            values.push(Box::new(target.clone()));
+            values.push(Box::new(target.clone()));
             values.push(Box::new(target.clone()));
         }
         if let Some(since) = query.since {
@@ -280,7 +288,9 @@ impl AuditLog for SqliteAuditLog {
             ));
         }
         if query.skip_api_activity {
-            sql.push_str(" AND NOT (action = 'activity' AND (target LIKE 'POST /api/%' OR target LIKE 'PUT /api/%' OR target LIKE 'PATCH /api/%' OR target LIKE 'DELETE /api/%'))");
+            // Successful routine API mutations stay hidden, but failures and
+            // denied writes must remain visible in the activity log.
+            sql.push_str(" AND NOT (action = 'activity' AND outcome = 'success' AND (target LIKE 'POST /api/%' OR target LIKE 'PUT /api/%' OR target LIKE 'PATCH /api/%' OR target LIKE 'DELETE /api/%'))");
         }
         sql.push_str(" ORDER BY sequence DESC LIMIT ? OFFSET ?");
         values.push(Box::new(limit_of(query.limit)?));
@@ -393,16 +403,41 @@ mod tests {
     #[test]
     fn filters_by_target() {
         let log = SqliteAuditLog::open_in_memory().unwrap();
-        let event = event(
+        let crashed_event = event(
             AuditActor::App("com.example.notes".to_owned()),
             AuditAction::AppCrashed,
             AuditOutcome::Failure,
         )
         .with_target("com.example.notes")
         .unwrap();
-        log.record(event).unwrap();
-        assert_eq!(log.recent_target("com.example.notes", 10).unwrap().len(), 1);
+        log.record(crashed_event).unwrap();
+        let failed = event(
+            AuditActor::User(UserId::new()),
+            AuditAction::AppInstalled,
+            AuditOutcome::Failure,
+        )
+        .with_target("com.example.notes · image-pull-failed: missing layer")
+        .unwrap();
+        log.record(failed).unwrap();
+        assert_eq!(log.recent_target("com.example.notes", 10).unwrap().len(), 2);
+        assert_eq!(log.recent_target("com.example", 10).unwrap().len(), 0);
         assert_eq!(log.recent_target("other", 10).unwrap().len(), 0);
+        let filtered = log
+            .query_system(&AuditQuery {
+                target: Some("com.example.notes".to_owned()),
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(filtered.len(), 2);
+        let other = log
+            .query_system(&AuditQuery {
+                target: Some("com.example".to_owned()),
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(other.is_empty());
     }
 
     #[test]

@@ -1,11 +1,12 @@
 [Unit]
 Description=rumahl Recovery Environment host maintenance broker
 After=local-fs.target docker.service rumahl-runtime-supervisor.service
-RequiresMountsFor=/var/lib/rumahl-recovery /var/lib/rumahl /home /apps
+RequiresMountsFor=/var/lib/rumahl-recovery /var/lib/rumahl /user /apps
 ConditionPathExists=/etc/rumahl/recovery.json
 
 [Service]
 Type=simple
+Environment=RUMAHL_RECOVERY_AUTH_FILE=/var/lib/rumahl/recovery-auth.json
 ExecStart=/usr/bin/python3 /usr/libexec/rumahl-recovery.py
 RuntimeDirectory=rumahl-recovery
 RuntimeDirectoryMode=0755
@@ -15,12 +16,15 @@ UMask=0077
 Restart=on-failure
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/rumahl-recovery /var/lib/rumahl /home /apps -/var/lib/docker -/var/lib/rumahl-runtime-images
+ReadWritePaths=/var/lib/rumahl-recovery /var/lib/rumahl /user /apps -/var/lib/docker -/var/lib/rumahl-runtime-images
 RestrictAddressFamilies=AF_UNIX
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 NoNewPrivileges=yes
+OOMScoreAdjust=-900
+MemoryMin=16M
+MemoryLow=32M
 
 [Install]
 WantedBy=multi-user.target

@@ -120,7 +120,10 @@ impl SessionGrantStore {
 /// The home-relative part of an internal channel path, or `None` when the
 /// path names another account or is not a home path at all.
 fn home_relative<'a>(path: &'a str, username: &str) -> Option<&'a str> {
-    if let Some(rest) = path.strip_prefix("/home/") {
+    if let Some(rest) = path
+        .strip_prefix("/user/")
+        .or_else(|| path.strip_prefix("/home/"))
+    {
         let (name, relative) = rest.split_once('/').unwrap_or((rest, ""));
         return (name == username).then_some(relative);
     }
@@ -221,12 +224,13 @@ fn issuer_role(
 }
 
 impl PersistentApps {
-    /// Whether this user currently holds an active `com.rumahl.os.background`
-    /// grant for the installation (durable or bound to this login session).
-    pub(crate) fn background_granted(
+    /// Whether this user currently holds an active grant for one permission
+    /// of the installation (durable or bound to this login session).
+    pub(crate) fn permission_granted(
         &self,
         identity: ShellIdentity,
         installation: rumahl_core::InstallationId,
+        permission: &str,
     ) -> bool {
         let Ok(Some(snapshot)) = self.platform.load() else {
             return false;
@@ -240,12 +244,12 @@ impl PersistentApps {
         let now = UnixTimestamp::now().map_or(0, |value| value.as_seconds());
         let active = |grant: &PermissionGrant| {
             grant.subject() == &Identity::App(app.identity().clone())
-                && grant.permission().as_str() == rumahl_core::BACKGROUND_PERMISSION
+                && grant.permission().as_str() == permission
                 && matches!(grant.granted_by(), Identity::User(issuer) if issuer.id() == &identity.user_id)
                 && match grant.validity() {
-                    GrantValidity::Durable { expires_at: Some(expires) } => {
-                        expires.as_seconds() > now
-                    }
+                    GrantValidity::Durable {
+                        expires_at: Some(expires),
+                    } => expires.as_seconds() > now,
                     GrantValidity::Durable { expires_at: None } => true,
                     GrantValidity::Session { session } => *session == identity.session_id,
                 }
@@ -256,6 +260,16 @@ impl PersistentApps {
                 .grants_for(identity.session_id)
                 .iter()
                 .any(active)
+    }
+
+    /// Whether this user currently holds an active `com.rumahl.os.background`
+    /// grant for the installation (durable or bound to this login session).
+    pub(crate) fn background_granted(
+        &self,
+        identity: ShellIdentity,
+        installation: rumahl_core::InstallationId,
+    ) -> bool {
+        self.permission_granted(identity, installation, rumahl_core::BACKGROUND_PERMISSION)
     }
 
     /// The consent state of one installed app as the calling user sees it.
@@ -367,10 +381,10 @@ impl PersistentApps {
                 PermissionScope::UserOwn | PermissionScope::UserSelected => {
                     requested.requested_scope()
                 }
-                PermissionScope::Explicit => PermissionScope::UserOwn,
-                PermissionScope::AppPrivate
-                | PermissionScope::FamilyShared
-                | PermissionScope::System => return Err(AppAccessError::Denied),
+                PermissionScope::Explicit | PermissionScope::AppPrivate => PermissionScope::UserOwn,
+                PermissionScope::FamilyShared | PermissionScope::System => {
+                    return Err(AppAccessError::Denied);
+                }
             };
             (Vec::new(), scope)
         };
@@ -475,8 +489,9 @@ impl PersistentApps {
     }
 
     /// Resolves an internal path for a channel app to the caller's personal
-    /// store id. Only `/home/<caller>/...` and `rumahl://home/...` are
-    /// accepted; the grant on the returned id still decides the access.
+    /// store id. Only `/user/<caller>/...` (with legacy `/home/...` and
+    /// `rumahl://home/...` aliases) is accepted; the grant on the returned id
+    /// still decides the access.
     pub(crate) fn resolve_channel_file(
         &self,
         identity: ShellIdentity,

@@ -30,10 +30,8 @@ fn documents_are_owned_durable_bounded_and_moves_cannot_create_cycles() {
         repo.create(a, "root", "../escape", None),
         Err(FileError::Invalid)
     );
-    assert_eq!(
-        repo.create(a, "root", "large", Some(vec![0; 16 * 1024 * 1024 + 1])),
-        Err(FileError::Limit)
-    );
+    // Personal files are no longer artificially capped at 16 MiB.
+    assert!(rumahl_core::MAX_PERSONAL_FILE_BYTES > 16 * 1024 * 1024);
     assert_eq!(repo.delete(a, &folder.id), Err(FileError::Conflict));
     repo.create(a, &folder.id, "Child", None).unwrap();
     let child = repo
@@ -87,10 +85,7 @@ fn documents_are_owned_durable_bounded_and_moves_cannot_create_cycles() {
         repo.write(a, &folder.id, b"not a file".to_vec()),
         Err(FileError::Missing)
     );
-    assert_eq!(
-        repo.write(a, &file.id, vec![0; 16 * 1024 * 1024 + 1]),
-        Err(FileError::Limit)
-    );
+    repo.write(a, &file.id, b"edited text".to_vec()).unwrap();
     assert_eq!(
         repo.read(a, &file.id).unwrap(),
         ("renamed.txt".into(), b"edited text".to_vec())

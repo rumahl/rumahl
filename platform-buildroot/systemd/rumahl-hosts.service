@@ -1,12 +1,13 @@
 [Unit]
 Description=Generate the rumahl shell host allowlist and device address banner
-After=local-fs.target network-online.target systemd-networkd.service
-Before=nginx.service rumahl-platform.service serial-getty@ttyS0.service
-Wants=network-online.target systemd-networkd.service
+After=local-fs.target var.mount systemd-networkd.service
+Before=nginx.service rumahl-platform.service getty@tty1.service serial-getty@ttyS0.service
+Wants=systemd-networkd.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=RUMAHL_HOSTS_PRINT_BANNER=1
 ExecStart=/usr/libexec/rumahl-hosts.sh
 RuntimeDirectory=nginx rumahl
 RuntimeDirectoryMode=0755

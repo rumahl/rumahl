@@ -1,5 +1,6 @@
 //! Composition root for the first locally hosted OS shell.
 pub mod app_ports;
+pub mod cli_server;
 use rumahl_account_auth::{
     LocalAccountAdministrationService, PasswordAttemptPolicy, PasswordAuthenticationError,
     PasswordAuthenticationService, PasswordBlocklist, PasswordPolicy, SessionToken,
@@ -19,8 +20,8 @@ use rumahl_persistence_sqlite::{
 };
 use rumahl_platform_api::{LocalSessionAuthenticator, ShellSnapshotProvider, ShellSnapshotSubject};
 use rumahl_platform_web::{
-    BrowserSessions, PlatformShellBackend, SESSION_SECONDS, ShellBackend, ShellBackendError,
-    WidgetFrameResolver,
+    BrowserSessions, PlatformShellBackend, SESSION_SECONDS, SessionClientInfo, ShellBackend,
+    ShellBackendError, WidgetFrameResolver,
 };
 use rumahl_ui_contracts::{
     ExtensionContribution, ExtensionSize, ResolvedTheme, ShellApp, ShellMode, ShellSnapshot,
@@ -28,11 +29,13 @@ use rumahl_ui_contracts::{
     SurfacePlacement, SurfaceSlot, SurfaceTone, SystemProtectionStatus, theme_by_id,
 };
 use sha2::{Digest, Sha256};
+use std::net::Ipv4Addr;
 use std::os::unix::fs::PermissionsExt;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -40,6 +43,10 @@ pub type ServiceError = Box<dyn std::error::Error + Send + Sync>;
 
 mod administration;
 pub use administration::LocalAdministration;
+mod linux_login;
+pub mod linux_sync;
+mod setup;
+pub use setup::LocalDeviceSetup;
 
 pub mod stream_supervisor;
 
@@ -122,11 +129,111 @@ pub fn backup_state_with_home(
     backup_account_homes(&state_dir.join("accounts.sqlite"), home_root, destination)
 }
 
+/// Writes a consistent snapshot of only the state databases into `destination`.
+///
+/// This is the pre-update backup used by the A/B system updater. App data and
+/// account homes are not touched by OS updates; restoring the databases on
+/// rollback is enough to return to the previous slot's schema state.
+pub fn backup_state_databases(state_dir: &Path, destination: &Path) -> Result<(), ServiceError> {
+    std::fs::create_dir_all(destination)?;
+    let metadata = std::fs::symlink_metadata(destination)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(std::io::Error::other("backup destination must be a directory").into());
+    }
+    std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o700))?;
+    for name in STATE_DATABASES {
+        let source = state_dir.join(name);
+        if !source.exists() {
+            continue;
+        }
+        let source_metadata = std::fs::symlink_metadata(&source)?;
+        if source_metadata.file_type().is_symlink() || !source_metadata.is_file() {
+            return Err(std::io::Error::other(format!("invalid state database {name}")).into());
+        }
+        rumahl_persistence_sqlite::verify_schema(&source).map_err(|error| {
+            std::io::Error::other(format!("database schema check failed: {error}"))
+        })?;
+        let target = destination.join(name);
+        rumahl_persistence_sqlite::backup_database(&source, &target)?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Restores state databases from a snapshot written by [`backup_state_databases`].
+///
+/// Used by the rollback path before the previous slot starts, so it must work
+/// even when the currently installed databases were already migrated to a
+/// newer schema than this binary understands. Each snapshot is validated with
+/// the running binary's schema rules and installed atomically; stale WAL and
+/// SHM sidecars are removed so SQLite opens the restored file cleanly.
+pub fn restore_state_databases(backup_dir: &Path, state_dir: &Path) -> Result<(), ServiceError> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let backup_metadata = std::fs::symlink_metadata(backup_dir)?;
+    if !backup_metadata.is_dir() || backup_metadata.file_type().is_symlink() {
+        return Err(std::io::Error::other("backup source must be a directory").into());
+    }
+    let state_metadata = std::fs::symlink_metadata(state_dir)?;
+    if !state_metadata.is_dir() || state_metadata.file_type().is_symlink() {
+        return Err(std::io::Error::other("state directory unavailable").into());
+    }
+    let owner_uid = state_metadata.uid();
+    let owner_gid = state_metadata.gid();
+    let mut restored = 0_usize;
+    for name in STATE_DATABASES {
+        let source = backup_dir.join(name);
+        let source_metadata = match std::fs::symlink_metadata(&source) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if source_metadata.file_type().is_symlink() || !source_metadata.is_file() {
+            return Err(std::io::Error::other(format!("invalid backup database {name}")).into());
+        }
+        let temporary = state_dir.join(format!(".{name}.restore.{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&temporary);
+        let mut target = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        let bytes = std::fs::read(&source)?;
+        target.write_all(&bytes)?;
+        target.sync_all()?;
+        drop(target);
+        std::os::unix::fs::chown(&temporary, Some(owner_uid), Some(owner_gid))?;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+        if let Err(error) = rumahl_persistence_sqlite::verify_schema(&temporary) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(std::io::Error::other(format!("backup schema check failed: {error}")).into());
+        }
+        let destination = state_dir.join(name);
+        std::fs::rename(&temporary, &destination)?;
+        restored += 1;
+    }
+    if restored == 0 {
+        return Err(std::io::Error::other("no state database found in backup").into());
+    }
+    // WAL/SHM sidecars of databases not present in the snapshot must also not
+    // survive a rollback onto older code.
+    for name in STATE_DATABASES {
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = state_dir.join(format!("{name}{suffix}"));
+            let _ = std::fs::remove_file(sidecar);
+        }
+    }
+    if let Ok(directory) = std::fs::File::open(state_dir) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
 /// Copies each account's home into `destination/home`.
 ///
 /// The home is the source of truth for user documents, so a state backup that
 /// skipped it would silently lose them. Only accounts known to this deployment
-/// are copied (never every directory that happens to live under `/home`), and
+/// are copied (never every directory that happens to live under `/user`), and
 /// symlinks are never followed: a link in a home must not pull in files from
 /// outside it.
 fn backup_account_homes(
@@ -215,6 +322,8 @@ pub struct LocalBrowserSessions {
     audit: Option<Arc<dyn AuditLog>>,
     /// Administrative policies; None keeps the account defaults.
     policies: Option<Arc<dyn rumahl_platform_web::PolicyEngine>>,
+    /// Throttles session last-seen/client writes per credential digest.
+    client_touches: Mutex<HashMap<[u8; 32], Instant>>,
 }
 impl LocalBrowserSessions {
     pub fn open(path: &Path) -> Result<Self, ServiceError> {
@@ -225,6 +334,7 @@ impl LocalBrowserSessions {
             passwords: Mutex::new(None),
             audit: None,
             policies: None,
+            client_touches: Mutex::new(HashMap::new()),
         })
     }
 
@@ -316,6 +426,71 @@ impl LocalBrowserSessions {
         }
         let _ = audit.record(event);
     }
+
+    fn login_session_with_optional_client(
+        &self,
+        username: &str,
+        password: String,
+        client: Option<&SessionClientInfo>,
+    ) -> Result<(Zeroizing<String>, u64), ShellBackendError> {
+        let mut password = Zeroizing::new(password);
+        let now = UnixTimestamp::now().map_err(|_| ShellBackendError::Unavailable)?;
+        let state = self
+            .accounts
+            .load()
+            .map_err(|_| ShellBackendError::Unavailable)?;
+        let passwords = self.passwords()?;
+        let proof =
+            match passwords.authenticate(&state, username, std::mem::take(&mut *password), now) {
+                Ok(proof) => proof,
+                Err(error) => {
+                    if matches!(error, PasswordAuthenticationError::InvalidCredentials) {
+                        self.record(
+                            AuditActor::System,
+                            AuditAction::SignInFailed,
+                            AuditOutcome::Denied,
+                            None,
+                        );
+                    }
+                    return Err(match error {
+                        PasswordAuthenticationError::InvalidCredentials => {
+                            ShellBackendError::Unauthorized
+                        }
+                        _ => ShellBackendError::Unavailable,
+                    });
+                }
+            };
+        let user_id = *proof.user_id();
+        let lifetime = self.session_lifetime(user_id);
+        let expires = UnixTimestamp::from_seconds(
+            now.as_seconds()
+                .checked_add(lifetime)
+                .ok_or(ShellBackendError::Unavailable)?,
+        );
+        let mac = client
+            .and_then(|client| resolve_client_mac(client.ip_address.as_deref()));
+        let created = self.sessions.create_with_client(
+            proof,
+            expires,
+            client.and_then(|client| client.user_agent.as_deref()),
+            client.and_then(|client| client.ip_address.as_deref()),
+            mac.as_deref(),
+        );
+        created
+            .map(|token| {
+                self.record(
+                    AuditActor::User(user_id),
+                    AuditAction::SignIn,
+                    AuditOutcome::Success,
+                    None,
+                );
+                (token.encode(), lifetime)
+            })
+            .map_err(|error| match error {
+                BrowserSessionError::InvalidProof => ShellBackendError::Unauthorized,
+                BrowserSessionError::Storage => ShellBackendError::Unavailable,
+            })
+    }
 }
 impl BrowserSessions for LocalBrowserSessions {
     fn profile(
@@ -376,56 +551,56 @@ impl BrowserSessions for LocalBrowserSessions {
         username: &str,
         password: String,
     ) -> Result<(Zeroizing<String>, u64), ShellBackendError> {
-        let mut password = Zeroizing::new(password);
-        let now = UnixTimestamp::now().map_err(|_| ShellBackendError::Unavailable)?;
-        let state = self
-            .accounts
-            .load()
-            .map_err(|_| ShellBackendError::Unavailable)?;
-        let passwords = self.passwords()?;
-        let proof =
-            match passwords.authenticate(&state, username, std::mem::take(&mut *password), now) {
-                Ok(proof) => proof,
-                Err(error) => {
-                    if matches!(error, PasswordAuthenticationError::InvalidCredentials) {
-                        self.record(
-                            AuditActor::System,
-                            AuditAction::SignInFailed,
-                            AuditOutcome::Denied,
-                            None,
-                        );
-                    }
-                    return Err(match error {
-                        PasswordAuthenticationError::InvalidCredentials => {
-                            ShellBackendError::Unauthorized
-                        }
-                        _ => ShellBackendError::Unavailable,
-                    });
-                }
-            };
-        let user_id = *proof.user_id();
-        let lifetime = self.session_lifetime(user_id);
-        let expires = UnixTimestamp::from_seconds(
-            now.as_seconds()
-                .checked_add(lifetime)
-                .ok_or(ShellBackendError::Unavailable)?,
-        );
-        self.sessions
-            .create(proof, expires)
-            .map(|token| {
-                self.record(
-                    AuditActor::User(user_id),
-                    AuditAction::SignIn,
-                    AuditOutcome::Success,
-                    None,
-                );
-                (token.encode(), lifetime)
-            })
-            .map_err(|error| match error {
-                BrowserSessionError::InvalidProof => ShellBackendError::Unauthorized,
-                BrowserSessionError::Storage => ShellBackendError::Unavailable,
-            })
+        self.login_session_with_optional_client(username, password, None)
     }
+
+    fn login_session_with_client(
+        &self,
+        username: &str,
+        password: String,
+        client: SessionClientInfo,
+    ) -> Result<(Zeroizing<String>, u64), ShellBackendError> {
+        self.login_session_with_optional_client(username, password, Some(&client))
+    }
+
+    fn touch_session_client(
+        &self,
+        credential: &str,
+        client: SessionClientInfo,
+    ) -> Result<(), ShellBackendError> {
+        let Ok(token) = SessionToken::parse(credential) else {
+            return Ok(());
+        };
+        let digest = *token.digest().as_bytes();
+        let now_instant = Instant::now();
+        if let Ok(mut touches) = self.client_touches.lock() {
+            if touches
+                .get(&digest)
+                .is_some_and(|last| now_instant.duration_since(*last) < Duration::from_secs(30))
+            {
+                return Ok(());
+            }
+            if touches.len() >= 512 {
+                touches.retain(|_, at| {
+                    now_instant.duration_since(*at) < Duration::from_secs(3600)
+                });
+            }
+            touches.insert(digest, now_instant);
+        }
+        let now = UnixTimestamp::now().map_err(|_| ShellBackendError::Unavailable)?;
+        let mac = resolve_client_mac(client.ip_address.as_deref());
+        self.sessions
+            .touch_client(
+                &token,
+                now,
+                client.user_agent.as_deref(),
+                client.ip_address.as_deref(),
+                mac.as_deref(),
+            )
+            .map(|_| ())
+            .map_err(|_| ShellBackendError::Unavailable)
+    }
+
     fn reauthenticate(&self, user_id: UserId, password: String) -> Result<(), ShellBackendError> {
         let mut password = Zeroizing::new(password);
         let now = UnixTimestamp::now().map_err(|_| ShellBackendError::Unavailable)?;
@@ -484,6 +659,38 @@ impl BrowserSessions for LocalBrowserSessions {
         );
         Ok(())
     }
+}
+
+/// Resolves the MAC address of an IPv4 client from the kernel ARP table.
+fn resolve_client_mac(ip_address: Option<&str>) -> Option<String> {
+    let address = ip_address?.parse::<Ipv4Addr>().ok()?;
+    let table = std::fs::read_to_string("/proc/net/arp").ok()?;
+    parse_proc_net_arp(&table, address)
+}
+
+fn parse_proc_net_arp(table: &str, address: Ipv4Addr) -> Option<String> {
+    let target = address.to_string();
+    for line in table.lines().skip(1) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.len() < 4 || fields[0] != target {
+            continue;
+        }
+        let flags = u32::from_str_radix(fields[2].trim_start_matches("0x"), 16).ok()?;
+        if flags & 0x2 == 0 {
+            continue;
+        }
+        let mac = fields[3].to_ascii_uppercase();
+        let octets = mac.split(':').collect::<Vec<_>>();
+        if octets.len() == 6
+            && mac != "00:00:00:00:00:00"
+            && octets
+                .iter()
+                .all(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Some(mac);
+        }
+    }
+    None
 }
 
 /// Wraps a mode repository so every accepted change is written to the audit
@@ -811,6 +1018,7 @@ impl PersistentShellSnapshots {
         let locale = preferred_locale.as_deref().unwrap_or(&self.locale);
         let revision = sha256_hex(&serde_json::to_vec(&(
             user_id.to_string(),
+            user.username().as_str(),
             user.display_name(),
             locale,
             role.as_str(),
@@ -824,7 +1032,9 @@ impl PersistentShellSnapshots {
         Ok(ShellSnapshot::new(
             &self.build_id,
             revision,
-            ShellUser::new(user.display_name(), locale)?.with_role(shell_role(role)),
+            ShellUser::new(user.display_name(), locale)?
+                .with_username(user.username().as_str())?
+                .with_role(shell_role(role)),
             ShellTheme::from_theme(theme_stylesheet(theme.id()).0, &theme)?,
             shell_apps,
             workspace,
@@ -912,6 +1122,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 mod app_config;
+pub mod app_environment;
+pub mod app_lifecycle;
+pub mod app_service_ports;
+pub mod app_settings_schema;
 pub mod app_grants;
 mod app_runtime;
 pub mod apps;
@@ -1011,5 +1225,108 @@ mod profile_tests {
         assert_eq!(other.locale, None);
         assert_eq!(other.avatar_png, None);
         assert!(sessions.save_profile(alice, " ", "en-US", None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod update_backup_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn update_backup_restores_older_schema_snapshots_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let backup = directory.path().join("backup");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let accounts = state.join("accounts.sqlite");
+        {
+            let connection = rusqlite::Connection::open(&accounts).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE marker (value TEXT NOT NULL);
+                     INSERT INTO marker (value) VALUES ('before-update');",
+                )
+                .unwrap();
+        }
+        rumahl_persistence_sqlite::verify_schema(&accounts).unwrap();
+        backup_state_databases(&state, &backup).unwrap();
+        assert_eq!(
+            std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(backup.join("accounts.sqlite"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        // Simulate the newer slot having migrated the database to a schema
+        // that the previous slot cannot open.
+        std::fs::remove_file(&accounts).unwrap();
+        {
+            let connection = rusqlite::Connection::open(&accounts).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE newer (id INTEGER);
+                     PRAGMA user_version = 99;",
+                )
+                .unwrap();
+        }
+        std::fs::write(state.join("accounts.sqlite-wal"), b"stale").unwrap();
+        restore_state_databases(&backup, &state).unwrap();
+        assert!(!state.join("accounts.sqlite-wal").exists());
+        let connection = rusqlite::Connection::open(&accounts).unwrap();
+        let value: String = connection
+            .query_row("SELECT value FROM marker", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, "before-update");
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, rumahl_persistence_sqlite::SCHEMA_VERSION);
+        assert_eq!(
+            std::fs::metadata(&accounts).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn update_backup_rejects_missing_or_empty_snapshots() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let backup = directory.path().join("backup");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir(&backup).unwrap();
+        assert!(restore_state_databases(&backup, &state).is_err());
+    }
+}
+
+#[cfg(test)]
+mod session_client_tests {
+    use super::{parse_proc_net_arp, resolve_client_mac};
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn parses_client_mac_from_proc_arp_table() {
+        let table = "IP address       HW type     Flags       HW address            Mask     Device\n192.168.2.50     0x1         0x2         aa:bb:cc:dd:ee:ff     *        eth0\n";
+        assert_eq!(
+            parse_proc_net_arp(table, Ipv4Addr::new(192, 168, 2, 50)),
+            Some("AA:BB:CC:DD:EE:FF".to_owned())
+        );
+        assert_eq!(
+            parse_proc_net_arp(table, Ipv4Addr::new(192, 168, 2, 51)),
+            None
+        );
+        let incomplete = "IP address       HW type     Flags       HW address            Mask     Device\n192.168.2.52     0x1         0x0         00:00:00:00:00:00     *        eth0\n";
+        assert_eq!(
+            parse_proc_net_arp(incomplete, Ipv4Addr::new(192, 168, 2, 52)),
+            None
+        );
+        let _ = resolve_client_mac(None);
     }
 }

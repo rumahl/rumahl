@@ -10,9 +10,10 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
-use rumahl_core::network::{blocked, private};
+use rumahl_core::network::{blocked, internal, lan, private};
 use rumahl_core::{
-    APP_NETWORK_PERMISSION, AppSettingKind, InstallationId, SessionId, UnixTimestamp,
+    APP_NETWORK_PERMISSION, AppSettingKind, InstallationId, NETWORK_INTERNAL_PERMISSION,
+    NETWORK_PRIVATE_PERMISSION, RuntimeLifecycle, RuntimeStatus, SessionId, UnixTimestamp,
 };
 use rumahl_persistence_sqlite::AppSettingWrite;
 use rumahl_platform_web::{
@@ -81,14 +82,17 @@ fn consent_origin(value: &str) -> Option<String> {
     request_origin(&url)
 }
 
+fn declares_permission(app: &rumahl_core::InstalledAppSnapshot, permission: &str) -> bool {
+    app.manifest()
+        .permission_requests()
+        .iter()
+        .any(|request| request.permission().as_str() == permission)
+}
+
 fn has_network_permission(app: &rumahl_core::InstalledAppSnapshot) -> bool {
-    app.manifest().permission_requests().iter().any(|request| {
-        request.permission().as_str() == APP_NETWORK_PERMISSION
-            && matches!(
-                request.requested_scope(),
-                rumahl_core::PermissionScope::UserSelected | rumahl_core::PermissionScope::Explicit
-            )
-    })
+    declares_permission(app, APP_NETWORK_PERMISSION)
+        || declares_permission(app, NETWORK_PRIVATE_PERMISSION)
+        || declares_permission(app, NETWORK_INTERNAL_PERMISSION)
 }
 
 fn store_error<T>(value: Result<T, impl std::fmt::Debug>) -> Result<T, AppAccessError> {
@@ -116,10 +120,8 @@ impl PersistentApps {
     ) -> Result<HashMap<String, serde_json::Value>, AppAccessError> {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
-        let declared: HashSet<String> = app
-            .manifest()
-            .settings()
-            .iter()
+        let declared: HashSet<String> = crate::app_settings_schema::effective_settings(app.manifest())
+            .into_iter()
             .map(|setting| setting.key().as_str().to_owned())
             .collect();
         let mut values = HashMap::new();
@@ -144,10 +146,8 @@ impl PersistentApps {
     ) -> Result<Vec<String>, AppAccessError> {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
-        let declared: HashSet<String> = app
-            .manifest()
-            .settings()
-            .iter()
+        let declared: HashSet<String> = crate::app_settings_schema::effective_settings(app.manifest())
+            .into_iter()
             .filter(|setting| matches!(setting.kind(), AppSettingKind::Secret))
             .map(|setting| setting.key().as_str().to_owned())
             .collect();
@@ -168,7 +168,12 @@ impl PersistentApps {
     ) -> Result<(), AppAccessError> {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
-        let settings = app.manifest().settings();
+        let settings = crate::app_settings_schema::effective_settings(app.manifest());
+        let before_environment = crate::app_environment::declared_environment(
+            app.manifest(),
+            &installation,
+            store,
+        );
         let mut writes: Vec<(String, AppSettingWrite)> = Vec::new();
 
         for (key, value) in values {
@@ -286,6 +291,20 @@ impl PersistentApps {
             };
             if !present {
                 return Err(AppAccessError::Denied);
+            }
+        }
+        let after_environment = crate::app_environment::declared_environment(
+            app.manifest(),
+            &installation,
+            store,
+        );
+        if after_environment != before_environment
+            && app.manifest().runtime().kind() == rumahl_core::RuntimeKind::Container
+            && let Ok(control) = self.runtime_control(identity, installation)
+            && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+        {
+            if control.stop(&installation).is_ok() {
+                let _ = control.start(&installation);
             }
         }
         Ok(())
@@ -467,6 +486,15 @@ impl PersistentApps {
         if !has_network_permission(&app) {
             return Err(AppNetworkError::Denied);
         }
+        let allow_public_network = declares_permission(&app, APP_NETWORK_PERMISSION)
+            && self.permission_granted(identity, installation, APP_NETWORK_PERMISSION);
+        let allow_private_network = declares_permission(&app, NETWORK_PRIVATE_PERMISSION)
+            && self.permission_granted(identity, installation, NETWORK_PRIVATE_PERMISSION);
+        let allow_internal_network = declares_permission(&app, NETWORK_INTERNAL_PERMISSION)
+            && self.permission_granted(identity, installation, NETWORK_INTERNAL_PERMISSION);
+        if !allow_public_network && !allow_private_network && !allow_internal_network {
+            return Err(AppNetworkError::Denied);
+        }
         let url = Url::parse(&request.url).map_err(|_| AppNetworkError::Blocked)?;
         if url.host_str().is_none() {
             return Err(AppNetworkError::Blocked);
@@ -497,6 +525,16 @@ impl PersistentApps {
         {
             if blocked(ip) {
                 return Err(AppNetworkError::Blocked);
+            }
+            let permitted = if internal(ip) {
+                allow_internal_network
+            } else if lan(ip) {
+                allow_private_network
+            } else {
+                allow_public_network
+            };
+            if !permitted {
+                return Err(AppNetworkError::Denied);
             }
             if private(ip) && !allow_private {
                 return Err(AppNetworkError::PrivateConsentRequired { origin });
@@ -532,10 +570,8 @@ impl PersistentApps {
             return Err(AppNetworkError::Blocked);
         }
         if let Some(key) = &request.secret {
-            let declared = app
-                .manifest()
-                .settings()
-                .iter()
+            let declared = crate::app_settings_schema::effective_settings(app.manifest())
+                .into_iter()
                 .find(|setting| setting.key().as_str() == key)
                 .is_some_and(|setting| matches!(setting.kind(), AppSettingKind::Secret));
             if !declared {
@@ -568,6 +604,9 @@ impl PersistentApps {
             body,
             max_bytes,
             allow_private,
+            allow_public_network,
+            allow_private_network,
+            allow_internal_network,
         })
     }
 
@@ -582,8 +621,242 @@ impl PersistentApps {
 
     /// Removes every stored setting and network consent for an installation.
     /// Called after a successful uninstall; a reinstall gets a new id.
+    pub(crate) fn app_environment_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Vec<rumahl_platform_web::AppEnvironmentEntry>, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
+            return Ok(Vec::new());
+        }
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        Ok(
+            crate::app_environment::load(state_dir, &installation.to_string())
+                .into_iter()
+                .map(|(name, value)| rumahl_platform_web::AppEnvironmentEntry { name, value })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn update_app_environment_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        entries: Vec<rumahl_platform_web::AppEnvironmentEntry>,
+    ) -> Result<rumahl_platform_web::AppEnvironmentUpdate, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
+            return Err(AppAccessError::Action {
+                code: "app-environment-container-only".to_owned(),
+                detail: Some("environment variables are only available for container apps".to_owned()),
+                retryable: false,
+            });
+        }
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let raw: Vec<(String, String)> = entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.value))
+            .collect();
+        let previous = crate::app_environment::load(state_dir, &installation.to_string());
+        if let Err(detail) = crate::app_environment::save(state_dir, &installation.to_string(), &raw) {
+            return Err(AppAccessError::Action {
+                code: "app-environment-invalid".to_owned(),
+                detail: Some(detail.to_owned()),
+                retryable: false,
+            });
+        }
+        let changed = crate::app_environment::load(state_dir, &installation.to_string()) != previous;
+        let mut restarted = false;
+        if changed
+            && let Ok(control) = self.runtime_control(identity, installation)
+            && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+        {
+            if control.stop(&installation).is_ok() && control.start(&installation).is_ok() {
+                restarted = true;
+            }
+        }
+        let entries = self.app_environment_impl(identity, installation)?;
+        Ok(rumahl_platform_web::AppEnvironmentUpdate {
+            entries,
+            restarted,
+        })
+    }
+
+    pub(crate) fn app_lifecycle_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<String, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        let manifest_default = app.manifest().lifecycle();
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        Ok(crate::app_lifecycle::resolve(
+            manifest_default,
+            state_dir,
+            &installation.to_string(),
+        )
+        .as_str()
+        .to_owned())
+    }
+
+    pub(crate) fn update_app_lifecycle_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        lifecycle: &str,
+    ) -> Result<String, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
+            return Err(AppAccessError::Action {
+                code: "app-lifecycle-container-only".to_owned(),
+                detail: Some("start behaviour can only be changed for container apps".to_owned()),
+                retryable: false,
+            });
+        }
+        let desired = RuntimeLifecycle::parse(lifecycle).ok_or(AppAccessError::Action {
+            code: "app-lifecycle-invalid".to_owned(),
+            detail: Some("unknown app lifecycle".to_owned()),
+            retryable: false,
+        })?;
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        crate::app_lifecycle::save(
+            state_dir,
+            &installation.to_string(),
+            app.manifest().lifecycle(),
+            desired,
+        )
+        .map_err(|detail| AppAccessError::Action {
+            code: "app-lifecycle-save-failed".to_owned(),
+            detail: Some(detail.to_owned()),
+            retryable: true,
+        })?;
+        if let Ok(control) = self.runtime_control(identity, installation) {
+            let running = matches!(control.status(&installation), Ok(RuntimeStatus::Running));
+            if desired == RuntimeLifecycle::AlwaysOn {
+                if running {
+                    let _ = control.stop(&installation);
+                }
+                if let Err(error) = control.start(&installation) {
+                    eprintln!(
+                        "rumahl platform: always-on app {} could not be started: {error}",
+                        app.identity().app_id()
+                    );
+                }
+            } else if running {
+                let _ = control.stop(&installation);
+            }
+        }
+        Ok(desired.as_str().to_owned())
+    }
+
+    fn app_service_port_info(
+        port: crate::app_service_ports::EffectivePort,
+    ) -> rumahl_platform_web::AppServicePort {
+        rumahl_platform_web::AppServicePort {
+            key: port.key,
+            service: port.service,
+            container_port: port.container_port,
+            protocols: port
+                .protocols
+                .into_iter()
+                .map(|protocol| protocol.as_str().to_owned())
+                .collect(),
+            host_port: port.host_port,
+            automatic_port: port.automatic_port,
+            manual: port.manual,
+            requested_port: port.requested_port,
+        }
+    }
+
+    fn app_service_port_error(error: crate::app_service_ports::PortError) -> AppAccessError {
+        AppAccessError::Action {
+            code: error.code.to_owned(),
+            detail: (!error.detail.is_empty()).then_some(error.detail),
+            retryable: false,
+        }
+    }
+
+    pub(crate) fn app_service_ports_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Vec<rumahl_platform_web::AppServicePort>, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
+            return Ok(Vec::new());
+        }
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let reserved = crate::app_ports::reserved_ports_from_env();
+        crate::app_service_ports::effective_ports(&app, state_dir, &reserved)
+            .map(|ports| {
+                ports
+                    .into_iter()
+                    .map(Self::app_service_port_info)
+                    .collect()
+            })
+            .map_err(Self::app_service_port_error)
+    }
+
+    pub(crate) fn update_app_service_ports_impl(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        changes: Vec<rumahl_platform_web::AppServicePortChange>,
+    ) -> Result<rumahl_platform_web::AppServicePortUpdate, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
+            return Err(AppAccessError::Action {
+                code: "app-port-container-only".to_owned(),
+                detail: Some("network ports can only be configured for container apps".to_owned()),
+                retryable: false,
+            });
+        }
+        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let reserved = crate::app_ports::reserved_ports_from_env();
+        let before = crate::app_service_ports::effective_ports(&app, state_dir, &reserved)
+            .map_err(Self::app_service_port_error)?;
+        let changes: Vec<crate::app_service_ports::PortChange> = changes
+            .into_iter()
+            .map(|change| crate::app_service_ports::PortChange {
+                key: change.key,
+                port: change.port,
+            })
+            .collect();
+        let after = crate::app_service_ports::update_ports(&app, state_dir, &reserved, &changes)
+            .map_err(Self::app_service_port_error)?;
+        let changed = before.len() != after.len()
+            || before
+                .iter()
+                .zip(after.iter())
+                .any(|(left, right)| {
+                    left.key != right.key
+                        || left.host_port != right.host_port
+                        || left.manual != right.manual
+                });
+        let mut restarted = false;
+        if changed
+            && let Ok(control) = self.runtime_control(identity, installation)
+            && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+        {
+            if control.stop(&installation).is_ok() && control.start(&installation).is_ok() {
+                restarted = true;
+            }
+        }
+        let ports = after
+            .into_iter()
+            .map(Self::app_service_port_info)
+            .collect();
+        Ok(rumahl_platform_web::AppServicePortUpdate { ports, restarted })
+    }
+
     pub(crate) fn clear_app_configuration(&self, installation: &InstallationId) {
         let key = installation.to_string();
+        if let Some(state_dir) = self.root.parent() {
+            crate::app_environment::clear_installation(state_dir, &key);
+            crate::app_lifecycle::clear_installation(state_dir, &key);
+            crate::app_service_ports::clear_installation(state_dir, &key);
+        }
         if let Some(store) = &self.settings {
             let _ = store.remove_for_installation(&key);
         }

@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use crate::{InstallationId, InstalledApp, OperationContext, PlatformState};
 
-use super::{RuntimeAdapterRegistry, RuntimeRouter, RuntimeRoutingError, RuntimeStatus};
+use super::{
+    RuntimeAdapterRegistry, RuntimeProgressReporter, RuntimeRouter, RuntimeRoutingError,
+    RuntimeStatus,
+};
 
 pub struct RuntimeController {
     router: RuntimeRouter,
@@ -43,6 +46,21 @@ impl RuntimeController {
             .start_app(&context, installation_id, &self.state, &self.adapters)
     }
 
+    pub fn start_with_progress(
+        &self,
+        installation_id: &InstallationId,
+        progress: &RuntimeProgressReporter,
+    ) -> Result<RuntimeStatus, RuntimeRoutingError> {
+        let context = self.context(installation_id)?;
+        self.router.start_app_with_progress(
+            &context,
+            installation_id,
+            &self.state,
+            &self.adapters,
+            progress,
+        )
+    }
+
     pub fn stop(
         &self,
         installation_id: &InstallationId,
@@ -50,6 +68,44 @@ impl RuntimeController {
         let context = self.context(installation_id)?;
         self.router
             .stop_app(&context, installation_id, &self.state, &self.adapters)
+    }
+
+    pub fn usage(
+        &self,
+        installation_id: &InstallationId,
+    ) -> Result<Option<crate::RuntimeUsage>, RuntimeRoutingError> {
+        self.router
+            .usage(installation_id, &self.state, &self.adapters)
+    }
+
+    pub fn update_memory_limit(
+        &self,
+        installation_id: &InstallationId,
+        limit_bytes: u64,
+    ) -> Result<(), RuntimeRoutingError> {
+        let context = self.context(installation_id)?;
+        self.router.update_memory_limit(
+            &context,
+            installation_id,
+            limit_bytes,
+            &self.state,
+            &self.adapters,
+        )
+    }
+
+    pub fn logs(
+        &self,
+        installation_id: &InstallationId,
+        query: &crate::RuntimeLogQuery,
+    ) -> Result<crate::RuntimeLogPage, RuntimeRoutingError> {
+        let context = self.context(installation_id)?;
+        self.router.logs(
+            &context,
+            installation_id,
+            &self.state,
+            &self.adapters,
+            query,
+        )
     }
 
     fn context(

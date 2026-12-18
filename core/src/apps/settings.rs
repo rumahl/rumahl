@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 
+use crate::ContainerEnvironmentName;
+
 /// Maximum number of settings one manifest may declare.
 pub const MAX_APP_SETTINGS: usize = 64;
 const MAX_KEY_BYTES: usize = 64;
@@ -17,6 +19,7 @@ const MAX_DESCRIPTION_CHARS: usize = 500;
 const MAX_OPTIONS: usize = 64;
 const MAX_OPTION_VALUE_BYTES: usize = 128;
 const MAX_OPTION_LABEL_CHARS: usize = 120;
+const MAX_DEFAULT_TEXT_BYTES: usize = 4096;
 
 /// A stable, machine-readable setting key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -106,6 +109,30 @@ impl AppSettingKind {
     }
 }
 
+/// A default value declared for a setting. Defaults are signed as part of the
+/// app package, so they can only be plain (never secret) values matching the
+/// declared setting kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppSettingDefault {
+    Text(String),
+    /// Canonical decimal text holding a finite number. Keeping the textual
+    /// form avoids float equality issues and lets container environment
+    /// injection use it unchanged.
+    Number(String),
+    Boolean(bool),
+    Select(String),
+}
+
+impl AppSettingDefault {
+    pub fn as_environment_value(&self) -> &str {
+        match self {
+            Self::Text(value) | Self::Number(value) | Self::Select(value) => value,
+            Self::Boolean(true) => "true",
+            Self::Boolean(false) => "false",
+        }
+    }
+}
+
 /// A typed setting declared by an app manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSettingDeclaration {
@@ -114,6 +141,8 @@ pub struct AppSettingDeclaration {
     description: Option<String>,
     kind: AppSettingKind,
     required: bool,
+    environment: Option<ContainerEnvironmentName>,
+    default: Option<AppSettingDefault>,
 }
 
 impl AppSettingDeclaration {
@@ -150,6 +179,8 @@ impl AppSettingDeclaration {
             description: None,
             kind,
             required: false,
+            environment: None,
+            default: None,
         })
     }
 
@@ -172,6 +203,54 @@ impl AppSettingDeclaration {
     pub fn required(mut self) -> Self {
         self.required = true;
         self
+    }
+
+    /// Maps this setting to a container environment variable. The runtime
+    /// injects the stored or default value under this name when the app's
+    /// container is created.
+    pub fn with_environment(mut self, environment: ContainerEnvironmentName) -> Self {
+        self.environment = Some(environment);
+        self
+    }
+
+    pub fn with_default(mut self, default: AppSettingDefault) -> Result<Self, AppSettingError> {
+        match (&self.kind, &default) {
+            (AppSettingKind::Secret, _) => return Err(AppSettingError::DefaultNotAllowed),
+            (AppSettingKind::Text, AppSettingDefault::Text(value)) => {
+                if value.len() > MAX_DEFAULT_TEXT_BYTES
+                    || value.contains('\0')
+                    || value.contains('\n')
+                    || value.contains('\r')
+                {
+                    return Err(AppSettingError::InvalidDefault);
+                }
+            }
+            (AppSettingKind::Number, AppSettingDefault::Number(value)) => {
+                if !value.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(AppSettingError::InvalidDefault);
+                }
+            }
+            (AppSettingKind::Boolean, AppSettingDefault::Boolean(_)) => {}
+            (
+                AppSettingKind::Select { options },
+                AppSettingDefault::Select(value),
+            ) => {
+                if !options.iter().any(|option| option.value() == value) {
+                    return Err(AppSettingError::InvalidDefault);
+                }
+            }
+            _ => return Err(AppSettingError::InvalidDefault),
+        }
+        self.default = Some(default);
+        Ok(self)
+    }
+
+    pub fn environment(&self) -> Option<&ContainerEnvironmentName> {
+        self.environment.as_ref()
+    }
+
+    pub fn default_value(&self) -> Option<&AppSettingDefault> {
+        self.default.as_ref()
     }
 
     pub fn key(&self) -> &AppSettingKey {
@@ -215,6 +294,8 @@ pub enum AppSettingError {
     SelectRequiresOptions,
     InvalidOptionValue,
     InvalidOptionLabel,
+    DefaultNotAllowed,
+    InvalidDefault,
 }
 
 impl fmt::Display for AppSettingError {
@@ -234,6 +315,12 @@ impl fmt::Display for AppSettingError {
             }
             Self::InvalidOptionValue => f.write_str("app setting option value is invalid"),
             Self::InvalidOptionLabel => f.write_str("app setting option label is invalid"),
+            Self::DefaultNotAllowed => {
+                f.write_str("secret app settings cannot declare a default value")
+            }
+            Self::InvalidDefault => {
+                f.write_str("app setting default does not match its declared type")
+            }
         }
     }
 }
@@ -349,6 +436,58 @@ mod tests {
                 .kind()
                 .as_str(),
             "boolean"
+        );
+    }
+
+    #[test]
+    fn declarations_can_map_to_environment_and_declare_typed_defaults() {
+        let env = ContainerEnvironmentName::parse("TS_ACCEPT_DNS").unwrap();
+        let setting = AppSettingDeclaration::new(
+            key("accept_dns"),
+            "Accept DNS",
+            AppSettingKind::Boolean,
+        )
+        .unwrap()
+        .with_environment(env)
+        .with_default(AppSettingDefault::Boolean(true))
+        .unwrap();
+        assert_eq!(setting.environment().unwrap().as_str(), "TS_ACCEPT_DNS");
+        assert_eq!(
+            setting.default_value().unwrap().as_environment_value(),
+            "true"
+        );
+        assert!(
+            AppSettingDeclaration::new(key("secret"), "Secret", AppSettingKind::Secret)
+                .unwrap()
+                .with_default(AppSettingDefault::Text("x".to_owned()))
+                .is_err()
+        );
+        assert!(
+            AppSettingDeclaration::new(key("n"), "N", AppSettingKind::Number)
+                .unwrap()
+                .with_default(AppSettingDefault::Number("NaN".to_owned()))
+                .is_err()
+        );
+        let options = vec![AppSettingOption::new("a", "A").unwrap()];
+        assert!(
+            AppSettingDeclaration::new(
+                key("mode"),
+                "Mode",
+                AppSettingKind::Select { options: options.clone() }
+            )
+            .unwrap()
+            .with_default(AppSettingDefault::Select("b".to_owned()))
+            .is_err()
+        );
+        assert!(
+            AppSettingDeclaration::new(
+                key("mode"),
+                "Mode",
+                AppSettingKind::Select { options }
+            )
+            .unwrap()
+            .with_default(AppSettingDefault::Select("a".to_owned()))
+            .is_ok()
         );
     }
 }

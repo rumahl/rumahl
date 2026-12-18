@@ -34,6 +34,9 @@ RestrictRealtime=yes
 LockPersonality=yes
 TasksMax=64
 MemoryMax=256M
+OOMScoreAdjust=-900
+MemoryMin=32M
+MemoryLow=64M
 
 [Install]
 WantedBy=multi-user.target

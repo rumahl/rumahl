@@ -19,6 +19,50 @@ pub const CLIPBOARD_PERMISSION: &str = "com.rumahl.os.clipboard";
 /// Allows a streamed/runtime app to keep running after its last window closes
 /// so background sync and notification work can continue.
 pub const BACKGROUND_PERMISSION: &str = "com.rumahl.os.background";
+/// Full public network access (internet hosts and public addresses).
+pub const NETWORK_PERMISSION: &str = "com.rumahl.os.network";
+/// Access to private network addresses (RFC 1918, ULA, carrier-grade NAT).
+pub const NETWORK_PRIVATE_PERMISSION: &str = "com.rumahl.os.network.private";
+/// Access to internal/loopback services running on this device.
+pub const NETWORK_INTERNAL_PERMISSION: &str = "com.rumahl.os.network.internal";
+/// Access to local files chosen by the user on this device.
+pub const LOCAL_FILES_PERMISSION: &str = "com.rumahl.os.files";
+/// Control the app's own window.
+pub const WINDOW_PERMISSION: &str = "com.rumahl.os.window";
+/// Read basic app, account and OS information for the app frame.
+pub const INFO_PERMISSION: &str = "com.rumahl.os.info";
+/// Send OS notifications on the user's behalf.
+pub const NOTIFICATION_PERMISSION: &str = "com.rumahl.os.notification";
+/// Read and write the app's own manifest settings.
+pub const SETTINGS_PERMISSION: &str = "com.rumahl.os.settings";
+/// Read the active shell theme palette.
+pub const THEME_PERMISSION: &str = "com.rumahl.os.theme";
+/// Set the app icon badge counter.
+pub const BADGE_PERMISSION: &str = "com.rumahl.os.badge";
+/// Invoke capabilities provided by other installed apps.
+pub const CAPABILITIES_PERMISSION: &str = "com.rumahl.os.capabilities";
+/// Publish weather warnings as a warning source.
+pub const WARNINGS_PERMISSION: &str = "com.rumahl.os.warnings";
+/// Send urgent emergency notifications that stay visible.
+pub const EMERGENCY_PERMISSION: &str = "com.rumahl.os.emergency";
+/// Start automatically when rumahl OS starts.
+pub const STARTUP_PERMISSION: &str = "com.rumahl.os.startup";
+/// Use the device camera.
+pub const CAMERA_PERMISSION: &str = "com.rumahl.os.camera";
+/// Use the device microphone.
+pub const MICROPHONE_PERMISSION: &str = "com.rumahl.os.microphone";
+/// Use approximate device location.
+pub const LOCATION_PERMISSION: &str = "com.rumahl.os.location";
+/// Access USB devices.
+pub const USB_PERMISSION: &str = "com.rumahl.os.usb";
+/// Access Bluetooth devices.
+pub const BLUETOOTH_PERMISSION: &str = "com.rumahl.os.bluetooth";
+/// Print documents through OS printers.
+pub const PRINTING_PERMISSION: &str = "com.rumahl.os.printing";
+/// Prevent the device from sleeping while the app is active.
+pub const POWER_PERMISSION: &str = "com.rumahl.os.power";
+/// Use the signed-in rumahl account for sign-in flows.
+pub const ACCOUNTS_PERMISSION: &str = "com.rumahl.os.accounts";
 
 /// A permission the OS itself defines, with the scopes grants may use.
 pub struct OsPermission {
@@ -40,6 +84,18 @@ impl OsPermission {
     }
 }
 
+const USER_SCOPES: &[PermissionScope] = &[
+    PermissionScope::UserOwn,
+    PermissionScope::UserSelected,
+    PermissionScope::Explicit,
+];
+const APP_SCOPES: &[PermissionScope] = &[
+    PermissionScope::AppPrivate,
+    PermissionScope::UserOwn,
+    PermissionScope::UserSelected,
+    PermissionScope::Explicit,
+];
+
 const READ: OsPermission = OsPermission {
     id: FILES_READ_PERMISSION,
     // Filesystem access is only ever granted for files the user picked.
@@ -53,19 +109,114 @@ const WRITE: OsPermission = OsPermission {
     allowed_scopes: &[PermissionScope::UserSelected, PermissionScope::Explicit],
 };
 
-const CLIPBOARD: OsPermission = OsPermission {
-    id: CLIPBOARD_PERMISSION,
-    allowed_scopes: &[PermissionScope::UserOwn, PermissionScope::UserSelected],
-};
-
-const BACKGROUND: OsPermission = OsPermission {
-    id: BACKGROUND_PERMISSION,
-    allowed_scopes: &[PermissionScope::UserOwn],
-};
+const PERMISSIONS: &[OsPermission] = &[
+    READ,
+    WRITE,
+    OsPermission {
+        id: CLIPBOARD_PERMISSION,
+        allowed_scopes: &[
+            PermissionScope::UserOwn,
+            PermissionScope::UserSelected,
+            PermissionScope::Explicit,
+        ],
+    },
+    OsPermission {
+        id: BACKGROUND_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: NETWORK_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: NETWORK_PRIVATE_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: NETWORK_INTERNAL_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: LOCAL_FILES_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: WINDOW_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: INFO_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: NOTIFICATION_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: SETTINGS_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: THEME_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: BADGE_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: CAPABILITIES_PERMISSION,
+        allowed_scopes: APP_SCOPES,
+    },
+    OsPermission {
+        id: WARNINGS_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: EMERGENCY_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: STARTUP_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: CAMERA_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: MICROPHONE_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: LOCATION_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: USB_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: BLUETOOTH_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: PRINTING_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: POWER_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+    OsPermission {
+        id: ACCOUNTS_PERMISSION,
+        allowed_scopes: USER_SCOPES,
+    },
+];
 
 /// Every OS-owned permission id the platform honors.
 pub fn os_permission_catalog() -> &'static [OsPermission] {
-    &[READ, WRITE, CLIPBOARD, BACKGROUND]
+    PERMISSIONS
 }
 
 /// Looks up an OS-owned permission id.

@@ -12,9 +12,10 @@ rumahl-app-packages = { path = "../app-packages" }
 rumahl-core = { path = "../core" }
 rumahl-oidc-provider = { path = "../oidc-provider" }
 rumahl-persistence-sqlite = { path = "../persistence-sqlite" }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.0"
-uuid = "1"
+uuid = { version = "1", features = ["v4"] }
 zeroize = "1.9.0"
 
 [dev-dependencies]

@@ -42,6 +42,16 @@ struct FullscreenChrome {
     /// Keeps window bottoms above a visible dock; the shell always sends it.
     #[serde(default)]
     dock_clearance: bool,
+    #[serde(default)]
+    stream_window_button: WindowButtonAction,
+}
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum WindowButtonAction {
+    #[default]
+    Menu,
+    Maximize,
+    Fullscreen,
 }
 impl Default for FullscreenChrome {
     fn default() -> Self {
@@ -49,6 +59,7 @@ impl Default for FullscreenChrome {
             hide_topbar: true,
             hide_dock: true,
             dock_clearance: false,
+            stream_window_button: WindowButtonAction::default(),
         }
     }
 }
@@ -352,17 +363,20 @@ mod appearance_tests {
         assert_eq!(stored["fullscreenChrome"]["hideTopbar"], false);
     }
 
-    /// The shell always sends `dockClearance` with the chrome settings, so the
-    /// stored shape must accept it; anything else stays rejected.
+    /// Accept the chrome settings sent by the shell and reject unknown fields.
     #[test]
     fn fullscreen_chrome_accepts_the_shell_payload() {
         let value: Workspace = serde_json::from_str(
-            r#"{"version":1,"windows":[],"folders":[],"fullscreenChrome":{"hideTopbar":true,"hideDock":false,"dockClearance":true}}"#,
+            r#"{"version":1,"windows":[],"folders":[],"fullscreenChrome":{"hideTopbar":true,"hideDock":false,"dockClearance":true,"streamWindowButton":"maximize"}}"#,
         )
         .unwrap();
         assert!(value.fullscreen_chrome.hide_topbar);
         assert!(!value.fullscreen_chrome.hide_dock);
         assert!(value.fullscreen_chrome.dock_clearance);
+        assert!(matches!(
+            value.fullscreen_chrome.stream_window_button,
+            WindowButtonAction::Maximize
+        ));
         assert!(valid(&value));
         assert_eq!(
             serde_json::to_value(&value).unwrap()["fullscreenChrome"]["dockClearance"],

@@ -15,7 +15,7 @@ use crate::{
     StagedDockerImageWriterError,
 };
 
-const DEFAULT_IMPORT_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
 const WAIT_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_COMMAND_OUTPUT: usize = 256 * 1024;
 const SHA256_PREFIX: &str = "sha256:";

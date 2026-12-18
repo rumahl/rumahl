@@ -18,6 +18,12 @@ pub trait ShellEventSource: Send + Sync + 'static {
     /// Delivers a system event to every connected client. Used for OS-wide
     /// state such as severe-weather warnings, which are not user-scoped.
     fn publish_all(&self, event: ShellEvent);
+    /// Delivers an event to one account's connected sessions. Operations that
+    /// belong to one user stay scoped to that user.
+    fn publish_user(&self, user_id: UserId, event: ShellEvent) {
+        let _ = user_id;
+        self.publish_all(event);
+    }
 }
 
 #[derive(Clone)]
@@ -48,5 +54,9 @@ impl ShellEventSource for InMemoryShellEvents {
 
     fn publish_all(&self, event: ShellEvent) {
         let _ = self.sender.send(ShellEventMessage::ForAll(event));
+    }
+
+    fn publish_user(&self, user_id: UserId, event: ShellEvent) {
+        let _ = self.sender.send(ShellEventMessage::ForUser(user_id, event));
     }
 }

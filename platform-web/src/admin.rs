@@ -13,7 +13,7 @@ use rumahl_core::{AuditOutcome, SessionId, UserId, UserRole};
 use rumahl_ui_contracts::ShellUserRole;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::server::{GatewayState, authenticate, credential, error, secure_headers, valid_origin};
+use crate::server::{GatewayState, authenticate, credential, error, secure_headers};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +37,14 @@ pub struct AdminSession {
     pub expires_at: u64,
     pub revoked_at: Option<u64>,
     pub active: bool,
+    /// True when this is the session making the request (own-sessions view).
+    pub current: bool,
+    /// Browser user agent observed for this session, when available.
+    pub user_agent: Option<String>,
+    /// Most recent client IP address observed for this session.
+    pub ip_address: Option<String>,
+    /// Most recent client MAC address resolved from the local network, when available.
+    pub mac_address: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -187,6 +195,10 @@ pub trait Administration: Send + Sync + 'static {
     ) -> Result<(), AdminError>;
     fn list_sessions(&self, actor: UserId) -> Result<Vec<AdminSession>, AdminError>;
     fn revoke_session(&self, actor: UserId, session_id: SessionId) -> Result<(), AdminError>;
+    /// Sessions belonging to the signed-in account, for the Account settings page.
+    fn list_user_sessions(&self, actor: UserId) -> Result<Vec<AdminSession>, AdminError>;
+    /// Revokes one of the signed-in account's own sessions; never another user's.
+    fn revoke_user_session(&self, actor: UserId, session_id: SessionId) -> Result<(), AdminError>;
     fn audit(
         &self,
         actor: UserId,
@@ -229,6 +241,8 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
         .route("/api/v1/admin/users/{id}/password", post(password))
         .route("/api/v1/admin/sessions", get(sessions))
         .route("/api/v1/admin/sessions/{id}", delete(revoke))
+        .route("/api/v1/shell/sessions", get(user_sessions))
+        .route("/api/v1/shell/sessions/{id}", delete(revoke_user_session))
         .route("/api/v1/admin/audit", get(audit))
         .route("/api/v1/admin/policies", get(policies).put(set_policy))
         .route("/api/v1/admin/groups", get(groups).post(create_group))
@@ -290,7 +304,9 @@ fn body<T: DeserializeOwned>(headers: &HeaderMap, bytes: &Bytes) -> Result<T, Re
 
 #[allow(clippy::result_large_err)]
 fn origin(state: &GatewayState, headers: &HeaderMap) -> Result<(), Response> {
-    valid_origin(headers, &state.config.public_origin)
+    state
+        .config
+        .accepts_origin(headers)
         .then_some(())
         .ok_or_else(|| error(StatusCode::FORBIDDEN))
 }
@@ -497,6 +513,75 @@ async fn revoke(
         Ok(Err(error_value)) => admin_error(error_value),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
+}
+
+/// Any signed-in account may list its own browser sessions.
+async fn user_sessions(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
+    let identity = match session_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let admin = match admin(&state) {
+        Ok(admin) => admin,
+        Err(response) => return response,
+    };
+    let current = identity.session_id;
+    match tokio::task::spawn_blocking(move || admin.list_user_sessions(identity.user_id)).await {
+        Ok(Ok(mut sessions)) => {
+            for session in &mut sessions {
+                session.current = session.session_id == current.to_string();
+            }
+            json(serde_json::json!({ "sessions": sessions }))
+        }
+        Ok(Err(error_value)) => admin_error(error_value),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+/// Revokes one of the caller's own sessions. The provider checks ownership.
+async fn revoke_user_session(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = origin(&state, &headers) {
+        return response;
+    }
+    let identity = match session_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    if identity.session_id.to_string() == id {
+        // Ending the current session belongs to the account sign-out flow.
+        return error(StatusCode::CONFLICT);
+    }
+    let Ok(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let admin = match admin(&state) {
+        Ok(admin) => admin,
+        Err(response) => return response,
+    };
+    match tokio::task::spawn_blocking(move || {
+        admin.revoke_user_session(identity.user_id, session_id)
+    })
+    .await
+    {
+        Ok(Ok(())) => json(serde_json::json!({ "ok": true })),
+        Ok(Err(error_value)) => admin_error(error_value),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+/// Session identity for own-session routes (same checks as admin actor, no role gate).
+async fn session_identity(
+    state: &Arc<GatewayState>,
+    headers: &HeaderMap,
+) -> Result<crate::ShellIdentity, Response> {
+    let token = credential(headers).map_err(|_| error(StatusCode::UNAUTHORIZED))?;
+    authenticate(state, &token)
+        .await
+        .map_err(|_| error(StatusCode::UNAUTHORIZED))
 }
 
 #[derive(Debug, Deserialize)]

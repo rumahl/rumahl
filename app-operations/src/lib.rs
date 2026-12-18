@@ -7,7 +7,8 @@ mod runner;
 mod runtime_secrets;
 
 pub use runner::{
-    AppInstallResult, AppOperationRecoveryReport, AppOperationRunner, AppOperationRunnerError,
-    AppRuntimeServices, AppUninstallResult, AppUpdateOutcome,
+    AppInstallResult, AppOperationObserver, AppOperationProgressObserver,
+    AppOperationRecoveryReport, AppOperationRunner, AppOperationRunnerError, AppRuntimeServices,
+    AppUninstallResult, AppUpdateOutcome,
 };
 pub use runtime_secrets::RuntimeSecretDelivery;

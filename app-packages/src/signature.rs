@@ -4,7 +4,7 @@ use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ed25519_dalek::VerifyingKey;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rumahl_core::PublisherId;
 use serde::Deserialize;
 
@@ -30,6 +30,14 @@ pub struct SignatureEnvelope {
     signature: [u8; ED25519_SIGNATURE_LENGTH],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureVerificationError {
+    PublisherRevoked,
+    KeyRevoked,
+    UnknownKey,
+    InvalidSignature,
+}
+
 #[derive(Debug)]
 pub enum SignatureEnvelopeError {
     TooLarge,
@@ -48,9 +56,12 @@ pub struct TrustedKey {
     verifying_key: VerifyingKey,
 }
 
-/// The set of publisher keys a verifier trusts.
+/// The set of publisher keys a verifier trusts, plus publisher/key revocations
+/// that apply even when a key is still present.
 pub struct TrustStore {
     keys: Vec<TrustedKey>,
+    revoked_publishers: Vec<PublisherId>,
+    revoked_keys: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -65,6 +76,8 @@ pub enum TrustStoreError {
     InvalidPublicKeyLength,
     InvalidPublicKey,
     DuplicateKeyId,
+    DuplicateRevocation,
+    InvalidRevocation,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +94,10 @@ struct RawSignature {
 struct RawTrustStore {
     format_version: u32,
     keys: Vec<RawTrustedKey>,
+    #[serde(default)]
+    revoked_publishers: Vec<String>,
+    #[serde(default)]
+    revoked_keys: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +172,10 @@ impl TrustStore {
             return Err(TrustStoreError::Empty);
         }
 
+        if raw.revoked_publishers.len() > 4096 || raw.revoked_keys.len() > 4096 {
+            return Err(TrustStoreError::TooLarge);
+        }
+
         let mut key_ids = HashSet::new();
         let mut keys = Vec::with_capacity(raw.keys.len());
 
@@ -185,7 +206,33 @@ impl TrustStore {
             });
         }
 
-        Ok(Self { keys })
+        let mut revoked_publishers = Vec::with_capacity(raw.revoked_publishers.len());
+        let mut seen_publishers = HashSet::new();
+        for value in raw.revoked_publishers {
+            let publisher =
+                PublisherId::parse(value).map_err(|_| TrustStoreError::InvalidRevocation)?;
+            if !seen_publishers.insert(publisher.clone()) {
+                return Err(TrustStoreError::DuplicateRevocation);
+            }
+            revoked_publishers.push(publisher);
+        }
+        let mut revoked_keys = Vec::with_capacity(raw.revoked_keys.len());
+        let mut seen_keys = HashSet::new();
+        for key_id in raw.revoked_keys {
+            if !valid_key_id(&key_id) {
+                return Err(TrustStoreError::InvalidRevocation);
+            }
+            if !seen_keys.insert(key_id.clone()) {
+                return Err(TrustStoreError::DuplicateRevocation);
+            }
+            revoked_keys.push(key_id);
+        }
+
+        Ok(Self {
+            keys,
+            revoked_publishers,
+            revoked_keys,
+        })
     }
 
     pub fn verifying_key(&self, publisher_id: &PublisherId, key_id: &str) -> Option<&VerifyingKey> {
@@ -193,6 +240,44 @@ impl TrustStore {
             .iter()
             .find(|key| key.key_id == key_id && &key.publisher_id == publisher_id)
             .map(|key| &key.verifying_key)
+    }
+
+    /// A publisher can be revoked without removing its key, so the trust store
+    /// remains a complete historical record and the revocation is explicit.
+    pub fn is_publisher_revoked(&self, publisher_id: &PublisherId) -> bool {
+        self.revoked_publishers
+            .iter()
+            .any(|revoked| revoked == publisher_id)
+    }
+
+    pub fn is_key_revoked(&self, key_id: &str) -> bool {
+        self.revoked_keys.iter().any(|revoked| revoked == key_id)
+    }
+
+    pub fn revoked_publishers(&self) -> impl Iterator<Item = &PublisherId> {
+        self.revoked_publishers.iter()
+    }
+
+    /// Verifies a detached Ed25519 signature over arbitrary document bytes
+    /// (for example a signed system-update manifest) against a trusted key.
+    pub fn verify_document(
+        &self,
+        publisher_id: &PublisherId,
+        envelope: &SignatureEnvelope,
+        document: &[u8],
+    ) -> Result<(), SignatureVerificationError> {
+        if self.is_publisher_revoked(publisher_id) {
+            return Err(SignatureVerificationError::PublisherRevoked);
+        }
+        if self.is_key_revoked(envelope.key_id()) {
+            return Err(SignatureVerificationError::KeyRevoked);
+        }
+        let verifying_key = self
+            .verifying_key(publisher_id, envelope.key_id())
+            .ok_or(SignatureVerificationError::UnknownKey)?;
+        verifying_key
+            .verify(document, &Signature::from_bytes(envelope.signature()))
+            .map_err(|_| SignatureVerificationError::InvalidSignature)
     }
 }
 
@@ -273,6 +358,12 @@ impl fmt::Display for TrustStoreError {
             ),
             Self::InvalidPublicKey => write!(f, "trust store contains an invalid public key"),
             Self::DuplicateKeyId => write!(f, "trust store contains a duplicate key id"),
+            Self::DuplicateRevocation => {
+                write!(f, "trust store contains a duplicate revocation")
+            }
+            Self::InvalidRevocation => {
+                write!(f, "trust store contains an invalid revocation")
+            }
         }
     }
 }
@@ -289,7 +380,54 @@ impl Error for TrustStoreError {
             | Self::InvalidPublisherId
             | Self::InvalidPublicKeyLength
             | Self::InvalidPublicKey
-            | Self::DuplicateKeyId => None,
+            | Self::DuplicateKeyId
+            | Self::DuplicateRevocation
+            | Self::InvalidRevocation => None,
         }
+    }
+}
+
+impl fmt::Display for SignatureVerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PublisherRevoked => f.write_str("signing publisher is revoked"),
+            Self::KeyRevoked => f.write_str("signing key is revoked"),
+            Self::UnknownKey => f.write_str("signature key is not trusted for this publisher"),
+            Self::InvalidSignature => f.write_str("signature does not verify"),
+        }
+    }
+}
+
+impl Error for SignatureVerificationError {}
+
+#[cfg(test)]
+mod document_signature_tests {
+    use super::*;
+    use crate::{GeneratedKey, trust_store_json};
+
+    #[test]
+    fn detached_document_signatures_verify_and_reject_tampering() {
+        let generated = GeneratedKey::generate("update-key").unwrap();
+        let envelope_bytes = generated.key_store().sign_bytes(b"signed manifest").unwrap();
+        let envelope = SignatureEnvelope::from_bytes(&envelope_bytes).unwrap();
+        let trust_json = trust_store_json("update-key", "com.rumahl", &generated.public_key());
+        let trust = TrustStore::from_bytes(trust_json.to_string().as_bytes()).unwrap();
+        let publisher = PublisherId::parse("com.rumahl").unwrap();
+        trust
+            .verify_document(&publisher, &envelope, b"signed manifest")
+            .unwrap();
+        assert_eq!(
+            trust
+                .verify_document(&publisher, &envelope, b"tampered")
+                .unwrap_err(),
+            SignatureVerificationError::InvalidSignature
+        );
+        let other_publisher = PublisherId::parse("com.example").unwrap();
+        assert_eq!(
+            trust
+                .verify_document(&other_publisher, &envelope, b"signed manifest")
+                .unwrap_err(),
+            SignatureVerificationError::UnknownKey
+        );
     }
 }

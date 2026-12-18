@@ -9,7 +9,7 @@
 use std::error::Error;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -129,9 +129,7 @@ impl UpstreamInstaller {
         fs::create_dir_all(&app).map_err(UpstreamInstallError::Io)?;
         let rootfs = app.join("rootfs");
 
-        let output = Command::new("timeout")
-            .arg(self.config.timeout.as_secs().to_string())
-            .arg(&self.config.helper)
+        let mut child = Command::new(&self.config.helper)
             .arg("--source")
             .arg(source)
             .arg("--package")
@@ -144,12 +142,38 @@ impl UpstreamInstaller {
             .arg(executable)
             .arg("--rootfs")
             .arg(&rootfs)
-            .output()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(UpstreamInstallError::HelperUnavailable)?;
-        if !output.status.success() {
+        let deadline = std::time::Instant::now() + self.config.timeout;
+        let status = loop {
+            match child.try_wait().map_err(UpstreamInstallError::Io)? {
+                Some(status) => break status,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(UpstreamInstallError::HelperFailed {
+                        status: None,
+                        stderr: "upstream helper timed out".to_owned(),
+                    });
+                }
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        let mut stderr = Vec::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            let _ = pipe.read_to_end(&mut stderr);
+        }
+        if let Some(mut pipe) = child.stdout.take() {
+            let mut discarded = Vec::new();
+            let _ = pipe.read_to_end(&mut discarded);
+        }
+        if !status.success() {
             return Err(UpstreamInstallError::HelperFailed {
-                status: output.status.code(),
-                stderr: bounded_stderr(&output.stderr),
+                status: status.code(),
+                stderr: bounded_stderr(&stderr),
             });
         }
 
@@ -197,32 +221,29 @@ fn shell_quote(value: &str) -> String {
 
 fn runner_script(executable: &str) -> String {
     let here = r#"here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"#;
-    // The guest session compositor captures an X11 client reliably even when
-    // there is no GPU render node to import Wayland client buffers from. Use
-    // Xwayland in that case, and pick the display the session compositor
-    // already started.
-    let x11 = r#"render_node=0
-for node in /dev/dri/renderD*; do
-  if [ -e "$node" ]; then
-    render_node=1
-    break
-  fi
-done
-if [ "$render_node" = 0 ] && [ -z "${DISPLAY:-}" ]; then
-  for socket in /tmp/.X11-unix/X*; do
-    if [ -S "$socket" ]; then
-      DISPLAY=":${socket##*X}"
-      export DISPLAY
-      break
+    let app = shell_quote(executable);
+    // Chromium-family browsers draw their own window controls on the Wayland
+    // session compositor. Forcing Xwayland hides those controls behind a
+    // host titlebar, so prefer the active Wayland socket and leave the default
+    // platform otherwise. The guest launcher may also supply --no-sandbox and
+    // --password-store=basic through its vendor wrapper.
+    let platform = format!(
+        r#"case {app} in
+  *chrome*|*chromium*|*msedge*|*brave*)
+    if [ -n "${{WAYLAND_DISPLAY:-}}" ]; then
+      case "${{WAYLAND_DISPLAY}}" in
+        /*) wayland_socket="${{WAYLAND_DISPLAY}}" ;;
+        *) wayland_socket="${{XDG_RUNTIME_DIR:-/nonexistent}}/${{WAYLAND_DISPLAY}}" ;;
+      esac
+      if [ -S "$wayland_socket" ]; then
+        set -- --ozone-platform=wayland "$@"
+      fi
     fi
-  done
-fi
-if [ "$render_node" = 0 ] && [ -n "${DISPLAY:-}" ]; then
-  set -- --ozone-platform=x11 "$@"
-fi"#;
+    ;;
+esac"#
+    );
     format!(
-        "#!/bin/sh\nset -eu\n{here}\n{x11}\nexec \"$here/rootfs/\"{} --start-maximized \"$@\"\n",
-        shell_quote(executable)
+        "#!/bin/sh\nset -eu\n{here}\n{platform}\nexec \"$here/rootfs/\"{app} --start-maximized \"$@\"\n"
     )
 }
 
@@ -288,7 +309,8 @@ mod tests {
         assert!(app.join("rootfs/opt/browser/browser").is_file());
         assert!(app.join("app-run.sh").is_file());
         let runner = fs::read_to_string(app.join("app-run.sh")).unwrap();
-        assert!(runner.contains("--ozone-platform=x11"));
+        assert!(runner.contains("--ozone-platform=wayland"));
+        assert!(!runner.contains("--ozone-platform=x11"));
         assert!(!runner.contains("--no-sandbox"));
         let metadata: serde_json::Value =
             serde_json::from_slice(&fs::read(app.join("upstream.json")).unwrap()).unwrap();

@@ -114,7 +114,7 @@ pub fn start(listener: ChannelListener) -> io::Result<PathBuf> {
         .socket
         .parent()
         .ok_or_else(|| io::Error::other("channel socket has no parent directory"))?;
-    create_private_directory(parent, 0o751)?;
+    create_private_directory(parent, 0o750)?;
     match fs::symlink_metadata(&listener.socket) {
         Ok(metadata) if metadata.file_type().is_socket() => {
             // A stale socket from a previous process is safe to replace.

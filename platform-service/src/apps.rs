@@ -1,15 +1,20 @@
 //! Installation metadata and explicit launch grants come from the platform snapshot.
 //! Published web roots are immutable, installation-specific directories.
+use rumahl_app_operations::AppOperationRunnerError;
 use rumahl_core::*;
 use rumahl_persistence_sqlite::{
     SqliteAccountRoles, SqliteAccountStateRepository, SqliteSnapshotRepository,
 };
+use rumahl_platform_buildroot::{
+    PackageImportError, UnixAppRuntimeProviderError,
+};
 use rumahl_platform_web::{
     AppAccessError, AppAsset, AppData, AppDataEntry, AppDependency, AppFileAccess, AppFileOutcome,
-    AppGrantInfo, AppGrantState, AppProvider, AppRuntimeEnvironment, AppSettingInfo,
-    AppSettingOptionInfo, AppStorageInfo, BrowserDelivery, CapabilityOutcome, CapabilityResource,
-    CapabilityResult, CatalogApp, GrantIssue, ImportedApp, PackageUploadFile, RuntimeState,
-    ShellIdentity, StreamProfile, StreamSession,
+    AppGrantInfo, AppGrantState, AppOperationStage, AppProgressReporter, AppProvider,
+    AppRuntimeEnvironment, AppSettingInfo, AppSettingOptionInfo, AppStorageInfo, BrowserDelivery,
+    CapabilityOutcome, CapabilityResource, CapabilityResult, CatalogApp, ContainerEndpointInfo,
+    GrantIssue, ImportedApp, PackageUploadFile, RuntimeState, ShellIdentity, StreamProfile,
+    StreamSession,
 };
 use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
 use std::collections::HashMap;
@@ -80,11 +85,13 @@ pub fn authorized_apps(
         })
         .cloned()
         .collect();
+    // Keep install order stable so a newly installing app keeps its desktop
+    // and launcher slot when the operation finishes (UUIDv7 is time-ordered).
     result.sort_by(|a, b| {
-        a.identity()
-            .app_id()
-            .as_str()
-            .cmp(b.identity().app_id().as_str())
+        a.installation_id()
+            .as_uuid()
+            .as_bytes()
+            .cmp(b.installation_id().as_uuid().as_bytes())
     });
     if result.len() > 256 {
         return Err(AppAccessError::Unavailable);
@@ -106,14 +113,20 @@ pub struct PersistentApps {
     pub(crate) files: Option<Arc<dyn rumahl_core::PersonalFiles>>,
     /// Session-scoped grants; memory-only by design.
     pub(crate) session_grants: crate::app_grants::SessionGrantStore,
-    /// Per-app storage quota for the private data directory.
+    /// Configured per-app storage quota floor for the private data directory.
     storage_quota: u64,
+    /// Live policy resolver; when set, app storage budgets grow dynamically
+    /// with usable free space on the data volume.
+    storage_quota_resolver: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     /// Persisted manifest setting values; secrets are sealed at rest.
     pub(crate) settings: Option<Arc<rumahl_persistence_sqlite::SqliteAppSettings>>,
     /// Durable network-origin consents.
     pub(crate) network: Option<Arc<rumahl_persistence_sqlite::SqliteNetworkGrants>>,
     /// Session-only network consents, keyed by session and installation.
     pub(crate) network_sessions: NetworkSessions,
+    /// Short-lived identities created by the local CLI after SO_PEERCRED
+    /// Linux UID verification. They never appear in the session list.
+    local_sessions: std::sync::Mutex<HashMap<SessionId, UserId>>,
     /// Development stream supervisor. `None` keeps stream launch fail-closed.
     streams: Option<Arc<crate::stream_supervisor::LocalStreamSupervisor>>,
 }
@@ -123,8 +136,8 @@ pub(crate) type NetworkSessions = std::sync::Mutex<
     std::collections::HashMap<(SessionId, InstallationId), Vec<(String, Option<u64>, bool)>>,
 >;
 
-/// Default per-app storage quota: 256 MiB of private app data.
-pub const DEFAULT_APP_STORAGE_QUOTA: u64 = 256 * 1024 * 1024;
+/// Default per-app storage quota: 16 GiB of private app data.
+pub const DEFAULT_APP_STORAGE_QUOTA: u64 = rumahl_core::DEFAULT_APP_STORAGE_QUOTA_BYTES;
 
 /// Reads `RUMAHL_APP_STORAGE_MIB`; an unset value keeps the default and an
 /// invalid one is a configuration error, never a silent fallback.
@@ -144,8 +157,8 @@ pub fn storage_quota_override() -> Option<u64> {
 }
 /// Bound for one usage measurement: unlimited walks would let a huge tree
 /// stall a request, so the report stops and says "at least this much".
-const MAX_USAGE_INODES: usize = 10_000;
-const MAX_USAGE_DEPTH: usize = 16;
+const MAX_USAGE_INODES: usize = 100_000;
+const MAX_USAGE_DEPTH: usize = 64;
 
 impl PersistentApps {
     pub fn open(
@@ -167,9 +180,11 @@ impl PersistentApps {
             files: None,
             session_grants: crate::app_grants::SessionGrantStore::new(),
             storage_quota: DEFAULT_APP_STORAGE_QUOTA,
+            storage_quota_resolver: None,
             settings: None,
             network: None,
             network_sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
+            local_sessions: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -199,9 +214,20 @@ impl PersistentApps {
         self
     }
 
-    /// Overrides the per-app storage quota (bytes).
+    /// Overrides the per-app storage quota (bytes) with a fixed value.
     pub fn with_storage_quota(mut self, quota: u64) -> Self {
         self.storage_quota = quota;
+        self.storage_quota_resolver = None;
+        self
+    }
+
+    /// Resolves the configured storage policy live and derives the effective
+    /// per-app budget dynamically from the data volume's free space.
+    pub fn with_storage_quota_resolver(
+        mut self,
+        resolve: Arc<dyn Fn() -> u64 + Send + Sync>,
+    ) -> Self {
+        self.storage_quota_resolver = Some(resolve);
         self
     }
 
@@ -246,23 +272,41 @@ impl PersistentApps {
     }
     /// Recovers platform state and builds a runtime controller when runtime
     /// adapters are configured. Fails closed otherwise.
-    fn runtime_control(
+    pub(crate) fn runtime_control(
         &self,
         identity: ShellIdentity,
         installation: InstallationId,
     ) -> Result<RuntimeController, AppAccessError> {
-        let adapters = self.runtime.clone().ok_or(AppAccessError::Unavailable)?;
+        let adapters = self.runtime.clone().ok_or_else(|| {
+            AppAccessError::Action {
+                code: "runtime-unavailable".to_owned(),
+                detail: Some("the app runtime supervisor is not configured".to_owned()),
+                retryable: true,
+            }
+        })?;
         self.app(identity, installation)?;
         let snapshot = self
             .platform
             .load()
-            .map_err(|_| AppAccessError::Unavailable)?
-            .ok_or(AppAccessError::Unavailable)?;
+            .map_err(|error| AppAccessError::Action {
+                code: "platform-state-unavailable".to_owned(),
+                detail: Some(error_chain_text(&error)),
+                retryable: true,
+            })?
+            .ok_or_else(|| AppAccessError::Action {
+                code: "platform-state-unavailable".to_owned(),
+                detail: Some("no platform state has been recorded yet".to_owned()),
+                retryable: true,
+            })?;
         let mut state = PlatformState::new();
         let mut grants = InMemoryGrantStore::new();
         PlatformRecovery::new()
             .recover(&snapshot, &mut state, &mut grants)
-            .map_err(|_| AppAccessError::Unavailable)?;
+            .map_err(|error| AppAccessError::Action {
+                code: "platform-state-recovery-failed".to_owned(),
+                detail: Some(error.to_string()),
+                retryable: false,
+            })?;
         Ok(RuntimeController::new(Arc::new(state), adapters))
     }
 
@@ -284,14 +328,21 @@ impl PersistentApps {
             .load()
             .map_err(|_| AppAccessError::Unavailable)?;
         let now = UnixTimestamp::now().map_err(|_| AppAccessError::Unavailable)?;
+        let local = self
+            .local_sessions
+            .lock()
+            .ok()
+            .and_then(|sessions| sessions.get(&identity.session_id).copied())
+            == Some(identity.user_id);
         if accounts
             .accounts()
             .get(&identity.user_id)
             .is_some_and(|a| a.can_authenticate())
-            && accounts
-                .sessions()
-                .get(&identity.session_id)
-                .is_some_and(|s| s.user_id() == &identity.user_id && s.is_active_at(now))
+            && (local
+                || accounts
+                    .sessions()
+                    .get(&identity.session_id)
+                    .is_some_and(|s| s.user_id() == &identity.user_id && s.is_active_at(now)))
         {
             Ok(())
         } else {
@@ -483,12 +534,36 @@ impl PersistentApps {
         let Some(root) = self.data_root.as_ref() else {
             return Err(AppAccessError::Unavailable);
         };
-        let used = app_storage_usage_at(root, app_id)?;
+        let used = measure_app_storage_usage(root, app_id)?;
+        let (quota_bytes, dynamic) = match self.storage_quota_resolver.as_ref() {
+            Some(resolve) => {
+                let configured = resolve();
+                let quota = rumahl_platform_web::app_storage::effective_app_storage_quota_at(
+                    root, configured, used,
+                );
+                (quota, true)
+            }
+            None => (self.storage_quota, false),
+        };
         Ok(AppStorageInfo {
             used_bytes: used,
-            quota_bytes: self.storage_quota,
+            quota_bytes,
+            dynamic,
         })
     }
+}
+
+/// Measures one app's data usage. On the device the privileged host broker
+/// reads container-owned trees that the unprivileged platform service cannot
+/// traverse (for example 0700 directories created by a container UID). The
+/// local walk stays as the fallback for development and custom roots.
+pub(crate) fn measure_app_storage_usage(root: &Path, app_id: &str) -> Result<u64, AppAccessError> {
+    if root == Path::new("/apps")
+        && let Some(result) = rumahl_platform_web::app_storage_usage(app_id)
+    {
+        return result.map_err(|()| AppAccessError::Unavailable);
+    }
+    app_storage_usage_at(root, app_id)
 }
 
 /// Measures the bytes below one app's data directory without following
@@ -607,43 +682,175 @@ fn read_app_data_at(root: &Path, app_id: &str, path: &str) -> Result<AppData, Ap
     PersistentApps::list_app_directory(&directory)
 }
 
+impl PersistentApps {
+    fn catalog_entry(&self, app: &InstalledAppSnapshot) -> CatalogApp {
+        let manifest_lifecycle = app.manifest().lifecycle();
+        let lifecycle = self
+            .root
+            .parent()
+            .map(|state_dir| {
+                crate::app_lifecycle::resolve(
+                    manifest_lifecycle,
+                    state_dir,
+                    &app.installation_id().to_string(),
+                )
+            })
+            .unwrap_or(manifest_lifecycle);
+        let system_service =
+            matches!(app.manifest().system_kind(), Some(SystemAppKind::Service));
+        let window_capable = app.manifest().stream_presentation().is_some()
+            || app.manifest().runtime().container_http_endpoint().is_some()
+            || Self::web_entry(app).is_some_and(|path| {
+                self.read_asset(*app.installation_id(), path, false).is_ok()
+            });
+        CatalogApp {
+            id: app.identity().app_id().as_str().into(),
+            installation_id: *app.installation_id(),
+            title: app.manifest().display_name().into(),
+            version: app.manifest().version().to_string(),
+            launchable: !system_service && window_capable,
+            background: app.manifest().runtime().kind() == RuntimeKind::Container
+                && app.manifest().system_kind().is_none()
+                && !window_capable,
+            capabilities: app_capabilities(app),
+            system_capabilities: app_system_capabilities(app),
+            runtime: match app.manifest().runtime().kind() {
+                RuntimeKind::Web => "web",
+                RuntimeKind::Container => "container",
+                RuntimeKind::Native => "native",
+                RuntimeKind::Upstream => "upstream",
+            }
+            .into(),
+            lifecycle: lifecycle.as_str().into(),
+            connectors: app
+                .manifest()
+                .connectors()
+                .iter()
+                .map(|connector| connector.target().as_str().to_owned())
+                .collect(),
+            system: app
+                .manifest()
+                .system_kind()
+                .map(|kind| kind.as_str().to_owned()),
+        }
+    }
+
+    fn recovery_runtime_control(
+        &self,
+        installation: InstallationId,
+    ) -> Result<RuntimeController, AppAccessError> {
+        let adapters = self.runtime.clone().ok_or(AppAccessError::Unavailable)?;
+        let snapshot = self
+            .platform
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?
+            .ok_or(AppAccessError::Unavailable)?;
+        if !snapshot
+            .installed_apps()
+            .iter()
+            .any(|app| app.installation_id() == &installation)
+        {
+            return Err(AppAccessError::Denied);
+        }
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        PlatformRecovery::new()
+            .recover(&snapshot, &mut state, &mut grants)
+            .map_err(|_| AppAccessError::Unavailable)?;
+        Ok(RuntimeController::new(Arc::new(state), adapters))
+    }
+}
+
 impl AppProvider for PersistentApps {
+    fn register_local_session(&self, identity: ShellIdentity) -> bool {
+        let Ok(accounts) = self.accounts.load() else {
+            return false;
+        };
+        if !accounts
+            .accounts()
+            .get(&identity.user_id)
+            .is_some_and(|account| account.can_authenticate())
+        {
+            return false;
+        }
+        let Ok(mut sessions) = self.local_sessions.lock() else {
+            return false;
+        };
+        if sessions.len() >= 1024 {
+            sessions.clear();
+        }
+        sessions.insert(identity.session_id, identity.user_id);
+        true
+    }
+
+    fn end_local_session(&self, session: SessionId) {
+        if let Ok(mut sessions) = self.local_sessions.lock() {
+            sessions.remove(&session);
+        }
+    }
+
     fn catalog(&self, identity: ShellIdentity) -> Result<Vec<CatalogApp>, AppAccessError> {
         Ok(self
             .apps(identity)?
             .iter()
-            .map(|app| CatalogApp {
-                id: app.identity().app_id().as_str().into(),
-                installation_id: *app.installation_id(),
-                title: app.manifest().display_name().into(),
-                version: app.manifest().version().to_string(),
-                launchable: !matches!(app.manifest().system_kind(), Some(SystemAppKind::Service))
-                    && (app.manifest().stream_presentation().is_some()
-                        || Self::web_entry(app).is_some_and(|path| {
-                            self.read_asset(*app.installation_id(), path, false).is_ok()
-                        })),
-                capabilities: app_capabilities(app),
-                system_capabilities: app_system_capabilities(app),
-                runtime: match app.manifest().runtime().kind() {
-                    RuntimeKind::Web => "web",
-                    RuntimeKind::Container => "container",
-                    RuntimeKind::Native => "native",
-                    RuntimeKind::Upstream => "upstream",
-                }
-                .into(),
-                lifecycle: app.manifest().lifecycle().as_str().into(),
-                connectors: app
-                    .manifest()
-                    .connectors()
-                    .iter()
-                    .map(|connector| connector.target().as_str().to_owned())
-                    .collect(),
-                system: app
-                    .manifest()
-                    .system_kind()
-                    .map(|kind| kind.as_str().to_owned()),
-            })
+            .map(|app| self.catalog_entry(app))
             .collect())
+    }
+
+    fn recovery_catalog(&self) -> Result<Vec<CatalogApp>, AppAccessError> {
+        let snapshot = self
+            .platform
+            .load()
+            .map_err(|_| AppAccessError::Unavailable)?
+            .ok_or(AppAccessError::Unavailable)?;
+        let mut apps: Vec<InstalledAppSnapshot> = snapshot.installed_apps().iter().cloned().collect();
+        apps.sort_by(|left, right| {
+            left.identity()
+                .app_id()
+                .as_str()
+                .cmp(right.identity().app_id().as_str())
+        });
+        Ok(apps.iter().map(|app| self.catalog_entry(app)).collect())
+    }
+
+    fn recovery_runtime_status(
+        &self,
+        installation: InstallationId,
+    ) -> Result<RuntimeState, AppAccessError> {
+        runtime_state(
+            self.recovery_runtime_control(installation)?
+                .status(&installation),
+        )
+    }
+
+    fn recovery_start_runtime(
+        &self,
+        installation: InstallationId,
+    ) -> Result<RuntimeState, AppAccessError> {
+        runtime_state(
+            self.recovery_runtime_control(installation)?
+                .start(&installation),
+        )
+    }
+
+    fn recovery_stop_runtime(
+        &self,
+        installation: InstallationId,
+    ) -> Result<RuntimeState, AppAccessError> {
+        runtime_state(
+            self.recovery_runtime_control(installation)?
+                .stop(&installation),
+        )
+    }
+
+    fn recovery_stop_stream(
+        &self,
+        installation: InstallationId,
+    ) -> Result<bool, AppAccessError> {
+        Ok(self
+            .streams
+            .as_ref()
+            .is_some_and(|streams| streams.stop_installation_any(installation)))
     }
     fn entrypoint(
         &self,
@@ -673,6 +880,7 @@ impl AppProvider for PersistentApps {
                 height: stream.preferred_size().map(|size| size.height()),
                 frame_rate: stream.preferred_frame_rate(),
                 downloads_dir: None,
+                startup_subapp: None,
                 background,
             }))
     }
@@ -741,10 +949,8 @@ impl AppProvider for PersistentApps {
         installation: InstallationId,
     ) -> Result<Vec<AppSettingInfo>, AppAccessError> {
         let app = self.app(identity, installation)?;
-        Ok(app
-            .manifest()
-            .settings()
-            .iter()
+        Ok(crate::app_settings_schema::effective_settings(app.manifest())
+            .into_iter()
             .map(|setting| AppSettingInfo {
                 key: setting.key().as_str().to_owned(),
                 title: setting.title().to_owned(),
@@ -761,6 +967,24 @@ impl AppProvider for PersistentApps {
                         .collect(),
                     _ => Vec::new(),
                 },
+                environment: setting
+                    .environment()
+                    .map(|environment| environment.as_str().to_owned()),
+                default: setting.default_value().map(|default| match default {
+                    rumahl_core::AppSettingDefault::Text(value)
+                    | rumahl_core::AppSettingDefault::Select(value) => {
+                        serde_json::Value::String(value.clone())
+                    }
+                    rumahl_core::AppSettingDefault::Number(value) => value
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                        .map(serde_json::Value::Number)
+                        .unwrap_or_else(|| serde_json::Value::String(value.clone())),
+                    rumahl_core::AppSettingDefault::Boolean(value) => {
+                        serde_json::Value::Bool(*value)
+                    }
+                }),
             })
             .collect())
     }
@@ -820,6 +1044,20 @@ impl AppProvider for PersistentApps {
     {
         self.prepare_app_network_impl(identity, installation, request)
     }
+    fn container_endpoint(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Option<ContainerEndpointInfo>, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        Ok(app
+            .manifest()
+            .runtime()
+            .container_http_endpoint()
+            .map(|(_, http)| ContainerEndpointInfo {
+                path: http.path().to_owned(),
+            }))
+    }
     fn data(
         &self,
         identity: ShellIdentity,
@@ -838,6 +1076,31 @@ impl AppProvider for PersistentApps {
             self.runtime_control(identity, installation)?
                 .status(&installation),
         )
+    }
+
+    fn runtime_usage(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Option<rumahl_core::RuntimeUsage>, AppAccessError> {
+        self.runtime_control(identity, installation)?
+            .usage(&installation)
+            .map_err(|_| AppAccessError::Unavailable)
+    }
+
+    fn runtime_logs(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        query: &RuntimeLogQuery,
+    ) -> Result<RuntimeLogPage, AppAccessError> {
+        let app = self.app(identity, installation)?;
+        if app.manifest().runtime().kind() != RuntimeKind::Container {
+            return Err(AppAccessError::Denied);
+        }
+        self.runtime_control(identity, installation)?
+            .logs(&installation, query)
+            .map_err(|_| AppAccessError::Unavailable)
     }
     fn start_runtime(
         &self,
@@ -927,6 +1190,31 @@ impl AppProvider for PersistentApps {
         self.uninstall_app(identity, installation)
     }
 
+    fn start_runtime_with_progress(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        progress: rumahl_platform_web::AppProgressReporter,
+    ) -> Result<RuntimeState, AppAccessError> {
+        let control = self.runtime_control(identity, installation)?;
+        let runtime_progress: rumahl_core::RuntimeProgressReporter =
+            std::sync::Arc::new(move |percent, detail| {
+                let percent = u16::from(percent.min(100));
+                let mapped = (8 + percent * 87 / 100) as u8;
+                let update = rumahl_platform_web::AppProgressUpdate::new(
+                    rumahl_platform_web::AppOperationStage::Starting,
+                    mapped,
+                )
+                .with_detail(if detail.trim().is_empty() {
+                    "Starting app"
+                } else {
+                    detail.trim()
+                });
+                progress(update);
+            });
+        runtime_state(control.start_with_progress(&installation, &runtime_progress))
+    }
+
     fn stop_runtime(
         &self,
         identity: ShellIdentity,
@@ -948,19 +1236,49 @@ impl AppProvider for PersistentApps {
         if let Some(streams) = self.streams.as_ref() {
             streams.stop_installation(&identity, installation);
         }
-        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
-        crate::install::uninstall_package_dir(state_dir, &installation)
-            .map_err(|_| AppAccessError::Unavailable)?;
+        let state_dir = self.root.parent().ok_or_else(|| AppAccessError::Action {
+            code: "platform-state-unavailable".to_owned(),
+            detail: None,
+            retryable: true,
+        })?;
+        crate::install::uninstall_package_dir(state_dir, &installation).map_err(|error| {
+            install_error(&error)
+        })?;
         self.clear_app_configuration(&installation);
+        rumahl_platform_web::app_memory::clear_app_memory_limit(
+            state_dir,
+            &installation.to_string(),
+        );
         Ok(())
     }
     fn import_package(
         &self,
+        identity: ShellIdentity,
+        files: Vec<PackageUploadFile>,
+        allow_unsigned: bool,
+    ) -> Result<ImportedApp, AppAccessError> {
+        self.import_package_with_progress(identity, files, allow_unsigned, None)
+    }
+    fn import_package_with_progress(
+        &self,
         _identity: ShellIdentity,
         files: Vec<PackageUploadFile>,
+        allow_unsigned: bool,
+        progress: Option<AppProgressReporter>,
     ) -> Result<ImportedApp, AppAccessError> {
-        let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
+        let state_dir = self.root.parent().ok_or_else(|| AppAccessError::Action {
+            code: "platform-state-unavailable".to_owned(),
+            detail: None,
+            retryable: true,
+        })?;
+        check_install_space(state_dir, &files)?;
         let _ = std::fs::write(state_dir.join("last-import-stage"), b"started");
+        if let Some(reporter) = &progress {
+            reporter(rumahl_platform_web::AppProgressUpdate::new(
+                AppOperationStage::Staging,
+                1,
+            ).with_detail("Preparing package files"));
+        }
         let staging = state_dir.join("import-staging").join(format!(
             "{}-{}",
             std::process::id(),
@@ -969,23 +1287,37 @@ impl AppProvider for PersistentApps {
                 .map(|elapsed| elapsed.as_nanos())
                 .unwrap_or(0)
         ));
-        let result = write_staging(&staging, &files).and_then(|()| {
-            crate::install::install_package_dir(state_dir, &staging).map_err(|error| {
-                // Keep the concrete failure available for local diagnosis; the
-                // API still fails closed with an empty service-unavailable body.
-                let _ = std::fs::write(state_dir.join("last-import-error"), format!("{error:?}"));
-                if matches!(
-                    error,
-                    crate::install::InstallError::Import(
-                        rumahl_platform_buildroot::PackageImportError::PublisherNotAllowed
-                    )
-                ) {
-                    AppAccessError::Denied
-                } else {
-                    AppAccessError::Unavailable
-                }
+        let result = write_staging(&staging, &files, progress.as_ref())
+            .map_err(|error| match error {
+                AppAccessError::Unavailable => AppAccessError::Action {
+                    code: "package-staging-failed".to_owned(),
+                    detail: std::fs::read_to_string(state_dir.join("last-import-error"))
+                        .ok()
+                        .map(|value| value.chars().take(1200).collect::<String>()),
+                    retryable: true,
+                },
+                other => other,
             })
-        });
+            .and_then(|()| {
+                if let Some(reporter) = &progress {
+                    reporter(rumahl_platform_web::AppProgressUpdate::new(
+                        AppOperationStage::Verifying,
+                        10,
+                    ).with_detail("Checking package signature and contents"));
+                }
+                crate::install::install_package_dir_consented_with_progress(
+                    state_dir,
+                    &staging,
+                    allow_unsigned,
+                    progress.clone(),
+                )
+                .map_err(|error| {
+                    // Keep the concrete failure available for local diagnosis.
+                    let _ =
+                        std::fs::write(state_dir.join("last-import-error"), format!("{error:?}"));
+                    install_error(&error)
+                })
+            });
         let _ = std::fs::remove_dir_all(&staging);
         let info = result?;
         Ok(ImportedApp {
@@ -1177,6 +1509,123 @@ impl AppProvider for PersistentApps {
         let app = self.app(identity, installation)?;
         self.app_storage(app.identity().app_id().as_str())
     }
+    fn app_environment(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Vec<rumahl_platform_web::AppEnvironmentEntry>, AppAccessError> {
+        self.authenticate(identity)?;
+        self.app_environment_impl(identity, installation)
+    }
+    fn update_app_environment(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        entries: Vec<rumahl_platform_web::AppEnvironmentEntry>,
+    ) -> Result<rumahl_platform_web::AppEnvironmentUpdate, AppAccessError> {
+        self.authenticate(identity)?;
+        self.update_app_environment_impl(identity, installation, entries)
+    }
+    fn app_lifecycle(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<String, AppAccessError> {
+        self.authenticate(identity)?;
+        self.app_lifecycle_impl(identity, installation)
+    }
+    fn update_app_lifecycle(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        lifecycle: &str,
+    ) -> Result<String, AppAccessError> {
+        self.authenticate(identity)?;
+        self.update_app_lifecycle_impl(identity, installation, lifecycle)
+    }
+    fn app_service_ports(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+    ) -> Result<Vec<rumahl_platform_web::AppServicePort>, AppAccessError> {
+        self.authenticate(identity)?;
+        self.app_service_ports_impl(identity, installation)
+    }
+    fn update_app_service_ports(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        changes: Vec<rumahl_platform_web::AppServicePortChange>,
+    ) -> Result<rumahl_platform_web::AppServicePortUpdate, AppAccessError> {
+        self.authenticate(identity)?;
+        self.update_app_service_ports_impl(identity, installation, changes)
+    }
+    fn set_app_memory_limit(
+        &self,
+        identity: ShellIdentity,
+        installation: InstallationId,
+        limit_bytes: u64,
+    ) -> Result<(), AppAccessError> {
+        let control = self.runtime_control(identity, installation)?;
+        control
+            .update_memory_limit(&installation, limit_bytes)
+            .map_err(|error| runtime_error(&error))
+    }
+    fn auto_grow_app_memory_limits(&self, state_dir: &Path) -> Vec<String> {
+        let Ok(Some(snapshot)) = self.platform.load() else {
+            return Vec::new();
+        };
+        let mut grown = Vec::new();
+        for app in snapshot.installed_apps().iter() {
+            if app.manifest().runtime().kind() != RuntimeKind::Container {
+                continue;
+            }
+            let installation = *app.identity().installation_id();
+            let key = installation.to_string();
+            // Only explicitly limited apps below the full app budget need
+            // monitoring; automatic limits already use the complete budget.
+            let info = rumahl_platform_web::app_memory::app_memory_info(state_dir, &key);
+            if info.limit_bytes >= info.maximum_bytes {
+                continue;
+            }
+            let Ok(control) = self.recovery_runtime_control(installation) else {
+                continue;
+            };
+            if !matches!(control.status(&installation), Ok(RuntimeStatus::Running)) {
+                continue;
+            }
+            let Ok(Some(usage)) = control.usage(&installation) else {
+                continue;
+            };
+            let Some(next) = rumahl_platform_web::app_memory::planned_app_memory_growth(
+                state_dir,
+                &key,
+                usage.memory_bytes,
+            ) else {
+                continue;
+            };
+            let previous = rumahl_platform_web::app_memory::configured_app_memory_limit(state_dir, &key);
+            if rumahl_platform_web::app_memory::set_configured_app_memory_limit(
+                state_dir,
+                &key,
+                Some(next),
+            )
+            .is_err()
+            {
+                continue;
+            }
+            if control.update_memory_limit(&installation, next).is_ok() {
+                grown.push(key);
+            } else {
+                let _ = rumahl_platform_web::app_memory::set_configured_app_memory_limit(
+                    state_dir,
+                    &key,
+                    previous,
+                );
+            }
+        }
+        grown
+    }
     fn session_ended(&self, session: rumahl_core::SessionId) {
         self.end_session(session);
         self.end_network_session(session);
@@ -1184,7 +1633,11 @@ impl AppProvider for PersistentApps {
 }
 
 /// Writes uploaded package files into a fresh owner-only staging directory.
-fn write_staging(dir: &Path, files: &[PackageUploadFile]) -> Result<(), AppAccessError> {
+fn write_staging(
+    dir: &Path,
+    files: &[PackageUploadFile],
+    progress: Option<&AppProgressReporter>,
+) -> Result<(), AppAccessError> {
     let fail = |error: std::io::Error| {
         if let Some(state_dir) = dir.parent().and_then(Path::parent) {
             let _ = std::fs::write(state_dir.join("last-import-error"), error.to_string());
@@ -1193,12 +1646,99 @@ fn write_staging(dir: &Path, files: &[PackageUploadFile]) -> Result<(), AppAcces
     };
     std::fs::create_dir_all(dir).map_err(fail)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(fail)?;
-    for file in files {
+    let total_bytes: usize = files.iter().map(|file| file.bytes.len()).sum::<usize>().max(1);
+    let mut written = 0usize;
+    for (index, file) in files.iter().enumerate() {
         let target = dir.join(&file.path);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(fail)?;
         }
         std::fs::write(&target, &file.bytes).map_err(fail)?;
+        written += file.bytes.len();
+        if let Some(reporter) = progress {
+            let percent = 2 + ((written * 6 / total_bytes).min(6)) as u8;
+            reporter(
+                rumahl_platform_web::AppProgressUpdate::new(
+                    AppOperationStage::Staging,
+                    percent,
+                )
+                .with_detail(format!(
+                    "Preparing package files ({}/{})",
+                    index + 1,
+                    files.len()
+                )),
+            );
+        }
+    }
+    Ok(())
+}
+
+const INSTALL_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
+const CONTAINER_PULL_HEADROOM: u64 = 2 * 1024 * 1024 * 1024;
+
+fn stored_bytes(files: &[PackageUploadFile]) -> u64 {
+    files
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.bytes.len() as u64))
+}
+
+fn package_runtime_kind(files: &[PackageUploadFile]) -> Option<(String, bool)> {
+    let manifest = files.iter().find(|file| file.path == "package.json")?;
+    let value: serde_json::Value = serde_json::from_slice(&manifest.bytes).ok()?;
+    let runtime = value
+        .get("app")
+        .and_then(|app| app.get("runtime"))
+        .and_then(|runtime| runtime.get("kind"))
+        .and_then(|kind| kind.as_str())?;
+    let services = value
+        .get("app")
+        .and_then(|app| app.get("runtime"))
+        .and_then(|runtime| runtime.get("services"))
+        .and_then(|services| services.as_array())
+        .is_some_and(|services| !services.is_empty());
+    Some((runtime.to_owned(), services))
+}
+
+fn format_storage_bytes(bytes: u64) -> String {
+    const UNITS: &[&str] = &["MB", "GB", "TB"];
+    let mut value = bytes as f64 / (1024.0 * 1024.0);
+    let mut unit = UNITS[0];
+    for candidate in UNITS {
+        if value < 1024.0 {
+            unit = candidate;
+            break;
+        }
+        value /= 1024.0;
+        unit = candidate;
+    }
+    format!("{value:.1} {unit}")
+}
+
+fn check_install_space(state_dir: &Path, files: &[PackageUploadFile]) -> Result<(), AppAccessError> {
+    let Some(available) = rumahl_platform_web::available_bytes(state_dir) else {
+        return Ok(());
+    };
+    let upload = stored_bytes(files);
+    let (runtime, registry_services) = package_runtime_kind(files).unwrap_or((String::new(), false));
+    let container = runtime == "container";
+    let mut required = INSTALL_SPACE_RESERVE.saturating_add(upload.saturating_mul(2));
+    if container {
+        required = required.saturating_add(if registry_services {
+            CONTAINER_PULL_HEADROOM
+        } else {
+            upload
+        });
+    }
+    if available < required {
+        return Err(AppAccessError::Action {
+            code: "storage-full".to_owned(),
+            detail: Some(format!(
+                "{} available, {} needed for this installation",
+                format_storage_bytes(available),
+                format_storage_bytes(required)
+            )),
+            retryable: true,
+        });
     }
     Ok(())
 }
@@ -1211,7 +1751,335 @@ fn runtime_state(
         Ok(RuntimeStatus::Stopped | RuntimeStatus::Stopping | RuntimeStatus::Failed) => {
             Ok(RuntimeState::Stopped)
         }
-        Err(_) => Err(AppAccessError::Unavailable),
+        Err(error) => Err(runtime_error(&error)),
+    }
+}
+
+fn error_chain_text(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !parts.iter().any(|part| part == &text) {
+            parts.push(text);
+        }
+        if parts.len() >= 6 {
+            break;
+        }
+        source = cause.source();
+    }
+    parts.join(": ").chars().take(1200).collect()
+}
+
+fn runtime_error(error: &RuntimeRoutingError) -> AppAccessError {
+    match error {
+        RuntimeRoutingError::TargetIsNotApp | RuntimeRoutingError::AppNotInstalled => {
+            AppAccessError::Action {
+                code: "app-not-installed".to_owned(),
+                detail: Some(error.to_string()),
+                retryable: false,
+            }
+        }
+        RuntimeRoutingError::AdapterNotRegistered(_) => AppAccessError::Action {
+            code: "runtime-unavailable".to_owned(),
+            detail: Some(error.to_string()),
+            retryable: true,
+        },
+        RuntimeRoutingError::AdapterFailed(failure) => {
+            let detail = error_chain_text(error);
+            let (code, retryable) = match failure {
+                RuntimeAdapterError::Unavailable => ("runtime-unavailable", true),
+                RuntimeAdapterError::Rejected => ("runtime-rejected", false),
+                RuntimeAdapterError::Failed => ("runtime-operation-failed", true),
+                RuntimeAdapterError::FailedWithDetail(cause) => {
+                    if cause.contains("app-endpoint-not-ready") {
+                        ("app-endpoint-not-ready", true)
+                    } else if cause.contains("image-pull-timeout")
+                        || cause.contains("runtime-command-timeout")
+                        || cause.contains("timed out")
+                    {
+                        ("runtime-timeout", true)
+                    } else if cause.contains("docker-unavailable")
+                        || cause.contains("socket connection failed")
+                    {
+                        ("runtime-unavailable", true)
+                    } else if cause.contains("rejected") {
+                        ("runtime-rejected", false)
+                    } else {
+                        ("runtime-operation-failed", true)
+                    }
+                }
+            };
+            AppAccessError::Action {
+                code: code.to_owned(),
+                detail: match failure {
+                    RuntimeAdapterError::FailedWithDetail(cause) => Some(cause.clone()),
+                    _ => Some(detail),
+                },
+                retryable,
+            }
+        }
+    }
+}
+
+fn package_import_error(error: &PackageImportError) -> AppAccessError {
+    let detail = Some(error_chain_text(error));
+    match error {
+        PackageImportError::Verification(_) => AppAccessError::Action {
+            code: "package-signature-invalid".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::Manifest(_) => AppAccessError::Action {
+            code: "package-manifest-invalid".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::Publisher(_) | PackageImportError::NativePublisher(_) => {
+            AppAccessError::Action {
+                code: "package-publish-failed".to_owned(),
+                detail,
+                retryable: false,
+            }
+        }
+        PackageImportError::Upstream(_) => AppAccessError::Action {
+            code: "app-runtime-install-failed".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::ImageImport(_) => AppAccessError::Action {
+            code: "image-import-failed".to_owned(),
+            detail,
+            retryable: true,
+        },
+        PackageImportError::Journal(_) => AppAccessError::Action {
+            code: "operation-journal-failed".to_owned(),
+            detail,
+            retryable: true,
+        },
+        PackageImportError::Install(runner) => runner_error(runner.as_ref()),
+        PackageImportError::UnsupportedRuntime(_) => AppAccessError::Action {
+            code: "app-runtime-unsupported".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::UnsupportedUpdateRuntime(_) => AppAccessError::Action {
+            code: "app-update-unsupported".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::UpstreamDistributionPending(_) => AppAccessError::Action {
+            code: "app-distribution-unavailable".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::AlreadyInstalled(_) => AppAccessError::Action {
+            code: "app-already-installed".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::UpdateRolledBack(_) => AppAccessError::Action {
+            code: "app-update-rolled-back".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::MissingWebEntrypoint => AppAccessError::Action {
+            code: "package-missing-entrypoint".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::MissingContainerArtifact => AppAccessError::Action {
+            code: "package-missing-container-artifact".to_owned(),
+            detail,
+            retryable: false,
+        },
+        PackageImportError::PublisherNotAllowed => AppAccessError::Action {
+            code: "publisher-not-allowed".to_owned(),
+            detail: Some("the device policy does not allow this publisher".to_owned()),
+            retryable: false,
+        },
+    }
+}
+
+fn runner_error(error: &AppOperationRunnerError) -> AppAccessError {
+    let detail = Some(error_chain_text(error));
+    match error {
+        AppOperationRunnerError::RuntimeProvider(cause) => {
+            if let Some(runtime) =
+                cause.downcast_ref::<crate::install::PlatformRuntimeError>()
+            {
+                return runtime_provider_error(runtime, detail);
+            }
+            AppAccessError::Action {
+                code: "runtime-operation-failed".to_owned(),
+                detail,
+                retryable: true,
+            }
+        }
+        AppOperationRunnerError::DatabaseProvider(_) => AppAccessError::Action {
+            code: "app-database-setup-failed".to_owned(),
+            detail,
+            retryable: false,
+        },
+        AppOperationRunnerError::OidcProvisioning(_) => AppAccessError::Action {
+            code: "app-login-setup-failed".to_owned(),
+            detail,
+            retryable: false,
+        },
+        AppOperationRunnerError::RuntimeSecretDelivery(_) => AppAccessError::Action {
+            code: "app-secret-delivery-failed".to_owned(),
+            detail,
+            retryable: false,
+        },
+        AppOperationRunnerError::SnapshotRepository(_) => AppAccessError::Action {
+            code: "platform-state-save-failed".to_owned(),
+            detail,
+            retryable: true,
+        },
+        AppOperationRunnerError::Journal(_) => AppAccessError::Action {
+            code: "operation-journal-failed".to_owned(),
+            detail,
+            retryable: true,
+        },
+        AppOperationRunnerError::AppLifecycle(_) => AppAccessError::Action {
+            code: "app-state-invalid".to_owned(),
+            detail,
+            retryable: false,
+        },
+        _ => AppAccessError::Action {
+            code: "operation-failed".to_owned(),
+            detail,
+            retryable: false,
+        },
+    }
+}
+
+fn runtime_provider_error(
+    error: &crate::install::PlatformRuntimeError,
+    fallback_detail: Option<String>,
+) -> AppAccessError {
+    use crate::install::PlatformRuntimeError;
+    match error {
+        PlatformRuntimeError::Supervisor(supervisor) => match supervisor {
+            UnixAppRuntimeProviderError::RejectedWithReason { code, detail } => {
+                AppAccessError::Action {
+                    code: code.clone(),
+                    detail: Some(if detail.is_empty() {
+                        fallback_detail.unwrap_or_else(|| error.to_string())
+                    } else {
+                        detail.clone()
+                    }),
+                    retryable: true,
+                }
+            }
+            UnixAppRuntimeProviderError::Rejected => AppAccessError::Action {
+                code: "runtime-operation-rejected".to_owned(),
+                detail: fallback_detail.or_else(|| Some(error.to_string())),
+                retryable: true,
+            },
+            UnixAppRuntimeProviderError::Connect(_)
+            | UnixAppRuntimeProviderError::ConfigureConnection(_) => AppAccessError::Action {
+                code: "runtime-supervisor-unavailable".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: true,
+            },
+            UnixAppRuntimeProviderError::Read(_)
+            | UnixAppRuntimeProviderError::Write(_) => AppAccessError::Action {
+                code: "runtime-communication-failed".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: true,
+            },
+            UnixAppRuntimeProviderError::ConflictingReplay => AppAccessError::Action {
+                code: "runtime-conflict".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: false,
+            },
+            UnixAppRuntimeProviderError::UnexpectedPeerUid { .. } => AppAccessError::Action {
+                code: "runtime-authentication-failed".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: false,
+            },
+            UnixAppRuntimeProviderError::InvalidRequest
+            | UnixAppRuntimeProviderError::InvalidResponse
+            | UnixAppRuntimeProviderError::PeerCredentials(_) => AppAccessError::Action {
+                code: "runtime-invalid-response".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: true,
+            },
+        },
+        PlatformRuntimeError::QuotaExceeded => AppAccessError::Action {
+            code: "app-storage-quota-exceeded".to_owned(),
+            detail: Some(error.to_string()),
+            retryable: false,
+        },
+        PlatformRuntimeError::StorageUnavailable => AppAccessError::Action {
+            code: "app-storage-unavailable".to_owned(),
+            detail: Some(error.to_string()),
+            retryable: true,
+        },
+        PlatformRuntimeError::AppData(_) => AppAccessError::Action {
+            code: "app-storage-unavailable".to_owned(),
+            detail: Some(error_chain_text(error)),
+            retryable: false,
+        },
+        PlatformRuntimeError::StateUnavailable => AppAccessError::Action {
+            code: "runtime-state-unavailable".to_owned(),
+            detail: Some(error.to_string()),
+            retryable: true,
+        },
+        PlatformRuntimeError::EndpointUnavailable => AppAccessError::Action {
+            code: "app-endpoint-unavailable".to_owned(),
+            detail: Some(error.to_string()),
+            retryable: true,
+        },
+    }
+}
+
+fn install_error(error: &crate::install::InstallError) -> AppAccessError {
+    use crate::install::InstallError;
+    match error {
+        InstallError::MissingEnv(name) => AppAccessError::Action {
+            code: "install-configuration-missing".to_owned(),
+            detail: Some(format!("missing platform setting {name}")),
+            retryable: false,
+        },
+        InstallError::InvalidEnv(name) => AppAccessError::Action {
+            code: "install-configuration-invalid".to_owned(),
+            detail: Some(format!("invalid platform setting {name}")),
+            retryable: false,
+        },
+        InstallError::Io(cause) => AppAccessError::Action {
+            code: if cause.kind() == std::io::ErrorKind::StorageFull {
+                "storage-full".to_owned()
+            } else {
+                "storage-write-failed".to_owned()
+            },
+            detail: Some(error_chain_text(error)),
+            retryable: true,
+        },
+        InstallError::Provider(cause) => {
+            if let Some(runtime) =
+                cause.downcast_ref::<crate::install::PlatformRuntimeError>()
+            {
+                return runtime_provider_error(runtime, Some(error_chain_text(error)));
+            }
+            AppAccessError::Action {
+                code: "install-provider-failed".to_owned(),
+                detail: Some(error_chain_text(error)),
+                retryable: false,
+            }
+        }
+        InstallError::Importer(_) => AppAccessError::Action {
+            code: "package-tooling-unavailable".to_owned(),
+            detail: Some(error_chain_text(error)),
+            retryable: false,
+        },
+        InstallError::Import(cause) => package_import_error(cause),
+        InstallError::Recovery(_) => AppAccessError::Action {
+            code: "platform-state-recovery-failed".to_owned(),
+            detail: Some(error_chain_text(error)),
+            retryable: false,
+        },
     }
 }
 
@@ -1227,6 +2095,28 @@ mod tests {
         std::fs::write(app.join("notes.txt"), b"hello").unwrap();
         std::fs::write(app.join("docs/readme.md"), b"# readme").unwrap();
         temp
+    }
+
+    #[test]
+    fn local_cli_session_authenticates_without_persisting_a_browser_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let accounts_path = temp.path().join("accounts.sqlite");
+        let platform_path = temp.path().join("platform.sqlite");
+        let repository = SqliteAccountStateRepository::open(&accounts_path).unwrap();
+        let mut state = repository.load().unwrap();
+        let user_id = state.create_account("alice", "Alice").unwrap();
+        repository.store(&state).unwrap();
+        let apps = PersistentApps::open(&accounts_path, &platform_path, temp.path().join("assets")).unwrap();
+        let identity = ShellIdentity {
+            user_id,
+            session_id: SessionId::new(),
+        };
+        assert!(apps.authenticate(identity).is_err());
+        assert!(apps.register_local_session(identity));
+        assert!(apps.authenticate(identity).is_ok());
+        assert_eq!(apps.accounts.load().unwrap().sessions().len(), 0);
+        apps.end_local_session(identity.session_id);
+        assert!(apps.authenticate(identity).is_err());
     }
 
     #[test]

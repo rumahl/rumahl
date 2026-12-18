@@ -3,5 +3,5 @@
 # The product image uses dedicated volumes; the development image shares one
 # data disk and binds the user and app trees to their stable global paths.
 /dev/vdb /var ext4 defaults,nodev,nosuid 0 2
-/var/home /home none bind,x-systemd.requires-mounts-for=/var 0 0
-/var/apps /apps none bind,x-systemd.requires-mounts-for=/var 0 0
+/var/user /user none bind,x-systemd.requires-mounts-for=/var,x-systemd.requires=rumahl-data-dirs.service,x-systemd.after=rumahl-data-dirs.service 0 0
+/var/apps /apps none bind,x-systemd.requires-mounts-for=/var,x-systemd.requires=rumahl-data-dirs.service,x-systemd.after=rumahl-data-dirs.service 0 0

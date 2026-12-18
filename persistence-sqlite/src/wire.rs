@@ -3,17 +3,23 @@ use std::fmt;
 
 use rumahl_core::{
     AppDatabaseDeclaration, AppDatabaseId, AppId, AppIdentity, AppManifest, AppSettingDeclaration,
-    AppSettingKey, AppSettingKind, AppSettingOption, AppVersion, CapabilityId, CommandAction,
-    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget, ContributionDeclaration,
-    ContributionId, EventName, GrantId, GrantValidity, Identity, InstallationId,
-    InstalledAppSnapshot, OidcCallbackPath, OidcClientDeclaration, OidcClientType, OidcScope,
-    PackagePath, PermissionGrantSnapshot, PermissionId, PermissionRequest, PermissionScope,
-    PlatformSnapshot, PreferredStreamSize, PublisherId, ResourceKey, ResourceKind,
-    ResourceNamespace, ResourceRef, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
-    RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind, RuntimeLifecycle, ServiceId,
-    ServiceIdentity, StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind,
-    SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone, SystemAppKind, UnixTimestamp, UserId,
-    UserIdentity,
+    AppSettingDefault, AppSettingKey, AppSettingKind, AppSettingOption, AppVersion, CapabilityId,
+    CommandAction,
+    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
+    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentName,
+    ContainerEnvironmentValue,
+    ContainerHttpEndpoint, ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort,
+    ContainerPortProtocol, ContainerService, ContainerSysctl, ContainerUser, ContainerVolume,
+    ContributionDeclaration, ContributionId, EventName, GrantId, GrantValidity, Identity,
+    InstallationId, InstalledAppSnapshot, NativeArtifact, OidcCallbackPath, OidcClientDeclaration,
+    OidcClientType, OidcScope, PackagePath, PermissionGrantSnapshot, PermissionId,
+    PermissionRequest, PermissionScope, PlatformSnapshot, PreferredStreamSize, PublisherId,
+    ResourceKey, ResourceKind, ResourceNamespace, ResourceRef, RuntimeDescriptor,
+    RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId, RuntimeEntrypointTarget,
+    RuntimeKind, RuntimeLifecycle, ServiceId, ServiceIdentity, ServiceIsolation, ServiceProvider,
+    ServiceSharing, ServiceSharingEnv, StreamPresentation,
+    SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot,
+    SurfaceTone, SystemAppKind, UnixTimestamp, UserId, UserIdentity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +166,15 @@ struct WireManifest {
     /// boot. Kept so an upgrade can still recover the installation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     system: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_provider: Option<WireServiceProvider>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceProvider {
+    kind: String,
+    isolation: String,
 }
 
 impl WireManifest {
@@ -219,6 +234,10 @@ impl WireManifest {
                 .stream_presentation()
                 .map(WireStreamPresentation::capture),
             system: manifest.system_kind().map(|kind| kind.as_str().to_owned()),
+            service_provider: manifest.service_provider().map(|provider| WireServiceProvider {
+                kind: provider.kind().as_str().to_owned(),
+                isolation: provider.isolation().as_str().to_owned(),
+            }),
         }
     }
 
@@ -323,6 +342,23 @@ impl WireManifest {
                 )
                 .map_err(|error| WireSnapshotError::invalid("manifest system kind", error))?;
         }
+        if let Some(provider) = self.service_provider {
+            manifest
+                .declare_service_provider(ServiceProvider::new(
+                    RuntimeEntrypointId::parse(&provider.kind).map_err(|error| {
+                        WireSnapshotError::invalid("manifest service provider kind", error)
+                    })?,
+                    ServiceIsolation::parse(&provider.isolation).ok_or_else(|| {
+                        WireSnapshotError::invalid(
+                            "manifest service provider isolation",
+                            "unknown isolation",
+                        )
+                    })?,
+                ))
+                .map_err(|error| {
+                    WireSnapshotError::invalid("manifest service provider", error)
+                })?;
+        }
 
         Ok(manifest)
     }
@@ -340,6 +376,10 @@ struct WireSetting {
     options: Vec<WireSettingOption>,
     #[serde(default)]
     required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -367,6 +407,18 @@ impl WireSetting {
                     .collect(),
             ),
         };
+        let default = setting.default_value().map(|value| match value {
+            AppSettingDefault::Text(value) | AppSettingDefault::Select(value) => {
+                serde_json::Value::String(value.clone())
+            }
+            AppSettingDefault::Number(value) => value
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map(serde_json::Value::Number)
+                .unwrap_or_else(|| serde_json::Value::String(value.clone())),
+            AppSettingDefault::Boolean(value) => serde_json::Value::Bool(*value),
+        });
         Self {
             key: setting.key().as_str().to_owned(),
             title: setting.title().to_owned(),
@@ -374,6 +426,10 @@ impl WireSetting {
             kind,
             options,
             required: setting.is_required(),
+            env: setting
+                .environment()
+                .map(|environment| environment.as_str().to_owned()),
+            default,
         }
     }
 
@@ -427,6 +483,35 @@ impl WireSetting {
         }
         if self.required {
             declaration = declaration.required();
+        }
+        if let Some(environment) = self.env {
+            let environment = ContainerEnvironmentName::parse(environment)
+                .map_err(|error| WireSnapshotError::invalid("setting environment", error))?;
+            declaration = declaration.with_environment(environment);
+        }
+        if let Some(default) = self.default {
+            let default = match declaration.kind() {
+                AppSettingKind::Text => default
+                    .as_str()
+                    .map(|value| AppSettingDefault::Text(value.to_owned())),
+                AppSettingKind::Number => default
+                    .as_f64()
+                    .map(|value| AppSettingDefault::Number(value.to_string())),
+                AppSettingKind::Boolean => default.as_bool().map(AppSettingDefault::Boolean),
+                AppSettingKind::Select { .. } => default
+                    .as_str()
+                    .map(|value| AppSettingDefault::Select(value.to_owned())),
+                AppSettingKind::Secret => None,
+            }
+            .ok_or_else(|| {
+                WireSnapshotError::invalid(
+                    "setting default",
+                    "default does not match the declared setting type",
+                )
+            })?;
+            declaration = declaration
+                .with_default(default)
+                .map_err(|error| WireSnapshotError::invalid("setting default", error))?;
         }
         Ok(declaration)
     }
@@ -620,8 +705,332 @@ impl From<WireOidcScope> for OidcScope {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WireService {
+    id: String,
+    image: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    environment: Vec<WireServiceEnvironment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    volumes: Vec<WireServiceVolume>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ports: Vec<WireServicePort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    devices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sysctls: Vec<WireServiceSysctl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_only_rootfs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharing_env: Option<WireServiceSharingEnv>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed_version: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct WireServiceSharingEnv {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    password: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceEnvironment {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceVolume {
+    name: String,
+    path: String,
+    #[serde(default)]
+    read_only: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServicePort {
+    container: u16,
+    host: u16,
+    protocol: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireServiceSysctl {
+    name: String,
+    value: String,
+}
+
+impl WireService {
+    fn capture(service: &ContainerService) -> Self {
+        Self {
+            id: service.id().as_str().to_owned(),
+            image: service.image().as_str().to_owned(),
+            environment: service
+                .environment()
+                .iter()
+                .map(|entry| WireServiceEnvironment {
+                    name: entry.name().as_str().to_owned(),
+                    value: match entry.value() {
+                        ContainerEnvironmentValue::Plain(value) => Some(value.clone()),
+                        ContainerEnvironmentValue::Secret(_) => None,
+                    },
+                    secret: match entry.value() {
+                        ContainerEnvironmentValue::Plain(_) => None,
+                        ContainerEnvironmentValue::Secret(secret) => {
+                            Some(secret.as_str().to_owned())
+                        }
+                    },
+                })
+                .collect(),
+            volumes: service
+                .volumes()
+                .iter()
+                .map(|volume| WireServiceVolume {
+                    name: volume.name().as_str().to_owned(),
+                    path: volume.path().as_str().to_owned(),
+                    read_only: volume.read_only(),
+                })
+                .collect(),
+            depends_on: service
+                .depends_on()
+                .iter()
+                .map(|dependency| dependency.as_str().to_owned())
+                .collect(),
+            ports: service
+                .ports()
+                .iter()
+                .map(|port| WireServicePort {
+                    container: port.container(),
+                    host: port.host(),
+                    protocol: port.protocol().as_str().to_owned(),
+                })
+                .collect(),
+            capabilities: service
+                .capabilities()
+                .iter()
+                .map(|capability| capability.as_str().to_owned())
+                .collect(),
+            devices: service
+                .devices()
+                .iter()
+                .map(|device| device.as_path().to_owned())
+                .collect(),
+            sysctls: service
+                .sysctls()
+                .iter()
+                .map(|sysctl| WireServiceSysctl {
+                    name: sysctl.name().to_owned(),
+                    value: sysctl.value().to_owned(),
+                })
+                .collect(),
+            network: Some(service.network().as_str().to_owned()),
+            user: Some(service.user().as_str().to_owned()),
+            read_only_rootfs: Some(service.read_only_rootfs()),
+            command: service.command().to_vec(),
+            service_kind: service
+                .service_kind()
+                .map(|kind| kind.as_str().to_owned()),
+            sharing: Some(service.sharing().as_str().to_owned()),
+            sharing_env: service.sharing_env().map(|environment| WireServiceSharingEnv {
+                host: environment.host().map(|name| name.as_str().to_owned()),
+                port: environment.port().map(|name| name.as_str().to_owned()),
+                database: environment.database().map(|name| name.as_str().to_owned()),
+                user: environment.user().map(|name| name.as_str().to_owned()),
+                password: environment.password().map(|name| name.as_str().to_owned()),
+            }),
+            min_version: service.min_version().map(ToString::to_string),
+            fixed_version: service.fixed_version().map(ToString::to_string),
+        }
+    }
+
+    fn into_domain(self) -> Result<ContainerService, WireSnapshotError> {
+        let id = RuntimeEntrypointId::parse(&self.id)
+            .map_err(|error| WireSnapshotError::invalid("runtime service id", error))?;
+        let image = ContainerImageReference::parse(&self.image)
+            .map_err(|error| WireSnapshotError::invalid("runtime service image", error))?;
+        let mut service = ContainerService::new(id, image);
+
+        let mut environment = Vec::with_capacity(self.environment.len());
+        for entry in self.environment {
+            let value = match (entry.value, entry.secret) {
+                (Some(value), None) => ContainerEnvironmentValue::Plain(value),
+                (None, Some(secret)) => ContainerEnvironmentValue::Secret(
+                    RuntimeEntrypointId::parse(&secret)
+                        .map_err(|error| WireSnapshotError::invalid("service secret", error))?,
+                ),
+                _ => {
+                    return Err(WireSnapshotError::invalid(
+                        "runtime service environment",
+                        "must set exactly one of value or secret",
+                    ));
+                }
+            };
+            environment.push(ContainerEnvironment::new(entry.name, value).map_err(|_| {
+                WireSnapshotError::invalid("service environment", "invalid environment entry")
+            })?);
+        }
+        service = service.with_environment(environment);
+
+        let mut volumes = Vec::with_capacity(self.volumes.len());
+        for volume in self.volumes {
+            volumes.push(ContainerVolume::new(
+                RuntimeEntrypointId::parse(&volume.name)
+                    .map_err(|error| WireSnapshotError::invalid("service volume name", error))?,
+                ContainerPath::parse(&volume.path)
+                    .map_err(|error| WireSnapshotError::invalid("service volume path", error))?,
+                volume.read_only,
+            ));
+        }
+        service = service.with_volumes(volumes);
+
+        let mut dependencies = Vec::with_capacity(self.depends_on.len());
+        for dependency in self.depends_on {
+            dependencies.push(
+                RuntimeEntrypointId::parse(&dependency)
+                    .map_err(|error| WireSnapshotError::invalid("service dependency", error))?,
+            );
+        }
+        service = service.with_dependencies(dependencies);
+
+        let mut ports = Vec::with_capacity(self.ports.len());
+        for port in self.ports {
+            let protocol = ContainerPortProtocol::parse(&port.protocol).ok_or_else(|| {
+                WireSnapshotError::invalid("service port protocol", "unknown protocol")
+            })?;
+            ports.push(
+                ContainerPort::new(port.container, port.host, protocol)
+                    .map_err(|error| WireSnapshotError::invalid("service port", error))?,
+            );
+        }
+        service = service.with_ports(ports);
+
+        let mut capabilities = Vec::with_capacity(self.capabilities.len());
+        for capability in self.capabilities {
+            capabilities.push(ContainerCapability::parse(&capability).ok_or_else(|| {
+                WireSnapshotError::invalid("service capability", "not allowlisted")
+            })?);
+        }
+        service = service.with_capabilities(capabilities);
+
+        let mut devices = Vec::with_capacity(self.devices.len());
+        for device in self.devices {
+            devices.push(
+                ContainerDevice::parse(&device).ok_or_else(|| {
+                    WireSnapshotError::invalid("service device", "not allowlisted")
+                })?,
+            );
+        }
+        service = service.with_devices(devices);
+
+        let mut sysctls = Vec::with_capacity(self.sysctls.len());
+        for sysctl in self.sysctls {
+            sysctls.push(
+                ContainerSysctl::parse(&sysctl.name, &sysctl.value).ok_or_else(|| {
+                    WireSnapshotError::invalid("service sysctl", "not allowlisted")
+                })?,
+            );
+        }
+        service = service.with_sysctls(sysctls);
+
+        if let Some(network) = self.network {
+            service = service
+                .with_network(ContainerNetwork::parse(&network).ok_or_else(|| {
+                    WireSnapshotError::invalid("service network", "unknown mode")
+                })?);
+        }
+        if let Some(user) = self.user {
+            service = service.with_user(
+                ContainerUser::parse(&user)
+                    .ok_or_else(|| WireSnapshotError::invalid("service user", "unknown mode"))?,
+            );
+        }
+        if let Some(read_only) = self.read_only_rootfs {
+            service = service.with_read_only_rootfs(read_only);
+        }
+        service = service.with_command(self.command);
+        if let Some(kind) = self.service_kind {
+            service = service.with_service_kind(Some(
+                RuntimeEntrypointId::parse(&kind)
+                    .map_err(|error| WireSnapshotError::invalid("service kind", error))?,
+            ));
+        }
+        if let Some(sharing) = self.sharing {
+            service = service.with_sharing(ServiceSharing::parse(&sharing).ok_or_else(|| {
+                WireSnapshotError::invalid("service sharing", "unknown sharing mode")
+            })?);
+        }
+        if let Some(environment) = self.sharing_env {
+            let name = |value: Option<String>| -> Result<_, WireSnapshotError> {
+                value
+                    .map(rumahl_core::ContainerEnvironmentName::parse)
+                    .transpose()
+                    .map_err(|error| WireSnapshotError::invalid("service sharing env", error))
+            };
+            service = service.with_sharing_env(Some(ServiceSharingEnv::new(
+                name(environment.host)?,
+                name(environment.port)?,
+                name(environment.database)?,
+                name(environment.user)?,
+                name(environment.password)?,
+            )));
+        }
+        if let Some(version) = self.min_version {
+            service = service.with_min_version(Some(
+                AppVersion::parse(&version)
+                    .map_err(|error| WireSnapshotError::invalid("service min version", error))?,
+            ));
+        }
+        if let Some(version) = self.fixed_version {
+            service = service.with_fixed_version(Some(
+                AppVersion::parse(&version).map_err(|error| {
+                    WireSnapshotError::invalid("service fixed version", error)
+                })?,
+            ));
+        }
+        service
+            .validate()
+            .map_err(|error| WireSnapshotError::invalid("runtime service", error))?;
+        Ok(service)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireRuntime {
     kind: WireRuntimeKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    services: Vec<WireService>,
     entrypoints: Vec<WireRuntimeEntrypoint>,
 }
 
@@ -629,6 +1038,11 @@ impl WireRuntime {
     fn capture(runtime: &RuntimeDescriptor) -> Self {
         Self {
             kind: runtime.kind().into(),
+            services: runtime
+                .services()
+                .iter()
+                .map(WireService::capture)
+                .collect(),
             entrypoints: runtime
                 .entrypoints()
                 .iter()
@@ -640,6 +1054,11 @@ impl WireRuntime {
     fn into_domain(self) -> Result<RuntimeDescriptor, WireSnapshotError> {
         let mut runtime = RuntimeDescriptor::new(self.kind.into());
 
+        for service in self.services {
+            runtime
+                .add_service(service.into_domain()?)
+                .map_err(|error| WireSnapshotError::invalid("runtime service", error))?;
+        }
         for entrypoint in self.entrypoints {
             runtime
                 .add_entrypoint(entrypoint.into_domain()?)
@@ -684,10 +1103,40 @@ impl From<WireRuntimeKind> for RuntimeKind {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 enum WireRuntimeEntrypoint {
-    WebAsset { id: String, path: String },
-    ContainerArtifact { id: String, path: String },
-    NativeArtifact { id: String, path: String },
-    Endpoint { id: String, endpoint: String },
+    WebAsset {
+        id: String,
+        path: String,
+    },
+    ContainerArtifact {
+        id: String,
+        path: String,
+    },
+    Endpoint {
+        id: String,
+        endpoint: String,
+        /// Absent in snapshots written before container services.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service: Option<String>,
+        /// Absent in snapshots written before container HTTP endpoints.
+        #[serde(default)]
+        http: Option<WireContainerHttpEndpoint>,
+    },
+    NativeArtifact {
+        id: String,
+        path: String,
+        #[serde(default)]
+        abi: Option<String>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireContainerHttpEndpoint {
+    protocol: String,
+    port: u16,
+    path: String,
+    #[serde(default)]
+    health: Option<String>,
 }
 
 impl WireRuntimeEntrypoint {
@@ -703,13 +1152,23 @@ impl WireRuntimeEntrypoint {
                 id,
                 path: path.as_str().to_owned(),
             },
-            RuntimeEntrypointTarget::NativeArtifact(path) => Self::NativeArtifact {
-                id,
-                path: path.as_str().to_owned(),
-            },
             RuntimeEntrypointTarget::Endpoint(endpoint) => Self::Endpoint {
                 id,
-                endpoint: endpoint.as_str().to_owned(),
+                endpoint: endpoint.id().as_str().to_owned(),
+                service: endpoint
+                    .service()
+                    .map(|service| service.as_str().to_owned()),
+                http: endpoint.http().map(|http| WireContainerHttpEndpoint {
+                    protocol: http.protocol().as_str().to_owned(),
+                    port: http.port(),
+                    path: http.path().to_owned(),
+                    health: http.health_path().map(str::to_owned),
+                }),
+            },
+            RuntimeEntrypointTarget::NativeArtifact(artifact) => Self::NativeArtifact {
+                id,
+                path: artifact.path().as_str().to_owned(),
+                abi: Some(artifact.abi().to_owned()),
             },
         }
     }
@@ -727,16 +1186,57 @@ impl WireRuntimeEntrypoint {
                     WireSnapshotError::invalid("container artifact path", error)
                 })?,
             )),
-            Self::NativeArtifact { id, path } => Ok(RuntimeEntrypoint::native_artifact(
-                parse_entrypoint_id(&id)?,
-                PackagePath::parse(&path)
-                    .map_err(|error| WireSnapshotError::invalid("native artifact path", error))?,
-            )),
-            Self::Endpoint { id, endpoint } => Ok(RuntimeEntrypoint::endpoint(
-                parse_entrypoint_id(&id)?,
-                RuntimeEndpointId::parse(&endpoint)
-                    .map_err(|error| WireSnapshotError::invalid("runtime endpoint", error))?,
-            )),
+            Self::Endpoint {
+                id,
+                endpoint,
+                service,
+                http,
+            } => {
+                let id = parse_entrypoint_id(&id)?;
+                let endpoint = RuntimeEndpointId::parse(&endpoint)
+                    .map_err(|error| WireSnapshotError::invalid("runtime endpoint", error))?;
+                let service = service
+                    .map(|service| {
+                        RuntimeEntrypointId::parse(&service).map_err(|error| {
+                            WireSnapshotError::invalid("runtime endpoint service", error)
+                        })
+                    })
+                    .transpose()?;
+                let Some(http) = http else {
+                    return Ok(match service {
+                        Some(service) => RuntimeEntrypoint::service_endpoint(id, service, endpoint),
+                        None => RuntimeEntrypoint::endpoint(id, endpoint),
+                    });
+                };
+                let protocol =
+                    ContainerEndpointProtocol::parse(&http.protocol).map_err(|error| {
+                        WireSnapshotError::invalid("container endpoint protocol", error)
+                    })?;
+                let http = ContainerHttpEndpoint::new(
+                    protocol,
+                    http.port,
+                    &http.path,
+                    http.health.as_deref(),
+                )
+                .map_err(|error| WireSnapshotError::invalid("container endpoint", error))?;
+                Ok(match service {
+                    Some(service) => RuntimeEntrypoint::container_endpoint_for_service(
+                        id, service, endpoint, http,
+                    ),
+                    None => RuntimeEntrypoint::container_endpoint(id, endpoint, http),
+                })
+            }
+            Self::NativeArtifact { id, path, abi } => {
+                let id = parse_entrypoint_id(&id)?;
+                let path = PackagePath::parse(&path)
+                    .map_err(|error| WireSnapshotError::invalid("native artifact path", error))?;
+                let artifact = match abi {
+                    Some(abi) => NativeArtifact::new(path, abi)
+                        .map_err(|error| WireSnapshotError::invalid("native artifact", error))?,
+                    None => NativeArtifact::from(path),
+                };
+                Ok(RuntimeEntrypoint::native_artifact(id, artifact))
+            }
         }
     }
 }
@@ -1143,6 +1643,62 @@ mod stream_presentation_tests {
                 .unwrap(),
             )
             .unwrap();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored: WireManifest = serde_json::from_slice(&json).unwrap();
+        assert_eq!(restored.into_domain().unwrap(), manifest);
+    }
+
+    #[test]
+    fn native_artifact_survives_manifest_wire_roundtrip() {
+        let mut runtime = RuntimeDescriptor::native();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::native_artifact(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                NativeArtifact::new(
+                    PackagePath::parse("runtime/app").unwrap(),
+                    "x86_64-unknown-linux-gnu",
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("com.rumahl.native").unwrap(),
+            PublisherId::parse("com.rumahl").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Native",
+            runtime,
+        )
+        .unwrap();
+        let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
+        let restored: WireManifest = serde_json::from_slice(&json).unwrap();
+        assert_eq!(restored.into_domain().unwrap(), manifest);
+    }
+
+    #[test]
+    fn container_http_endpoint_survives_manifest_wire_roundtrip() {
+        let mut runtime = RuntimeDescriptor::container();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_artifact(
+                RuntimeEntrypointId::parse("service").unwrap(),
+                PackagePath::parse("runtime/server.oci").unwrap(),
+            ))
+            .unwrap();
+        runtime
+            .add_entrypoint(RuntimeEntrypoint::container_endpoint(
+                RuntimeEntrypointId::parse("main").unwrap(),
+                RuntimeEndpointId::parse("web").unwrap(),
+                ContainerHttpEndpoint::http(8096, "/", Some("/health")).unwrap(),
+            ))
+            .unwrap();
+        let manifest = AppManifest::new(
+            AppId::parse("org.jellyfin.server").unwrap(),
+            PublisherId::parse("org.jellyfin").unwrap(),
+            AppVersion::new(1, 0, 0),
+            "Jellyfin",
+            runtime,
+        )
+        .unwrap();
+
         let json = serde_json::to_vec(&WireManifest::capture(&manifest)).unwrap();
         let restored: WireManifest = serde_json::from_slice(&json).unwrap();
         assert_eq!(restored.into_domain().unwrap(), manifest);

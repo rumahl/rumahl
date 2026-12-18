@@ -652,6 +652,7 @@ mod tests {
         )
         .unwrap();
         let app = router(GatewayState {
+            recovery_auth: None,
             host_files: None,
             weather_warnings: None,
             config: GatewayConfig::new("https://rumahl.dev", "/private/run/rumahl-ssr.sock")
@@ -661,6 +662,7 @@ mod tests {
                 session_id,
             })),
             events: Arc::new(InMemoryShellEvents::new(4)),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
             widgets: Arc::new(NoWidgets),
             streams: None,
             apps: None,
@@ -676,6 +678,7 @@ mod tests {
             audit: None,
             state_dir: None,
             platform_config: None,
+            device_setup: None,
             oidc: Some(Arc::new(protocol)),
         });
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD

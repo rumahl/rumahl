@@ -28,7 +28,7 @@ use rumahl_ui_contracts::{ExtensionContribution, ShellEvent, ShellSnapshot};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite;
-use url::Url;
+use url::{Host as UrlHost, Url};
 use zeroize::Zeroizing;
 
 use crate::backend::{ShellBackend, ShellBackendError, ShellIdentity};
@@ -36,19 +36,63 @@ use crate::events::{ShellEventMessage, ShellEventSource};
 use crate::oidc;
 use crate::ssr;
 use crate::streams::{
-    StreamAccess, StreamEndpoint, StreamProviderError, StreamWindowAction, frame_path,
+    StreamAccess, StreamEndpoint, StreamProviderError, StreamWindowAction, StreamWindowState,
+    frame_path,
 };
 
 const SESSION_COOKIE: &str = "__Host-rumahl_session";
+const SESSION_COOKIE_HTTP: &str = "rumahl_session";
 const MAX_COOKIE_BYTES: usize = 4096;
 const STREAM_COOKIE: &str = "__Secure-rumahl_stream";
+const STREAM_COOKIE_HTTP: &str = "rumahl_stream";
+
+/// The protocol the browser used to reach nginx. The gateway only listens on
+/// a local Unix socket; nginx overwrites this header for every request, so it
+/// cannot be spoofed by a browser. Direct test/router calls default to HTTPS.
+pub(crate) fn request_scheme(headers: &HeaderMap) -> &'static str {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .map(|value| if value == "http" { "http" } else { "https" })
+        .unwrap_or("https")
+}
+
+pub(crate) fn session_cookie_header(token: &str, lifetime: u64, headers: &HeaderMap) -> String {
+    if request_scheme(headers) == "http" {
+        format!(
+            "{SESSION_COOKIE_HTTP}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}"
+        )
+    } else {
+        format!(
+            "{SESSION_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={lifetime}"
+        )
+    }
+}
+
+pub(crate) fn clear_session_cookie_header(headers: &HeaderMap) -> String {
+    if request_scheme(headers) == "http" {
+        format!("{SESSION_COOKIE_HTTP}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+    } else {
+        format!("{SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+    }
+}
+
+pub(crate) fn stale_session_cookie_header(headers: &HeaderMap) -> String {
+    if request_scheme(headers) == "http" {
+        format!("{SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+    } else {
+        format!("{SESSION_COOKIE_HTTP}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+    }
+}
 /// Non-credential browser-profile namespace, mirrored into a cookie so the
 /// server can render the device-scoped workspace on the first paint.
 const DEVICE_COOKIE: &str = "rumahl_device";
 // The engine's own HTML sets its initialization flag and credential scrub in
 // inline scripts. Blocking them lets the client initialize twice: once from the
 // bundle and once from its core, and the duplicate socket supersedes itself.
-const STREAM_FRAME_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
+const STREAM_FRAME_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
 
 /// App routing owns this decision. The gateway verifies the resolved URL again
 /// before exposing it to a browser or including its origin in the SSR CSP.
@@ -56,6 +100,7 @@ pub trait WidgetFrameResolver: Send + Sync + 'static {
     fn resolve(&self, user_id: UserId, contribution_id: &str, entrypoint: &str) -> Option<String>;
 }
 
+#[derive(Clone)]
 pub struct GatewayConfig {
     /// Canonical origin used for generated URLs, CSP and OIDC redirects.
     pub public_origin: Url,
@@ -64,6 +109,11 @@ pub struct GatewayConfig {
     /// add further entries.
     pub allowed_origins: Vec<Url>,
     pub ssr_socket: PathBuf,
+    /// Live allowlist files maintained by rumahl-hosts.sh. They let the
+    /// gateway accept an address or setup hostname that appeared after the
+    /// platform service started (for example DHCP after a setup restart).
+    dynamic_hosts_file: Option<PathBuf>,
+    dynamic_ips_file: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -84,17 +134,74 @@ impl GatewayConfig {
             public_origin: origin.clone(),
             allowed_origins: vec![origin],
             ssr_socket,
+            dynamic_hosts_file: None,
+            dynamic_ips_file: None,
         })
     }
 
-    /// Accepts additional canonical https origins (configured hosts and device
-    /// addresses). Duplicates are ignored.
+    /// Watches the live host/address files published by rumahl-hosts.sh.
+    pub fn set_dynamic_host_sources(
+        &mut self,
+        hosts: impl Into<PathBuf>,
+        ips: impl Into<PathBuf>,
+    ) {
+        self.dynamic_hosts_file = Some(hosts.into());
+        self.dynamic_ips_file = Some(ips.into());
+    }
+
+    fn dynamic_authorities(&self) -> Vec<String> {
+        let mut authorities = Vec::new();
+        if let Some(path) = &self.dynamic_hosts_file
+            && let Ok(text) = std::fs::read_to_string(path)
+        {
+            for line in text.lines() {
+                let value = line.trim();
+                if !value.is_empty() {
+                    authorities.push(value.to_ascii_lowercase());
+                }
+            }
+        }
+        if let Some(path) = &self.dynamic_ips_file
+            && let Ok(text) = std::fs::read_to_string(path)
+        {
+            for line in text.lines() {
+                let Ok(ip) = line.trim().parse::<std::net::IpAddr>() else {
+                    continue;
+                };
+                let authority = match ip {
+                    std::net::IpAddr::V4(ip) => ip.to_string(),
+                    std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+                };
+                authorities.push(authority);
+            }
+        }
+        authorities
+    }
+
+    /// Matches a Host authority (optionally with a port) against the static
+    /// allowlist and the live hosts/address files.
+    pub fn accepts_authority(&self, authority: &str) -> bool {
+        let host = strip_authority_port(authority).to_ascii_lowercase();
+        if self.allowed_origins.iter().any(|origin| match origin.host() {
+            Some(UrlHost::Ipv6(ip)) => format!("[{ip}]").eq_ignore_ascii_case(&host),
+            Some(allowed_host) => allowed_host.to_string().eq_ignore_ascii_case(&host),
+            None => false,
+        }) {
+            return true;
+        }
+        self.dynamic_authorities()
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(&host))
+    }
+
+    /// Accepts additional canonical HTTP or HTTPS origins (configured hosts
+    /// and device addresses). Duplicates are ignored.
     pub fn add_allowed_origins(
         &mut self,
         origins: impl IntoIterator<Item = String>,
     ) -> Result<(), GatewayError> {
         for value in origins {
-            let origin = parse_origin(&value)?;
+            let origin = parse_any_origin(&value)?;
             if !self.allowed_origins.contains(&origin) {
                 self.allowed_origins.push(origin);
             }
@@ -105,15 +212,67 @@ impl GatewayConfig {
     /// True when the request carries exactly one Origin header and it is one of
     /// the accepted origins.
     pub fn accepts_origin(&self, headers: &HeaderMap) -> bool {
-        self.allowed_origins
+        if self
+            .allowed_origins
             .iter()
             .any(|origin| valid_origin(headers, origin))
+        {
+            return true;
+        }
+        if headers.get_all(ORIGIN).iter().count() != 1 {
+            return false;
+        }
+        let Some(raw) = headers.get(ORIGIN).and_then(|value| value.to_str().ok()) else {
+            return false;
+        };
+        let Ok(origin) = Url::parse(raw) else {
+            return false;
+        };
+        if origin.origin().ascii_serialization() != raw
+            || !matches!(origin.scheme(), "https" | "http")
+            || origin.port() != self.public_origin.port()
+            || origin.username() != ""
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return false;
+        }
+        let Some(host) = origin.host() else {
+            return false;
+        };
+        let authority = match host {
+            UrlHost::Ipv6(ip) => format!("[{ip}]"),
+            UrlHost::Ipv4(ip) => ip.to_string(),
+            UrlHost::Domain(domain) => domain.to_ascii_lowercase(),
+        };
+        self.accepts_authority(&authority)
+    }
+}
+
+fn strip_authority_port(authority: &str) -> &str {
+    if authority.starts_with('[')
+        && let Some(end) = authority.find(']')
+    {
+        return &authority[..=end];
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
+        _ => authority,
     }
 }
 
 fn parse_origin(value: &str) -> Result<Url, GatewayError> {
+    let origin = parse_any_origin(value)?;
+    if origin.scheme() != "https" {
+        return Err(GatewayError::InvalidOrigin);
+    }
+    Ok(origin)
+}
+
+fn parse_any_origin(value: &str) -> Result<Url, GatewayError> {
     let origin = Url::parse(value).map_err(|_| GatewayError::InvalidOrigin)?;
-    if origin.scheme() != "https"
+    if !matches!(origin.scheme(), "https" | "http")
         || origin.host_str().is_none()
         || origin.username() != ""
         || origin.password().is_some()
@@ -131,6 +290,9 @@ pub struct GatewayState {
     pub config: GatewayConfig,
     pub backend: Arc<dyn ShellBackend>,
     pub events: Arc<dyn ShellEventSource>,
+    /// Authoritative state for long-running app actions (install, update,
+    /// uninstall, start, stop), pushed over the shell event socket.
+    pub app_operations: Arc<crate::AppOperationManager>,
     pub widgets: Arc<dyn WidgetFrameResolver>,
     /// None keeps core Shell and recovery paths available without an engine.
     pub streams: Option<Arc<StreamAccess>>,
@@ -157,9 +319,14 @@ pub struct GatewayState {
     pub audit: Option<Arc<dyn rumahl_core::AuditLog>>,
     /// State directory for recovery settings/diagnostics; None disables them.
     pub state_dir: Option<std::path::PathBuf>,
+    /// Independent recovery password/session configuration. None keeps the
+    /// legacy signed-in-user session path used by embedded tests.
+    pub recovery_auth: Option<Arc<crate::RecoveryAuth>>,
     /// Startup-captured, display-safe platform configuration; None disables
     /// the extended config view.
     pub platform_config: Option<Arc<crate::PlatformConfig>>,
+    /// First-run setup service; None keeps existing sign-in behavior.
+    pub device_setup: Option<Arc<dyn crate::DeviceSetup>>,
 }
 
 /// Current wall-clock time as an audit timestamp.
@@ -204,8 +371,95 @@ fn skip_activity_audit(path: &str) -> bool {
                 || path.ends_with("/subapps")))
 }
 
+/// Bounds and sanitises an audit target to the storage limit (bytes, not
+/// characters) and strips control characters.
+fn bounded_audit_target(value: &str) -> String {
+    let mut result = String::new();
+    for character in value.chars() {
+        if character.is_control() {
+            continue;
+        }
+        if result.len() + character.len_utf8() > rumahl_core::MAX_TARGET_BYTES {
+            break;
+        }
+        result.push(character);
+    }
+    result
+}
+
+fn app_access_error_reason(error: &crate::AppAccessError) -> String {
+    let raw = match error {
+        crate::AppAccessError::Action { code, detail, .. } => match detail {
+            Some(detail) => format!("{code}: {detail}"),
+            None => code.clone(),
+        },
+        crate::AppAccessError::Denied => "permission-denied".to_owned(),
+        crate::AppAccessError::Unavailable => "app-service-unavailable".to_owned(),
+        crate::AppAccessError::ConsentRequired => "consent-required".to_owned(),
+        crate::AppAccessError::SystemComponentRequired {
+            capability,
+            component,
+            min_version,
+        } => match (component, min_version) {
+            (Some(component), Some(version)) => {
+                format!("{capability}: {component} >= {version}")
+            }
+            (Some(component), None) => format!("{capability}: {component}"),
+            _ => capability.clone(),
+        },
+    };
+    clean_audit_text(&raw, 180).unwrap_or_else(|| "unknown-error".to_owned())
+}
+
+fn app_failure_target(app_id: &str, error: &crate::AppAccessError) -> String {
+    bounded_audit_target(&format!("{app_id} · {}", app_access_error_reason(error)))
+}
+
+/// Extracts a short, non-secret failure detail from an API error response.
+fn api_error_summary(bytes: &[u8]) -> Option<String> {
+    if bytes
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b'<')
+    {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && let Some(object) = value.as_object()
+    {
+        let code = object.get("code").and_then(serde_json::Value::as_str);
+        let detail = object.get("detail").and_then(serde_json::Value::as_str);
+        let error = object.get("error").and_then(serde_json::Value::as_str);
+        let text = match (code, detail) {
+            (Some(code), Some(detail)) if !detail.is_empty() => format!("{code}: {detail}"),
+            (Some(code), _) => code.to_owned(),
+            (None, Some(detail)) if !detail.is_empty() => detail.to_owned(),
+            _ => error?.to_owned(),
+        };
+        if let Some(clean) = clean_audit_text(&text, 180) {
+            return Some(clean);
+        }
+    }
+    let text = String::from_utf8_lossy(bytes);
+    clean_audit_text(text.trim(), 180)
+}
+
+fn launch_app_id_from_path(path: &str) -> Option<String> {
+    let app_id = path
+        .strip_prefix("/api/v1/shell/apps/")?
+        .strip_suffix("/launch")?;
+    (!app_id.is_empty()
+        && app_id.len() <= 200
+        && app_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')))
+    .then(|| app_id.to_owned())
+}
+
 /// Records every state-changing API action in the central audit log, so the
 /// activity monitor sees everything the OS does and not only named events.
+/// Routine successful probe/renewal endpoints stay out of the log, but any
+/// failed or denied request is always recorded with its status and error code.
 /// Best-effort: auditing never changes the response.
 async fn audit_activity(
     State(state): State<Arc<GatewayState>>,
@@ -224,44 +478,103 @@ async fn audit_activity(
     } else {
         None
     };
-    let response = next.run(request).await;
-    if mutating && path.starts_with("/api/v1/") && !skip_activity_audit(&path) {
-        let actor = match token {
-            Some(token) => match authenticate(&state, &token).await {
-                Ok(identity) => rumahl_core::AuditActor::User(identity.user_id),
-                Err(_) => rumahl_core::AuditActor::System,
-            },
-            None => rumahl_core::AuditActor::System,
-        };
-        let outcome = if response.status().is_success() {
-            rumahl_core::AuditOutcome::Success
-        } else if matches!(
-            response.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ) {
-            rumahl_core::AuditOutcome::Denied
-        } else {
-            rumahl_core::AuditOutcome::Failure
-        };
-        record_audit(
-            &state,
-            actor,
-            rumahl_core::AuditAction::Activity,
-            outcome,
-            Some(&format!("{method} {path}")),
-        );
+    let mut response = next.run(request).await;
+    if mutating && path.starts_with("/api/v1/") {
+        let skipped = skip_activity_audit(&path);
+        let status = response.status();
+        let success = status.is_success();
+        if !skipped || !success {
+            let mut detail = None;
+            if !success {
+                let (parts, body) = response.into_parts();
+                let oversized = parts
+                    .headers
+                    .get(axum::http::header::CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .is_some_and(|length| length > 16 * 1024);
+                if oversized {
+                    response = Response::from_parts(parts, body);
+                } else {
+                    match axum::body::to_bytes(body, 16 * 1024).await {
+                        Ok(bytes) => {
+                            detail = api_error_summary(&bytes);
+                            response = Response::from_parts(parts, Body::from(bytes));
+                        }
+                        Err(_) => {
+                            response = Response::from_parts(parts, Body::empty());
+                        }
+                    }
+                }
+            }
+            let actor = match token {
+                Some(token) => match authenticate(&state, &token).await {
+                    Ok(identity) => rumahl_core::AuditActor::User(identity.user_id),
+                    Err(_) => rumahl_core::AuditActor::System,
+                },
+                None => rumahl_core::AuditActor::System,
+            };
+            let outcome = if success {
+                rumahl_core::AuditOutcome::Success
+            } else if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                rumahl_core::AuditOutcome::Denied
+            } else {
+                rumahl_core::AuditOutcome::Failure
+            };
+            if !success
+                && let Some(app_id) = launch_app_id_from_path(&path)
+            {
+                let reason = match detail.as_deref() {
+                    Some(detail) => format!("HTTP {}: {detail}", status.as_u16()),
+                    None => format!("HTTP {}", status.as_u16()),
+                };
+                let target = bounded_audit_target(&format!("{app_id} · {reason}"));
+                record_audit(
+                    &state,
+                    rumahl_core::AuditActor::App(app_id),
+                    rumahl_core::AuditAction::AppLaunchFailed,
+                    outcome,
+                    Some(target.as_str()),
+                );
+            } else {
+                let target = if success {
+                    format!("{method} {path}")
+                } else {
+                    let base = format!("{method} {path} · HTTP {}", status.as_u16());
+                    match detail.as_deref() {
+                        Some(detail) => bounded_audit_target(&format!("{base} · {detail}")),
+                        None => bounded_audit_target(&base),
+                    }
+                };
+                record_audit(
+                    &state,
+                    actor,
+                    rumahl_core::AuditAction::Activity,
+                    outcome,
+                    Some(target.as_str()),
+                );
+            }
+            if success {
+                state
+                    .events
+                    .publish_all(rumahl_ui_contracts::ShellEvent::state_changed());
+            }
+        }
     }
     response
 }
 
 pub fn router(state: GatewayState) -> Router {
     let state = Arc::new(state);
+    crate::system_updates::start(state.clone());
+    start_app_status_monitor(state.clone());
     Router::new()
         .route("/", get(shell))
         .fallback(shell_fallback)
         .route("/api/v1/shell/snapshot", get(snapshot))
         .route("/api/v1/device/addresses", get(device_addresses))
         .route("/api/v1/shell/apps", get(app_catalog))
+        .route("/api/v1/shell/apps/status", get(app_statuses))
         .route(
             "/api/v1/shell/apps/{id}/launch",
             post(app_launch).layer(axum::extract::DefaultBodyLimit::max(1024)),
@@ -272,12 +585,12 @@ pub fn router(state: GatewayState) -> Router {
                 .put(update_app_settings)
                 .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
-        .route(
-            "/api/v1/shell/apps/{id}/folders",
-            get(app_stream_folders).put(app_stream_folders_save),
-        )
         .route("/api/v1/shell/apps/{id}/data", get(app_data))
         .merge(crate::app_network::routes())
+        .merge(crate::app_icons::routes())
+        .merge(crate::app_logs::routes())
+        .merge(crate::activity_journal::routes())
+        .merge(crate::app_memory::routes())
         .route(
             "/api/v1/shell/apps/{id}",
             delete(app_uninstall).layer(axum::extract::DefaultBodyLimit::max(2048)),
@@ -289,12 +602,16 @@ pub fn router(state: GatewayState) -> Router {
         )
         .route(
             "/api/v1/shell/apps/import",
-            post(app_import).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+            post(app_import).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
+        .route("/api/v1/shell/apps/operations", get(app_operations_list))
+        .route("/api/v1/shell/apps/operations/{id}", get(app_operation_status))
         .route(
             "/api/v1/shell/capabilities/invoke",
             post(capabilities_invoke).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
+        .merge(crate::system_updates::routes())
+        .merge(crate::store_updates::routes())
         .route("/api/v1/shell/events", get(events))
         .route("/api/v1/shell/widgets/{id}/frame", get(widget_frame))
         .route(
@@ -302,7 +619,36 @@ pub fn router(state: GatewayState) -> Router {
             post(surface_frame).layer(axum::extract::DefaultBodyLimit::max(2048)),
         )
         .route("/api/v1/shell/streams", get(stream_list))
+        .route(
+            "/api/v1/shell/runtime-notifications",
+            get(runtime_notifications),
+        )
+        .route(
+            "/api/v1/shell/runtime-notifications/{id}",
+            post(remove_runtime_notification).layer(axum::extract::DefaultBodyLimit::max(256)),
+        )
+        .route("/api/v1/shell/apps/{id}/subapps", get(installed_subapps))
         .route("/api/v1/shell/streams/{id}/grant", post(stream_grant))
+        .route(
+            "/api/v1/shell/streams/{id}/file-picker",
+            get(stream_file_picker)
+                .post(stream_file_picker_reply)
+                .layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/api/v1/shell/streams/{id}/file-picker/share",
+            post(begin_stream_file_share).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/v1/shell/streams/{id}/drag",
+            post(stream_drag).layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/v1/shell/streams/{id}/subapps",
+            get(stream_subapps)
+                .post(launch_stream_subapp)
+                .layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
         .route("/api/v1/shell/streams/{id}/intents", get(stream_intents))
         .route(
             "/api/v1/shell/streams/{id}/window-events",
@@ -327,11 +673,28 @@ pub fn router(state: GatewayState) -> Router {
         )
         .route("/api/v1/shell/streams/{id}/api/status", get(stream_status))
         .route("/api/v1/shell/streams/{id}/api/turn", get(stream_turn))
+        .route("/api/v1/shell/processes", get(shell_processes))
+        .route(
+            "/api/v1/shell/processes/action",
+            post(shell_process_action).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/v1/shell/health", get(shell_health))
         .route("/api/v1/shell/streams/{id}/", get(stream_root))
         .route("/api/v1/shell/streams/{id}/{*tail}", get(stream_asset))
         .route("/recovery", get(recovery))
         .route("/recovery.js", get(recovery_script))
+        .route("/api/v1/recovery/terminal/session", get(crate::terminal::recovery_session))
+        .route(
+            "/api/v1/recovery/auth",
+            get(recovery_auth_status).post(recovery_auth_login),
+        )
+        .route("/api/v1/recovery/lock", post(recovery_lock))
         .route("/api/v1/recovery/status", get(recovery_status))
+        .route("/api/v1/recovery/apps", get(recovery_apps))
+        .route(
+            "/api/v1/recovery/apps/{id}/runtime",
+            get(recovery_app_runtime).post(recovery_app_runtime_action),
+        )
         .route("/api/v1/recovery/audit", get(recovery_audit))
         .route("/api/v1/recovery/components", get(recovery_components))
         .route("/api/v1/recovery/sensors", get(recovery_sensors))
@@ -368,6 +731,7 @@ pub fn router(state: GatewayState) -> Router {
         .merge(crate::preferences::routes())
         .merge(crate::profile::routes())
         .merge(crate::os_mode::routes())
+        .merge(crate::terminal::routes())
         .merge(crate::theme_policy::routes())
         .merge(crate::store::routes())
         .merge(crate::host_files::routes())
@@ -376,13 +740,20 @@ pub fn router(state: GatewayState) -> Router {
         .merge(crate::files::routes())
         .merge(crate::app_grants::routes())
         .merge(crate::platform_config::routes())
+        .merge(crate::system_info::routes())
+        .merge(crate::network_settings::routes())
         .merge(crate::app_runtime::routes())
         .merge(crate::browser_auth::routes())
+        .merge(crate::setup::routes())
         .merge(crate::admin::routes())
         .merge(crate::offline::routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             audit_activity,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::browser_auth::track_session_client,
         ))
         .with_state(state)
 }
@@ -429,6 +800,141 @@ pub async fn serve_router(
     axum::serve(listener, app).await.map_err(GatewayError::Io)
 }
 
+fn recovery_status_signature(apps: &Arc<crate::AppAccess>) -> Vec<(String, String, String)> {
+    let Ok(catalog) = apps.scoped_catalog(crate::AppAccessScope::Recovery) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::with_capacity(catalog.len());
+    for app in catalog.into_iter().take(256) {
+        let installation = app.installation_id.to_string();
+        let state = if app.runtime == "web" {
+            if app.launchable { "ready".to_owned() } else { "stopped".to_owned() }
+        } else {
+            match apps.scoped_runtime(
+                crate::AppAccessScope::Recovery,
+                &app.id,
+                &installation,
+                crate::RuntimeAction::Status,
+            ) {
+                Ok(value) => value.as_str().to_owned(),
+                Err(_) => "unknown".to_owned(),
+            }
+        };
+        rows.push((app.id, installation, state));
+    }
+    rows
+}
+
+/// Watches real OS runtime state for every installed app and publishes a
+/// lightweight signal only when a state changes. Clients fetch the current
+/// list on connect and after each signal instead of guessing from local UI.
+fn start_app_status_monitor(state: Arc<GatewayState>) {
+    let Some(apps) = state.apps.clone() else {
+        return;
+    };
+    let events = state.events.clone();
+    let state_dir = state.state_dir.clone();
+    tokio::spawn(async move {
+        let mut previous: Option<Vec<(String, String, String)>> = None;
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let apps_for_check = apps.clone();
+            let state_dir_for_check = state_dir.clone();
+            let Ok((rows, grown)) = tokio::task::spawn_blocking(move || {
+                let rows = recovery_status_signature(&apps_for_check);
+                let grown = state_dir_for_check
+                    .as_deref()
+                    .map(|dir| apps_for_check.auto_grow_app_memory_limits(dir))
+                    .unwrap_or_default();
+                (rows, grown)
+            })
+            .await
+            else {
+                continue;
+            };
+            if rows.is_empty() {
+                continue;
+            }
+            let changed = previous.as_ref().is_some_and(|last| last != &rows) || !grown.is_empty();
+            if changed {
+                events.publish_all(rumahl_ui_contracts::ShellEvent::app_status_changed());
+            }
+            previous = Some(rows);
+        }
+    });
+}
+
+async fn app_statuses(
+    State(state): State<Arc<GatewayState>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(error) => return backend_error(error),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let include_usage = query.get("usage").is_some_and(|value| value == "true");
+    if query.len() > usize::from(include_usage) {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let catalog = apps.catalog(identity)?;
+        let mut rows = Vec::with_capacity(catalog.len());
+        for app in catalog.into_iter().take(256) {
+            let installation = app.installation_id.to_string();
+            if app.runtime == "web" {
+                rows.push(serde_json::json!({
+                    "id": app.id,
+                    "installationId": installation,
+                    "runtime": app.runtime,
+                    "state": if app.launchable { "ready" } else { "stopped" },
+                }));
+                continue;
+            }
+            match apps.runtime_monitor(identity, &app.id, &installation, include_usage) {
+                Ok((runtime, usage)) => rows.push(serde_json::json!({
+                    "id": app.id,
+                    "installationId": installation,
+                    "runtime": app.runtime,
+                    "state": runtime.as_str(),
+                    "usage": usage.map(|usage| serde_json::json!({
+                        "cpuPercent": usage.cpu_percent,
+                        "memoryBytes": usage.memory_bytes,
+                    })),
+                })),
+                Err(_) => rows.push(serde_json::json!({
+                    "id": app.id,
+                    "installationId": installation,
+                    "runtime": app.runtime,
+                    "state": "unknown",
+                })),
+            }
+        }
+        Ok::<_, crate::AppAccessError>(rows)
+    })
+    .await;
+    match result {
+        Ok(Ok(apps)) => {
+            let mut response = axum::Json(serde_json::json!({
+                "statusVersion": 1,
+                "apps": apps,
+            }))
+            .into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => crate::app_error(error),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 async fn app_catalog(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
     let identity = match credential(&headers) {
         Ok(token) => match authenticate(&state, &token).await {
@@ -444,7 +950,7 @@ async fn app_catalog(State(state): State<Arc<GatewayState>>, headers: HeaderMap)
         Ok(Ok(apps)) => {
             let apps: Vec<_> = apps.into_iter().map(|app| serde_json::json!({
                 "id": app.id, "installationId": app.installation_id.to_string(), "title": app.title,
-                "version": app.version, "launchable": app.launchable, "capabilities": app.capabilities,
+                "version": app.version, "launchable": app.launchable, "background": app.background, "capabilities": app.capabilities,
                 "systemCapabilities": app.system_capabilities,
                 "runtime": app.runtime, "lifecycle": app.lifecycle, "connectors": app.connectors,
                 "system": app.system,
@@ -488,7 +994,7 @@ async fn app_launch(
     };
     if object
         .keys()
-        .any(|key| key != "installationId" && key != "lease")
+        .any(|key| key != "installationId" && key != "lease" && key != "subapp")
     {
         return error(StatusCode::BAD_REQUEST);
     }
@@ -512,6 +1018,15 @@ async fn app_launch(
         }
         _ => return error(StatusCode::BAD_REQUEST),
     };
+    let subapp = match value.get("subapp") {
+        None => None,
+        Some(serde_json::Value::String(id))
+            if lease.is_none() && crate::stream_files::subapp_id_ok(id) =>
+        {
+            Some(id.clone())
+        }
+        _ => return error(StatusCode::BAD_REQUEST),
+    };
     if crate::recovery_settings::load(state.state_dir.as_deref()).safe_mode {
         let mut response =
             axum::Json(serde_json::json!({"launchError": "safe-mode"})).into_response();
@@ -527,8 +1042,18 @@ async fn app_launch(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
+    let scheme = request_scheme(&headers);
     match tokio::task::spawn_blocking(move || {
-        apps.launch(identity, &id, &installation, lease.as_deref(), &shell_host)
+        apps.launch_with_folders_for_scheme(
+            identity,
+            &id,
+            &installation,
+            lease.as_deref(),
+            None,
+            subapp.as_deref(),
+            &shell_host,
+            scheme,
+        )
     })
     .await
     {
@@ -548,6 +1073,7 @@ async fn app_launch(
                     title,
                     guest_chrome,
                     window_bridge,
+                    subapp_started,
                 } => serde_json::json!({
                     "launchVersion": 1,
                     "presentation": "stream",
@@ -557,6 +1083,7 @@ async fn app_launch(
                     "title": title,
                     "guestChrome": guest_chrome,
                     "windowBridge": window_bridge,
+                    "subappStarted": subapp_started,
                     "renewAfterSeconds": 30,
                 }),
             };
@@ -575,7 +1102,7 @@ async fn surface_frame(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     if headers.get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") {
@@ -627,8 +1154,11 @@ async fn surface_frame(
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    match tokio::task::spawn_blocking(move || apps.surface(identity, &app, &id, lease.as_deref()))
-        .await
+    let scheme = request_scheme(&headers);
+    match tokio::task::spawn_blocking(move || {
+        apps.surface_for_scheme(identity, &app, &id, lease.as_deref(), scheme)
+    })
+    .await
     {
         Ok(Ok(launch)) => {
             if crate::recovery_settings::is_disabled(&recovery, &launch.app.id) {
@@ -699,6 +1229,8 @@ fn settings_response(settings: crate::AppSettingsInfo) -> Response {
                 "type": setting.kind,
                 "required": setting.required,
                 "options": options,
+                "environment": setting.environment,
+                "default": setting.default,
             })
         })
         .collect();
@@ -725,7 +1257,7 @@ async fn update_app_settings(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     let identity = match credential(&headers) {
@@ -793,122 +1325,6 @@ async fn update_app_settings(
         Ok(Err(error)) => crate::app_error(error),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
-}
-
-async fn app_stream_folders(
-    State(state): State<Arc<GatewayState>>,
-    UrlPath(id): UrlPath<String>,
-    Query(query): Query<BTreeMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let identity = match credential(&headers) {
-        Ok(token) => match authenticate(&state, &token).await {
-            Ok(identity) => identity,
-            Err(cause) => return backend_error(cause),
-        },
-        Err(_) => return error(StatusCode::UNAUTHORIZED),
-    };
-    let Some(installation) = query.get("installationId").cloned() else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Some(apps) = state.apps.clone() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let Some(state_dir) = state.state_dir.clone() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let user = identity.user_id.to_string();
-    let stream = tokio::task::spawn_blocking({
-        let apps = apps.clone();
-        let id = id.clone();
-        let installation = installation.clone();
-        move || apps.stream_app(identity, &id, &installation)
-    })
-    .await;
-    match stream {
-        Ok(Ok(true)) if crate::stream_folders::supports_downloads(&id) => {}
-        Ok(Ok(_)) => return error(StatusCode::NOT_FOUND),
-        Ok(Err(cause)) => return crate::app_error(cause),
-        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
-    }
-    let downloads = crate::stream_folders::load(&state_dir, &user, &installation)
-        .unwrap_or_else(|| crate::stream_folders::DEFAULT_DOWNLOADS.to_owned());
-    let mut response = axum::Json(serde_json::json!({
-        "foldersVersion": 1,
-        "downloads": downloads,
-    }))
-    .into_response();
-    secure_headers(&mut response);
-    response
-}
-
-async fn app_stream_folders_save(
-    State(state): State<Arc<GatewayState>>,
-    UrlPath(id): UrlPath<String>,
-    Query(query): Query<BTreeMap<String, String>>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    let identity = match credential(&headers) {
-        Ok(token) => match authenticate(&state, &token).await {
-            Ok(identity) => identity,
-            Err(cause) => return backend_error(cause),
-        },
-        Err(_) => return error(StatusCode::UNAUTHORIZED),
-    };
-    let Some(installation) = query.get("installationId").cloned() else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Some(object) = value.as_object() else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    if object.len() != 1 {
-        return error(StatusCode::BAD_REQUEST);
-    }
-    let Some(downloads) = value.get("downloads").and_then(|value| value.as_str()) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Some(apps) = state.apps.clone() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let Some(state_dir) = state.state_dir.clone() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let stream = tokio::task::spawn_blocking({
-        let apps = apps.clone();
-        let id = id.clone();
-        let installation = installation.clone();
-        move || apps.stream_app(identity, &id, &installation)
-    })
-    .await;
-    match stream {
-        Ok(Ok(true)) if crate::stream_folders::supports_downloads(&id) => {}
-        Ok(Ok(_)) => return error(StatusCode::NOT_FOUND),
-        Ok(Err(cause)) => return crate::app_error(cause),
-        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
-    }
-    if crate::stream_folders::save(
-        &state_dir,
-        &identity.user_id.to_string(),
-        &installation,
-        downloads,
-    )
-    .is_err()
-    {
-        return error(StatusCode::SERVICE_UNAVAILABLE);
-    }
-    // Restart the running session so the new folder applies immediately.
-    let _ = tokio::task::spawn_blocking({
-        let installation = installation.clone();
-        move || apps.stop_stream(identity, &installation)
-    })
-    .await;
-    let mut response = axum::Json(serde_json::json!({"downloads": downloads})).into_response();
-    secure_headers(&mut response);
-    response
 }
 
 /// Read-only access to an app's private data directory. Only the app owner may
@@ -1031,7 +1447,7 @@ async fn app_dependents(
 
 /// Whether the user holds an administrator role. Policies that reserve an
 /// action for administrators check this beside the policy.
-async fn administrator(state: &Arc<GatewayState>, user: rumahl_core::UserId) -> bool {
+pub(super) async fn administrator(state: &Arc<GatewayState>, user: rumahl_core::UserId) -> bool {
     let Some(admin) = state.admin.clone() else {
         return false;
     };
@@ -1047,7 +1463,7 @@ async fn app_uninstall(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !valid_origin(&headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
     if headers.get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") {
@@ -1097,52 +1513,79 @@ async fn app_uninstall(
         return error(StatusCode::FORBIDDEN);
     }
     let user = identity.user_id;
+    let title = apps
+        .catalog(identity)
+        .ok()
+        .and_then(|catalog| {
+            catalog
+                .into_iter()
+                .find(|app| app.id == id && app.installation_id.to_string() == installation)
+                .map(|app| app.title)
+        });
+    let state_for_task = state.clone();
     let audit_id = id.clone();
-    match tokio::task::spawn_blocking(move || {
-        if cascade {
-            apps.uninstall_cascade(identity, &id, &installation)
-        } else {
-            apps.uninstall(identity, &id, &installation)
-        }
-    })
-    .await
-    {
-        Ok(Ok(())) => {
+    let operation = state.app_operations.start(
+        user,
+        Some(id.clone()),
+        title,
+        crate::AppOperationKind::Uninstall,
+        move |reporter| {
+            reporter.stage(crate::AppOperationStage::Removing);
+            let result = if cascade {
+                apps.uninstall_cascade(identity, &id, &installation)
+            } else {
+                apps.uninstall(identity, &id, &installation)
+            };
+            match result {
+                Ok(()) => {
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        rumahl_core::AuditAction::AppUninstalled,
+                        rumahl_core::AuditOutcome::Success,
+                        Some(audit_id.as_str()),
+                    );
+                    if let Some(warnings) = state_for_task.weather_warnings.clone() {
+                        let source = audit_id.clone();
+                        let now = i64::try_from(now_seconds())
+                            .unwrap_or(i64::MAX / 1_000)
+                            .saturating_mul(1_000);
+                        let _ = warnings.forget_source(&source, now);
+                        state_for_task
+                            .events
+                            .publish_all(rumahl_ui_contracts::ShellEvent::warnings_changed());
+                    }
+                    Ok(None)
+                }
+                Err(error) => {
+                    let target = app_failure_target(&audit_id, &error);
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        rumahl_core::AuditAction::AppUninstalled,
+                        rumahl_core::AuditOutcome::Failure,
+                        Some(target.as_str()),
+                    );
+                    Err(error)
+                }
+            }
+        },
+    );
+    match operation {
+        Ok(snapshot) => {
             record_audit(
                 &state,
                 rumahl_core::AuditActor::User(user),
-                rumahl_core::AuditAction::AppUninstalled,
+                rumahl_core::AuditAction::AppOperationStarted,
                 rumahl_core::AuditOutcome::Success,
-                Some(audit_id.as_str()),
+                snapshot.app_id.as_deref().or(Some("app")),
             );
-            // Warnings belong to the app that published them. Uninstalling the
-            // app must not leave that source alive in the OS warning surface.
-            if let Some(warnings) = state.weather_warnings.clone() {
-                let source = audit_id.clone();
-                let now = i64::try_from(now_seconds())
-                    .unwrap_or(i64::MAX / 1_000)
-                    .saturating_mul(1_000);
-                let _ =
-                    tokio::task::spawn_blocking(move || warnings.forget_source(&source, now)).await;
-                state
-                    .events
-                    .publish_all(rumahl_ui_contracts::ShellEvent::warnings_changed());
-            }
-            let mut response = StatusCode::NO_CONTENT.into_response();
+            let mut response = axum::Json(snapshot.to_json()).into_response();
+            *response.status_mut() = StatusCode::ACCEPTED;
             secure_headers(&mut response);
             response
         }
-        Ok(Err(error)) => {
-            record_audit(
-                &state,
-                rumahl_core::AuditActor::User(user),
-                rumahl_core::AuditAction::AppUninstalled,
-                rumahl_core::AuditOutcome::Failure,
-                Some(audit_id.as_str()),
-            );
-            crate::app_error(error)
-        }
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Err(error) => crate::app_error(error),
     }
 }
 
@@ -1159,7 +1602,8 @@ async fn app_runtime_status(
         },
         Err(_) => return error(StatusCode::UNAUTHORIZED),
     };
-    if query.len() != 1 {
+    let include_usage = query.get("usage").is_some_and(|value| value == "true");
+    if query.len() != if include_usage { 2 } else { 1 } {
         return error(StatusCode::BAD_REQUEST);
     }
     let Some(installation) = query.get("installationId").cloned() else {
@@ -1171,21 +1615,20 @@ async fn app_runtime_status(
     let app_id = id.clone();
     let installation_id = installation.clone();
     match tokio::task::spawn_blocking(move || {
-        apps.runtime(
-            identity,
-            &app_id,
-            &installation_id,
-            crate::RuntimeAction::Status,
-        )
+        apps.runtime_monitor(identity, &app_id, &installation_id, include_usage)
     })
     .await
     {
-        Ok(Ok(runtime)) => {
+        Ok(Ok((runtime, usage))) => {
             let mut response = axum::Json(serde_json::json!({
                 "runtimeVersion": 1,
                 "id": id,
                 "installationId": installation,
                 "state": runtime.as_str(),
+                "usage": usage.map(|usage| serde_json::json!({
+                    "cpuPercent": usage.cpu_percent,
+                    "memoryBytes": usage.memory_bytes,
+                })),
             }))
             .into_response();
             secure_headers(&mut response);
@@ -1250,50 +1693,103 @@ async fn app_runtime_action(
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
+    let title = apps
+        .catalog(identity)
+        .ok()
+        .and_then(|catalog| {
+            catalog
+                .into_iter()
+                .find(|app| app.id == id && app.installation_id.to_string() == installation)
+                .map(|app| app.title)
+        });
+    let state_for_task = state.clone();
     let app_id = id.clone();
     let installation_id = installation.clone();
-    match tokio::task::spawn_blocking(move || {
-        apps.runtime(identity, &app_id, &installation_id, action)
-    })
-    .await
-    {
-        Ok(Ok(runtime)) => {
+    let audit_id = id.clone();
+    let operation = state.app_operations.start(
+        user,
+        Some(id.clone()),
+        title,
+        if starting {
+            crate::AppOperationKind::Start
+        } else {
+            crate::AppOperationKind::Stop
+        },
+        move |reporter| {
+            if starting {
+                reporter.update(
+                    crate::AppProgressUpdate::new(crate::AppOperationStage::Starting, 5)
+                        .with_detail("Starting app"),
+                );
+            } else {
+                reporter.update(
+                    crate::AppProgressUpdate::new(crate::AppOperationStage::Stopping, 10)
+                        .with_detail("Stopping app"),
+                );
+            }
+            let progress: crate::AppProgressReporter = {
+                let reporter = reporter.clone();
+                Arc::new(move |update| reporter.update(update))
+            };
+            let result = if starting {
+                apps.runtime_with_progress(identity, &app_id, &installation_id, action, progress)
+            } else {
+                apps.runtime(identity, &app_id, &installation_id, action)
+            };
+            match result {
+                Ok(runtime) => {
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        if starting {
+                            rumahl_core::AuditAction::AppRuntimeStarted
+                        } else {
+                            rumahl_core::AuditAction::AppRuntimeStopped
+                        },
+                        rumahl_core::AuditOutcome::Success,
+                        Some(audit_id.as_str()),
+                    );
+                    Ok(Some(serde_json::json!({
+                        "runtimeVersion": 1,
+                        "id": app_id,
+                        "installationId": installation_id,
+                        "state": runtime.as_str(),
+                    })))
+                }
+                Err(error) => {
+                    let target = app_failure_target(&audit_id, &error);
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        if starting {
+                            rumahl_core::AuditAction::AppRuntimeStarted
+                        } else {
+                            rumahl_core::AuditAction::AppRuntimeStopped
+                        },
+                        rumahl_core::AuditOutcome::Failure,
+                        Some(target.as_str()),
+                    );
+                    Err(error)
+                }
+            }
+        },
+    );
+    match operation {
+        Ok(snapshot) => {
             record_audit(
                 &state,
                 rumahl_core::AuditActor::User(user),
-                if starting {
-                    rumahl_core::AuditAction::AppRuntimeStarted
-                } else {
-                    rumahl_core::AuditAction::AppRuntimeStopped
-                },
+                rumahl_core::AuditAction::AppOperationStarted,
                 rumahl_core::AuditOutcome::Success,
-                Some(id.as_str()),
+                snapshot.app_id.as_deref().or(Some("app")),
             );
-            let mut response = axum::Json(serde_json::json!({
-                "runtimeVersion": 1,
-                "id": id,
-                "installationId": installation,
-                "state": runtime.as_str(),
-            }))
-            .into_response();
+            state.events.publish_all(rumahl_ui_contracts::ShellEvent::state_changed());
+            let mut response = axum::Json(snapshot.to_json()).into_response();
+            *response.status_mut() = StatusCode::ACCEPTED;
             secure_headers(&mut response);
             response
         }
-        Ok(Err(error)) => {
-            record_audit(
-                &state,
-                rumahl_core::AuditActor::User(user),
-                if starting {
-                    rumahl_core::AuditAction::AppRuntimeStarted
-                } else {
-                    rumahl_core::AuditAction::AppRuntimeStopped
-                },
-                rumahl_core::AuditOutcome::Failure,
-                Some(id.as_str()),
-            );
-            crate::app_error(error)
-        }
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Err(error) => crate::app_error(error),
     }
 }
 
@@ -1423,6 +1919,23 @@ async fn capabilities_invoke(
     }
 }
 
+/// Fast structural check of a base64 upload field: padded standard alphabet
+/// with no embedded whitespace or invalid characters. Decoding happens later
+/// on the operation thread.
+fn valid_base64_content(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return false;
+    }
+    let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
+    if padding > 2 {
+        return false;
+    }
+    bytes[..bytes.len() - padding]
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+}
+
 async fn app_import(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
@@ -1441,29 +1954,65 @@ async fn app_import(
         },
         Err(_) => return error(StatusCode::UNAUTHORIZED),
     };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    let Some(object) = value.as_object() else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    if object.keys().any(|key| {
-        key != "importVersion" && key != "files" && key != "device" && key != "installOrigin"
-    }) {
-        return error(StatusCode::BAD_REQUEST);
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct ImportRequest {
+        import_version: serde_json::Value,
+        files: Vec<ImportFile>,
+        device: serde_json::Value,
+        #[serde(default)]
+        operation: Option<Option<serde_json::Value>>,
+        #[serde(default)]
+        install_origin: Option<Option<serde_json::Value>>,
+        #[serde(default)]
+        allow_unsigned: Option<Option<serde_json::Value>>,
     }
-    let (store_install, system_install) = match value.get("installOrigin") {
-        None => (false, false),
-        Some(origin) if origin.as_str() == Some("store") => (true, false),
-        Some(origin) if origin.as_str() == Some("system-store") => (true, true),
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ImportFile {
+        path: String,
+        content: String,
+    }
+    let request = match tokio::task::spawn_blocking(move || {
+        serde_json::from_slice::<ImportRequest>(&body)
+    })
+    .await
+    {
+        Ok(Ok(request)) => request,
+        _ => return error(StatusCode::BAD_REQUEST),
+    };
+    let operation = match request.operation {
+        None => crate::AppOperationKind::Install,
+        Some(Some(value)) if value.as_str() == Some("install") => crate::AppOperationKind::Install,
+        Some(Some(value)) if value.as_str() == Some("update") => crate::AppOperationKind::Update,
         Some(_) => return error(StatusCode::BAD_REQUEST),
     };
-    if value.get("importVersion").and_then(|v| v.as_i64()) != Some(1) {
+    let (store_install, system_install, custom_install) = match request.install_origin {
+        None => (false, false, false),
+        Some(Some(origin)) if origin.as_str() == Some("store") => (true, false, false),
+        Some(Some(origin)) if origin.as_str() == Some("system-store") => (true, true, false),
+        // A ZIP uploaded in Store -> Installed Apps. It is not from a marketplace
+        // and requires an explicit warning/consent flag.
+        Some(Some(origin)) if origin.as_str() == Some("custom") => (false, false, true),
+        Some(_) => return error(StatusCode::BAD_REQUEST),
+    };
+    let allow_unsigned = match request.allow_unsigned {
+        None => false,
+        Some(Some(flag)) => match flag.as_bool() {
+            Some(flag) => flag,
+            None => return error(StatusCode::BAD_REQUEST),
+        },
+        Some(None) => return error(StatusCode::BAD_REQUEST),
+    };
+    if (custom_install && !allow_unsigned) || (!custom_install && allow_unsigned) {
         return error(StatusCode::BAD_REQUEST);
     }
-    let Some(device) = value
-        .get("device")
-        .and_then(|v| v.as_str())
+    if request.import_version.as_i64() != Some(1) {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(device) = request
+        .device
+        .as_str()
         .and_then(BrowserProfileId::parse)
     else {
         return error(StatusCode::BAD_REQUEST);
@@ -1479,7 +2028,9 @@ async fn app_import(
         Ok(Ok(settings)) => settings.effective_mode(),
         Ok(Err(_)) | Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
     };
-    if !(mode.policy().can_install_apps() || store_install && mode.policy().is_guided()) {
+    if !(mode.policy().can_install_apps()
+        || (store_install || custom_install) && mode.policy().is_guided())
+    {
         return error(StatusCode::FORBIDDEN);
     }
     // A policy can reserve installs for administrators.
@@ -1491,53 +2042,60 @@ async fn app_import(
     {
         return error(StatusCode::FORBIDDEN);
     }
-    let Some(files) = value.get("files").and_then(|v| v.as_array()) else {
-        return error(StatusCode::BAD_REQUEST);
-    };
-    if files.is_empty() || files.len() > 2048 {
+    if request.files.is_empty() || request.files.len() > 2048 {
         return error(StatusCode::BAD_REQUEST);
     }
-    let mut upload = Vec::with_capacity(files.len());
-    for file in files {
-        let Some(entry) = file.as_object() else {
-            return error(StatusCode::BAD_REQUEST);
-        };
-        if entry.keys().any(|key| key != "path" && key != "content") {
-            return error(StatusCode::BAD_REQUEST);
-        }
-        let Some(path) = entry.get("path").and_then(|v| v.as_str()) else {
-            return error(StatusCode::BAD_REQUEST);
-        };
-        if path.is_empty()
-            || path.len() > 1024
-            || path
+    let mut upload = Vec::with_capacity(request.files.len());
+    for file in request.files {
+        if file.path.is_empty()
+            || file.path.len() > 1024
+            || file
+                .path
                 .split('/')
                 .any(|segment| segment.is_empty() || segment == "." || segment == "..")
         {
             return error(StatusCode::BAD_REQUEST);
         }
-        let Some(content) = entry.get("content").and_then(|v| v.as_str()) else {
+        if !valid_base64_content(&file.content) {
             return error(StatusCode::BAD_REQUEST);
-        };
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(content) else {
-            return error(StatusCode::BAD_REQUEST);
-        };
-        upload.push(crate::PackageUploadFile {
-            path: path.to_owned(),
-            bytes,
+        }
+        upload.push(crate::PackageEncodedFile {
+            path: file.path,
+            content: file.content,
         });
     }
-    let system_declared = upload
+    // Only package.json is decoded here to derive the operation hints and the
+    // privileged-install check. The remaining payload is decoded and written
+    // on the background operation thread so the HTTP call returns promptly.
+    let package_manifest = upload
         .iter()
         .find(|file| file.path == "package.json")
-        .and_then(|file| serde_json::from_slice::<serde_json::Value>(&file.bytes).ok())
-        .and_then(|value| {
-            value
-                .get("app")
-                .and_then(|app| app.get("system"))
-                .and_then(|system| system.as_str())
-                .map(str::to_owned)
-        });
+        .and_then(|file| {
+            base64::engine::general_purpose::STANDARD
+                .decode(file.content.as_bytes())
+                .ok()
+        })
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let system_declared = package_manifest.as_ref().and_then(|value| {
+        value
+            .get("app")
+            .and_then(|app| app.get("system"))
+            .and_then(|system| system.as_str())
+            .map(str::to_owned)
+    });
+    // Official Store service providers carry a signed `app.service` block but
+    // no privileged `app.system` kind. They install through the normal trust
+    // store as always-on app services, not as OS system packages.
+    let service_provider = package_manifest
+        .as_ref()
+        .and_then(|value| value.get("app"))
+        .and_then(|app| app.get("service"))
+        .is_some_and(serde_json::Value::is_object);
+    if custom_install && system_declared.is_some() {
+        // Custom ZIPs are ordinary user apps; privileged system packages stay
+        // on the signed system-store path.
+        return error(StatusCode::FORBIDDEN);
+    }
     match (system_declared.as_deref(), system_install) {
         (Some("app" | "service"), true) => {
             let Some(admin) = state.admin.clone() else {
@@ -1554,39 +2112,141 @@ async fn app_import(
         }
         (Some(_), false) => return error(StatusCode::FORBIDDEN),
         (Some(_), true) => return error(StatusCode::BAD_REQUEST),
+        (None, true) if service_provider => {}
         (None, true) => return error(StatusCode::BAD_REQUEST),
         (None, false) => {}
     }
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    match tokio::task::spawn_blocking(move || apps.import_package(identity, upload)).await {
-        Ok(Ok(app)) => {
-            let mut response = axum::Json(serde_json::json!({
-                "importVersion": 1,
-                "id": app.id,
-                "installationId": app.installation_id.to_string(),
-                "title": app.title,
-                "version": app.version,
-            }))
-            .into_response();
+    let app_id_hint = package_manifest
+        .as_ref()
+        .and_then(|value| value.get("app"))
+        .and_then(|app| app.get("appId"))
+        .and_then(|value| value.as_str())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 255
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
+        .map(str::to_owned);
+    let title_hint = package_manifest
+        .as_ref()
+        .and_then(|value| value.get("app"))
+        .and_then(|app| app.get("displayName"))
+        .and_then(|value| value.as_str())
+        .map(|value| value.chars().take(160).collect::<String>());
+    let user = identity.user_id;
+    let audit_target = app_id_hint.clone();
+    let state_for_task = state.clone();
+    let operation = state
+        .app_operations
+        .start(user, app_id_hint, title_hint, operation, move |reporter| {
+            let progress: crate::AppProgressReporter =
+                Arc::new(move |update| reporter.update(update));
+            match apps.import_package_encoded_with_progress(
+                identity,
+                upload,
+                allow_unsigned,
+                Some(progress),
+            ) {
+                Ok(app) => {
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        rumahl_core::AuditAction::AppInstalled,
+                        rumahl_core::AuditOutcome::Success,
+                        Some(app.id.as_str()),
+                    );
+                    Ok(Some(crate::imported_result(&app)))
+                }
+                Err(error) => {
+                    let target = app_failure_target(
+                        audit_target.as_deref().unwrap_or("app"),
+                        &error,
+                    );
+                    record_audit(
+                        &state_for_task,
+                        rumahl_core::AuditActor::User(user),
+                        rumahl_core::AuditAction::AppInstalled,
+                        rumahl_core::AuditOutcome::Failure,
+                        Some(target.as_str()),
+                    );
+                    Err(error)
+                }
+            }
+        });
+    match operation {
+        Ok(snapshot) => {
+            record_audit(
+                &state,
+                rumahl_core::AuditActor::User(user),
+                rumahl_core::AuditAction::AppOperationStarted,
+                rumahl_core::AuditOutcome::Success,
+                snapshot.app_id.as_deref().or(Some("app")),
+            );
+            let mut response = axum::Json(snapshot.to_json()).into_response();
+            *response.status_mut() = StatusCode::ACCEPTED;
             secure_headers(&mut response);
             response
         }
-        // A denial is a policy decision (exposure mode, install policy,
-        // publisher allowlist), not a missing app.
-        Ok(Err(crate::AppAccessError::Denied)) => {
-            let mut response = axum::Json(serde_json::json!({
-                "error": "denied"
-            }))
-            .into_response();
-            *response.status_mut() = StatusCode::FORBIDDEN;
-            secure_headers(&mut response);
-            response
-        }
-        Ok(Err(error)) => crate::app_error(error),
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+        Err(error) => crate::app_error(error),
     }
+}
+
+async fn app_operations_list(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(error) => return backend_error(error),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    let operations: Vec<_> = state
+        .app_operations
+        .list(identity.user_id)
+        .into_iter()
+        .map(|operation| operation.to_json())
+        .collect();
+    let mut response = axum::Json(serde_json::json!({
+        "operationListVersion": 1,
+        "operations": operations,
+    }))
+    .into_response();
+    secure_headers(&mut response);
+    response
+}
+
+async fn app_operation_status(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match credential(&headers) {
+        Ok(token) => match authenticate(&state, &token).await {
+            Ok(identity) => identity,
+            Err(error) => return backend_error(error),
+        },
+        Err(_) => return error(StatusCode::UNAUTHORIZED),
+    };
+    if id.is_empty() || id.len() > 64 {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(operation) = state.app_operations.get(identity.user_id, &id) else {
+        return crate::app_error(crate::AppAccessError::Action {
+            code: "operation-not-found".to_owned(),
+            detail: Some(id),
+            retryable: false,
+        });
+    };
+    let mut response = axum::Json(operation.to_json()).into_response();
+    secure_headers(&mut response);
+    response
 }
 
 async fn shell_fallback(
@@ -1611,6 +2271,9 @@ async fn shell(
 ) -> Response {
     if !crate::browser_auth::valid_shell_target(&uri.to_string()) {
         return error(StatusCode::BAD_REQUEST);
+    }
+    if crate::setup::is_required(&state).await {
+        return crate::setup::redirect_to_setup();
     }
     let Ok(credential) = credential(&headers) else {
         return if state.browser_sessions.is_some() {
@@ -1724,7 +2387,7 @@ async fn widget_frame(
     let Some(frame_url) = state.widgets.resolve(identity.user_id, &id, entrypoint) else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if safe_frame_url(&state.config.public_origin, &frame_url).is_none() {
+    if safe_frame_url(&state.config, &frame_url).is_none() {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     }
     let descriptor =
@@ -1784,10 +2447,17 @@ async fn stream_grant(
         Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
     };
     let mut response = json_response(serde_json::json!({"frameUrl": frame_path(&id)}));
-    let cookie = format!(
-        "{STREAM_COOKIE}={ticket}; Path={}; Max-Age=60; HttpOnly; Secure; SameSite=Strict",
-        frame_path(&id)
-    );
+    let cookie = if request_scheme(&headers) == "http" {
+        format!(
+            "{STREAM_COOKIE_HTTP}={ticket}; Path={}; Max-Age=60; HttpOnly; SameSite=Strict",
+            frame_path(&id)
+        )
+    } else {
+        format!(
+            "{STREAM_COOKIE}={ticket}; Path={}; Max-Age=60; HttpOnly; Secure; SameSite=Strict",
+            frame_path(&id)
+        )
+    };
     match HeaderValue::from_str(&cookie) {
         Ok(value) => {
             response.headers_mut().insert(SET_COOKIE, value);
@@ -1799,6 +2469,340 @@ async fn stream_grant(
 
 /// Returns and clears the host-bound intents a streamed guest produced. The
 /// browser session must own the stream; the guest itself never calls this.
+fn stream_file_error(cause: rumahl_core::FileError) -> Response {
+    use rumahl_core::FileError;
+    error(match cause {
+        FileError::Missing => StatusCode::NOT_FOUND,
+        FileError::Invalid => StatusCode::BAD_REQUEST,
+        FileError::Conflict => StatusCode::CONFLICT,
+        FileError::Limit => StatusCode::PAYLOAD_TOO_LARGE,
+        FileError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct FilePickerQuery {
+    request: String,
+}
+
+async fn stream_file_picker(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(query): axum::extract::Query<FilePickerQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || {
+        provider.file_picker_info(identity, &id, &query.request)
+    })
+    .await
+    {
+        Ok(Ok(info)) => json_response(info),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct BeginFileShare {
+    directory: bool,
+}
+
+async fn begin_stream_file_share(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<BeginFileShare>,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || {
+        provider.begin_file_share(identity, &id, body.directory)
+    })
+    .await
+    {
+        Ok(Ok(reply)) => json_response(reply),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn stream_file_picker_reply(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(reply): axum::Json<crate::stream_files::PickerReply>,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || provider.file_picker_reply(identity, &id, reply))
+        .await
+    {
+        Ok(Ok(())) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct StreamDragBody {
+    phase: String,
+    #[serde(rename = "itemId")]
+    item_id: Option<String>,
+    token: Option<String>,
+    display: Option<u32>,
+    x: Option<f64>,
+    y: Option<f64>,
+}
+
+async fn stream_drag(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<StreamDragBody>,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let x = body.x.unwrap_or(0.0);
+        let y = body.y.unwrap_or(0.0);
+        match body.phase.as_str() {
+            "start" => {
+                let item = body.item_id.ok_or(rumahl_core::FileError::Invalid)?;
+                provider.begin_file_drag(identity, &id, &item, body.display.unwrap_or(0), x, y)
+            }
+            "move" => {
+                let token = body.token.ok_or(rumahl_core::FileError::Invalid)?;
+                provider.move_file_drag(identity, &id, &token, x, y)
+            }
+            "drop" => {
+                let token = body.token.ok_or(rumahl_core::FileError::Invalid)?;
+                provider.drop_file_drag(identity, &id, &token, x, y)
+            }
+            "cancel" => {
+                let token = body.token.ok_or(rumahl_core::FileError::Invalid)?;
+                provider.cancel_file_drag(identity, &id, &token)?;
+                Ok(serde_json::json!({"ok": true}))
+            }
+            _ => Err(rumahl_core::FileError::Invalid),
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(reply)) => json_response(reply),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn installed_subapps(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match legacy_recovery_identity(&state, &headers).await {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    let Some(installation) = query
+        .get("installationId")
+        .and_then(|id| InstallationId::parse(id).ok())
+    else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let (Some(apps), Some(streams)) = (state.apps.clone(), &state.streams) else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || {
+        match apps.stream_app(identity, &id, &installation.to_string()) {
+            Ok(true) => provider
+                .installed_subapps(identity.user_id, installation, &id)
+                .map_err(stream_file_error),
+            Ok(false) => Ok(serde_json::json!({"ready": false, "apps": []})),
+            Err(cause) => Err(crate::app_error(cause)),
+        }
+    })
+    .await
+    {
+        Ok(Ok(catalog)) => json_response(catalog),
+        Ok(Err(response)) => response,
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn runtime_notifications(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return json_response(serde_json::json!({"notifications": []}));
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || provider.runtime_notifications(identity)).await {
+        Ok(Ok(reply)) => json_response(reply),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RuntimeNotificationReply {
+    open: bool,
+}
+
+async fn remove_runtime_notification(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(reply): axum::Json<RuntimeNotificationReply>,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Ok(id) = uuid::Uuid::parse_str(&id) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || {
+        provider.remove_runtime_notification(identity, id, reply.open)
+    })
+    .await
+    {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn stream_subapps(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || provider.runtime_subapps(identity, &id)).await {
+        Ok(Ok(reply)) => json_response(reply),
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SubappLaunch {
+    app: String,
+}
+
+async fn launch_stream_subapp(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<SubappLaunch>,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let Ok(credential) = credential(&headers) else {
+        return error(StatusCode::UNAUTHORIZED);
+    };
+    let identity = match authenticate(&state, &credential).await {
+        Ok(identity) => identity,
+        Err(cause) => return backend_error(cause),
+    };
+    let Some(streams) = &state.streams else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let provider = streams.provider.clone();
+    match tokio::task::spawn_blocking(move || {
+        provider.launch_runtime_subapp(identity, &id, &body.app)
+    })
+    .await
+    {
+        Ok(Ok(())) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(cause)) => stream_file_error(cause),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 async fn stream_intents(
     State(state): State<Arc<GatewayState>>,
     UrlPath(id): UrlPath<String>,
@@ -1849,31 +2853,48 @@ async fn stream_window_events(
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.contains("text/event-stream"));
     if wants_events {
-        let state = state.clone();
-        let id = id.clone();
+        let subscription = match streams.provider.subscribe_window_events(identity, &id) {
+            Ok(subscription) => subscription,
+            Err(StreamProviderError::NotFound) => return error(StatusCode::NOT_FOUND),
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+        };
+        let mut recheck = tokio::time::interval(Duration::from_secs(30));
+        recheck.tick().await;
         let display = query.display;
-        let events = stream::unfold((), move |()| {
-            let state = state.clone();
-            let id = id.clone();
-            async move {
-                loop {
-                    let taken = state.streams.as_ref().and_then(|streams| {
-                        streams
-                            .provider
-                            .take_window_events(identity, &id, display)
-                            .ok()
-                    });
-                    if let Some(events) = taken.filter(|events| !events.is_empty()) {
-                        let payload = serde_json::json!({"events": events}).to_string();
-                        return Some((
-                            Ok::<_, std::convert::Infallible>(Event::default().data(payload)),
-                            (),
-                        ));
+        let events = stream::unfold(
+            (subscription, recheck, credential),
+            move |(mut subscription, mut recheck, credential)| {
+                let state = state.clone();
+                let id = id.clone();
+                async move {
+                    loop {
+                        tokio::select! {
+                            _ = recheck.tick() => {
+                                let owned = state.streams.as_ref().is_some_and(|streams| {
+                                    matches!(streams.provider.resolve(identity, &id), Ok(Some(_)))
+                                });
+                                if !owned || !matches!(authenticate(&state, &credential).await, Ok(current) if current == identity) {
+                                    return None;
+                                }
+                            }
+                            next = subscription.recv() => match next {
+                                Ok(event) if display.is_none_or(|wanted| {
+                                    event.display.unwrap_or(0) == wanted
+                                }) => {
+                                    let payload = serde_json::json!({"events": [event]}).to_string();
+                                    return Some((
+                                        Ok::<_, std::convert::Infallible>(Event::default().data(payload)),
+                                        (subscription, recheck, credential),
+                                    ));
+                                }
+                                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                                Err(broadcast::error::RecvError::Closed) => return None,
+                            }
+                        }
                     }
-                    tokio::time::sleep(Duration::from_millis(150)).await;
                 }
-            }
-        });
+            },
+        );
         return Sse::new(events)
             // The dev gateway drops an idle upstream after 15 s; a comment
             // every 5 s keeps the window/OS channel open between events.
@@ -1898,6 +2919,7 @@ struct WindowActionBody {
     action: String,
     #[serde(rename = "windowId")]
     window_id: String,
+    state: Option<StreamWindowState>,
 }
 
 async fn stream_window_action(
@@ -1906,6 +2928,9 @@ async fn stream_window_action(
     headers: HeaderMap,
     axum::Json(body): axum::Json<WindowActionBody>,
 ) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
     let Ok(credential) = credential(&headers) else {
         return error(StatusCode::UNAUTHORIZED);
     };
@@ -1913,7 +2938,7 @@ async fn stream_window_action(
         Ok(identity) => identity,
         Err(cause) => return backend_error(cause),
     };
-    let Some(action) = StreamWindowAction::parse(&body.action) else {
+    let Some(action) = StreamWindowAction::parse(&body.action, body.state) else {
         return error(StatusCode::BAD_REQUEST);
     };
     let Some(streams) = &state.streams else {
@@ -1994,20 +3019,31 @@ fn device_cookie(headers: &HeaderMap) -> Option<BrowserProfileId> {
 
 fn stream_ticket(headers: &HeaderMap) -> Option<&str> {
     let cookie = headers.get(COOKIE)?.to_str().ok()?;
-    let mut found = None;
+    let preferred = if request_scheme(headers) == "http" {
+        STREAM_COOKIE_HTTP
+    } else {
+        STREAM_COOKIE
+    };
+    let mut preferred_value: Option<&str> = None;
+    let mut fallback_value: Option<&str> = None;
     for pair in cookie.split(';') {
         let (name, value) = pair.trim().split_once('=')?;
-        if name == STREAM_COOKIE {
-            if found.is_some()
-                || value.len() != 64
-                || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
+        if name == STREAM_COOKIE || name == STREAM_COOKIE_HTTP {
+            if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }
-            found = Some(value);
+            let slot = if name == preferred {
+                &mut preferred_value
+            } else {
+                &mut fallback_value
+            };
+            if slot.is_some() {
+                return None;
+            }
+            *slot = Some(value);
         }
     }
-    found
+    preferred_value.or(fallback_value)
 }
 
 fn json_response(value: serde_json::Value) -> Response {
@@ -2480,7 +3516,7 @@ fn audit_event_json(event: &rumahl_core::AuditEvent) -> serde_json::Value {
     })
 }
 
-async fn recovery_identity(
+async fn legacy_recovery_identity(
     state: &Arc<GatewayState>,
     headers: &HeaderMap,
 ) -> Result<ShellIdentity, Response> {
@@ -2490,10 +3526,359 @@ async fn recovery_identity(
     }
 }
 
+#[derive(Clone)]
+enum RecoveryCaller {
+    Password { token: Zeroizing<String> },
+    Os(ShellIdentity),
+}
+
+impl RecoveryCaller {
+    fn scope(&self) -> crate::AppAccessScope {
+        match self {
+            Self::Password { .. } => crate::AppAccessScope::Recovery,
+            Self::Os(identity) => crate::AppAccessScope::User(*identity),
+        }
+    }
+
+    fn audit_actor(&self) -> rumahl_core::AuditActor {
+        match self {
+            Self::Password { .. } => rumahl_core::AuditActor::Os,
+            Self::Os(identity) => rumahl_core::AuditActor::User(identity.user_id),
+        }
+    }
+
+    fn insert_host_auth(&self, object: &mut serde_json::Map<String, serde_json::Value>) {
+        match self {
+            Self::Password { token } => {
+                object.insert("userId".into(), serde_json::json!("recovery-password"));
+                object.insert("rreToken".into(), serde_json::json!(token.as_str()));
+            }
+            Self::Os(identity) => {
+                object.insert(
+                    "userId".into(),
+                    serde_json::json!(identity.user_id.to_string()),
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn recovery_cookie(headers: &HeaderMap) -> Option<String> {
+    let mut header_values = headers.get_all(COOKIE).iter();
+    let header = header_values.next()?.to_str().ok()?;
+    if header_values.next().is_some() {
+        return None;
+    }
+    let preferred = if request_scheme(headers) == "http" {
+        "rumahl_rre"
+    } else {
+        crate::RECOVERY_COOKIE
+    };
+    let mut preferred_value: Option<String> = None;
+    let mut fallback_value: Option<String> = None;
+    for pair in header.split(';') {
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
+        if name != crate::RECOVERY_COOKIE && name != "rumahl_rre" {
+            continue;
+        }
+        if value.is_empty()
+            || value.len() > 256
+            || !value.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+            })
+        {
+            return None;
+        }
+        let slot = if name == preferred {
+            &mut preferred_value
+        } else {
+            &mut fallback_value
+        };
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(value.to_owned());
+    }
+    preferred_value.or(fallback_value)
+}
+
+async fn recovery_caller_inner(
+    state: &Arc<GatewayState>,
+    headers: &HeaderMap,
+    allow_os_session: bool,
+) -> Result<RecoveryCaller, Response> {
+    if let Some(auth) = &state.recovery_auth {
+        if let Some(token) = recovery_cookie(headers) {
+            match auth.verify_session(&token) {
+                Ok(true) => return Ok(RecoveryCaller::Password {
+                    token: Zeroizing::new(token),
+                }),
+                Ok(false) if allow_os_session => {
+                    // A stale RRE cookie must not block an active owner/admin
+                    // OS session on maintenance routes.
+                }
+                Ok(false) => return Err(error(StatusCode::UNAUTHORIZED)),
+                Err(crate::RecoveryAuthError::NotConfigured) => {
+                    return Err(recovery_json_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "recovery-password-not-configured",
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Err(recovery_json_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "recovery-auth-unavailable",
+                        None,
+                    ));
+                }
+            }
+        }
+        if !allow_os_session {
+            return Err(error(StatusCode::UNAUTHORIZED));
+        }
+    }
+    legacy_recovery_identity(state, headers)
+        .await
+        .map(RecoveryCaller::Os)
+}
+
+async fn recovery_caller(
+    state: &Arc<GatewayState>,
+    headers: &HeaderMap,
+) -> Result<RecoveryCaller, Response> {
+    recovery_caller_inner(state, headers, false).await
+}
+
+/// Shell features (Activity Manager, event monitor, app logs, emergency
+/// center) use the normal signed-in OS session in user scope. The privileged
+/// recovery-only surfaces keep using the independent RRE password.
+async fn recovery_or_shell_caller(
+    state: &Arc<GatewayState>,
+    headers: &HeaderMap,
+) -> Result<RecoveryCaller, Response> {
+    recovery_caller_inner(state, headers, true).await
+}
+
+fn recovery_json_error(
+    status: StatusCode,
+    code: &'static str,
+    retry_after: Option<u64>,
+) -> Response {
+    let mut response = axum::Json(serde_json::json!({"error": code})).into_response();
+    *response.status_mut() = status;
+    if let Some(seconds) = retry_after {
+        if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+            response.headers_mut().insert("retry-after", value);
+        }
+    }
+    secure_headers(&mut response);
+    response
+}
+
+/// Public authentication state for the standalone recovery page. Never reveals
+/// whether a password file exists beyond the boolean the page needs for setup
+/// diagnostics.
+async fn recovery_auth_status(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    let (configured, authenticated, locked_seconds, legacy) =
+        if let Some(auth) = &state.recovery_auth {
+            let configured = auth.is_configured();
+            let authenticated = if configured {
+                recovery_cookie(&headers)
+                    .and_then(|token| auth.verify_session(&token).ok())
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            (
+                configured,
+                authenticated,
+                auth.lockout_status().unwrap_or(0),
+                false,
+            )
+        } else {
+            let authenticated = legacy_recovery_identity(&state, &headers).await.is_ok();
+            (true, authenticated, 0, true)
+        };
+    let boot_recovery = crate::recovery_tools::recovery_boot();
+    let mut response = axum::Json(serde_json::json!({
+        "recoveryVersion": 1,
+        "configured": configured,
+        "authenticated": authenticated,
+        "lockedSeconds": locked_seconds,
+        "legacy": legacy,
+        "mode": if boot_recovery { "boot" } else { "live" },
+        "bootRecovery": boot_recovery,
+        "fullAccess": boot_recovery,
+        "rootTerminal": boot_recovery,
+        "emergency": false,
+    }))
+    .into_response();
+    secure_headers(&mut response);
+    response
+}
+
+async fn recovery_auth_login(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return recovery_json_error(StatusCode::FORBIDDEN, "forbidden", None);
+    }
+    if body.len() > 4096 {
+        return recovery_json_error(StatusCode::PAYLOAD_TOO_LARGE, "request-too-large", None);
+    }
+    if headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
+        return recovery_json_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported-media-type",
+            None,
+        );
+    }
+    let Some(auth) = state.recovery_auth.clone() else {
+        return recovery_json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-password-not-configured",
+            None,
+        );
+    };
+    if !auth.is_configured() {
+        return recovery_json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-password-not-configured",
+            None,
+        );
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return recovery_json_error(StatusCode::BAD_REQUEST, "invalid-request", None);
+    };
+    let Some(object) = value.as_object() else {
+        return recovery_json_error(StatusCode::BAD_REQUEST, "invalid-request", None);
+    };
+    if object.len() != 1 {
+        return recovery_json_error(StatusCode::BAD_REQUEST, "invalid-request", None);
+    }
+    let Some(password) = object.get("password").and_then(serde_json::Value::as_str) else {
+        return recovery_json_error(StatusCode::BAD_REQUEST, "invalid-request", None);
+    };
+    if password.is_empty() || password.len() > 4096 {
+        return recovery_json_error(StatusCode::BAD_REQUEST, "invalid-request", None);
+    }
+    let Ok(permit) = state.login_slots.clone().try_acquire_owned() else {
+        return recovery_json_error(StatusCode::TOO_MANY_REQUESTS, "too-many-attempts", Some(1));
+    };
+    let auth_for_work = auth.clone();
+    let password = Zeroizing::new(password.to_owned());
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        auth_for_work.verify_password(password.as_str())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {
+            let Ok((token, lifetime)) = auth.issue_session() else {
+                return recovery_json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "recovery-auth-unavailable",
+                    None,
+                );
+            };
+            record_audit(
+                &state,
+                rumahl_core::AuditActor::Os,
+                rumahl_core::AuditAction::Maintenance,
+                rumahl_core::AuditOutcome::Success,
+                Some("recovery sign-in"),
+            );
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            let cookie = if request_scheme(&headers) == "http" {
+                format!(
+                    "rumahl_rre={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lifetime}"
+                )
+            } else {
+                format!(
+                    "{}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={lifetime}",
+                    crate::RECOVERY_COOKIE
+                )
+            };
+            if let Ok(cookie) = HeaderValue::from_str(&cookie) {
+                response.headers_mut().insert(SET_COOKIE, cookie);
+            }
+            let stale = if request_scheme(&headers) == "http" {
+                "__Host-rumahl_rre=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
+            } else {
+                "rumahl_rre=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+            };
+            if let Ok(stale) = HeaderValue::from_str(stale) {
+                response.headers_mut().append(SET_COOKIE, stale);
+            }
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(crate::RecoveryAuthError::Invalid)) => {
+            recovery_json_error(StatusCode::UNAUTHORIZED, "invalid-recovery-password", None)
+        }
+        Ok(Err(crate::RecoveryAuthError::Throttled { retry_after })) => recovery_json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too-many-attempts",
+            Some(retry_after),
+        ),
+        Ok(Err(crate::RecoveryAuthError::NotConfigured)) => recovery_json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-password-not-configured",
+            None,
+        ),
+        Ok(Err(crate::RecoveryAuthError::Unavailable)) | Err(_) => recovery_json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "recovery-auth-unavailable",
+            None,
+        ),
+    }
+}
+
+async fn recovery_lock(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return recovery_json_error(StatusCode::FORBIDDEN, "forbidden", None);
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let cleared = if request_scheme(&headers) == "http" {
+        "rumahl_rre=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+    } else {
+        "__Host-rumahl_rre=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
+    };
+    response
+        .headers_mut()
+        .insert(SET_COOKIE, HeaderValue::from_static(cleared));
+    let stale = if request_scheme(&headers) == "http" {
+        "__Host-rumahl_rre=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
+    } else {
+        "rumahl_rre=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+    };
+    response
+        .headers_mut()
+        .append(SET_COOKIE, HeaderValue::from_static(stale));
+    secure_headers(&mut response);
+    response
+}
+
 async fn recovery_status(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
+    recovery_status_response(&state)
+}
+
+fn recovery_status_response(state: &Arc<GatewayState>) -> Response {
     let sensors = crate::sensors::read_sensors();
     let last = state
         .audit
@@ -2506,26 +3891,38 @@ async fn recovery_status(State(state): State<Arc<GatewayState>>, headers: Header
     } else {
         "disabled"
     };
-    let apps = if state.apps.is_some() {
+    let renderer = if state.config.ssr_socket.exists() {
         "ok"
     } else {
+        "error"
+    };
+    let apps = if state.apps.is_none() {
         "disabled"
+    } else {
+        match std::env::var_os("RUMAHL_RUNTIME_CONTROL_SOCKET") {
+            Some(path) if std::path::Path::new(&path).exists() => "ok",
+            Some(_) => "warning",
+            None => "disabled",
+        }
     };
     let checks = serde_json::json!([
         {"id": "platform", "state": "ok"},
-        {"id": "renderer", "state": "unknown"},
+        {"id": "renderer", "state": renderer},
         {"id": "audit", "state": audit},
         {"id": "apps", "state": apps},
         {"id": "sensors", "state": sensors.level},
     ]);
-    // Overall verdict: sensor severity wins, then a missing subsystem warns.
-    let level = if sensors.level == "error" {
+    // Overall verdict: a failed renderer or sensor error is critical; any
+    // missing or stopped subsystem warns.
+    let level = if sensors.level == "error" || renderer == "error" {
         "error"
-    } else if sensors.level == "warning" || audit == "disabled" || apps == "disabled" {
+    } else if sensors.level == "warning" || renderer != "ok" || audit == "disabled" || apps != "ok"
+    {
         "warning"
     } else {
         "information"
     };
+    let boot_recovery = crate::recovery_tools::recovery_boot();
     let mut response = axum::Json(serde_json::json!({
         "recoveryVersion": 1,
         "ok": level == "information",
@@ -2533,6 +3930,9 @@ async fn recovery_status(State(state): State<Arc<GatewayState>>, headers: Header
         "now": now_seconds(),
         "lastAuditSequence": last,
         "checks": checks,
+        "mode": if boot_recovery { "boot" } else { "live" },
+        "bootRecovery": boot_recovery,
+        "emergency": false,
     }))
     .into_response();
     secure_headers(&mut response);
@@ -2544,9 +3944,22 @@ async fn recovery_audit(
     Query(query): Query<BTreeMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
-        return response;
-    }
+    let caller = match recovery_or_shell_caller(&state, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let include_api = match query.get("includeApi").map(String::as_str) {
+        None | Some("false") => false,
+        Some("true") => {
+            if let RecoveryCaller::Os(identity) = caller
+                && !administrator(&state, identity.user_id).await
+            {
+                return error(StatusCode::FORBIDDEN);
+            }
+            true
+        }
+        Some(_) => return error(StatusCode::BAD_REQUEST),
+    };
     let mut filter = rumahl_core::AuditQuery {
         limit: query
             .get("limit")
@@ -2557,7 +3970,7 @@ async fn recovery_audit(
             .get("offset")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0),
-        skip_api_activity: true,
+        skip_api_activity: !include_api,
         ..Default::default()
     };
     if let Some(value) = query.get("action") {
@@ -2610,21 +4023,200 @@ async fn recovery_audit(
     response
 }
 
+fn recovery_catalog_json(app: crate::CatalogApp) -> serde_json::Value {
+    serde_json::json!({
+        "id": app.id,
+        "installationId": app.installation_id.to_string(),
+        "title": app.title,
+        "version": app.version,
+        "launchable": app.launchable,
+        "background": app.background,
+        "capabilities": app.capabilities,
+        "systemCapabilities": app.system_capabilities,
+        "runtime": app.runtime,
+        "lifecycle": app.lifecycle,
+        "connectors": app.connectors,
+        "system": app.system,
+    })
+}
+
+async fn recovery_apps(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let scope = caller.scope();
+    match tokio::task::spawn_blocking(move || apps.scoped_catalog(scope)).await {
+        Ok(Ok(apps)) => {
+            let apps: Vec<_> = apps.into_iter().map(recovery_catalog_json).collect();
+            let mut response =
+                axum::Json(serde_json::json!({"catalogVersion": 1, "apps": apps})).into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => crate::app_error(error),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn recovery_app_runtime(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let Some(installation) = query.get("installationId").cloned() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if query.len() != 1 {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let scope = caller.scope();
+    match tokio::task::spawn_blocking(move || {
+        apps.scoped_runtime(scope, &id, &installation, crate::RuntimeAction::Status)
+    })
+    .await
+    {
+        Ok(Ok(state)) => {
+            let mut response = axum::Json(serde_json::json!({
+                "recoveryVersion": 1,
+                "state": state.as_str(),
+            }))
+            .into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => crate::app_error(error),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn recovery_app_runtime_action(
+    State(state): State<Arc<GatewayState>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    if body.len() > 1024 {
+        return error(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    if headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
+        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(object) = value.as_object() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if object.len() != 2
+        || object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "installationId"))
+    {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let action = match object.get("action").and_then(serde_json::Value::as_str) {
+        Some("start") => crate::RuntimeAction::Start,
+        Some("stop") => crate::RuntimeAction::Stop,
+        _ => return error(StatusCode::BAD_REQUEST),
+    };
+    let Some(installation) = object
+        .get("installationId")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 200)
+        .map(str::to_owned)
+    else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(apps) = state.apps.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let scope = caller.scope();
+    let actor = caller.audit_actor();
+    let audit_id = id.clone();
+    match tokio::task::spawn_blocking(move || {
+        apps.scoped_runtime(scope, &id, &installation, action)
+    })
+    .await
+    {
+        Ok(Ok(runtime)) => {
+            record_audit(
+                &state,
+                actor,
+                match action {
+                    crate::RuntimeAction::Start => rumahl_core::AuditAction::AppRuntimeStarted,
+                    _ => rumahl_core::AuditAction::AppRuntimeStopped,
+                },
+                rumahl_core::AuditOutcome::Success,
+                Some(audit_id.as_str()),
+            );
+            let mut response = axum::Json(serde_json::json!({
+                "recoveryVersion": 1,
+                "state": runtime.as_str(),
+            }))
+            .into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => crate::app_error(error),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 async fn recovery_components(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_or_shell_caller(&state, &headers).await {
         return response;
     }
+    let renderer = if state.config.ssr_socket.exists() {
+        "running"
+    } else {
+        "stopped"
+    };
+    let apps = if state.apps.is_none() {
+        "disabled"
+    } else {
+        match std::env::var_os("RUMAHL_RUNTIME_CONTROL_SOCKET") {
+            Some(path) if std::path::Path::new(&path).exists() => "running",
+            _ => "stopped",
+        }
+    };
     let mut response = axum::Json(serde_json::json!({
         "recoveryVersion": 1,
         "components": [
-            {"id": "shell", "kind": "client", "state": "unknown", "restartable": true},
-            {"id": "platform", "kind": "service", "state": "running", "restartable": false},
-            {"id": "renderer", "kind": "service", "state": "unknown", "restartable": false},
-            {"id": "audit", "kind": "store", "state": if state.audit.is_some() { "running" } else { "disabled" }, "restartable": false},
-            {"id": "apps", "kind": "supervisor", "state": if state.apps.is_some() { "running" } else { "disabled" }, "restartable": false},
+            {"id": "shell", "kind": "client", "state": "running", "restartable": false, "core": true},
+            {"id": "platform", "kind": "service", "state": "running", "restartable": false, "core": true, "usage": crate::sensors::read_platform_usage()},
+            {"id": "renderer", "kind": "service", "state": renderer, "restartable": false, "core": true},
+            {"id": "audit", "kind": "store", "state": if state.audit.is_some() { "running" } else { "disabled" }, "restartable": false, "core": true},
+            {"id": "apps", "kind": "supervisor", "state": apps, "restartable": false, "core": true},
+            {"id": "monitor", "kind": "monitor", "state": "running", "restartable": false, "core": true},
+            {"id": "diagnostics", "kind": "diagnostics", "state": "running", "restartable": false, "core": true},
+            {"id": "accounts", "kind": "service", "state": if std::path::Path::new("/run/rumahl-host-config/control.sock").exists() { "running" } else { "disabled" }, "restartable": false, "core": true},
+            {"id": "updates", "kind": "service", "state": if crate::system_updates::disabled().is_none() { "running" } else { "disabled" }, "restartable": false, "core": false},
         ],
     }))
     .into_response();
@@ -2633,7 +4225,7 @@ async fn recovery_components(
 }
 
 async fn recovery_sensors(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_or_shell_caller(&state, &headers).await {
         return response;
     }
     let mut response = axum::Json(crate::sensors::read_sensors()).into_response();
@@ -2642,7 +4234,7 @@ async fn recovery_sensors(State(state): State<Arc<GatewayState>>, headers: Heade
 }
 
 async fn recovery_storage(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let mut response = axum::Json(crate::sensors::read_storage()).into_response();
@@ -2655,8 +4247,8 @@ async fn recovery_diagnostics(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let mut problems: Vec<serde_json::Value> = Vec::new();
@@ -2677,15 +4269,16 @@ async fn recovery_diagnostics(
         }));
     }
     if let Some(apps) = state.apps.clone() {
+        let scope = caller.scope();
         let checks = tokio::task::spawn_blocking(move || {
-            let catalog = apps.catalog(identity)?;
+            let catalog = apps.scoped_catalog(scope)?;
             let mut checks = Vec::new();
             for app in catalog
                 .into_iter()
-                .filter(|app| app.launchable && app.lifecycle == "always-on")
+                .filter(|app| app.runtime == "container" && app.lifecycle == "always-on")
             {
-                let status = apps.runtime(
-                    identity,
+                let status = apps.scoped_runtime(
+                    scope,
                     &app.id,
                     &app.installation_id.to_string(),
                     crate::RuntimeAction::Status,
@@ -2782,7 +4375,7 @@ async fn recovery_diagnostics(
 
 /// Network interfaces, addresses, default gateway and resolvers. Read-only.
 async fn recovery_network(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let data = tokio::task::spawn_blocking(crate::recovery_tools::read_network)
@@ -2803,8 +4396,8 @@ async fn recovery_network_test(
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let data = tokio::task::spawn_blocking(crate::recovery_tools::run_network_test)
@@ -2812,7 +4405,7 @@ async fn recovery_network_test(
         .unwrap_or_else(|_| serde_json::json!({ "recoveryVersion": 1, "ok": false, "checks": [] }));
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(identity.user_id),
+        caller.audit_actor(),
         rumahl_core::AuditAction::Maintenance,
         rumahl_core::AuditOutcome::Success,
         Some("network-test"),
@@ -2828,7 +4421,7 @@ async fn recovery_logs(
     Query(query): Query<BTreeMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let source = match query
@@ -2871,7 +4464,7 @@ async fn recovery_logs(
 
 /// App crash, unresponsiveness and launch-failure history from the audit log.
 async fn recovery_crashes(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let settings = crate::recovery_settings::load(state.state_dir.as_deref());
@@ -2929,7 +4522,7 @@ async fn recovery_crashes(State(state): State<Arc<GatewayState>>, headers: Heade
 
 /// Failed units and boot errors explaining why recovery may be needed.
 async fn recovery_boot(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let data = tokio::task::spawn_blocking(crate::recovery_tools::read_boot)
@@ -2946,7 +4539,7 @@ async fn recovery_boot(State(state): State<Arc<GatewayState>>, headers: HeaderMa
 
 /// Build and system identification for the update/rollback lane. Read-only.
 async fn recovery_system(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let data = tokio::task::spawn_blocking(crate::recovery_tools::read_system)
@@ -2977,8 +4570,8 @@ async fn recovery_quarantine(
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
@@ -3020,32 +4613,33 @@ async fn recovery_quarantine(
             .map(str::to_owned)
         && let Some(apps) = state.apps.clone()
     {
+        let scope = caller.scope();
         let audit_id = app_id.clone();
         let stopped = tokio::task::spawn_blocking(move || {
-            apps.runtime(
-                identity,
-                &app_id,
-                &installation_id,
-                crate::RuntimeAction::Stop,
-            )
+            apps.scoped_runtime(scope, &app_id, &installation_id, crate::RuntimeAction::Stop)
         })
         .await;
+        let stopped_ok = matches!(&stopped, Ok(Ok(_)));
+        let target = match &stopped {
+            Ok(Err(error)) => app_failure_target(&audit_id, error),
+            Err(_) => bounded_audit_target(&format!("{audit_id} · runtime-task-failed")),
+            _ => audit_id.clone(),
+        };
         record_audit(
             &state,
             rumahl_core::AuditActor::Os,
             rumahl_core::AuditAction::AppRuntimeStopped,
-            if matches!(stopped, Ok(Ok(_))) {
+            if stopped_ok {
                 rumahl_core::AuditOutcome::Success
             } else {
                 rumahl_core::AuditOutcome::Failure
             },
-            Some(audit_id.as_str()),
+            Some(target.as_str()),
         );
     }
-    let user = identity.user_id;
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(user),
+        caller.audit_actor(),
         rumahl_core::AuditAction::Maintenance,
         rumahl_core::AuditOutcome::Success,
         Some(if disabled {
@@ -3060,7 +4654,7 @@ async fn recovery_quarantine(
 }
 
 async fn recovery_disks(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_caller(&state, &headers).await {
         return response;
     }
     let mut response =
@@ -3087,8 +4681,8 @@ async fn recovery_disk_test(
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
@@ -3108,7 +4702,7 @@ async fn recovery_disk_test(
     let ok = crate::sensors::run_disk_test(name, test);
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(identity.user_id),
+        caller.audit_actor(),
         rumahl_core::AuditAction::Maintenance,
         if ok {
             rumahl_core::AuditOutcome::Success
@@ -3131,7 +4725,7 @@ async fn recovery_settings_get(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = recovery_identity(&state, &headers).await {
+    if let Err(response) = recovery_or_shell_caller(&state, &headers).await {
         return response;
     }
     let settings = crate::recovery_settings::load(state.state_dir.as_deref());
@@ -3158,8 +4752,8 @@ async fn recovery_settings_put(
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     #[derive(serde::Deserialize)]
@@ -3187,7 +4781,7 @@ async fn recovery_settings_put(
     }
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(identity.user_id),
+        caller.audit_actor(),
         rumahl_core::AuditAction::Maintenance,
         rumahl_core::AuditOutcome::Success,
         Some("recovery settings"),
@@ -3203,14 +4797,15 @@ async fn recovery_host_status(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
 ) -> Response {
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_or_shell_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
-    recovery_host_call(serde_json::json!({
-        "action": "status", "userId": identity.user_id.to_string(),
-    }))
-    .await
+    let mut value = serde_json::json!({"action": "status"});
+    if let Some(object) = value.as_object_mut() {
+        caller.insert_host_auth(object);
+    }
+    recovery_host_call(value).await
 }
 
 async fn recovery_host_action(
@@ -3221,8 +4816,8 @@ async fn recovery_host_action(
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_or_shell_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     if body.len() > 1024 {
@@ -3263,8 +4858,26 @@ async fn recovery_host_action(
         {
             &["action", "backupId"]
         }
-        Some("fsck") | Some("reset") | Some("reinstall") | Some("rollback") | Some("poweroff") => {
-            &["action"]
+        Some("fsck")
+        | Some("fsck-repair")
+        | Some("restart-services")
+        | Some("start-platform")
+        | Some("reset")
+        | Some("reinstall")
+        | Some("rollback")
+        | Some("poweroff") => &["action"],
+        Some("restart-service")
+            if object
+                .get("service")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|service| {
+                    matches!(
+                        service,
+                        "renderer" | "apps" | "docker" | "network" | "platform"
+                    )
+                }) =>
+        {
+            &["action", "service"]
         }
         Some("schedule")
             if object
@@ -3291,14 +4904,30 @@ async fn recovery_host_action(
         .and_then(|value| value.as_str())
         .unwrap_or_default()
         .to_owned();
-    object.insert(
-        "userId".into(),
-        serde_json::json!(identity.user_id.to_string()),
-    );
+    // The OS core is never stopped, disabled or restarted on its own. Only a
+    // full OS restart/shutdown may replace core services; app runtime and
+    // network services remain individually restartable.
+    if action == "restart-services"
+        || (action == "restart-service"
+            && matches!(
+                object.get("service").and_then(|value| value.as_str()),
+                Some("platform" | "renderer" | "apps")
+            ))
+    {
+        record_audit(
+            &state,
+            caller.audit_actor(),
+            rumahl_core::AuditAction::Maintenance,
+            rumahl_core::AuditOutcome::Denied,
+            Some(&format!("host request denied: {action}")),
+        );
+        return error(StatusCode::FORBIDDEN);
+    }
+    caller.insert_host_auth(object);
     let response = recovery_host_call(value).await;
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(identity.user_id),
+        caller.audit_actor(),
         rumahl_core::AuditAction::Maintenance,
         if matches!(response.status(), StatusCode::ACCEPTED | StatusCode::OK) {
             rumahl_core::AuditOutcome::Success
@@ -3362,7 +4991,9 @@ async fn recovery_host_call(value: serde_json::Value) -> Response {
 }
 
 /// Guided restart. `target: "shell"` asks the client to reload (it always can);
-/// `target: "app"` restarts one installed app's runtime through the supervisor.
+/// `target: "app"` restarts one installed app's runtime through the supervisor
+/// or, for a streamed app, ends its live session. Recovery-password sessions
+/// use the recovery-scoped app provider without consulting accounts.sqlite.
 async fn recovery_restart(
     State(state): State<Arc<GatewayState>>,
     headers: HeaderMap,
@@ -3381,8 +5012,8 @@ async fn recovery_restart(
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_or_shell_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
@@ -3401,7 +5032,7 @@ async fn recovery_restart(
         Some("shell") => {
             record_audit(
                 &state,
-                rumahl_core::AuditActor::User(identity.user_id),
+                caller.audit_actor(),
                 rumahl_core::AuditAction::Maintenance,
                 rumahl_core::AuditOutcome::Success,
                 Some("shell"),
@@ -3431,48 +5062,54 @@ async fn recovery_restart(
             let Some(apps) = state.apps.clone() else {
                 return error(StatusCode::SERVICE_UNAVAILABLE);
             };
-            let user = identity.user_id;
-            let session = identity.session_id;
+            let scope = caller.scope();
+            let actor = caller.audit_actor();
             let audit_id = app_id.clone();
-            match tokio::task::spawn_blocking(move || {
-                match apps.runtime(
-                    identity,
-                    &app_id,
-                    &installation_id,
-                    crate::RuntimeAction::Stop,
-                ) {
-                    Ok(_) => apps
-                        .runtime(
-                            ShellIdentity {
-                                user_id: user,
-                                session_id: session,
-                            },
-                            &app_id,
-                            &installation_id,
-                            crate::RuntimeAction::Start,
-                        )
-                        .map(|runtime| Some(runtime.as_str())),
-                    Err(crate::AppAccessError::Unavailable) => {
-                        // Streamed programs have no container runtime. Ending
-                        // their app session is the restart: the open window
-                        // starts a fresh session on its next launch.
-                        let streamed = apps.stream_app(identity, &app_id, &installation_id)?;
-                        if !streamed {
-                            return Err(crate::AppAccessError::Unavailable);
+            match tokio::task::spawn_blocking(move || match scope {
+                crate::AppAccessScope::Recovery => apps
+                    .recovery_restart(&app_id, &installation_id)
+                    .map(|runtime| runtime.as_str()),
+                crate::AppAccessScope::User(identity) => {
+                    match apps.runtime(
+                        identity,
+                        &app_id,
+                        &installation_id,
+                        crate::RuntimeAction::Stop,
+                    ) {
+                        Ok(_) => apps
+                            .runtime(
+                                identity,
+                                &app_id,
+                                &installation_id,
+                                crate::RuntimeAction::Start,
+                            )
+                            .map(|runtime| runtime.as_str()),
+                        Err(crate::AppAccessError::Unavailable) => {
+                            // Streamed programs have no container runtime. Ending
+                            // their app session is the restart: the open window
+                            // starts a fresh session on its next launch.
+                            let streamed = apps.stream_app(identity, &app_id, &installation_id)?;
+                            if !streamed {
+                                return Err(crate::AppAccessError::Unavailable);
+                            }
+                            apps.stop_stream(identity, &installation_id)?;
+                            Ok("stopped")
                         }
-                        apps.stop_stream(identity, &installation_id)?;
-                        Ok(None)
+                        Err(error) => Err(error),
                     }
-                    Err(error) => Err(error),
                 }
             })
             .await
             {
-                Ok(Ok(Some(runtime))) => {
+                Ok(Ok(runtime)) => {
                     record_audit(
                         &state,
-                        rumahl_core::AuditActor::User(user),
-                        rumahl_core::AuditAction::AppRuntimeStarted,
+                        actor,
+                        if runtime == "stopped" {
+                            rumahl_core::AuditAction::AppRuntimeStopped
+                        } else {
+                            rumahl_core::AuditAction::AppRuntimeStarted
+                        },
                         rumahl_core::AuditOutcome::Success,
                         Some(audit_id.as_str()),
                     );
@@ -3485,30 +5122,14 @@ async fn recovery_restart(
                     secure_headers(&mut response);
                     response
                 }
-                Ok(Ok(None)) => {
-                    record_audit(
-                        &state,
-                        rumahl_core::AuditActor::User(user),
-                        rumahl_core::AuditAction::AppRuntimeStopped,
-                        rumahl_core::AuditOutcome::Success,
-                        Some(audit_id.as_str()),
-                    );
-                    let mut response = axum::Json(serde_json::json!({
-                        "recoveryVersion": 1,
-                        "ok": true,
-                        "state": "stopped",
-                    }))
-                    .into_response();
-                    secure_headers(&mut response);
-                    response
-                }
                 Ok(Err(error)) => {
+                    let target = app_failure_target(&audit_id, &error);
                     record_audit(
                         &state,
-                        rumahl_core::AuditActor::User(user),
+                        actor,
                         rumahl_core::AuditAction::AppRuntimeStarted,
                         rumahl_core::AuditOutcome::Failure,
-                        Some(audit_id.as_str()),
+                        Some(target.as_str()),
                     );
                     crate::app_error(error)
                 }
@@ -3526,26 +5147,22 @@ async fn recovery_self_heal(
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
-    let identity = match recovery_identity(&state, &headers).await {
-        Ok(identity) => identity,
+    let caller = match recovery_or_shell_caller(&state, &headers).await {
+        Ok(caller) => caller,
         Err(response) => return response,
     };
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
     let settings = crate::recovery_settings::load(state.state_dir.as_deref());
-    let user = identity.user_id;
-    let session = identity.session_id;
+    let scope = caller.scope();
+    let actor = caller.audit_actor();
     let result = tokio::task::spawn_blocking(move || {
-        let identity = || ShellIdentity {
-            user_id: user,
-            session_id: session,
-        };
-        let catalog = apps.catalog(identity())?;
+        let catalog = apps.scoped_catalog(scope)?;
         let mut actions = Vec::new();
         for app in catalog
             .into_iter()
-            .filter(|app| app.launchable && app.lifecycle == "always-on")
+            .filter(|app| app.runtime == "container" && app.lifecycle == "always-on")
         {
             if crate::recovery_settings::is_disabled(&settings, &app.id) {
                 actions.push(serde_json::json!({
@@ -3554,19 +5171,15 @@ async fn recovery_self_heal(
                 continue;
             }
             let installation = app.installation_id.to_string();
-            let status = apps.runtime(
-                identity(),
-                &app.id,
-                &installation,
-                crate::RuntimeAction::Status,
-            );
+            let status =
+                apps.scoped_runtime(scope, &app.id, &installation, crate::RuntimeAction::Status);
             let (outcome, detail) = match status {
                 Ok(crate::RuntimeState::Running) => ("skipped", "already running"),
                 Ok(crate::RuntimeState::Stopped) if settings.safe_mode => {
                     ("skipped", "safe mode enabled")
                 }
-                Ok(crate::RuntimeState::Stopped) => match apps.runtime(
-                    identity(),
+                Ok(crate::RuntimeState::Stopped) => match apps.scoped_runtime(
+                    scope,
                     &app.id,
                     &installation,
                     crate::RuntimeAction::Start,
@@ -3593,7 +5206,7 @@ async fn recovery_self_heal(
         }
         record_audit(
             &state,
-            rumahl_core::AuditActor::User(user),
+            actor.clone(),
             rumahl_core::AuditAction::SelfHeal,
             if action["outcome"] == "success" {
                 rumahl_core::AuditOutcome::Success
@@ -3606,7 +5219,7 @@ async fn recovery_self_heal(
     let ok = !actions.iter().any(|action| action["outcome"] == "failure");
     record_audit(
         &state,
-        rumahl_core::AuditActor::User(user),
+        actor,
         rumahl_core::AuditAction::SelfHeal,
         if ok {
             rumahl_core::AuditOutcome::Success
@@ -3625,6 +5238,159 @@ async fn recovery_self_heal(
 
 /// Every program/service reports its activity here (app launches, crashes,
 /// unresponsiveness, stops). The record lands in the central audit log.
+async fn shell_process_action(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.accepts_origin(&headers) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    if headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()) != Some("application/json") {
+        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let user = match crate::preferences::user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(object) = value.as_object() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if object.keys().any(|key| key != "action" && key != "pids") {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let action = match value.get("action").and_then(serde_json::Value::as_str) {
+        Some(action @ ("terminate" | "kill" | "suspend" | "resume")) => action,
+        _ => return error(StatusCode::BAD_REQUEST),
+    };
+    let Some(pids) = value.get("pids").and_then(serde_json::Value::as_array) else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    if pids.is_empty() || pids.len() > 64 || pids.iter().any(|pid| !pid.is_u64()) {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let pids: Vec<u64> = pids.iter().filter_map(serde_json::Value::as_u64).collect();
+    let Some(files) = state.host_files.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Some(admin) = state.admin.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let username = match tokio::task::spawn_blocking(move || files.username(user)).await {
+        Ok(Ok(username)) => username,
+        Ok(Err(failure)) => {
+            return error(match failure {
+                crate::HostError::Missing => StatusCode::NOT_FOUND,
+                crate::HostError::Invalid => StatusCode::BAD_REQUEST,
+                crate::HostError::Denied => StatusCode::FORBIDDEN,
+                crate::HostError::Limit => StatusCode::PAYLOAD_TOO_LARGE,
+                crate::HostError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            });
+        }
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    let is_admin = match tokio::task::spawn_blocking(move || admin.role(user)).await {
+        Ok(Ok(role)) => role.is_administrator(),
+        _ => false,
+    };
+    let payload = serde_json::json!({
+        "op": "process-signal",
+        "username": username,
+        "admin": is_admin,
+        "signal": action,
+        "pids": pids,
+    });
+    let result = tokio::task::spawn_blocking(move || crate::host_config::request(&payload)).await;
+    let response = match result {
+        Ok(Ok(value)) if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) => {
+            let mut response = axum::Json(serde_json::json!({
+                "results": value.get("results").cloned().unwrap_or_else(|| serde_json::json!([])),
+            }))
+            .into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Ok(_)) => error(StatusCode::BAD_REQUEST),
+        Ok(Err(crate::host_config::HostConfigError::Unavailable)) | Err(_) => {
+            error(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Ok(Err(crate::host_config::HostConfigError::Protocol)) => error(StatusCode::BAD_GATEWAY),
+    };
+    record_audit(
+        &state,
+        rumahl_core::AuditActor::User(user),
+        rumahl_core::AuditAction::Maintenance,
+        if response.status().is_success() {
+            rumahl_core::AuditOutcome::Success
+        } else {
+            rumahl_core::AuditOutcome::Denied
+        },
+        Some("process-action"),
+    );
+    response
+}
+
+async fn shell_health(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = crate::preferences::user(&state, &headers).await {
+        return response;
+    }
+    recovery_status_response(&state)
+}
+
+async fn shell_processes(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = crate::preferences::user(&state, &headers).await {
+        return response;
+    }
+    match tokio::task::spawn_blocking(crate::processes::read_processes).await {
+        Ok(snapshot) => {
+            let mut response = axum::Json(snapshot).into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+/// Bounds browser-provided launch/crash diagnostics before they enter the
+/// audit log. Caller-supplied text is stripped of control characters so the
+/// activity view never receives terminal escapes or embedded newlines.
+fn clean_audit_text(value: &str, limit: usize) -> Option<String> {
+    let mut clean = String::new();
+    let mut count = 0_usize;
+    let mut pending_space = false;
+    for character in value.chars() {
+        if character.is_control() || character.is_whitespace() {
+            pending_space = !clean.is_empty();
+            continue;
+        }
+        if pending_space && count < limit {
+            clean.push(' ');
+            count += 1;
+        }
+        pending_space = false;
+        if count >= limit {
+            break;
+        }
+        clean.push(character);
+        count += 1;
+    }
+    let trimmed = clean.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn clean_report_detail(value: &str) -> Option<String> {
+    clean_audit_text(value, 200)
+}
+
 async fn shell_report(
     State(state): State<Arc<GatewayState>>,
     axum::Extension(repairs): axum::Extension<Arc<crate::repair_limiter::RepairLimiter>>,
@@ -3641,7 +5407,7 @@ async fn shell_report(
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let identity = match recovery_identity(&state, &headers).await {
+    let identity = match legacy_recovery_identity(&state, &headers).await {
         Ok(identity) => identity,
         Err(response) => return response,
     };
@@ -3651,10 +5417,12 @@ async fn shell_report(
     let Some(object) = value.as_object() else {
         return error(StatusCode::BAD_REQUEST);
     };
-    if object
-        .keys()
-        .any(|key| key != "appId" && key != "event" && key != "action" && key != "installationId")
-    {
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "appId" | "event" | "action" | "installationId" | "detail"
+        )
+    }) {
         return error(StatusCode::BAD_REQUEST);
     }
     // Generic shell activity (navigation, mode switch, window/appearance actions).
@@ -3681,7 +5449,8 @@ async fn shell_report(
     else {
         return error(StatusCode::BAD_REQUEST);
     };
-    let (action, outcome) = match value.get("event").and_then(|v| v.as_str()) {
+    let event = value.get("event").and_then(|v| v.as_str());
+    let (action, outcome) = match event {
         Some("crashed") => (
             rumahl_core::AuditAction::AppCrashed,
             rumahl_core::AuditOutcome::Failure,
@@ -3702,21 +5471,120 @@ async fn shell_report(
             rumahl_core::AuditAction::AppRuntimeStopped,
             rumahl_core::AuditOutcome::Success,
         ),
+        Some("background-error") => (
+            rumahl_core::AuditAction::AppBackgroundError,
+            rumahl_core::AuditOutcome::Failure,
+        ),
+        Some("app-activity") => (
+            rumahl_core::AuditAction::Activity,
+            rumahl_core::AuditOutcome::Success,
+        ),
+        Some("bridge-allowed") => (
+            rumahl_core::AuditAction::CapabilityInvoked,
+            rumahl_core::AuditOutcome::Success,
+        ),
+        Some("bridge-denied") => (
+            rumahl_core::AuditAction::CapabilityDenied,
+            rumahl_core::AuditOutcome::Denied,
+        ),
+        Some("bridge-failed") => (
+            rumahl_core::AuditAction::CapabilityInvoked,
+            rumahl_core::AuditOutcome::Failure,
+        ),
         _ => return error(StatusCode::BAD_REQUEST),
+    };
+    let detail = if matches!(
+        event,
+        Some(
+            "background-error"
+                | "app-activity"
+                | "bridge-allowed"
+                | "bridge-denied"
+                | "bridge-failed"
+        )
+    ) {
+        let Some(detail) = value.get("detail").and_then(|v| v.as_str()).filter(|code| {
+            code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && code.len() <= 64
+                && code.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'-' | b'_')
+                })
+        }) else {
+            return error(StatusCode::BAD_REQUEST);
+        };
+        let Some(installation) = value
+            .get("installationId")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+        else {
+            return error(StatusCode::BAD_REQUEST);
+        };
+        let Some(apps) = state.apps.clone() else {
+            return error(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        let reported_app = app_id.clone();
+        match tokio::task::spawn_blocking(move || {
+            apps.installed(identity, &reported_app, &installation)
+        })
+        .await
+        {
+            Ok(Ok(_)) => Some(detail.to_owned()),
+            Ok(Err(cause)) => return crate::app_error(cause),
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    } else if event == Some("launch-failed") {
+        value
+            .get("detail")
+            .and_then(|v| v.as_str())
+            .and_then(clean_report_detail)
+    } else {
+        None
+    };
+    // The server-side launch audit already records the concrete API failure.
+    // The browser report may arrive right after it; avoid a duplicate entry.
+    if matches!(action, rumahl_core::AuditAction::AppLaunchFailed)
+        && let Some(audit) = &state.audit
+    {
+        let query = rumahl_core::AuditQuery {
+            action: Some(rumahl_core::AuditAction::AppLaunchFailed),
+            outcome: Some(rumahl_core::AuditOutcome::Failure),
+            since: Some(rumahl_core::UnixTimestamp::from_seconds(
+                now_seconds().saturating_sub(10),
+            )),
+            limit: 32,
+            ..Default::default()
+        };
+        if audit.query_system(&query).is_ok_and(|events| {
+            events.iter().any(|event| {
+                matches!(&event.actor, rumahl_core::AuditActor::App(id) if id == &app_id)
+            })
+        }) {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            return response;
+        }
+    }
+    let audit_target = if matches!(action, rumahl_core::AuditAction::AppLaunchFailed) {
+        match detail.as_deref() {
+            Some(reason) => Some(bounded_audit_target(&format!("{app_id} · {reason}"))),
+            None => Some(app_id.clone()),
+        }
+    } else {
+        detail.or_else(|| Some(app_id.clone()))
     };
     record_audit(
         &state,
         rumahl_core::AuditActor::App(app_id.clone()),
         action,
         outcome,
-        Some(app_id.as_str()),
+        audit_target.as_deref(),
     );
-    // Self-healing: a crashed or unresponsive app runtime is restarted for the
-    // user, and the recovery is recorded as a rumahl OS action.
-    if matches!(
-        action,
-        rumahl_core::AuditAction::AppCrashed | rumahl_core::AuditAction::AppUnresponsive
-    ) && let Some(installation_id) = value
+    // Self-healing: only a confirmed crash report can trigger a repair. Browser
+    // "unresponsive" reports are advisory: stopping a container that is merely
+    // slow to paint its first UI caused restart loops for large apps.
+    if matches!(action, rumahl_core::AuditAction::AppCrashed) && let Some(installation_id) = value
         .get("installationId")
         .and_then(|v| v.as_str())
         .filter(|value| !value.is_empty() && value.len() <= 200)
@@ -3738,6 +5606,21 @@ async fn shell_report(
             };
             if !allowed() {
                 repair.denied();
+                return Ok(None);
+            }
+            // Browser-reported unresponsiveness must never stop a healthy
+            // runtime in a loop (for example while a large app is still
+            // loading its UI). Only repair runtimes the OS itself confirms
+            // are not running.
+            if matches!(
+                apps.runtime(
+                    identity,
+                    &app_id,
+                    &installation_id,
+                    crate::RuntimeAction::Status,
+                ),
+                Ok(crate::RuntimeState::Running)
+            ) {
                 return Ok(None);
             }
             if let Err(err) = apps.runtime(
@@ -3767,7 +5650,7 @@ async fn shell_report(
             .map(Some)
         })
         .await;
-        let (heal_action, heal_outcome) = match recovered {
+        let (heal_action, heal_outcome, heal_target) = match &recovered {
             Ok(Ok(None)) => {
                 let mut response = StatusCode::NO_CONTENT.into_response();
                 secure_headers(&mut response);
@@ -3776,10 +5659,22 @@ async fn shell_report(
             Ok(Ok(Some(crate::RuntimeState::Running))) => (
                 rumahl_core::AuditAction::ServiceRecovered,
                 rumahl_core::AuditOutcome::Success,
+                audit_id.clone(),
             ),
-            _ => (
+            Ok(Err(error)) => (
                 rumahl_core::AuditAction::SelfHeal,
                 rumahl_core::AuditOutcome::Failure,
+                app_failure_target(&audit_id, error),
+            ),
+            Err(_) => (
+                rumahl_core::AuditAction::SelfHeal,
+                rumahl_core::AuditOutcome::Failure,
+                bounded_audit_target(&format!("{audit_id} · runtime-task-failed")),
+            ),
+            Ok(Ok(Some(_))) => (
+                rumahl_core::AuditAction::SelfHeal,
+                rumahl_core::AuditOutcome::Failure,
+                bounded_audit_target(&format!("{audit_id} · runtime-not-running")),
             ),
         };
         record_audit(
@@ -3787,7 +5682,7 @@ async fn shell_report(
             rumahl_core::AuditActor::Os,
             heal_action,
             heal_outcome,
-            Some(audit_id.as_str()),
+            Some(heal_target.as_str()),
         );
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -3812,7 +5707,7 @@ async fn recovery(headers: HeaderMap) -> Response {
     response.headers_mut().insert(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
     );
     secure_headers(&mut response);
@@ -3842,24 +5737,37 @@ pub(super) fn credential(headers: &HeaderMap) -> Result<Zeroizing<String>, ()> {
     if value.len() > MAX_COOKIE_BYTES {
         return Err(());
     }
-    let mut found = None;
+    let preferred = if request_scheme(headers) == "http" {
+        SESSION_COOKIE_HTTP
+    } else {
+        SESSION_COOKIE
+    };
+    let mut preferred_token: Option<Zeroizing<String>> = None;
+    let mut fallback_token: Option<Zeroizing<String>> = None;
     for pair in value.split(';') {
         let Some((name, token)) = pair.trim().split_once('=') else {
             return Err(());
         };
-        if name == SESSION_COOKIE {
-            if found.is_some()
-                || token.len() != 43
+        if name == SESSION_COOKIE || name == SESSION_COOKIE_HTTP {
+            if token.len() != 43
                 || !token
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
             {
                 return Err(());
             }
-            found = Some(Zeroizing::new(token.to_owned()));
+            let slot = if name == preferred {
+                &mut preferred_token
+            } else {
+                &mut fallback_token
+            };
+            if slot.is_some() {
+                return Err(());
+            }
+            *slot = Some(Zeroizing::new(token.to_owned()));
         }
     }
-    found.ok_or(())
+    preferred_token.or(fallback_token).ok_or(())
 }
 
 pub(super) fn valid_origin(headers: &HeaderMap, expected: &Url) -> bool {
@@ -3905,13 +5813,17 @@ fn widget_entrypoint<'a>(snapshot: &'a ShellSnapshot, id: &str) -> Option<&'a st
         })
 }
 
-fn safe_frame_url(shell_origin: &Url, value: &str) -> Option<String> {
+fn safe_frame_url(config: &GatewayConfig, value: &str) -> Option<String> {
     if value.len() > 2048 {
         return None;
     }
     let url = Url::parse(value).ok()?;
+    let origin = url.origin().ascii_serialization();
     if url.scheme() != "https"
-        || url.host_str()? == shell_origin.host_str()?
+        || config
+            .allowed_origins
+            .iter()
+            .any(|allowed| allowed.origin().ascii_serialization() == origin)
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -3931,7 +5843,7 @@ fn frame_origins(
     for contribution in snapshot.contributions() {
         if let ExtensionContribution::Widget { id, entrypoint, .. } = contribution
             && let Some(url) = state.widgets.resolve(identity.user_id, id, entrypoint)
-            && let Some(origin) = safe_frame_url(&state.config.public_origin, &url)
+            && let Some(origin) = safe_frame_url(&state.config, &url)
         {
             origins.insert(origin);
         }
@@ -3988,7 +5900,7 @@ fn unavailable_page() -> Response {
     response.headers_mut().insert(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
     );
     secure_headers(&mut response);
@@ -4092,6 +6004,7 @@ mod tests {
                 title: "Weather".into(),
                 version: "1.0.0".into(),
                 launchable: true,
+                background: false,
                 capabilities: vec![],
                 system_capabilities: vec![],
                 runtime: "web".into(),
@@ -4099,6 +6012,42 @@ mod tests {
                 connectors: vec![],
                 system: None,
             }])
+        }
+        fn recovery_catalog(&self) -> Result<Vec<crate::CatalogApp>, crate::AppAccessError> {
+            Ok(vec![crate::CatalogApp {
+                id: "com.rumahl.weather".into(),
+                installation_id: self.0,
+                title: "Weather".into(),
+                version: "1.0.0".into(),
+                launchable: true,
+                background: false,
+                capabilities: vec![],
+                system_capabilities: vec![],
+                runtime: "web".into(),
+                lifecycle: "on-demand".into(),
+                connectors: vec![],
+                system: None,
+            }])
+        }
+        fn recovery_runtime_status(
+            &self,
+            _: InstallationId,
+        ) -> Result<crate::RuntimeState, crate::AppAccessError> {
+            Ok(crate::RuntimeState::Running)
+        }
+        fn recovery_start_runtime(
+            &self,
+            _: InstallationId,
+        ) -> Result<crate::RuntimeState, crate::AppAccessError> {
+            self.1.lock().unwrap().push("recovery-start");
+            Ok(crate::RuntimeState::Running)
+        }
+        fn recovery_stop_runtime(
+            &self,
+            _: InstallationId,
+        ) -> Result<crate::RuntimeState, crate::AppAccessError> {
+            self.1.lock().unwrap().push("recovery-stop");
+            Ok(crate::RuntimeState::Stopped)
         }
         fn entrypoint(
             &self,
@@ -4191,6 +6140,7 @@ mod tests {
 
     fn state(available: bool, widget_url: &'static str) -> GatewayState {
         GatewayState {
+            recovery_auth: None,
             host_files: None,
             weather_warnings: None,
             config: GatewayConfig::new("https://rumahl.dev", "/private/run/rumahl-ssr.sock")
@@ -4203,6 +6153,7 @@ mod tests {
                 available,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
             widgets: Arc::new(TestWidgets(widget_url)),
             streams: None,
             apps: None,
@@ -4219,6 +6170,7 @@ mod tests {
             audit: None,
             state_dir: None,
             platform_config: None,
+            device_setup: None,
         }
     }
 
@@ -4547,6 +6499,7 @@ mod tests {
             .await
             .unwrap();
         let app = router(GatewayState {
+            recovery_auth: None,
             host_files: None,
             weather_warnings: None,
             config: GatewayConfig::new("https://rumahl.dev", "/private/run/rumahl-ssr.sock")
@@ -4556,6 +6509,7 @@ mod tests {
                 available: true,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
             widgets: Arc::new(TestWidgets("https://weather.apps.rumahl.dev/widget")),
             streams: Some(Arc::new(StreamAccess::new(provider))),
             apps: None,
@@ -4572,6 +6526,7 @@ mod tests {
             audit: None,
             state_dir: None,
             platform_config: None,
+            device_setup: None,
         });
         let list = app
             .clone()
@@ -4756,6 +6711,7 @@ mod tests {
             .await
             .unwrap();
         let app = router(GatewayState {
+            recovery_auth: None,
             host_files: None,
             weather_warnings: None,
             config: GatewayConfig::new("https://rumahl.dev", "/private/run/rumahl-ssr.sock")
@@ -4765,6 +6721,7 @@ mod tests {
                 available: true,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
             widgets: Arc::new(TestWidgets("https://weather.apps.rumahl.dev/widget")),
             streams: Some(Arc::new(StreamAccess::new(provider))),
             apps: None,
@@ -4781,6 +6738,7 @@ mod tests {
             audit: None,
             state_dir: None,
             platform_config: None,
+            device_setup: None,
         });
         let grant = Request::builder()
             .method("POST")
@@ -4939,6 +6897,83 @@ mod tests {
         }
     }
 
+    struct RecordingAudit(std::sync::Mutex<Vec<rumahl_core::NewAuditEvent>>);
+
+    impl rumahl_core::AuditLog for RecordingAudit {
+        fn record(&self, event: rumahl_core::NewAuditEvent) -> Result<u64, rumahl_core::AuditError> {
+            let mut events = self.0.lock().unwrap();
+            events.push(event);
+            Ok(events.len() as u64)
+        }
+
+        fn recent(&self, _: UserId, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+            Ok(Vec::new())
+        }
+
+        fn recent_system(&self, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+            Ok(Vec::new())
+        }
+
+        fn recent_target(&self, _: &str, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+            Ok(Vec::new())
+        }
+
+        fn query_system(&self, _: &rumahl_core::AuditQuery) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn app_failure_targets_keep_the_real_reason_and_stay_bounded() {
+        let action = crate::AppAccessError::Action {
+            code: "image-pull-failed".to_owned(),
+            detail: Some("failed to register layer: lsetxattr security.capability: operation not supported".to_owned()),
+            retryable: false,
+        };
+        assert_eq!(
+            app_failure_target("com.adguard.home.server", &action),
+            "com.adguard.home.server · image-pull-failed: failed to register layer: lsetxattr security.capability: operation not supported"
+        );
+        assert_eq!(app_failure_target("app", &crate::AppAccessError::Denied), "app · permission-denied");
+        let long = crate::AppAccessError::Action {
+            code: "runtime-failed".to_owned(),
+            detail: Some("ä".repeat(300)),
+            retryable: true,
+        };
+        let target = app_failure_target("com.example.app", &long);
+        assert!(target.len() <= rumahl_core::MAX_TARGET_BYTES);
+        assert!(target.starts_with("com.example.app · runtime-failed: "));
+    }
+
+    #[tokio::test]
+    async fn failed_launch_requests_are_logged_even_though_successful_renewals_are_skipped() {
+        assert_eq!(
+            api_error_summary(br#"{"error":"action-failed","code":"runtime-supervisor-unavailable","detail":"not running"}"#).as_deref(),
+            Some("runtime-supervisor-unavailable: not running")
+        );
+        assert_eq!(api_error_summary(b"<!doctype html><title>Offline</title>"), None);
+        let audit = Arc::new(RecordingAudit(std::sync::Mutex::new(Vec::new())));
+        let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
+        gateway.audit = Some(audit.clone());
+        let app = router(gateway);
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/shell/apps/app.immich.server/launch")
+            .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"installationId":"01990000-0000-7000-8000-000000000001"}"#))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let events = audit.0.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, rumahl_core::AuditAction::AppLaunchFailed);
+        assert_eq!(events[0].outcome, rumahl_core::AuditOutcome::Failure);
+        assert_eq!(events[0].actor, rumahl_core::AuditActor::App("app.immich.server".to_owned()));
+        assert!(events[0].target.as_deref().is_some_and(|target| target.starts_with("app.immich.server · HTTP 503")));
+    }
+
     #[tokio::test]
     async fn repeated_crash_reports_restart_once_and_respect_recovery_settings() {
         let log = RuntimeLog::default();
@@ -5039,6 +7074,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_journal_requires_administrator_access() {
+        let app = router(state(true, "https://weather.apps.rumahl.dev/widget"));
+        let missing_session = Request::builder()
+            .uri("/api/v1/shell/activity/journal?channel=system")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(missing_session).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.clone().oneshot(request("/api/v1/shell/activity/journal?channel=system"))
+                .await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            app.oneshot(request("/api/v1/recovery/audit?includeApi=true"))
+                .await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
     async fn recovery_status_components_and_audit_serve_the_health_surface() {
         let app = router(state(true, "https://weather.apps.rumahl.dev/widget"));
         for uri in ["/api/v1/recovery/status", "/api/v1/recovery/components"] {
@@ -5076,6 +7134,261 @@ mod tests {
                 .status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
+    }
+
+    #[tokio::test]
+    async fn recovery_password_session_is_independent_of_os_session_cookie() {
+        let directory = tempfile::tempdir().unwrap();
+        let auth_path = directory.path().join("recovery-auth.json");
+        let password = crate::generate_password_file(&auth_path).unwrap();
+        let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
+        gateway.recovery_auth = Some(Arc::new(crate::RecoveryAuth::new(&auth_path)));
+        let app = router(gateway);
+
+        // The OS cookie alone does not open the recovery environment.
+        let response = app
+            .clone()
+            .oneshot(request("/api/v1/recovery/status"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let status = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/recovery/auth")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(status.into_body(), 4096)
+            .await
+            .unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["configured"], true);
+        assert_eq!(status["authenticated"], false);
+
+        // Wrong passwords stay unauthorized.
+        let login = |body: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/recovery/auth")
+                .header(ORIGIN, "https://rumahl.dev")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let response = app
+            .clone()
+            .oneshot(login(r#"{"password":"wrong-password"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // A valid recovery password issues an independent recovery cookie.
+        let response = app
+            .clone()
+            .oneshot(login(serde_json::json!({"password": password}).to_string()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cookie_header = response
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(cookie_header.starts_with("__Host-rumahl_rre=v1."));
+        assert!(cookie_header.contains("HttpOnly"));
+        assert!(cookie_header.contains("SameSite=Strict"));
+        let cookie = cookie_header.split(';').next().unwrap().to_owned();
+        let mut authenticated = Request::builder().uri("/api/v1/recovery/status");
+        authenticated = authenticated.header(COOKIE, cookie.clone());
+        let response = app
+            .clone()
+            .oneshot(authenticated.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // Locking clears only the recovery cookie; the OS session is untouched.
+        let lock = Request::builder()
+            .method("POST")
+            .uri("/api/v1/recovery/lock")
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(lock).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cleared = response
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(cleared.contains("__Host-rumahl_rre="));
+        assert!(cleared.contains("Max-Age=0"));
+    }
+
+    #[tokio::test]
+    async fn recovery_host_actions_validate_new_service_and_repair_requests() {
+        let directory = tempfile::tempdir().unwrap();
+        let auth_path = directory.path().join("recovery-auth.json");
+        let password = crate::generate_password_file(&auth_path).unwrap();
+        let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
+        gateway.recovery_auth = Some(Arc::new(crate::RecoveryAuth::new(&auth_path)));
+        let app = router(gateway);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/recovery/auth")
+                    .header(ORIGIN, "https://rumahl.dev")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"password": password}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = response
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        for (body, expected) in [
+            (
+                r#"{"action":"restart-service","service":"unknown"}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                r#"{"action":"restart-service","service":"renderer","extra":true}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                r#"{"action":"restart-service","service":"renderer"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                r#"{"action":"restart-service","service":"platform"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                r#"{"action":"restart-service","service":"apps"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                r#"{"action":"restart-services"}"#,
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                r#"{"action":"fsck-repair"}"#,
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+        ] {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/recovery/host")
+                .header(ORIGIN, "https://rumahl.dev")
+                .header(CONTENT_TYPE, "application/json")
+                .header(COOKIE, cookie.clone())
+                .body(Body::from(body))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_password_app_api_controls_runtime_without_account_session() {
+        let log = RuntimeLog::default();
+        let (mut gateway, installation, directory) = runtime_state(false, log.clone());
+        let auth_path = directory.path().join("recovery-auth.json");
+        let password = crate::generate_password_file(&auth_path).unwrap();
+        gateway.recovery_auth = Some(Arc::new(crate::RecoveryAuth::new(&auth_path)));
+        let app = router(gateway);
+        let login = Request::builder()
+            .method("POST")
+            .uri("/api/v1/recovery/auth")
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({"password": password}).to_string(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(login).await.unwrap();
+        let cookie = response
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let catalog = Request::builder()
+            .uri("/api/v1/recovery/apps")
+            .header(COOKIE, cookie.clone())
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(catalog).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&body)
+                .unwrap()
+                .contains("com.rumahl.weather")
+        );
+        let runtime = Request::builder()
+            .uri(format!(
+                "/api/v1/recovery/apps/com.rumahl.weather/runtime?installationId={installation}"
+            ))
+            .header(COOKIE, cookie.clone())
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(runtime).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let start = Request::builder()
+            .method("POST")
+            .uri("/api/v1/recovery/apps/com.rumahl.weather/runtime")
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "application/json")
+            .header(COOKIE, cookie)
+            .body(Body::from(
+                serde_json::json!({"action":"start","installationId":installation.to_string()})
+                    .to_string(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(start).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(*log.lock().unwrap(), ["recovery-start"]);
+        // A wrong installation is rejected and never reaches the provider.
+        let wrong = Request::builder()
+            .method("POST")
+            .uri("/api/v1/recovery/apps/com.rumahl.weather/runtime")
+            .header(ORIGIN, "https://rumahl.dev")
+            .header(CONTENT_TYPE, "application/json")
+            .header(COOKIE, format!("__Host-rumahl_rre=invalid"))
+            .body(Body::from(
+                serde_json::json!({"action":"stop","installationId":installation.to_string()})
+                    .to_string(),
+            ))
+            .unwrap();
+        let response = app.oneshot(wrong).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -5136,7 +7449,7 @@ mod tests {
         assert!(GatewayConfig::new("http://rumahl.dev", "/run/ssr.sock").is_err());
         assert!(GatewayConfig::new("https://rumahl.dev/path", "/run/ssr.sock").is_err());
         assert!(GatewayConfig::new("https://rumahl.dev", "relative.sock").is_err());
-        let shell = Url::parse("https://rumahl.dev").unwrap();
+        let shell = GatewayConfig::new("https://rumahl.dev", "/run/ssr.sock").unwrap();
         for url in [
             "http://weather.apps.rumahl.dev/widget",
             "https://rumahl.dev/widget",
@@ -5313,4 +7626,61 @@ mod tests {
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
+    #[test]
+    fn dynamic_host_sources_allow_new_addresses_and_origins() {
+        let directory = tempfile::tempdir().unwrap();
+        let hosts = directory.path().join("hosts");
+        let ips = directory.path().join("ips");
+        std::fs::write(&hosts, "rumahl.local\n").unwrap();
+        std::fs::write(&ips, "").unwrap();
+        let mut config =
+            GatewayConfig::new("https://rumahl.home.arpa", directory.path().join("ssr.sock"))
+                .unwrap();
+        config.set_dynamic_host_sources(&hosts, &ips);
+        assert!(config.accepts_authority("rumahl.local"));
+        assert!(!config.accepts_authority("10.0.2.15"));
+        assert!(!config.accepts_authority("4.4.4.4"));
+        std::fs::write(&ips, "10.0.2.15\nfd00::1\n").unwrap();
+        assert!(config.accepts_authority("10.0.2.15:8443"));
+        assert!(config.accepts_authority("[fd00::1]"));
+        let mut headers = HeaderMap::new();
+        headers.insert(ORIGIN, HeaderValue::from_static("https://10.0.2.15"));
+        assert!(config.accepts_origin(&headers));
+        headers.insert(ORIGIN, HeaderValue::from_static("https://evil.example"));
+        assert!(!config.accepts_origin(&headers));
+    }
+
+    #[test]
+    fn http_origins_and_cookies_follow_the_request_scheme() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config =
+            GatewayConfig::new("https://rumahl.home.arpa", directory.path().join("ssr.sock"))
+                .unwrap();
+        config
+            .add_allowed_origins([
+                "http://rumahl.home.arpa".to_owned(),
+                "http://10.0.2.15".to_owned(),
+            ])
+            .unwrap();
+        let mut origin = HeaderMap::new();
+        origin.insert(ORIGIN, HeaderValue::from_static("http://10.0.2.15"));
+        assert!(config.accepts_origin(&origin));
+        origin.insert(ORIGIN, HeaderValue::from_static("http://evil.example"));
+        assert!(!config.accepts_origin(&origin));
+
+        let mut https = HeaderMap::new();
+        https.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        let cookie = session_cookie_header("token", 3600, &https);
+        assert!(cookie.starts_with("__Host-rumahl_session=token;"));
+        assert!(cookie.contains("Secure"));
+        assert!(clear_session_cookie_header(&https).starts_with("__Host-rumahl_session=;"));
+
+        let mut http = HeaderMap::new();
+        http.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        let cookie = session_cookie_header("token", 3600, &http);
+        assert!(cookie.starts_with("rumahl_session=token;"));
+        assert!(!cookie.contains("Secure"));
+        assert!(clear_session_cookie_header(&http).starts_with("rumahl_session=;"));
+    }
+
 }

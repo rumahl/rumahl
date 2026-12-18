@@ -25,9 +25,11 @@ fn app(root: &Path) -> Router {
     let admin = Arc::new(
         LocalAdministration::open(&accounts, Some(audit.clone()))
             .unwrap()
-            .with_home_root(root.join("home")),
+            .with_home_root(root.join("home"))
+            .with_linux_login_file(root.join("linux-login.tsv")),
     );
     router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new("https://rumahl.test", root.join("ssr.sock")).unwrap(),
@@ -39,7 +41,9 @@ fn app(root: &Path) -> Router {
         audit: Some(audit),
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,
@@ -253,10 +257,18 @@ async fn administrators_manage_users_roles_sessions_and_audit() {
     assert_eq!(status, StatusCode::OK);
     let charlie_id = charlie["id"].as_str().unwrap().to_owned();
     assert_eq!(charlie["role"], "user");
-    // A new account comes with a complete home directory.
+    // A new account comes with a complete home directory and a Linux login record.
     let home = root.join("home/charlie");
     assert!(home.join("Documents").is_dir());
     assert!(home.join("Desktop").is_dir());
+    let login_file = root.join("linux-login.tsv");
+    let records = std::fs::read_to_string(&login_file).unwrap();
+    let charlie_record = records
+        .lines()
+        .find(|line| line.starts_with("charlie\t"))
+        .unwrap();
+    assert!(charlie_record.ends_with("\t1"));
+    let old_hash = charlie_record.split('\t').nth(2).unwrap().to_owned();
 
     let (status, bob_user) = call(&app, "PATCH", "/api/v1/admin/users", Some(&alice), None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
@@ -298,6 +310,17 @@ async fn administrators_manage_users_roles_sessions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let charlie = login(&app, "charlie", &charlie_password).await;
+    let records = std::fs::read_to_string(&login_file).unwrap();
+    let new_hash = records
+        .lines()
+        .find(|line| line.starts_with("charlie\t"))
+        .unwrap()
+        .split('\t')
+        .nth(2)
+        .unwrap()
+        .to_owned();
+    assert!(new_hash.starts_with("$6$"));
+    assert_ne!(new_hash, old_hash);
 
     let (status, renamed) = call(
         &app,
@@ -310,6 +333,9 @@ async fn administrators_manage_users_roles_sessions_and_audit() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(renamed["username"], "charlie-two");
     assert_eq!(renamed["displayName"], "Charlie Two");
+    let records = std::fs::read_to_string(&login_file).unwrap();
+    assert!(records.lines().any(|line| line.starts_with("charlie-two\tCharlie Two\t")));
+    assert!(!records.lines().any(|line| line.starts_with("charlie\t")));
 
     let (status, _) = call(&app, "GET", "/api/v1/admin/users", Some(&charlie), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -392,4 +418,50 @@ async fn administrators_manage_users_roles_sessions_and_audit() {
             .iter()
             .all(|user| user["username"] != "charlie-two")
     );
+}
+
+#[tokio::test]
+async fn sessions_expose_browser_client_ip_and_device_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let secret = password();
+    let db = root.join("accounts.sqlite");
+    provision(&db, "alice", "Alice", secret.clone(), LocalPasswordBlocklist::default()).unwrap();
+    let app = app(root);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("origin", "https://rumahl.test")
+                .header(
+                    "user-agent",
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+                )
+                .header("x-real-ip", "192.168.2.50")
+                .body(Body::from(format!(
+                    "username=alice&password={secret}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .trim_start_matches("__Host-rumahl_session=")
+        .to_owned();
+    let (status, sessions) =
+        call(&app, "GET", "/api/v1/admin/sessions", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let session = &sessions["sessions"][0];
+    assert!(session["userAgent"].as_str().unwrap().contains("iPhone"));
+    assert_eq!(session["ipAddress"], "192.168.2.50");
+    assert!(session.get("macAddress").is_some());
 }

@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<Arc<GatewayState>> {
     Router::new()
         .route("/service-worker.js", get(worker))
+        .route("/api/v1/ready", get(ready))
         .route("/os-client.js", get(client))
         .route("/offline", get(page))
         .route("/splash", get(splash))
@@ -22,6 +23,9 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
         .route("/icon.svg", get(icon_svg))
         .route("/icon-512.png", get(icon_png))
         .route("/rre-i18n.js", get(i18n))
+        .route("/recovery/xterm.js", get(xterm_js))
+        .route("/recovery/xterm.css", get(xterm_css))
+        .route("/recovery/xterm-fit.js", get(xterm_fit))
         .route("/offline/wallpaper.jpg", get(wallpaper))
         .route(
             "/offline/ping",
@@ -45,7 +49,7 @@ fn public(body: impl Into<Body>, mime: &'static str, cache: bool) -> Response {
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
     );
-    response.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
+    response.headers_mut().insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
     response
 }
 async fn worker() -> Response {
@@ -53,6 +57,10 @@ async fn worker() -> Response {
         include_str!("offline/service-worker.js"),
         "text/javascript; charset=utf-8",
         false,
+    );
+    response.headers_mut().insert(
+        "service-worker-allowed",
+        HeaderValue::from_static("/"),
     );
     // A service worker's fetches obey its script CSP. The neutral connectivity
     // probes are the only off-origin requests allowed, so the worker can tell
@@ -65,6 +73,19 @@ async fn worker() -> Response {
     );
     response
 }
+async fn ready() -> Response {
+    let mut response = public(
+        Body::from(r#"{"ready":true}"#),
+        "application/json; charset=utf-8",
+        false,
+    );
+    response.headers_mut().insert(
+        "x-rumahl-ready",
+        HeaderValue::from_static("1"),
+    );
+    response
+}
+
 async fn client() -> Response {
     public(
         include_str!("offline/os-client.js"),
@@ -140,12 +161,50 @@ async fn wallpaper() -> Response {
     )
 }
 
+fn recovery_asset(name: &str) -> Option<Vec<u8>> {
+    let root = std::env::var_os("RUMAHL_RECOVERY_ASSET_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/usr/share/rumahl/recovery"));
+    let path = root.join(name);
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+async fn xterm_js() -> Response {
+    match recovery_asset("xterm.js") {
+        Some(bytes) => public(bytes, "text/javascript; charset=utf-8", true),
+        None => public(Body::empty(), "text/javascript; charset=utf-8", false),
+    }
+}
+
+async fn xterm_fit() -> Response {
+    match recovery_asset("xterm-fit.js") {
+        Some(bytes) => public(bytes, "text/javascript; charset=utf-8", true),
+        None => public(Body::empty(), "text/javascript; charset=utf-8", false),
+    }
+}
+
+async fn xterm_css() -> Response {
+    match recovery_asset("xterm.css") {
+        Some(bytes) => public(bytes, "text/css; charset=utf-8", true),
+        None => public(Body::empty(), "text/css; charset=utf-8", false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
     async fn offline_resources_are_public_but_worker_is_never_http_cached() {
         assert_eq!(worker().await.headers()[CACHE_CONTROL], "no-store");
+        assert_eq!(worker().await.headers()["service-worker-allowed"], "/");
+        let ready = ready().await;
+        assert_eq!(ready.status(), axum::http::StatusCode::OK);
+        assert_eq!(ready.headers()[CONTENT_TYPE], "application/json; charset=utf-8");
+        assert_eq!(ready.headers()["x-rumahl-ready"], "1");
         assert!(
             page().await.headers()[CACHE_CONTROL]
                 .to_str()
