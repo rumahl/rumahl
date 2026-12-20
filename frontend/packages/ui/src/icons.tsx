@@ -185,6 +185,34 @@ export function DocumentIcon(props: IconProps) {
   return <IconBase {...props} name="document"><path d="M6 3h7l5 5v13H6z" /><path d="M13 3v5h5M9 13h6M9 17h6" strokeLinecap="round" /></IconBase>;
 }
 
+export function CopyIcon(props: IconProps) {
+  return <IconBase {...props} name="copy"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" /></IconBase>;
+}
+
+export function CutIcon(props: IconProps) {
+  return <IconBase {...props} name="cut"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="m8.5 7.5 11 9M8.5 16.5l11-9" /></IconBase>;
+}
+
+export function PasteIcon(props: IconProps) {
+  return <IconBase {...props} name="paste"><path d="M9 4h6v3H9z" /><path d="M9 5.5H6.5A1.5 1.5 0 0 0 5 7v12.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V7a1.5 1.5 0 0 0-1.5-1.5H15" /><path d="M8.5 11h7M8.5 15h5" strokeLinecap="round" /></IconBase>;
+}
+
+export function SelectAllIcon(props: IconProps) {
+  return <IconBase {...props} name="select-all"><rect x="4" y="4" width="16" height="16" rx="2.5" strokeDasharray="3 2.5" /><path d="m8.5 12 2.4 2.4 4.8-5" strokeLinecap="round" strokeLinejoin="round" /></IconBase>;
+}
+
+export function ClearIcon(props: IconProps) {
+  return <IconBase {...props} name="clear"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7" /><path d="M10 11v5M14 11v5" strokeLinecap="round" /></IconBase>;
+}
+
+export function UndoIcon(props: IconProps) {
+  return <IconBase {...props} name="undo"><path d="M9 7 4.5 11.5 9 16" /><path d="M4.5 11.5h9a5 5 0 0 1 5 5v1" strokeLinecap="round" strokeLinejoin="round" /></IconBase>;
+}
+
+export function RedoIcon(props: IconProps) {
+  return <IconBase {...props} name="redo"><path d="m15 7 4.5 4.5L15 16" /><path d="M19.5 11.5h-9a5 5 0 0 0-5 5v1" strokeLinecap="round" strokeLinejoin="round" /></IconBase>;
+}
+
 export function ExternalLinkIcon(props: IconProps) {
   return <IconBase {...props} name="external-link"><path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" strokeLinecap="round" strokeLinejoin="round" /></IconBase>;
 }

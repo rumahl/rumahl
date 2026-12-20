@@ -245,6 +245,18 @@
   border-color: var(--control-border-hover);
   background: var(--control-recess), var(--control-hover);
 }
+/* Compound fields own the surface: the inner input stays transparent while
+   its wrapper carries hover and focus states. */
+.shell .rumahl-input-group:hover:not(:has(input:disabled)) {
+  border-color: var(--control-border-hover);
+  background: var(--control-recess), var(--control-hover);
+}
+.shell .rumahl-input-group > .rumahl-input:hover:not(:disabled),
+.shell .rumahl-input-group > .rumahl-input:focus-visible {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
 .shell
   :is(.rumahl-select, .rumahl-color-picker, .settings-content)
   :is(button, input, select, textarea, [tabindex]):focus-visible {
@@ -342,16 +354,6 @@
   font-size: 12px;
   box-shadow: none;
 }
-.shell .rumahl-select__option::after {
-  content: "";
-  width: 12px;
-  flex: none;
-  margin-left: auto;
-}
-.shell .rumahl-select__option.is-active::after {
-  content: "✓";
-  color: var(--rumahl-ui-color-accent);
-}
 .shell .rumahl-select__option:hover {
   background: color-mix(
     in srgb,
@@ -360,8 +362,10 @@
   );
 }
 .shell .rumahl-select__option.is-active {
-  background: var(--control-fill);
-  box-shadow: var(--control-inset);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 13%, transparent);
+}
+.shell .rumahl-select__option.is-active:hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 20%, transparent);
 }
 .shell .rumahl-select__option[aria-disabled="true"] {
   color: var(--rumahl-ui-color-text-muted);
@@ -815,34 +819,6 @@
   .shell .rumahl-select__option {
     min-height: 40px;
   }
-}
-
-/* Light popup selections need a tint, not the white fill used by input fields. */
-.shell[data-scheme="light"] .rumahl-select__option.is-active {
-  background: color-mix(
-    in srgb,
-    var(--rumahl-ui-color-accent) 18%,
-    var(--control-base)
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent);
-}
-.shell[data-scheme="light"] .rumahl-select__option:hover {
-  background: color-mix(
-    in srgb,
-    var(--rumahl-ui-color-text-primary) 9%,
-    var(--control-base)
-  );
-}
-.shell[data-scheme="light"] .rumahl-select__option.is-active:hover {
-  background: color-mix(
-    in srgb,
-    var(--rumahl-ui-color-accent) 24%,
-    var(--control-base)
-  );
-}
-.shell[data-scheme="light"] .rumahl-select__option:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--rumahl-ui-color-accent);
 }
 
 /* Standalone buttons share the recessed glass surface of inputs. */
@@ -2645,12 +2621,6 @@ body.animations-off .rumahl-progress__fill { transition: none; }
   gap: 7px; border: 1px solid var(--control-border); border-radius: 9px;
   background: var(--control-fill); box-shadow: var(--control-inset);
 }
-.shell .rumahl-toggle-group[data-selection="multiple"] > button::before {
-  content: ""; width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 3px;
-}
-.shell .rumahl-toggle-group[data-selection="multiple"] > button[aria-pressed="true"]::before {
-  content: "✓"; display: grid; place-items: center; font-size: 12px; line-height: 1;
-}
 .shell .rumahl-toggle-group[data-selection="multiple"] > button[aria-pressed="true"] {
   /* The same coloured tint as the buttons and the switch, over the shared
      recipe, so the multiple chips match the rest of the controls. */
@@ -2901,10 +2871,24 @@ body.animations-off .rumahl-progress__fill { transition: none; }
 }
 
 /* Use the Button press recipe on the complete painted surface. */
+:root,
 .shell {
   --control-press-depth: 1px;
-  --control-pressed-shadow: inset 0 3px 7px #00000030,
-    inset 0 1px 2px #00000024, inset 0 -1px 0 #ffffff28;
+  --control-pressed-shadow:
+    inset 0 3px 7px color-mix(in srgb, #000 28%, transparent),
+    inset 0 1px 2px color-mix(in srgb, #000 22%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent);
+  /* The Settings app's active recipe is the shared OS active state. */
+  --control-active-gradient: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--rumahl-ui-color-accent) 21%, transparent),
+    color-mix(in srgb, var(--rumahl-ui-color-accent) 13%, transparent)
+  );
+  --control-active-shadow:
+    inset 0 3px 6px color-mix(in srgb, #000 22%, transparent),
+    inset 0 1px 2px color-mix(in srgb, #000 16%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 28%, transparent);
+  --control-active-border: color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, var(--control-border));
 }
 .shell[data-theme-base="ground"][data-material="solid"] { --control-pressed-shadow: none; }
 .shell[data-material="floating"], .shell [data-floating] {
@@ -2982,6 +2966,10 @@ body.animations-off .rumahl-progress__fill { transition: none; }
   transition: left 220ms cubic-bezier(.2, .8, .2, 1), width 220ms ease;
 }
 .shell .rumahl-button-group[data-has-selection="true"] > button { position: relative; z-index: 1; }
+.shell .rumahl-button-group[data-draggable="true"] { touch-action: pan-y; user-select: none; }
+.shell .rumahl-button-group[data-draggable="true"] > button { cursor: grab; }
+.shell .rumahl-button-group[data-dragging="true"] > button { cursor: grabbing; }
+.shell .rumahl-button-group[data-has-selection="true"][data-dragging="true"]::before { transition: none; }
 .shell .rumahl-button-group[data-has-selection="true"] > button[aria-selected="true"] {
   background: transparent;
   box-shadow: none;
@@ -3000,4 +2988,125 @@ body.animations-off .rumahl-progress__fill { transition: none; }
   display: inline-flex;
   align-items: stretch;
   flex: none;
+}
+
+/* Search, empty states and paging shared by the shell and RUI apps. */
+.rumahl-search-field::-webkit-search-cancel-button { display: none; }
+:is(.rumahl-search-field__clear, .rumahl-input-group__icon-action) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+:is(.rumahl-search-field__clear, .rumahl-input-group__icon-action) > svg { width: 15px; height: 15px; }
+:is(.rumahl-search-field__clear, .rumahl-input-group__icon-action):hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+:is(.rumahl-search-field__clear, .rumahl-input-group__icon-action):focus-visible,
+.rumahl-page-indicator__dot:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent, currentColor);
+  outline-offset: -2px;
+}
+.rumahl-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  text-align: center;
+  color: inherit;
+}
+.rumahl-empty-state__icon { display: grid; place-items: center; }
+.rumahl-empty-state__icon > svg { width: 24px; height: 24px; }
+.rumahl-empty-state__title { margin: 0; font-weight: 600; }
+.rumahl-empty-state__description { margin-top: 4px; opacity: .8; }
+.rumahl-empty-state__action { margin-top: 4px; }
+.rumahl-page-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.rumahl-page-indicator__dot {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.rumahl-page-indicator__dot::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .5;
+}
+.rumahl-page-indicator__dot:is(:hover, [aria-current="page"])::before { opacity: 1; }
+.rumahl-page-indicator__dot[aria-current="page"]::before { width: 9px; height: 9px; }
+.rumahl-page-indicator__dot:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* Thin input focus rim: one subtle 1px hairline like the chart hover border,
+   replacing the heavy 2px outline + 4px halo. */
+.shell
+  :is(
+    .rumahl-input,
+    .rumahl-textarea,
+    .rumahl-select__trigger,
+    .rumahl-color-picker__trigger,
+    .rumahl-color-picker__input,
+    .rumahl-color-picker__rgb input,
+    .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    .settings-content select,
+    .settings-content textarea
+  ):focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 46%, transparent);
+  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 46%, var(--control-border));
+  box-shadow: var(--control-inset);
+}
+.shell :is(.rumahl-select, .rumahl-color-picker, .settings-content) :is(input, select, textarea):focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 46%, transparent);
+  outline-offset: 1px;
+}
+.shell .rumahl-input-group:focus-within {
+  outline: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 42%, transparent);
+  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 44%, var(--control-border));
+  box-shadow: var(--control-inset);
+}
+.shell .rumahl-input-group > .rumahl-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+}
+.shell:not([data-animations="off"]) :is(.rumahl-input, .rumahl-textarea, .rumahl-select__trigger):focus-visible,
+.shell:not([data-animations="off"]) .rumahl-input-group:focus-within {
+  box-shadow: var(--control-status-shadow, var(--control-inset));
+}
+.rumahl-range__slider:has(input:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 46%, transparent);
+  outline-offset: 1px;
+}
+
+/* Composite input groups own the single focus rim; the inner input stays flat
+   so no second outline appears inside the pill. */
+.shell .rumahl-input-group > .rumahl-input:focus,
+.shell .rumahl-input-group > .rumahl-input:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  background: transparent !important;
 }

@@ -21,6 +21,7 @@ import { sanitizeIconPack, type IconPackInput } from "./icon-pack";
 export interface ThemeInput {
   id: string;
   name: string;
+  version?: string | undefined;
   tokens?: Partial<Tokens> | undefined;
   variants?: Partial<VariantSelection> | undefined;
   parameters?: readonly ThemeParameter[] | undefined;
@@ -75,6 +76,7 @@ export function defineTheme(input: ThemeInput): Theme {
   return {
     id: input.id,
     name: input.name,
+    ...(typeof input.version === "string" && input.version.trim() ? { version: input.version.trim().slice(0, 64) } : {}),
     tokens: mergeTokens(tokensForBase(base), input.tokens),
     variants: resolveVariants(input.variants),
     parameters: (input.parameters ?? []).map(normalizeParameter),

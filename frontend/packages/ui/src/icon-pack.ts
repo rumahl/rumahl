@@ -39,7 +39,14 @@ export const ICON_NAMES = [
   "check",
   "window-stack",
   "window-fullscreen",
-  "window-exit-fullscreen"
+  "window-exit-fullscreen",
+  "copy",
+  "cut",
+  "paste",
+  "select-all",
+  "clear",
+  "undo",
+  "redo"
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];

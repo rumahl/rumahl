@@ -64,6 +64,7 @@ export type ShellUserRole = "user" | "manager" | "administrator" | "owner";
 
 export interface ShellUser {
   displayName: string;
+  username?: string;
   locale: string;
   role?: ShellUserRole;
 }

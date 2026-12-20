@@ -75,6 +75,8 @@ export interface RumahlBridge {
   /** Sends an arbitrary bridge method. Prefer the typed helpers below. */
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
   info(): Promise<BridgeAppInfo>;
+  /** Adds a named, non-sensitive activity to the OS log. */
+  reportActivity(action: string): Promise<void>;
   theme(): Promise<BridgeTheme>;
   notify(input: BridgeNotification): Promise<void>;
   /** Sets this app's icon badge counter (0 clears it). */
@@ -276,10 +278,23 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     });
   }
 
+  const recentErrors = new Map<string, number>();
+  const reportFailure = (event: Event): void => {
+    if (!welcome?.methods.includes("os.diagnostics")) return;
+    const action = event.type === "unhandledrejection" ? "unhandled-rejection" : "script-error";
+    const now = Date.now();
+    if (now - (recentErrors.get(action) ?? 0) < 5000) return;
+    recentErrors.set(action, now);
+    void request("os.diagnostics", { event: "background-error", action }).catch(() => undefined);
+  };
   // Installed apps run in their own frame; suppress the browser context menu
   // there too. Custom app menus keep working because propagation is untouched.
   const blockBrowserMenu = (event: Event): void => { event.preventDefault(); };
-  if (embedded) self?.addEventListener("contextmenu", blockBrowserMenu);
+  if (embedded) {
+    self?.addEventListener("error", reportFailure);
+    self?.addEventListener("unhandledrejection", reportFailure);
+    self?.addEventListener("contextmenu", blockBrowserMenu);
+  }
   if (typeof window !== "undefined") window.addEventListener("message", onMessage);
   if (embedded) startHandshake();
 
@@ -289,6 +304,7 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     ready: () => readyPromise,
     call: request,
     info: () => request<BridgeAppInfo>("os.info"),
+    reportActivity: async (action) => { await request("os.diagnostics", { event: "app-activity", action }); },
     theme: () => request<BridgeTheme>("os.theme.get"),
     notify: async (input) => { await request("os.notification", input); },
     setBadge: (count) => request<BridgeBadgeResult>("os.badge.set", { count }),
@@ -325,6 +341,8 @@ export function connectRumahlBridge(options: ConnectOptions = {}): RumahlBridge 
     },
     dispose: () => {
       stopHandshake();
+      self?.removeEventListener("error", reportFailure);
+      self?.removeEventListener("unhandledrejection", reportFailure);
       self?.removeEventListener("contextmenu", blockBrowserMenu);
       if (typeof window !== "undefined") window.removeEventListener("message", onMessage);
       for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(new RumahlBridgeError("disposed", "The bridge was disposed.")); }

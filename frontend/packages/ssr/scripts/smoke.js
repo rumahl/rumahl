@@ -44,14 +44,33 @@ try {
   assert.equal(result.status, 200);
   assert.match(result.headers["cache-control"], /no-store/);
   assert.match(result.headers["content-security-policy"], /frame-src 'self' blob: https:\/\/weather\.apps\.rumahl\.com/);
+  const wildcardPort = await post(JSON.stringify({
+    nonce: "abcdefghijklmnop",
+    snapshot: fixture,
+    frameOrigins: ["https://192.168.1.20:*"]
+  }));
+  assert.equal(wildcardPort.status, 200);
+  assert.match(wildcardPort.headers["content-security-policy"], /frame-src 'self' blob: https:\/\/192\.168\.1\.20:\*/);
+  assert.equal((await post(JSON.stringify({
+    nonce: "abcdefghijklmnop",
+    snapshot: fixture,
+    frameOrigins: ["https://192.168.1.20:*/path"]
+  }))).status, 400);
   assert.match(result.body, /data-shell-ssr="1"/);
   assert.match(result.body, /Ada Example/);
   assert.match(result.body, /id="rumahl-shell-snapshot"/);
   assert.equal((await post(payload, { Cookie: "session=not-allowed" })).status, 400);
+  const httpOrigin = await post(JSON.stringify({
+    nonce: "abcdefghijklmnop",
+    snapshot: fixture,
+    frameOrigins: ["http://192.168.1.20:*", "http://app.example"]
+  }));
+  assert.equal(httpOrigin.status, 200);
+  assert.match(httpOrigin.headers["content-security-policy"], /frame-src 'self' blob: .*http:\/\/192\.168\.1\.20:\*/);
   assert.equal((await post(JSON.stringify({
     nonce: "abcdefghijklmnop",
     snapshot: fixture,
-    frameOrigins: ["http://unsafe.example"]
+    frameOrigins: ["ftp://unsafe.example"]
   }))).status, 400);
   assert.equal((await post("x".repeat(301 * 1024))).status, 413);
 } finally {

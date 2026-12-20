@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "../Button/Button";
 import { RumahlInputGroup, type ValidationProps } from "../RumahlInputs/RumahlInputs";
 import type { ControlSize } from "../../size";
@@ -216,13 +216,38 @@ export function RumahlTabs({
 }) {
   const id = useId();
   const groupRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; startX: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const tabAt = (group: HTMLDivElement, x: number, y: number) =>
+    Array.from(group.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
+      .find((tab) => {
+        const rect = tab.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+  const finishDrag = (group: HTMLDivElement, pointerId: number, x: number, y: number, commit: boolean) => {
+    const current = drag.current;
+    if (!current || current.id !== pointerId) return;
+    drag.current = null;
+    if (group.hasPointerCapture?.(pointerId)) group.releasePointerCapture(pointerId);
+    const target = tabAt(group, x, y);
+    setDragging(false);
+    setPreview(null);
+    if (!current.moved) return;
+    suppressClick.current = true;
+    if (!commit || !target) return;
+    const tab = tabs.find((item) => item.id === target.dataset.tabId);
+    target.focus({ preventScroll: true });
+    if (tab && !tab.disabled && tab.id !== value) onChange(tab.id);
+  };
   useEffect(() => {
     const group = groupRef.current;
     if (!group) return;
     const measure = () => {
       const selected = group.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
       group.dataset.hasSelection = selected ? "true" : "false";
-      if (!selected) return;
+      if (dragging || !selected) return;
       group.style.setProperty("--selection-left", `${selected.offsetLeft}px`);
       group.style.setProperty("--selection-width", `${selected.offsetWidth}px`);
     };
@@ -235,7 +260,7 @@ export function RumahlTabs({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [tabs, value]);
+  }, [tabs, value, dragging]);
   return (
     <div className="rumahl-tabs" data-size={size} style={{ ...colorStyle(color), ...style }}>
       <div
@@ -243,6 +268,44 @@ export function RumahlTabs({
         className="rumahl-button-group"
         role="tablist"
         aria-label={label}
+        data-draggable="true"
+        data-dragging={dragging ? "true" : undefined}
+        data-drag-preview={preview ?? undefined}
+        onClickCapture={(event) => {
+          if (suppressClick.current && event.detail !== 0) {
+            suppressClick.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onPointerDown={(event) => {
+          suppressClick.current = false;
+          if (event.button !== 0 || event.isPrimary === false) return;
+          const target = event.target instanceof Element ? event.target.closest('[role="tab"]') : null;
+          if (target?.matches(":disabled")) return;
+          drag.current = { id: event.pointerId, startX: event.clientX, moved: false };
+        }}
+        onPointerMove={(event) => {
+          const current = drag.current;
+          if (!current || current.id !== event.pointerId) return;
+          current.moved ||= Math.abs(event.clientX - current.startX) > 4;
+          if (!current.moved) return;
+          const group = event.currentTarget;
+          group.setPointerCapture?.(event.pointerId);
+          setDragging(true);
+          const rect = group.getBoundingClientRect();
+          const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+          const hovered = tabAt(group, event.clientX, event.clientY);
+          const width = hovered?.offsetWidth ?? buttons[0]?.offsetWidth ?? 0;
+          const left = Math.max(0, Math.min(event.clientX - rect.left - width / 2, group.clientWidth - width));
+          group.dataset.hasSelection = "true";
+          group.style.setProperty("--selection-left", `${left}px`);
+          group.style.setProperty("--selection-width", `${width}px`);
+          setPreview(hovered?.dataset.tabId ?? null);
+        }}
+        onPointerUp={(event) => finishDrag(event.currentTarget, event.pointerId, event.clientX, event.clientY, true)}
+        onPointerCancel={(event) => finishDrag(event.currentTarget, event.pointerId, event.clientX, event.clientY, false)}
+        onLostPointerCapture={(event) => finishDrag(event.currentTarget, event.pointerId, event.clientX, event.clientY, false)}
         onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
             return;
@@ -275,6 +338,8 @@ export function RumahlTabs({
             type="button"
             role="tab"
             id={`${id}-${tab.id}`}
+            data-tab-id={tab.id}
+            data-drag-preview={preview === tab.id ? "true" : undefined}
             aria-controls={`${id}-${tab.id}-panel`}
             aria-selected={value === tab.id}
             disabled={tab.disabled}

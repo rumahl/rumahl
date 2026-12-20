@@ -98,6 +98,8 @@ export function normalizeThemeRuntime(value: unknown): ThemeRuntime {
 export interface Theme {
   id: string;
   name: string;
+  /** Package version reported by an installed theme package. */
+  version?: string | undefined;
   tokens: Tokens;
   variants: VariantSelection;
   parameters: readonly ThemeParameter[];
@@ -405,6 +407,7 @@ export function themeFromPackage(manifest: ThemePackageManifest, css?: string, c
   return {
     id: manifest.id,
     name: manifest.name,
+    ...(manifest.version ? { version: manifest.version.slice(0, 64) } : {}),
     tokens: mergeTokens(tokensForBase(base), manifest.tokens),
     variants: resolveVariants(manifest.variants),
     parameters: (manifest.parameters ?? []).map(normalizeParameter),

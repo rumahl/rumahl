@@ -78,12 +78,13 @@ export function RumahlSelect({
   const search = useRef({ text: "", time: 0 });
   useEffect(() => {
     if (open) {
+      search.current = { text: "", time: 0 };
       const selected = popupRef.current?.querySelector<HTMLButtonElement>(
-        '[aria-selected="true"]',
+        '[aria-selected="true"]:not([aria-disabled="true"])',
       );
       (
         selected ??
-        popupRef.current?.querySelector<HTMLButtonElement>('[role="option"]')
+        popupRef.current?.querySelector<HTMLButtonElement>('[role="option"]:not([aria-disabled="true"])')
       )?.focus();
     }
   }, [open, popupRef]);
@@ -101,7 +102,7 @@ export function RumahlSelect({
     let next = index;
     if (event.key === "ArrowDown") next = (index + 1) % buttons.length;
     else if (event.key === "ArrowUp")
-      next = (index - 1 + buttons.length) % buttons.length;
+      next = index < 0 ? buttons.length - 1 : (index - 1 + buttons.length) % buttons.length;
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = buttons.length - 1;
     else if (event.key === "Escape") {
@@ -123,16 +124,19 @@ export function RumahlSelect({
       !event.altKey
     ) {
       const now = Date.now();
-      search.current.text =
-        (now - search.current.time < 700 ? search.current.text : "") +
-        event.key.toLocaleLowerCase();
-      search.current.time = now;
-      const match = buttons.findIndex((button) =>
-        (button.dataset.label ?? "")
-          .toLocaleLowerCase()
-          .startsWith(search.current.text),
-      );
-      if (match >= 0) next = match;
+      const key = event.key.toLocaleLowerCase();
+      const previous = now - search.current.time < 700 ? search.current.text : "";
+      const repeated = previous.length > 0 && [...previous].every((letter) => letter === key);
+      const prefix = repeated ? key : previous + key;
+      search.current = { text: prefix, time: now };
+      const start = prefix.length === 1 ? index + 1 : Math.max(0, index);
+      for (let offset = 0; offset < buttons.length; offset += 1) {
+        const candidate = (start + offset) % buttons.length;
+        if (buttons[candidate]?.dataset.label?.toLocaleLowerCase().startsWith(prefix)) {
+          next = candidate;
+          break;
+        }
+      }
     } else return;
     event.preventDefault();
     buttons[next]?.focus();

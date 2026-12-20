@@ -147,6 +147,7 @@ async function prepareState() {
   await handle.writeFile(String(process.pid));
   await handle.close();
   await mkdir(join(state, "data"), { mode: 0o700, recursive: true });
+  await mkdir(join(state, "data", "system"), { mode: 0o700, recursive: true });
   runtime = await mkdtemp(join(tmpdir(), "rumahl-dev-"));
   await chmod(runtime, 0o700);
 }
@@ -256,6 +257,14 @@ async function provision() {
     { input: credentials.password, environment: env, capture: true });
   await writeFile(ready, "1\n", { mode: 0o600 });
 }
+async function provisionRecoveryAuth() {
+  const file = join(state, "recovery-auth.json");
+  try { await stat(file); return; } catch (error) { if (error.code !== "ENOENT") throw error; }
+  const password = (await command(binary, ["generate-recovery-password"], { environment: env, capture: true })).trim();
+  if (!password) throw new Error("Recovery password generation returned no password");
+  await writeFile(join(state, "recovery-password"), password + "\n", { mode: 0o600 });
+  console.log(`RRE recovery password written to ${join(state, "recovery-password")}`);
+}
 function watchRust() {
   if (values.binary || values["no-watch"]) return;
   const roots = metadata.packages.filter((pkg) => metadata.workspace_members.includes(pkg.id)).map((pkg) => dirname(pkg.manifest_path));
@@ -348,7 +357,9 @@ try {
     // The home is the source of truth for personal files; in development it
     // lives in the dev state so no host directory is ever touched.
     RUMAHL_HOME_ROOT: join(state, "home"),
+    RUMAHL_SYSTEM_ROOT: join(state, "data", "system"),
     RUMAHL_CLIENT_BUILD: buildFile, RUMAHL_PASSWORD_BLOCKLIST: blocklist,
+    RUMAHL_RECOVERY_AUTH_FILE: join(state, "recovery-auth.json"),
     RUMAHL_GATEWAY_SOCKET: join(runtime, "gateway.sock"), RUMAHL_GATEWAY_SOCKET_ACCESS: "owner",
     RUMAHL_SSR_SOCKET: join(runtime, "ssr.sock"), RUMAHL_SSR_SOCKET_ACCESS: "owner",
     // Store installs use the same signed-package path as production. Example
@@ -373,6 +384,12 @@ try {
       RUMAHL_VM_KEY: process.env.RUMAHL_VM_KEY || join(homedir(), ".ssh", "rumahl-vm"),
       RUMAHL_TERMINAL_IMAGE: process.env.RUMAHL_TERMINAL_IMAGE ?? process.env.RUMAHL_VM_IMAGE ?? "rumahl/streaming-engine:dev",
       RUMAHL_TERMINAL_DOCKER: process.env.RUMAHL_TERMINAL_DOCKER || join(repo, "scripts", "rumahl-vm-terminal-docker.sh"),
+      // The VM adapter runs the guest compositor on sway's first free socket,
+      // usually wayland-2 beside the engine's own wayland-1. Capture must follow
+      // that compositor instead of the engine's internal desktop capture.
+      RUMAHL_STREAM_HOST_DISPLAY: process.env.RUMAHL_STREAM_HOST_DISPLAY || "wayland-2",
+      // The adapter owns coTURN on the VM; a local relay would be unreachable.
+      RUMAHL_STREAM_TURN: process.env.RUMAHL_STREAM_TURN || "adapter",
       // WebRTC needs the VM's real interfaces; Docker's bridge hides them.
       RUMAHL_VM_NETWORK: process.env.RUMAHL_VM_NETWORK || "host"
     } : {}),
@@ -388,11 +405,12 @@ try {
     homeSync.once("exit", () => { children.delete(homeSync); });
   }
   await provision();
+  await provisionRecoveryAuth();
   await launchPlatform();
   await migrateFiles();
   watchRust();
   await writeFile(join(state, "server.json"), JSON.stringify({ origin: edge.origin, certificate: cert, buildId }), { mode: 0o600 });
-  console.log(`\nrumahl developer server: ${edge.origin}\nLogin: developer\nPassword: ${join(state, "credentials.json")}\nTLS trust certificate: ${cert}\nReact/CSS: hot reload. Rust: ${values.binary || values["no-watch"] ? "manual binary restart" : "automatic rebuild/restart"}.\nCtrl+C stops the server; accounts and sessions are preserved.\n`);
+  console.log(`\nrumahl developer server: ${edge.origin}\nLogin: developer\nPassword: ${join(state, "credentials.json")}\nRRE password: ${join(state, "recovery-password")}\nTLS trust certificate: ${cert}\nReact/CSS: hot reload. Rust: ${values.binary || values["no-watch"] ? "manual binary restart" : "automatic rebuild/restart"}.\nCtrl+C stops the server; accounts and sessions are preserved.\n`);
 } catch (error) {
   console.error(`Developer server: ${error.message}`);
   await cleanup();

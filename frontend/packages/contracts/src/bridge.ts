@@ -27,6 +27,7 @@ export type BridgeWindowAction = "close" | "minimize" | "focus";
  */
 export type BridgeMethod =
   | "os.info"
+  | "os.diagnostics"
   | "os.theme.get"
   | "os.notification"
   | "os.badge.set"
@@ -52,6 +53,7 @@ export type BridgeMethod =
 
 export const BRIDGE_METHODS: readonly BridgeMethod[] = [
   "os.info",
+  "os.diagnostics",
   "os.theme.get",
   "os.notification",
   "os.badge.set",
@@ -135,7 +137,7 @@ export const BRIDGE_CAPABILITY_LIST: readonly string[] = [
 
 /** Maps a bridge method to the capability it requires, or `null` when unknown. */
 export function capabilityForMethod(method: string): string | null {
-  if (method === "os.info") return BRIDGE_CAPABILITIES.info;
+  if (method === "os.info" || method === "os.diagnostics") return BRIDGE_CAPABILITIES.info;
   if (method === "os.theme.get") return BRIDGE_CAPABILITIES.theme;
   if (method === "os.notification") return BRIDGE_CAPABILITIES.notification;
   if (method.startsWith("os.badge.")) return BRIDGE_CAPABILITIES.badge;

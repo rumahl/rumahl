@@ -367,16 +367,13 @@ function switchTravel(element: HTMLElement): number {
   return Number.isFinite(value) && value > 0 ? value : 18;
 }
 
-/** Toggle switch (`role="switch"`); click or drag to change. */
-export function RumahlSwitch({
-  label,
-  status,
+/** Bare switch input with pointer dragging; use inside any label or row. */
+export function RumahlSwitchInput({
   className = "",
-  size,
-  color,
+  status,
   style,
   ...props
-}: ChoiceProps) {
+}: Omit<InputProps, "type"> & ValidationProps) {
   const drag = useRef<{ id: number; start: number; origin: number; position: number; travel: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const ignoreChange = useRef(false);
@@ -386,86 +383,99 @@ export function RumahlSwitch({
     setPosition(null);
   };
   return (
-    <label className="appearance-switch rumahl-switch" data-status={status} data-size={size} style={{ ...colorStyle(color), ...style }}>
-      <span>{label}</span>
-      <input
-        {...validationAttributes(status)}
-        {...props}
-        type="checkbox"
-        role="switch"
-        className={className}
-        data-dragging={position !== null ? "true" : undefined}
-        style={{ ...(position !== null ? { "--switch-position": `${position}px` } : {}) } as CSSProperties}
-        onPointerDown={(event) => {
-          props.onPointerDown?.(event);
-          suppressClick.current = false;
-          ignoreChange.current = false;
-          if (event.defaultPrevented || event.button !== 0 || event.isPrimary === false || event.currentTarget.matches(":disabled")) return;
-          const travel = switchTravel(event.currentTarget);
-          const origin = event.currentTarget.checked ? travel : 0;
-          drag.current = { id: event.pointerId, start: event.clientX, origin, position: origin, travel, moved: false };
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          event.currentTarget.focus();
-        }}
-        onPointerMove={(event) => {
-          props.onPointerMove?.(event);
-          const current = drag.current;
-          if (!current || current.id !== event.pointerId || event.defaultPrevented) return;
-          const distance = event.clientX - current.start;
-          current.moved ||= Math.abs(distance) > 3;
-          if (!current.moved) return;
-          current.position = Math.max(0, Math.min(current.travel, current.origin + distance));
-          setPosition(current.position);
-        }}
-        onPointerUp={(event) => {
-          props.onPointerUp?.(event);
-          const current = drag.current;
-          if (!current || current.id !== event.pointerId) return;
-          const input = event.currentTarget;
-          clearDrag();
-          if (input.hasPointerCapture?.(event.pointerId)) input.releasePointerCapture(event.pointerId);
-          if (!current.moved) return;
-          if (event.defaultPrevented || input.matches(":disabled") || input.checked === (current.position >= current.travel / 2)) {
-            suppressClick.current = true;
-            return;
-          }
-          // Commit the change through a real click so React's own checkbox
-          // onChange path runs (controlled state, form semantics, jsdom alike).
-          input.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    <input
+      {...validationAttributes(status)}
+      {...props}
+      type="checkbox"
+      role="switch"
+      className={className}
+      data-dragging={position !== null ? "true" : undefined}
+      style={{ ...style, ...(position !== null ? { "--switch-position": `${position}px` } : {}) } as CSSProperties}
+      onPointerDown={(event) => {
+        props.onPointerDown?.(event);
+        suppressClick.current = false;
+        ignoreChange.current = false;
+        if (event.defaultPrevented || event.button !== 0 || event.isPrimary === false || event.currentTarget.matches(":disabled")) return;
+        const travel = switchTravel(event.currentTarget);
+        const origin = event.currentTarget.checked ? travel : 0;
+        drag.current = { id: event.pointerId, start: event.clientX, origin, position: origin, travel, moved: false };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        event.currentTarget.focus();
+      }}
+      onPointerMove={(event) => {
+        props.onPointerMove?.(event);
+        const current = drag.current;
+        if (!current || current.id !== event.pointerId || event.defaultPrevented) return;
+        const distance = event.clientX - current.start;
+        current.moved ||= Math.abs(distance) > 3;
+        if (!current.moved) return;
+        current.position = Math.max(0, Math.min(current.travel, current.origin + distance));
+        setPosition(current.position);
+      }}
+      onPointerUp={(event) => {
+        props.onPointerUp?.(event);
+        const current = drag.current;
+        if (!current || current.id !== event.pointerId) return;
+        const input = event.currentTarget;
+        clearDrag();
+        if (input.hasPointerCapture?.(event.pointerId)) input.releasePointerCapture(event.pointerId);
+        if (!current.moved) return;
+        if (event.defaultPrevented || input.matches(":disabled") || input.checked === (current.position >= current.travel / 2)) {
           suppressClick.current = true;
-        }}
-        onPointerCancel={(event) => {
-          props.onPointerCancel?.(event);
-          clearDrag();
-        }}
-        onLostPointerCapture={(event) => {
-          props.onLostPointerCapture?.(event);
-          clearDrag();
-        }}
-        onClick={(event) => {
-          // Suppress only the physical click following a drag, never keyboard activation.
-          if (suppressClick.current && event.detail !== 0) {
-            suppressClick.current = false;
-            ignoreChange.current = true;
-            event.stopPropagation();
-            return;
-          }
+          return;
+        }
+        // Commit the change through a real click so React's own checkbox
+        // onChange path runs (controlled state, form semantics, jsdom alike).
+        input.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        suppressClick.current = true;
+      }}
+      onPointerCancel={(event) => {
+        props.onPointerCancel?.(event);
+        clearDrag();
+      }}
+      onLostPointerCapture={(event) => {
+        props.onLostPointerCapture?.(event);
+        clearDrag();
+      }}
+      onClick={(event) => {
+        // Suppress only the physical click following a drag, never keyboard activation.
+        if (suppressClick.current && event.detail !== 0) {
+          suppressClick.current = false;
+          ignoreChange.current = true;
+          event.stopPropagation();
+          return;
+        }
+        ignoreChange.current = false;
+        props.onClick?.(event);
+      }}
+      onChange={(event) => {
+        if (ignoreChange.current) {
           ignoreChange.current = false;
-          props.onClick?.(event);
-        }}
-        onChange={(event) => {
-          if (ignoreChange.current) {
-            ignoreChange.current = false;
-            // The native toggle already happened; snap a controlled switch back
-            // to the value React owns.
-            if (props.checked !== undefined) {
-              (event.target as HTMLInputElement).checked = props.checked;
-            }
-            return;
+          if (props.checked !== undefined) {
+            (event.target as HTMLInputElement).checked = props.checked;
           }
-          props.onChange?.(event);
-        }}
-      />
+          return;
+        }
+        props.onChange?.(event);
+      }}
+    />
+  );
+}
+
+/** Toggle switch (`role="switch"`); click or drag to change. */
+export function RumahlSwitch({
+  label,
+  status,
+  className = "",
+  size,
+  color,
+  style,
+  ...props
+}: Omit<ChoiceProps, "label"> & { label?: ReactNode }) {
+  return (
+    <label className="appearance-switch rumahl-switch" data-status={status} data-size={size} style={{ ...colorStyle(color), ...style }}>
+      {label != null ? <span>{label}</span> : null}
+      <RumahlSwitchInput {...props} {...(status ? { status } : {})} className={className} />
     </label>
   );
 }

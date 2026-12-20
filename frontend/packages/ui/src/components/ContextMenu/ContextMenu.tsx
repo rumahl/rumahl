@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MenuDivider, MenuIconContext, MenuItem } from "../Menu/Menu";
 
@@ -21,6 +21,7 @@ export interface ContextMenuProps {
   items: readonly ContextMenuEntry[];
   onClose: () => void;
   label?: string;
+  portalContainer?: HTMLElement | null;
 }
 
 /**
@@ -28,8 +29,18 @@ export interface ContextMenuProps {
  * clamped to the viewport, and closes on outside click, Escape, scroll or
  * resize. Pair with {@link useContextMenu}.
  */
-export function ContextMenu({ open, x, y, items, onClose, label = "Context menu" }: ContextMenuProps) {
+export function ContextMenu({ open, x, y, items, onClose, label = "Context menu", portalContainer }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!open || !menu) return;
+    const margin = 8;
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const origin = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - menu.offsetWidth - margin)) - origin.left}px`;
+    menu.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - menu.offsetHeight - margin)) - origin.top}px`;
+  }, [open, x, y, items, portalContainer]);
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: MouseEvent) => {
@@ -38,23 +49,24 @@ export function ContextMenu({ open, x, y, items, onClose, label = "Context menu"
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && ref.current?.contains(event.target))) onClose();
+    };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
     window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
-    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onPointer);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
-      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, onClose]);
 
   if (!open || typeof document === "undefined") return null;
-  const left = Math.max(8, Math.min(x, window.innerWidth - 220));
-  const top = Math.max(8, Math.min(y, window.innerHeight - 8));
   const hasIcon = items.some((entry) => entry !== "separator" && entry.icon != null);
 
   return createPortal(
@@ -63,7 +75,7 @@ export function ContextMenu({ open, x, y, items, onClose, label = "Context menu"
       className="rumahl-menu rumahl-context-menu"
       role="menu"
       aria-label={label}
-      style={{ position: "fixed", left, top, zIndex: 220 }}
+      style={{ position: "fixed", zIndex: 220 }}
     >
       <MenuIconContext.Provider value={hasIcon}>
       {items.map((entry, index) =>
@@ -87,7 +99,7 @@ export function ContextMenu({ open, x, y, items, onClose, label = "Context menu"
       )}
       </MenuIconContext.Provider>
     </div>,
-    document.body
+    portalContainer ?? document.body
   );
 }
 

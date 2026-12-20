@@ -8,6 +8,8 @@ export interface AnchoredPopoverProps {
   /** Gap below the anchor in px. */
   offset?: number;
   className?: string;
+  /** Optional close callback invoked when Escape is pressed. */
+  onClose?: () => void;
   children: ReactNode;
 }
 
@@ -21,6 +23,7 @@ export function AnchoredPopover({
   align = "start",
   offset = 5,
   className = "",
+  onClose,
   children
 }: AnchoredPopoverProps) {
   const [position, setPosition] = useState<{ top: number; left?: number; right?: number } | null>(null);
@@ -44,6 +47,14 @@ export function AnchoredPopover({
       window.removeEventListener("scroll", place, true);
     };
   }, [open, align, anchor, offset]);
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
   if (!open || !position || typeof document === "undefined") return null;
   return createPortal(
     <div
