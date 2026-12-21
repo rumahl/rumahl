@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { fetchStoreDocument, fetchStoreIndex, formatCertificateFingerprint, parseGithubSource, parseStoreIndex, parseStorePackage, storeImageUrl, StoreSourceNotFoundError, UntrustedCertificateError, type StoreSource } from "./sources";
+import { fetchStoreAppDetail, fetchStoreDocument, fetchStoreIndex, formatCertificateFingerprint, parseGithubSource, parseStoreIndex, parseStorePackage, storeImageUrl, StoreSourceNotFoundError, UntrustedCertificateError, type StoreSource } from "./sources";
 
 const source: StoreSource = { id: "https://store.example/index.json", kind: "website", name: "Example", url: "https://store.example/index.json", enabled: true };
 
@@ -63,6 +64,25 @@ describe("store source protocol", () => {
     const affected = app.versionHistory.find((release) => release.version === "1.0.0")!;
     expect(affected.vulnerable).toBe(true);
     expect(affected.advisories).toEqual([{ id: "CVE-2026-1", severity: "high", summary: "test issue", fixed: "1.1.0", url: "https://example.com/advisory" }]);
+  });
+
+  test("loads an immutable app detail file and checks its hash", async () => {
+    const detail = {
+      id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/packages/1.0.0.json",
+      versionHistory: [{ version: "1.0.0", releaseNotes: "fixed", packageUrl: "https://store.example/packages/1.0.0.json" }],
+    };
+    const body = JSON.stringify(detail);
+    const sha = createHash("sha256").update(body).digest("hex");
+    const index = parseStoreIndex({
+      storeVersion: 1, name: "Example Store", apps: [{
+        id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/packages/1.0.0.json",
+        detailUrl: `https://store.example/catalog/apps/com.example.notes/${sha}.json`, detailSha256: sha, detailBytes: Buffer.byteLength(body),
+      }],
+    }, source);
+    const request = (async () => new Response(body, { status: 200 })) as ShellRequest;
+    const loaded = await fetchStoreAppDetail(request, source, index.apps[0]!, new AbortController().signal);
+    expect(loaded.versionHistory).toHaveLength(1);
+    await expect(fetchStoreAppDetail((async () => new Response(body.replace("fixed", "tampered"), { status: 200 })) as ShellRequest, source, index.apps[0]!, new AbortController().signal)).rejects.toThrow(/hash/);
   });
 
   test("rejects insecure package URLs and duplicate app ids", () => {

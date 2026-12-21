@@ -4,7 +4,7 @@ import { SettingsHeading } from "../components/SettingsHeading";
 import { StoreIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
-import { fetchStoreIndex, useStoreSources } from "../store/sources";
+import { fetchStoreAppDetail, fetchStoreIndex, useStoreSources, type StoreAppEntry, type StoreSource } from "../store/sources";
 import { useAppCatalog } from "../apps/AppCatalog";
 import { setAutoUpdateAll, useStoreUpdateSettings } from "../preferences/store-updates";
 
@@ -31,10 +31,20 @@ export function StoreSettings() {
       const targets = enabled.length
         ? enabled
         : [{id: OFFICIAL_STORE, kind: "website" as const, name: "rumahl store", url: OFFICIAL_STORE, enabled: true}];
-      const indexes = await Promise.all(targets.map((source) => fetchStoreIndex(live.request, source, controller.signal)));
-      const entries = new Map(indexes.flatMap((index) => index.apps).map((entry) => [entry.id, entry]));
-      const findings = catalog.apps.flatMap((app) => {
-        const release = entries.get(app.id)?.versionHistory.find((entry) => entry.version === app.version);
+      const indexes = await Promise.all(targets.map(async (source) => ({
+        source,
+        index: await fetchStoreIndex(live.request, source, controller.signal),
+      })));
+      const entries = new Map<string, {entry: StoreAppEntry; source: StoreSource}>();
+      for (const {source, index} of indexes) {
+        for (const entry of index.apps) entries.set(entry.id, {entry, source});
+      }
+      const findings = (await Promise.all(catalog.apps.map(async (app) => {
+        const found = entries.get(app.id);
+        if (!found) return [];
+        // The index carries only listing fields; load the app's advisory detail.
+        const entry = await fetchStoreAppDetail(live.request, found.source, found.entry, controller.signal);
+        const release = entry.versionHistory.find((candidate) => candidate.version === app.version);
         if (!release?.vulnerable) return [];
         const advisories = release.advisories ?? [];
         return [{
@@ -46,7 +56,7 @@ export function StoreSettings() {
             ? {fixed: advisories.find((advisory) => advisory.fixed)!.fixed}
             : {}),
         }];
-      });
+      }))).flat();
       setSecurity({state: "ready", findings});
     } catch {
       setSecurity({state: "error", findings: []});
