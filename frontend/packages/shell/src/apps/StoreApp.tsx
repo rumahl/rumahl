@@ -557,7 +557,7 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
   const [open, setOpen] = useState(false);
   const [versionQuery, setVersionQuery] = useState("");
   const [lineFilter, setLineFilter] = useState("all");
-  const [kindFilter, setKindFilter] = useState<"all" | "security" | "current">("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "security" | "affected" | "current">("all");
   const releaseDate = useMemo(
     () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }),
     [locale],
@@ -598,6 +598,7 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
     const line = release.line ?? versionLine(release.version);
     if (lineFilter !== "all" && line !== lineFilter) return false;
     if (kindFilter === "security" && !release.security) return false;
+    if (kindFilter === "affected" && !release.vulnerable) return false;
     if (kindFilter === "current" && release.version !== entry.version) return false;
     if (!needle) return true;
     return `${release.version} ${line} ${release.channel ?? ""} ${release.security?.advisory ?? ""} ${release.security?.summary ?? ""} ${release.releaseNotes}`.toLowerCase().includes(needle);
@@ -666,6 +667,7 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
           <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as typeof kindFilter)}>
             <option value="all">{t("store.versionAll")}</option>
             <option value="security">{t("store.versionSecurity")}</option>
+            <option value="affected">{t("store.versionAffectedOnly")}</option>
             <option value="current">{t("store.versionCurrentOnly")}</option>
           </select>
         </label>
@@ -689,7 +691,7 @@ function StoreVersionHistory({ entry, busy, onInstall }: { entry: StoreAppEntry;
                   <span data-severity={advisory.severity ?? "medium"}>{advisory.severity ?? "advisory"}</span>{" "}
                   <code>{advisory.id}</code>
                   {advisory.summary ? <> · {advisory.summary}</> : null}
-                  {advisory.fixed ? <> · {t("store.versionFixedIn", {version: advisory.fixed})}</> : null}
+                  {advisory.fixed ? <> · {t("store.versionFixedIn", {version: advisory.fixed})}</> : <> · {t("store.versionNoFixYet")}</>}
                   {advisory.url ? <> · <a href={advisory.url} target="_blank" rel="noreferrer">{t("store.versionAdvisoryLink")}</a></> : null}
                 </p>)}
               </div> : null}
