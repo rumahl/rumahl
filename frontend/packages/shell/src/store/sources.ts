@@ -254,6 +254,10 @@ export interface StoreAppEntry {
   permissions: readonly string[];
   /** Source metadata asks for broad/full system access; show a liability notice. */
   fullAccess: boolean;
+  /** Split catalog: immutable detail file with version history and advisories. */
+  detailUrl?: string;
+  detailSha256?: string;
+  detailBytes?: number;
 }
 
 export interface ParsedStoreIndex {
@@ -479,6 +483,13 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     const version = text(app.version, 128);
     const releaseNotes = typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "";
     const signed = app.signed === true;
+    const detailUrl = storePackageUrl(app.detailUrl, source.url);
+    const detailSha256 = typeof app.detailSha256 === "string" && /^[0-9a-f]{64}$/.test(app.detailSha256)
+      ? app.detailSha256
+      : undefined;
+    const detailBytes = typeof app.detailBytes === "number" && Number.isSafeInteger(app.detailBytes) && app.detailBytes > 0
+      ? app.detailBytes
+      : undefined;
     return {
       sourceId: source.id,
       sourceName: source.name,
@@ -510,7 +521,8 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       downloads,
       featured: app.featured === true,
       permissions,
-      fullAccess: app.fullAccess === true
+      fullAccess: app.fullAccess === true,
+      ...(detailUrl && detailSha256 && detailBytes ? {detailUrl, detailSha256, detailBytes} : {})
     };
   });
   return { name, apps };
@@ -563,7 +575,7 @@ export function parseStorePackage(value: unknown): StorePackageFile[] {
   });
 }
 
-export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024): Promise<unknown> {
+export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024, expectedSha256 = ""): Promise<unknown> {
   const response = await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}`, {
     cache: "no-store",
     credentials: "same-origin",
@@ -595,6 +607,11 @@ export async function fetchStoreDocument(request: ShellRequest, url: string, sig
   }
   if (!response.ok) throw new Error("store source unavailable");
   if (body.length > maximum) throw new Error("store response too large");
+  if (expectedSha256) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+    const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (hex !== expectedSha256) throw new Error("store document hash mismatch");
+  }
   try { return JSON.parse(body); } catch { throw new Error("store returned invalid JSON"); }
 }
 
@@ -608,6 +625,15 @@ export async function trustStoreCertificate(request: ShellRequest, host: string,
     signal
   });
   if (!response.ok) throw new Error("store certificate could not be trusted");
+}
+
+/** Loads the immutable per-app detail file that carries history and advisories. */
+export async function fetchStoreAppDetail(request: ShellRequest, source: StoreSource, entry: StoreAppEntry, signal: AbortSignal): Promise<StoreAppEntry> {
+  if (!entry.detailUrl || !entry.detailSha256) return entry;
+  const value = await fetchStoreDocument(request, entry.detailUrl, signal, 8 * 1024 * 1024, entry.detailSha256);
+  const detail = parseStoreIndex({storeVersion: 1, name: source.name, apps: [value]}, source).apps[0];
+  if (!detail || detail.id !== entry.id) throw new Error("store detail does not match the app");
+  return {...detail, detailUrl: entry.detailUrl, detailSha256: entry.detailSha256, ...(entry.detailBytes !== undefined ? {detailBytes: entry.detailBytes} : {})};
 }
 
 export async function fetchStoreIndex(request: ShellRequest, source: StoreSource, signal: AbortSignal): Promise<ParsedStoreIndex> {
