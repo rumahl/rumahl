@@ -14,7 +14,7 @@ import { browserProfile } from "../preferences/storage";
 import { useThemeTuning } from "../preferences/theme-tuning";
 import { importPackage, type InstalledApp } from "./client";
 import { useFeature } from "../features/ShellFeatures";
-import { fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreSource } from "../store/sources";
+import { fetchStoreAppDetail, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, storeImageUrl, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreSource } from "../store/sources";
 import { searchStoreApps } from "../store/search";
 import { MarkdownDocument } from "./editor/markdown";
 import { showToast } from "../shell/toasts";
@@ -887,6 +887,7 @@ export function StoreApp() {
   const [fullAccess, setFullAccess] = useState<StoreAppEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, StoreAppEntry>>({});
   const [developerKey, setDeveloperKey] = useState<string | null>(null);
   const [developerOriginKey, setDeveloperOriginKey] = useState<string | null>(null);
   const [coverIndex, setCoverIndex] = useState(0);
@@ -992,9 +993,22 @@ export function StoreApp() {
   const loading = Boolean(live) && enabledSources.some((source) => !states[source.id] || states[source.id]?.status === "loading");
   const failing = enabledSources.filter((source) => states[source.id]?.status === "error");
   const installed = (entry: StoreAppEntry) => catalog.apps.find((app) => app.id === entry.id);
-  const selected = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
+  const selectedSummary = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
+  const selected = selectedSummary ? details[selectedKey!] ?? selectedSummary : null;
   const selectedApp = selected ? installed(selected) : undefined;
   const selectedSource = selected ? enabledSources.find((source) => source.id === selected.sourceId) : undefined;
+  useEffect(() => {
+    if (!live || !selectedKey || !selectedSummary || details[selectedKey] || !selectedSummary.detailUrl) return;
+    const source = enabledSources.find((item) => item.id === selectedSummary.sourceId);
+    if (!source) return;
+    const controller = new AbortController();
+    void fetchStoreAppDetail(live.request, source, selectedSummary, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) setDetails((current) => ({...current, [selectedKey]: detail}));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [live, selectedKey, selectedSummary, details, enabledSources]);
   const developerEntries = useMemo(() => developerKey ? allEntries.filter((entry) => publisherKey(entry) === developerKey) : [], [allEntries, developerKey]);
   const developer = developerKey && developerEntries.length ? { name: publisherLabel(developerEntries[0]!), entries: developerEntries } : null;
   const developerOrigin = developerOriginKey ? allEntries.find((entry) => entryKey(entry) === developerOriginKey) ?? null : null;
