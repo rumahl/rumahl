@@ -3,19 +3,19 @@ import { SettingsHeading } from "../components/SettingsHeading";
 import { useI18n } from "../i18n";
 import { defaultFullscreenChrome, useWorkspace } from "./Workspace";
 import { useId } from "react";
-import { GroupContainer, GroupRow } from "@rumahl/ui/components";
+import { GroupContainer, GroupRow, RumahlSwitch } from "@rumahl/ui/components";
 import { SettingsReset } from "../components/SettingsReset";
+import { RumahlSelect } from "../components/RumahlSelect";
 
 /**
- * Account-scoped chrome preferences. Kept separate from the workspace page:
- * these switches live with the shell appearance, not with the saved window
- * arrangement (which has its own device/account scope).
+ * Account-scoped chrome preferences. These switches live with the shell
+ * appearance, not with the saved window arrangement.
  */
 export function FullscreenChromeSettings() {
   const { t } = useI18n();
   const workspace = useWorkspace();
   const id = useId();
-  const chrome = workspace.userWorkspace?.fullscreenChrome ?? workspace.effective.fullscreenChrome;
+  const chrome = { ...defaultFullscreenChrome, ...(workspace.userWorkspace?.fullscreenChrome ?? workspace.effective.fullscreenChrome) };
   const busy = !workspace.ready || workspace.busy;
   const updateChrome = (next: Partial<typeof chrome>) =>
     // Creating the account record must not wipe an arrangement that only
@@ -30,21 +30,39 @@ export function FullscreenChromeSettings() {
     <h3 className="section-title">{t("workspace.chromeGroup")}</h3>
     <GroupContainer>
       <GroupRow title={t("workspace.hideTopbar")} description={t("workspace.hideTopbarHelp")} controlId={`${id}-topbar`}>
-        <input id={`${id}-topbar`} type="checkbox" role="switch" checked={chrome.hideTopbar} disabled={busy}
+        <RumahlSwitch id={`${id}-topbar`} checked={chrome.hideTopbar} disabled={busy}
           onChange={(event) => updateChrome({ hideTopbar: event.target.checked })} />
       </GroupRow>
       <GroupRow title={t("workspace.hideDock")} description={t("workspace.hideDockHelp")} controlId={`${id}-dock`}>
-        <input id={`${id}-dock`} type="checkbox" role="switch" checked={chrome.hideDock} disabled={busy}
+        <RumahlSwitch id={`${id}-dock`} checked={chrome.hideDock} disabled={busy}
           onChange={(event) => updateChrome({ hideDock: event.target.checked })} />
       </GroupRow>
       <SettingsReset label={t("workspace.resetChrome")} description={t("workspace.resetGroupHelp")}
         disabled={busy || (chrome.hideTopbar === defaultFullscreenChrome.hideTopbar && chrome.hideDock === defaultFullscreenChrome.hideDock)}
         onReset={() => updateChrome({ hideTopbar: defaultFullscreenChrome.hideTopbar, hideDock: defaultFullscreenChrome.hideDock })} />
     </GroupContainer>
+    <h3 className="section-title">{t("workspace.windowControlsGroup")}</h3>
+    <GroupContainer>
+      <GroupRow title={t("workspace.streamWindowButton")} description={t("workspace.streamWindowButtonHelp")}>
+        <RumahlSelect label={t("workspace.streamWindowButton")} value={chrome.streamWindowButton}
+          disabled={busy}
+          onChange={(value) => {
+            if (value === "menu" || value === "maximize" || value === "fullscreen") updateChrome({ streamWindowButton: value });
+          }}
+          options={[
+            { value: "menu", label: t("workspace.streamWindowButtonMenu") },
+            { value: "maximize", label: t("workspace.streamWindowButtonMaximize") },
+            { value: "fullscreen", label: t("workspace.streamWindowButtonFullscreen") }
+          ]} />
+      </GroupRow>
+      <SettingsReset label={t("workspace.resetStreamButton")} description={t("workspace.resetGroupHelp")}
+        disabled={busy || chrome.streamWindowButton === defaultFullscreenChrome.streamWindowButton}
+        onReset={() => updateChrome({ streamWindowButton: defaultFullscreenChrome.streamWindowButton })} />
+    </GroupContainer>
     <h3 className="section-title">{t("workspace.spaceGroup")}</h3>
     <GroupContainer>
       <GroupRow title={t("workspace.dockClearance")} description={t("workspace.dockClearanceHelp")} controlId={`${id}-space`}>
-        <input id={`${id}-space`} type="checkbox" role="switch" checked={chrome.dockClearance} disabled={busy || chrome.hideDock}
+        <RumahlSwitch id={`${id}-space`} checked={chrome.dockClearance} disabled={busy || chrome.hideDock}
           onChange={(event) => updateChrome({ dockClearance: event.target.checked })} />
       </GroupRow>
       <SettingsReset label={t("workspace.resetSpace")} description={t("workspace.resetGroupHelp")}

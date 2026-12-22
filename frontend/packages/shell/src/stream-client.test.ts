@@ -102,7 +102,7 @@ describe("stream gateway client", () => {
       { kind: "minimize", id: "w1", value: true },
       { kind: "window_closed", id: "w1" }
     ]);
-    expect(request).toHaveBeenCalledWith(`${streamFramePath(id)}window-events`, expect.objectContaining({
+    expect(request).toHaveBeenCalledWith(`${streamFramePath(id)}window-events?display=0`, expect.objectContaining({
       credentials: "same-origin",
       cache: "no-store"
     }));

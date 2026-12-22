@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export interface LauncherMenuItem {
@@ -25,12 +25,21 @@ export function LauncherMenu({ x, y, items, onClose }: { x: number; y: number; i
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const margin = 8;
+    element.style.left = "0px";
+    element.style.top = "0px";
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    element.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin))}px`;
+    element.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - height - margin))}px`;
+  }, [x, y]);
   if (typeof document === "undefined") return null;
-  const left = Math.min(x, Math.max(8, window.innerWidth - 240));
-  const top = Math.min(y, Math.max(8, window.innerHeight - 300));
   return createPortal(
-    <div className="desktop-menu" role="menu"
-      ref={(element) => { if (element) { element.style.left = `${left}px`; element.style.top = `${top}px`; } }}
+    <div ref={ref} className="desktop-menu" role="menu"
       onPointerDown={(event) => event.stopPropagation()}>
       {items.map((item) => <button key={item.label} role="menuitem" type="button" className={item.danger ? "is-danger" : undefined} disabled={item.disabled}
         onClick={() => { item.onSelect(); onClose(); }}>{item.icon}{item.label}</button>)}

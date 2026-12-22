@@ -78,6 +78,21 @@ export function watchFrontendUpdates(target: ServiceWorkerRegistration): void {
 
 /** Current update state (also used by tests and diagnostics). */
 export function frontendUpdateState(): FrontendUpdateState { return state; }
+
+/** Runs one explicit service-worker check for the Updates settings page. */
+export async function checkFrontendUpdateNow(): Promise<"checked" | "unavailable" | "failed"> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return "unavailable";
+  try {
+    const target = registration ?? (await navigator.serviceWorker.getRegistration("/")) ?? null;
+    if (!target || typeof target.update !== "function") return "unavailable";
+    if (!registration) watchFrontendUpdates(target);
+    await target.update();
+    inspect(target);
+    return "checked";
+  } catch {
+    return "failed";
+  }
+}
 function getState(): FrontendUpdateState { return state; }
 function getServerState(): FrontendUpdateState { return IDLE; }
 export function subscribeFrontendUpdate(listener: () => void): () => void {

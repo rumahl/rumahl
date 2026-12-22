@@ -143,7 +143,8 @@
   background: linear-gradient(150deg, #b0a9d7, #6469a5);
   color: #fff;
 }
-.shell .os-dock .dock-item[data-dock-app="activity"] {
+.shell .os-dock .dock-item[data-dock-app="activity"],
+.shell .os-dock .dock-item[data-dock-app="tasks"] {
   background: linear-gradient(145deg, #71a9d7, #457dc1);
   color: #fff;
 }
@@ -860,7 +861,7 @@
 .shell .desktop-icon__art {
   width: 57px;
   height: 57px;
-  border-radius: 17px;
+  border-radius: var(--app-icon-radius);
   box-shadow:
     inset 0 1px 1px #ffffff82,
     0 8px 17px #0003;

@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
  * only changes the number of columns/rows, never the stored arrangement.
  * `resolveCells` guarantees two items never share a cell.
  */
-export interface GridCell { col: number; row: number }
+export interface GridCell { col: number; row: number; page?: number; span?: GridSpan }
 
 /** How cells are filled for items that have no stored cell. */
 export type GridFlow = "row" | "column";
@@ -43,7 +43,8 @@ export function resolveCells(
   rows: number,
   flow: GridFlow = "row",
   spans?: Readonly<Record<string, GridSpan>>,
-  preferred?: Readonly<Record<string, GridCell>>
+  preferred?: Readonly<Record<string, GridCell>>,
+  pageRows = rows
 ): Record<string, GridCell> {
   const occupied = new Set<string>();
   const result: Record<string, GridCell> = {};
@@ -56,7 +57,7 @@ export function resolveCells(
     const raw = spans?.[id];
     return {
       cols: Math.max(1, Math.min(cols, Math.round(raw?.cols ?? 1) || 1)),
-      rows: Math.max(1, Math.min(rows, Math.round(raw?.rows ?? 1) || 1))
+      rows: Math.max(1, Math.min(pageRows, Math.round(raw?.rows ?? 1) || 1))
     };
   };
   const keysOf = (cell: GridCell, span: GridSpan): string[] => {
@@ -65,20 +66,22 @@ export function resolveCells(
     return keys;
   };
   const fits = (cell: GridCell, span: GridSpan): boolean =>
-    cell.col >= 0 && cell.row >= 0 && cell.col + span.cols <= cols && cell.row + span.rows <= rows;
+    cell.col >= 0 && cell.row >= 0 && cell.col + span.cols <= cols && cell.row + span.rows <= rows &&
+    cell.row % pageRows + span.rows <= pageRows;
   const free = (cell: GridCell, span: GridSpan): boolean => fits(cell, span) && keysOf(cell, span).every((entry) => !occupied.has(entry));
   const reserve = (cell: GridCell, span: GridSpan) => { for (const entry of keysOf(cell, span)) occupied.add(entry); };
-  const nextFree = (span: GridSpan): GridCell => order.find((cell) => free(cell, span)) ?? at(0, 0);
-  const nearestFree = (target: GridCell, span: GridSpan): GridCell => {
+  const nextFree = (span: GridSpan) => order.find((cell) => free(cell, span));
+  const nearestFree = (target: GridCell, span: GridSpan): GridCell | undefined => {
     const maxCol = Math.max(0, cols - span.cols);
     const maxRow = Math.max(0, rows - span.rows);
     const start = { col: Math.min(Math.max(0, Math.round(target.col)), maxCol), row: Math.min(Math.max(0, Math.round(target.row)), maxRow) };
     if (free(start, span)) return start;
-    let best = nextFree(span);
+    let best: GridCell | undefined;
     let bestDistance = Infinity;
     for (const cell of order) {
       if (!free(cell, span)) continue;
-      const distance = Math.abs(cell.col - start.col) + Math.abs(cell.row - start.row);
+      const differentPage = Number(Math.floor(cell.row / pageRows) !== Math.floor(start.row / pageRows));
+      const distance = differentPage * (cols + rows) + Math.abs(cell.col - start.col) + Math.abs(cell.row - start.row);
       if (distance < bestDistance) { best = cell; bestDistance = distance; }
     }
     return best;
@@ -90,8 +93,10 @@ export function resolveCells(
     const span = spanOf(id);
     const target = stored[id] ?? preferred?.[id];
     const cell = target ? nearestFree(target, span) : nextFree(span);
-    reserve(cell, span);
-    result[id] = cell;
+    if (cell) {
+      reserve(cell, span);
+      result[id] = cell;
+    }
   }
   return result;
 }
@@ -161,7 +166,8 @@ export function moveCells(cells: Record<string, GridCell>, ids: ReadonlySet<stri
   const occupied = new Set<string>();
   const reserve = (cell: GridCell, span: GridSpan) => { for (const entry of cellsOf(cell, span)) occupied.add(entry); };
   const free = (cell: GridCell, span: GridSpan): boolean =>
-    cell.col >= 0 && cell.row >= firstRow && cell.col + span.cols <= cols && cell.row + span.rows <= firstRow + rows &&
+    cell.col >= 0 && cell.row >= 0 && cell.col + span.cols <= cols &&
+    cell.row % rows + span.rows <= rows &&
     cellsOf(cell, span).every((entry) => !occupied.has(entry));
   for (const id of moving) {
     const shifted = { col: cells[id]!.col + dx, row: cells[id]!.row + dy };
@@ -182,7 +188,9 @@ export function moveCells(cells: Record<string, GridCell>, ids: ReadonlySet<stri
     let best: GridCell | null = null;
     let bestDistance = Infinity;
     for (let col = 0; col <= cols - span.cols; col += 1) {
-      for (let row = firstRow; row <= firstRow + rows - span.rows; row += 1) {
+      const sourcePage = Math.floor(origin.row / rows) * rows;
+      const pageStarts = sourcePage === firstRow ? [firstRow] : [firstRow, sourcePage];
+      for (const pageStart of pageStarts) for (let row = pageStart; row <= pageStart + rows - span.rows; row += 1) {
         const candidate = { col, row };
         if (!free(candidate, span)) continue;
         const distance = Math.abs(col - cell.col) + Math.abs(row - cell.row);
@@ -205,6 +213,7 @@ export interface CellStore {
   clear: () => void;
   setMany: (positions: Record<string, GridCell>) => void;
   set: (id: string, cell: GridCell | null) => void;
+  setSpan: (id: string, span: GridSpan) => void;
 }
 
 /** A localStorage-backed store of per-item grid cells. */
@@ -224,16 +233,26 @@ export function createCellStore(storageKey: string): CellStore {
     if (typeof localStorage !== "undefined") { try { localStorage.setItem(storageKey, JSON.stringify(cells)); } catch { /* ignore */ } }
     for (const listener of listeners) listener();
   }
+  function keepSpan(id: string, cell: GridCell): GridCell {
+    const span = cells[id]?.span;
+    return span ? { span, ...cell } : cell;
+  }
   return {
     get: () => cells,
     clear: () => persist({}),
-    setMany: positions => persist({ ...cells, ...positions }),
+    setMany: positions => persist({
+      ...cells,
+      ...Object.fromEntries(Object.entries(positions).map(([id, cell]) => [id, keepSpan(id, cell)]))
+    }),
     subscribe,
     use: () => useSyncExternalStore(subscribe, () => cells, () => EMPTY),
     set: (id, cell) => {
       const next = { ...cells };
-      if (cell) next[id] = cell; else delete next[id];
+      if (cell) next[id] = keepSpan(id, cell); else delete next[id];
       persist(next);
+    },
+    setSpan: (id, span) => {
+      if (cells[id]) persist({ ...cells, [id]: { ...cells[id], span } });
     }
   };
 }

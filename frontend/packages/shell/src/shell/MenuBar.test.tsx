@@ -133,6 +133,61 @@ describe("menu bar", () => {
     });
   });
 
+  test("switches the transparency style between glass and transparency only", async () => {
+    localStorage.clear();
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    fireEvent.click(screen.getByRole("button", { name: "Control centre" }));
+    const panel = screen.getByRole("dialog", { name: "Control centre" });
+    const options = within(panel).getByRole("button", { name: "Transparency options" });
+    fireEvent.click(options);
+    const menu = screen.getByRole("menu", { name: "Transparency style" });
+    const glass = within(menu).getByRole("menuitemradio", { name: /^Glass/ });
+    const plain = within(menu).getByRole("menuitemradio", { name: /Transparency only/ });
+    expect(glass).toHaveAttribute("aria-checked", "true");
+    expect(plain).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(plain);
+    await waitFor(() => {
+      expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).appearance.glassEnabled).toBe(false);
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(options).toHaveFocus();
+    fireEvent.click(options);
+    const opened = screen.getByRole("menu", { name: "Transparency style" });
+    expect(within(opened).getByRole("menuitemradio", { name: /Transparency only/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(opened).getByRole("menuitemradio", { name: /^Glass/ })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(within(opened).getByRole("menuitemradio", { name: /^Glass/ }));
+    await waitFor(() => {
+      expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).appearance.glassEnabled).toBe(true);
+    });
+  });
+
+  test("lets the user override automatically disabled glass from transparency options", async () => {
+    localStorage.clear();
+    localStorage.setItem("rumahl.demo.workspace", JSON.stringify({
+      version: 1, windows: [], folders: [],
+      appearance: { seed: null, mode: null, tokens: {}, glassReduced: true }
+    }));
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    fireEvent.click(screen.getByRole("button", { name: "Control centre" }));
+    const panel = screen.getByRole("dialog", { name: "Control centre" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Transparency options" }));
+    const menu = screen.getByRole("menu", { name: "Transparency style" });
+    expect(await within(menu).findByText(/Glass was turned off because this device may be too slow/)).toBeInTheDocument();
+    const glass = within(menu).getByRole("menuitemradio", { name: /^Glass/ });
+    expect(glass).toHaveAccessibleName(/turn on anyway/i);
+    expect(within(menu).getByRole("menuitemradio", { name: /Transparency only/ })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(glass);
+    await waitFor(() => {
+      const appearance = JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).appearance;
+      expect(appearance.glassEnabled).toBe(true);
+      expect(appearance.glassReduced).toBe(false);
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Transparency options" }));
+    const reopened = screen.getByRole("menu", { name: "Transparency style" });
+    expect(within(reopened).getByRole("menuitemradio", { name: /^Glass/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(reopened).queryByText(/Glass was turned off because/)).toBeNull();
+  });
+
   test("lists open windows and focuses one", () => {
     render(<App snapshot={demoSnapshot} initialLocation="/app/files" />);
     fireEvent.click(screen.getByRole("button", { name: "rumahl OS" }));

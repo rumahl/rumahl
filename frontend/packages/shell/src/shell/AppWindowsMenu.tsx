@@ -295,14 +295,14 @@ function WindowMenuCard({ windows, title, hover, anchor, mouse, streamId, onClos
   };
 
   const closeWindow = (item: ShellWindow) => {
-    closeShellWindow(item.id);
+    if (closeShellWindow(item.id) === false) { onClose(); return; }
     if (state.focusedWindowId === item.id) open("/");
     if (windows.length <= 1) onClose();
   };
 
   const closeAll = () => {
-    for (const item of windows) closeShellWindow(item.id);
-    open("/");
+    const closed = windows.map(item => closeShellWindow(item.id));
+    if (closed.every(value => value !== false)) open("/");
     onClose();
   };
 

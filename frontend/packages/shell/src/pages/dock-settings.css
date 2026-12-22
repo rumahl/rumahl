@@ -1,0 +1,582 @@
+/* Dock personalization: a live dock preview plus the full app library, with
+   drag-and-drop in both directions and a locked Settings anchor. */
+.shell .dock-settings {
+  display: grid;
+  gap: 0;
+}
+.shell .dock-settings .settings-page-heading { margin-bottom: 20px; }
+/* The sticky dock preview is this page's anchor while scrolling through apps. */
+.shell .settings-content:has(.dock-settings) .settings-page-heading { position: static; }
+.dock-editor__stage {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.dock-editor__stage-head,
+.dock-editor__library-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dock-editor__stage-head .section-title,
+.dock-editor__library-head .section-title {
+  margin: 0;
+}
+.dock-editor__hint {
+  margin: 4px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dock-editor__hint[data-active="true"] {
+  color: var(--rumahl-ui-color-accent);
+  font-weight: 600;
+}
+.dock-editor__count {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--control-border, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 4%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.dock-editor__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dock-editor__locked-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dock-editor__locked-note svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: var(--rumahl-ui-color-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dock-settings__open-apps,
+.dock-settings__start {
+  display: grid;
+  gap: 12px;
+  margin-top: 22px;
+}
+.dock-settings__start { margin-top: 26px; }
+.dock-settings__start .settings-group { margin: 0; }
+.dock-settings__choice { display: flex; justify-content: flex-start; }
+.dock-settings__choice .rumahl-toggle-group { max-width: 100%; flex-wrap: wrap; }
+.dock-editor__separator {
+  width: 1px;
+  align-self: stretch;
+  flex: none;
+  margin: 12px 2px 26px;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 22%, transparent) 20%, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 22%, transparent) 80%, transparent);
+}
+.dock-editor__slot.is-open { cursor: default; opacity: 0.86; }
+.dock-editor__slot.is-open .dock-editor__slot-label::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--rumahl-ui-color-accent);
+  vertical-align: 1px;
+}
+.dock-editor__empty-edit {
+  align-self: center;
+  margin: 0 10px 22px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Dock preview */
+.dock-editor__preview {
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-height: 106px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent);
+  border-radius: 24px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #ffffff 12%, transparent), transparent 58%),
+    color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 72%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 22%, transparent),
+    0 16px 36px color-mix(in srgb, var(--rumahl-ui-color-shadow, #000) 22%, transparent);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  scrollbar-width: thin;
+  transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+.dock-editor__preview[data-static="true"] {
+  position: relative;
+  top: auto;
+  z-index: 1;
+}
+.dock-editor__preview[data-static="true"] .dock-editor__slot {
+  cursor: default;
+}
+.dock-editor__preview[data-static="true"] .dock-editor__slot:hover {
+  border-color: transparent;
+  background: transparent;
+}
+.dock-editor__preview[data-drop-over="true"] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 55%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #ffffff 12%, transparent), transparent 58%),
+    color-mix(in srgb, var(--rumahl-ui-color-accent) 10%, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 72%, transparent));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 38%, transparent),
+    0 16px 36px color-mix(in srgb, var(--rumahl-ui-color-shadow, #000) 22%, transparent);
+}
+.dock-editor__start {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, var(--rumahl-ui-color-accent-strong, #4f8f78), var(--rumahl-ui-color-accent, #28694c));
+  color: var(--rumahl-ui-color-on-accent, #fff);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent),
+    0 4px 10px color-mix(in srgb, #000 26%, transparent);
+}
+.dock-editor__start svg { width: 24px; height: 24px; }
+.dock-editor__slot {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 5px;
+  flex: 0 0 64px;
+  min-width: 0;
+  padding: 5px 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 15px;
+  color: var(--rumahl-ui-color-text-primary);
+  cursor: grab;
+  user-select: none;
+  transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+.dock-editor__slot:hover {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+}
+.dock-editor__slot:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: -2px;
+}
+.dock-editor__slot.is-locked { cursor: default; }
+.dock-editor__slot.is-dragging { opacity: 0.4; }
+.dock-editor__slot.is-drop-before::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, transparent);
+  pointer-events: none;
+}
+.dock-editor__slot-icon {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--app-icon-radius);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 26%, transparent),
+    0 4px 10px color-mix(in srgb, #000 22%, transparent);
+}
+.dock-editor__slot-icon > :is(img, svg, .app-icon-glyph, .app-icon-stream, .app-icon-folder) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dock-editor__slot-label {
+  width: 100%;
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-editor__slot-lock {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent, #fff);
+  box-shadow: 0 2px 6px color-mix(in srgb, #000 32%, transparent);
+  pointer-events: none;
+}
+.dock-editor__slot-lock svg,
+.dock-editor__app-lock svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dock-editor__slot-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-danger, #e5484d);
+  color: #fff;
+  opacity: 0;
+  cursor: pointer;
+  box-shadow: 0 2px 6px color-mix(in srgb, #000 32%, transparent);
+  transition: opacity 120ms ease, scale 120ms ease;
+}
+.dock-editor__slot:hover .dock-editor__slot-remove,
+.dock-editor__slot:focus-within .dock-editor__slot-remove { opacity: 1; }
+.dock-editor__slot-remove:hover { scale: 1.08; }
+.dock-editor__slot-remove svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* App library */
+.dock-editor__apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--material-line, var(--surface-edge));
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 3%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+.dock-editor__apps[data-drop-remove="true"],
+.dock-settings.is-remove-target .dock-editor__apps {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 9%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 30%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent);
+}
+.dock-editor__app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--control-border, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent));
+  border-radius: 14px;
+  background:
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    var(--control-fill, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 84%, transparent));
+  color: var(--rumahl-ui-color-text-primary);
+  cursor: grab;
+  user-select: none;
+  transition: transform 150ms ease, border-color 150ms ease, background 150ms ease, opacity 150ms ease;
+}
+.dock-editor__app:hover {
+  border-color: var(--control-border-hover, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 20%, transparent));
+  background:
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    var(--control-hover, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 90%, transparent));
+  transform: translateY(-1px);
+}
+.dock-editor__app:active { cursor: grabbing; }
+.dock-editor__app.is-pinned {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 30%, var(--control-border, transparent));
+  background:
+    linear-gradient(color-mix(in srgb, var(--rumahl-ui-color-accent) 9%, transparent), color-mix(in srgb, var(--rumahl-ui-color-accent) 9%, transparent)),
+    var(--control-fill, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 84%, transparent));
+}
+.dock-editor__app.is-locked { cursor: default; }
+.dock-editor__app.is-dragging { opacity: 0.4; }
+.dock-editor__app-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--app-icon-radius);
+}
+.dock-editor__app-icon > :is(img, svg, .app-icon-glyph, .app-icon-stream, .app-icon-folder) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dock-editor__app-copy {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.dock-editor__app-copy strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 640;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-editor__app-copy small {
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-editor__app-action {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.dock-editor__app-action:hover {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 16%, transparent);
+  color: var(--rumahl-ui-color-accent);
+}
+.dock-editor__app-action.is-pinned:hover {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 34%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 14%, transparent);
+  color: var(--rumahl-ui-color-danger, #e5484d);
+}
+.dock-editor__app-action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dock-editor__app-lock {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  flex: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 16%, transparent);
+  color: var(--rumahl-ui-color-accent);
+}
+
+/* Live dock surface while personalization is open. */
+.shell .os-dock[data-dock-editing="true"] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 38%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-accent) 16%, transparent),
+    0 25px 56px rgba(5, 12, 36, 0.3);
+}
+.shell .os-dock[data-dock-editing="true"] .dock-item[data-dock-pinned] { cursor: grab; }
+.shell .os-dock[data-dock-editing="true"] .dock-item[data-dock-locked] { cursor: default; }
+.shell .os-dock[data-dock-editing="true"] .dock-item.is-dock-dragging { opacity: 0.38; }
+.shell .os-dock .dock-item.is-drop-before { overflow: visible; }
+.shell .os-dock .dock-item.is-drop-before::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 14%;
+  bottom: 14%;
+  z-index: 2;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, transparent);
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .dock-editor__slot-remove { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-editor__preview,
+  .dock-editor__slot,
+  .dock-editor__app,
+  .dock-editor__app-action { transition: none; }
+}
+
+/* The settings preview is the real dock, just rendered in place at the top. */
+.shell .dock-settings .os-dock.dock-preview {
+  position: relative;
+  inset: auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: 2;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2px auto 0;
+  transform: none;
+  overflow: visible;
+}
+.shell .dock-settings .os-dock.dock-preview:not([data-static="true"]) {
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+}
+.shell .dock-settings .os-dock.dock-preview[data-static="true"] .dock-item {
+  pointer-events: none;
+}
+.shell .dock-settings .os-dock.dock-preview .dock-item {
+  cursor: default;
+}
+.shell .dock-settings .os-dock.dock-preview:not([data-static="true"]) .dock-item[data-dock-slot] {
+  cursor: grab;
+}
+.shell .dock-settings .os-dock.dock-preview .dock-item:hover {
+  transform: none;
+  filter: none;
+}
+.shell .dock-settings .os-dock.dock-preview .dock-editor__slot-remove {
+  position: absolute;
+  inset: 0 !important;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, #fff 20%, transparent);
+  border-radius: var(--dock-item-radius, 17px);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 34%, transparent);
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent),
+    0 2px 6px color-mix(in srgb, #000 16%, transparent);
+  backdrop-filter: blur(8px) saturate(1.2);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  scale: none;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot:hover .dock-editor__slot-remove,
+.shell .dock-settings .dock-preview .dock-preview-slot:focus-within .dock-editor__slot-remove {
+  opacity: 0.86;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot .dock-editor__slot-remove:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 44%, transparent);
+  scale: none;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot .dock-editor__slot-remove svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, #000 36%, transparent));
+}
+.shell .dock-settings .os-dock.dock-preview .dock-item.is-drop-before::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 14%;
+  bottom: 14%;
+  z-index: 3;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, transparent);
+  pointer-events: none;
+}
+.shell .dock-settings .dock-preview .dock-editor__empty-edit {
+  align-self: center;
+  max-width: 240px;
+  margin: 0 8px;
+}
+.shell .dock-settings .dock-preview .dock-item:hover .dock-editor__slot-remove,
+.shell .dock-settings .dock-preview .dock-item:focus-within .dock-editor__slot-remove {
+  opacity: 1;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: grab;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot > .dock-item {
+  pointer-events: none;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot.is-drop-before::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 14%;
+  bottom: 14%;
+  z-index: 3;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, transparent);
+  pointer-events: none;
+}
+.shell .dock-settings .dock-preview .dock-start {
+  pointer-events: none;
+}
+.shell .dock-settings .dock-preview .dock-preview-slot:hover .dock-editor__slot-remove,
+.shell .dock-settings .dock-preview .dock-preview-slot:focus-within .dock-editor__slot-remove {
+  opacity: 1;
+}
+.shell .dock-settings .dock-preview {
+  font-size: 16px;
+}
+.shell .dock-settings .dock-preview .dock-item {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  text-align: center;
+}
+.shell .dock-settings .dock-preview {
+  flex: none;
+  max-height: none;
+  min-height: 0;
+}
+.dock-editor__edit-options {
+  margin-top: 2px;
+}
+.dock-editor__edit-options .settings-group {
+  margin: 0;
+}
+.shell .dock-settings .dock-preview:not([data-static="true"]) .dock-item.is-open {
+  pointer-events: none;
+}

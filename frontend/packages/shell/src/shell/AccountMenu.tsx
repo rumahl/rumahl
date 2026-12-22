@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { RumahlDialog } from "@rumahl/ui/components";
+import { RumahlDialog, RumahlTooltip } from "@rumahl/ui/components";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { EditIcon, RefreshIcon, SettingsIcon, UserIcon } from "../icons";
 import { ProfileImage, useAccount } from "../preferences/AccountProfile";
@@ -73,11 +73,13 @@ export function AccountMenu({ className, expanded, onChange, align = "right" }: 
   }
 
   return <>
-    <button ref={trigger} className={className} type="button" aria-label={t("profile.open")} title={t("profile.open")}
-      aria-haspopup="menu" aria-expanded={active} onClick={() => toggle(!active)}
-      onKeyDown={event => { if (event.key === "ArrowDown") { event.preventDefault(); toggle(true); } }}>
-      <ProfileImage />
-    </button>
+    <RumahlTooltip content={t("profile.open")}>
+      <button ref={trigger} className={className} type="button" aria-label={t("profile.open")}
+        aria-haspopup="menu" aria-expanded={active} onClick={() => toggle(!active)}
+        onKeyDown={event => { if (event.key === "ArrowDown") { event.preventDefault(); toggle(true); } }}>
+        <ProfileImage />
+      </button>
+    </RumahlTooltip>
     <MenuDropdown anchor={trigger} open={active} align={align} className="menubar__dropdown menubar__dropdown--account">
       <div ref={attachPanel} onKeyDown={navigate}>
         <div className="account-menu__header">

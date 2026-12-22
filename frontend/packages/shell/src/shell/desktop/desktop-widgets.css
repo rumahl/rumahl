@@ -36,7 +36,7 @@
   display: flex;
   pointer-events: auto;
 }
-.shell .desktop-widget-slot > .desktop-widget {
+.shell .desktop-widget-slot > .workspace-widget > .desktop-widget {
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -46,9 +46,9 @@
   user-select: none;
   touch-action: none;
 }
-.shell .desktop-widget-slot > .desktop-widget:active { cursor: grabbing; }
-.shell .desktop-widget-slot > .desktop-widget--extension { display: flex; flex-direction: column; }
-.shell .desktop-widget-slot > .desktop-widget--extension .contribution-card__frame {
+.shell .desktop-widget-slot > .workspace-widget > .desktop-widget:active { cursor: grabbing; }
+.shell .desktop-widget-slot > .workspace-widget > .desktop-widget--extension { display: flex; flex-direction: column; }
+.shell .desktop-widget-slot > .workspace-widget > .desktop-widget--extension .contribution-card__frame {
   flex: 1;
   height: auto;
   min-height: 0;
@@ -94,12 +94,12 @@
   opacity: 0.8;
 }
 
-.shell .desktop-widget-slot > .desktop-widget--extension .contribution-card__frame {
+.shell .desktop-widget-slot > .workspace-widget > .desktop-widget--extension .contribution-card__frame {
   height: auto;
   margin-top: 8px;
 }
 
-.launcher-widget-cell > .desktop-widget {
+.launcher-widget-cell > .workspace-widget > .desktop-widget {
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -109,11 +109,11 @@
   user-select: none;
   touch-action: none;
 }
-.launcher-widget-cell > .desktop-widget--extension {
+.launcher-widget-cell > .workspace-widget > .desktop-widget--extension {
   display: flex;
   flex-direction: column;
 }
-.launcher-widget-cell > .desktop-widget--extension .contribution-card__frame {
+.launcher-widget-cell > .workspace-widget > .desktop-widget--extension .contribution-card__frame {
   flex: 1;
   height: auto;
   min-height: 0;

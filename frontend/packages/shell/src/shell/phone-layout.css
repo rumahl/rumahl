@@ -231,10 +231,6 @@
 .phone-sheet .control-center__identity strong { font-size: 16px; }
 .phone-sheet .control-center__links button { min-height: 44px; font: inherit; color: inherit; border: 0; }
 .phone-sheet .rumahl-toggle-tile { min-height: 76px; }
-.phone-sheet .rumahl-toggle-tile[data-active="true"] {
-  background: var(--rumahl-ui-color-accent, #28694c);
-  color: var(--rumahl-ui-color-on-accent, white);
-}
 @media (orientation: landscape) and (min-width: 600px) {
   .phone-sheet { width: min(660px, calc(100vw - 48px)); }
   .phone-sheet .control-center { grid-template-columns: 2fr 3fr; align-items: center; }
@@ -273,26 +269,24 @@
 .shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__actions { width: auto; }
 .shell[data-shell-mode="mobile"] .editor__actions button,
 .shell[data-shell-mode="mobile"] .editor__tool { min-height: 44px; min-width: 44px; }
-.shell[data-shell-mode="mobile"] .editor__format {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding: 4px 8px;
+.shell[data-shell-mode="mobile"] .editor-tabs { gap: 6px; padding-inline: 12px; }
+.shell[data-shell-mode="mobile"] .editor-tab { min-height: 44px; }
+.shell[data-shell-mode="mobile"] .editor-tab > button,
+.shell[data-shell-mode="mobile"] .editor-tabs__add {
+  min-block-size: 44px;
+  min-inline-size: 44px;
 }
-.shell[data-shell-mode="mobile"] .editor__format > * { flex: none; }
-.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__titles strong { max-width: 100%; }
-.shell[data-shell-mode="mobile"] .editor__bar--hosted:has(.editor__modes) .editor__identity { display: none; }
-.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__actions:has(.editor__modes) { width: 100%; }
-.shell[data-shell-mode="mobile"] .editor__actions > * { flex-shrink: 0; }
-.shell[data-shell-mode="mobile"] .editor__actions select.editor__modes {
-  flex: 1;
-  min-width: 0;
+.shell[data-shell-mode="mobile"] .editor-tab > .editor-tab__close {
+  min-block-size: 44px;
+  inline-size: 44px;
+}
+.shell[data-shell-mode="mobile"] .editor-tabs > .rumahl-icon-button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
   min-height: 44px;
-  padding-inline: 8px;
-  color: inherit;
-  background-color: var(--rumahl-ui-color-panel-background);
-  border: 1px solid var(--rumahl-ui-color-outline);
-  border-radius: 14px;
-  font-size: 16px;
 }
-.shell[data-shell-mode="mobile"] .editor textarea { padding: 16px; font-size: 16px; }
+.shell[data-shell-mode="mobile"] .editor__format { padding-inline: 8px; }
+.shell[data-shell-mode="mobile"] .editor__bar--hosted .editor__titles strong { max-width: 100%; }
+.shell[data-shell-mode="mobile"] .editor__actions > * { flex-shrink: 0; }
+.shell[data-shell-mode="mobile"] .editor__source-text { font-size: 16px; }

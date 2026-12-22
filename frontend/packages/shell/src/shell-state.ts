@@ -17,6 +17,7 @@ export interface ShellWindow {
   frameless?: boolean;
   /** Guest toplevel shown by a per-window stream companion. */
   guestWindowId?: string;
+  runtimeSubappId?: string;
 }
 
 export interface ShellState {
@@ -32,10 +33,13 @@ export type ShellAction =
   | { type: "close-window"; id: string }
   | { type: "toggle-minimize"; id: string }
   | { type: "focus-window"; id: string }
+  | { type: "set-window-location"; id: string; location: string }
+  | { type: "set-window-title"; id: string; title: string }
   | { type: "set-window-rect"; id: string; rect: WindowRect }
   | { type: "set-window-placement"; id: string; placement: WindowPlacement }
   | { type: "set-window-fullscreen"; id: string; fullscreen: boolean }
   | { type: "set-window-chrome"; id: string; frameless: boolean }
+  | { type: "set-window-subapp"; id: string; subapp: string | null }
   | { type: "set-window-stream"; id: string; streamId: string }
   | { type: "minimize-all" }
   | { type: "toggle-command-palette" }
@@ -149,6 +153,13 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       // never replays the window entry animation); stacking uses the z-index map.
       return { ...state, windows: state.windows.map((item) => item.id === action.id ? { ...item, minimized: false } : item), focusedWindowId: action.id };
     }
+    case "set-window-location":
+      return { ...state, windows: state.windows.map(item => item.id === action.id ? { ...item, location: action.location } : item) };
+    case "set-window-title": {
+      const current = state.windows.find(item => item.id === action.id);
+      if (!current || current.title === action.title || !action.title.trim()) return state;
+      return { ...state, windows: state.windows.map(item => item.id === action.id ? { ...item, title: action.title } : item) };
+    }
     case "set-window-rect":
       if (Object.values(action.rect).some((value) => !Number.isFinite(value))) return state;
       return { ...state, windows: state.windows.map((item) => item.id === action.id ? { ...item, rect: action.rect } : item) };
@@ -162,6 +173,14 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
           ? { ...item, fullscreen: action.fullscreen, minimized: action.fullscreen ? false : item.minimized }
           : item)
       };
+    case "set-window-subapp": {
+      const current = state.windows.find(item => item.id === action.id);
+      if (!current || (current.runtimeSubappId ?? null) === action.subapp) return state;
+      const window = { ...current };
+      if (action.subapp) window.runtimeSubappId = action.subapp;
+      else delete window.runtimeSubappId;
+      return { ...state, windows: state.windows.map(item => item.id === action.id ? window : item) };
+    }
     case "set-window-chrome": {
       const target = state.windows.find((item) => item.id === action.id);
       if (!target || target.frameless === action.frameless) return state;

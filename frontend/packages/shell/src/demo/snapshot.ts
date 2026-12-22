@@ -9,6 +9,7 @@ export const demoSnapshot = {
   revision: "demo-only-revision-001",
   user: {
     displayName: "Kaim",
+    username: "demo",
     locale: "en-US",
     role: "owner"
   },

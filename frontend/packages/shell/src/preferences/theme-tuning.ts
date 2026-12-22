@@ -23,6 +23,37 @@ export function enableGlass(tuning: AppearanceSettings): AppearanceSettings {
     ...tuning,
     glassEnabled: true,
     glassReduced: false,
+    // Explicit glass is also a deliberate exit from performance modes that
+    // force a solid material.
+    performanceMode: false,
+    ultraPerformance: false,
+    tokens: {
+      ...tuning.tokens,
+      "material.opacity":
+        Number(tuning.tokens["material.opacity"]) < 1
+          ? tuning.tokens["material.opacity"]!
+          : "0.72",
+      "material.morphism":
+        Number(tuning.tokens["material.morphism"]) > 0
+          ? tuning.tokens["material.morphism"]!
+          : "1",
+      "material.blur":
+        tuning.tokens["material.blur"] &&
+        Number.parseFloat(tuning.tokens["material.blur"]) > 0
+          ? tuning.tokens["material.blur"]
+          : "12px",
+    },
+  };
+}
+
+/** Translucent surfaces without the refractive glass engine. */
+export function enableTransparencyOnly(tuning: AppearanceSettings): AppearanceSettings {
+  return {
+    ...tuning,
+    glassEnabled: false,
+    glassReduced: false,
+    performanceMode: false,
+    ultraPerformance: false,
     tokens: {
       ...tuning.tokens,
       "material.opacity":
@@ -150,6 +181,11 @@ export function useThemeTuning() {
       persist(glassEnabled ? enableGlass(tuning) : { ...tuning, glassEnabled }),
     [tuning, persist],
   );
+  const setTransparencyStyle = useCallback(
+    (style: "glass" | "translucent") =>
+      persist(style === "glass" ? enableGlass(tuning) : enableTransparencyOnly(tuning)),
+    [tuning, persist],
+  );
   const setGlassColor = useCallback(
     (glassColor: boolean) => persist({ ...tuning, glassColor }),
     [tuning, persist],
@@ -255,6 +291,7 @@ export function useThemeTuning() {
     setWallpaperMotion,
     setGlassEngine,
     setGlassEnabled,
+    setTransparencyStyle,
     setGlassColor,
     setGlassTint,
     setGlassBackend,

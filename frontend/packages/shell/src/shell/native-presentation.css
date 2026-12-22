@@ -186,7 +186,8 @@
 .os-dock .dock-item[data-dock-app="apps"] {
   color: #4a8ad6;
 }
-.os-dock .dock-item[data-dock-app="activity"] {
+.os-dock .dock-item[data-dock-app="activity"],
+.os-dock .dock-item[data-dock-app="tasks"] {
   color: #cf6f52;
 }
 .os-dock .dock-item[data-dock-app="settings"] {

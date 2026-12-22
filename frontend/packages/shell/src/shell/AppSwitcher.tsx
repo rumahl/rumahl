@@ -127,7 +127,7 @@ export function AppSwitcher() {
 
   const closeWindow = (id: string) => {
     const remaining = windows.filter((item) => item.id !== id);
-    closeShellWindow(id);
+    if (closeShellWindow(id) === false) return;
     if (remaining.length === 0) return; // the redirect effect takes over
     if (activeId === id) {
       const next = remaining[0]!.id;
@@ -168,7 +168,7 @@ export function AppSwitcher() {
   };
 
   const iconFor = (item: ShellWindow) => {
-    const app = appForWindow(item, apps);
+    const app = appForWindow(item, apps, t("nav.activity"));
     const icon = app ? <AppIcon app={app} /> : <WindowStackIcon />;
     return <span className="app-switcher__icon" aria-hidden="true">{icon}</span>;
   };

@@ -1,0 +1,89 @@
+.accessibility-settings { container: accessibility-settings / inline-size; }
+
+.shell .settings-layout .accessibility-settings .settings-page-heading { margin-bottom: 10px; }
+.shell .settings-layout .accessibility-settings .settings-page-heading p { margin-bottom: 2px; }
+
+.accessibility-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.accessibility-size input[type="range"] {
+  width: min(120px, 100%);
+  min-height: 28px;
+  accent-color: var(--rumahl-ui-color-accent);
+}
+
+.accessibility-size output { min-width: 5ch; font-variant-numeric: tabular-nums; }
+
+.accessibility-preview {
+  padding: 10px 16px;
+  border-block-start: var(--group-divider, 1px solid var(--rumahl-ui-color-outline));
+  border-block-end: var(--group-divider, 1px solid var(--rumahl-ui-color-outline));
+}
+
+.accessibility-preview > span { font-size: .85em; color: var(--rumahl-ui-color-text-muted); }
+.accessibility-preview p { margin-block: 4px 0; line-height: 1.4; overflow-wrap: anywhere; }
+
+@container accessibility-settings (max-width: 480px) {
+  .shell .settings-layout .accessibility-settings .rumahl-group__row:has(.accessibility-size) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .accessibility-settings .rumahl-group__row:has(.accessibility-size) .rumahl-group__visual {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .accessibility-size { width: 100%; }
+  .accessibility-size input[type="range"] { flex: 1 1 80px; }
+}
+
+.shell .settings-layout .settings-skip-content {
+  position: absolute;
+  z-index: 20;
+  top: 8px;
+  inset-inline-start: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--rumahl-ui-color-panel-background);
+  color: var(--rumahl-ui-color-text-primary);
+}
+
+.settings-skip-content:not(:focus) {
+  width: 1px !important;
+  height: 1px;
+  padding: 0 !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body.accessibility-strong-focus :focus-visible,
+body.accessibility-strong-focus label:has(> input:focus-visible) {
+  outline: 3px solid #175ce0 !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px #fff !important;
+}
+
+@media (forced-colors: active) {
+  body.accessibility-strong-focus :focus-visible,
+  body.accessibility-strong-focus label:has(> input:focus-visible) {
+    outline-color: Highlight !important;
+  }
+}
+
+body.accessibility-underline-links a[href] {
+  text-decoration: underline !important;
+  text-decoration-thickness: .09em !important;
+  text-underline-offset: .17em;
+}
+
+body.accessibility-strong-text :is(.shell, [role="dialog"], [role="menu"]) {
+  --rumahl-ui-color-text-muted: var(--rumahl-ui-color-text-primary) !important;
+  --nd-muted: var(--nd-ink) !important;
+}

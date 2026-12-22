@@ -1,35 +1,8 @@
 /* Overview search stays in the content pane, including the single-pane layout. */
-.shell .settings-overview .settings-page-heading:not([data-stuck]) { margin-bottom: 2px; padding-bottom: 10px; }
+.shell .settings-overview .settings-page-heading { margin-bottom: 2px; padding-bottom: 10px; }
 .shell .settings-overview .settings-page-heading p { margin-bottom: 0; }
-.settings-find {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 0 14px;
-  margin: 0 0 24px;
-  border-radius: 14px;
-  border: 1px solid var(--control-border);
-  color: var(--rumahl-ui-color-text-muted);
-  background: var(--control-recess), var(--control-fill);
-  box-shadow: var(--control-inset);
-}
-.settings-find > svg { width: 18px; height: 18px; flex: none; }
-.shell .settings-content .settings-find input[type="search"] {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 38px;
-  padding: 0;
-  font: inherit;
-  font-size: 14px;
-  color: var(--rumahl-ui-color-text-primary);
-  background: transparent;
-  box-shadow: none;
-  border: none;
-  outline: none;
-}
-.settings-find:focus-within { outline: 2px solid var(--rumahl-ui-color-accent); outline-offset: 2px; }
+.settings-find { margin: 0 0 24px; }
+.settings-find .rumahl-input-group { width: 100%; }
 .settings-sidebar .settings-identity {
   margin-bottom: 14px;
   padding: 0 6px 16px;

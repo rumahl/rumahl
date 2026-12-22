@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Button, DefaultAvatar, RumahlAvatarChange, RumahlInput, RumahlModal, RumahlSelect } from "@rumahl/ui/components";
-import { ExplorerDialog } from "../apps/files/ExplorerDialog";
+import { ExplorerDialog, PICKER_PICTURE_EXTENSIONS } from "../apps/files/ExplorerDialog";
 import { useShell } from "../shell/ShellContext";
 import type { Item } from "../apps/files/types";
 import { useI18n } from "../i18n";
@@ -143,6 +143,7 @@ function ProfileForm({ account, initial }: { account: ReturnType<typeof useAccou
   }
   if (account.editing === "picture") return <ExplorerDialog mode="open" title={t("profile.changeAvatar")}
     application={t("settings.account")} busy={reading} error={pictureError}
+    filter={{ label: t("files.filter.images"), extensions: PICKER_PICTURE_EXTENSIONS }}
     onClose={returnToEditor ? account.edit : account.close} onOpen={item => void choose(item)}
     pictureUpload={(file, upload) => void choose(file, upload)} />;
   return <RumahlModal open title={t("profile.edit")} application={t("settings.account")} closeLabel={t("files.cancel")}

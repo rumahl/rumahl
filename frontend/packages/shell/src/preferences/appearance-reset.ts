@@ -1,11 +1,12 @@
 import type { AppearanceSettings } from "./Workspace";
 
-export type AppearanceResetGroup = "typography" | "surface" | "glass" | "performance";
+export type AppearanceResetGroup = "typography" | "surface" | "glass" | "performance" | "motion";
 const fields = {
   typography: ["adaptiveType"],
-  surface: ["autoColor", "wallpaperTint", "wallpaperMotion"],
+  surface: ["autoColor", "wallpaperTint"],
   glass: ["glassEnabled", "glassReduced", "glassColor", "glassTint", "glassBackend", "glassQuality", "glassEngine"],
-  performance: ["performanceMode", "animations"]
+  performance: ["performanceMode"],
+  motion: ["wallpaperMotion", "animations"]
 } as const;
 
 /** Remove only this group's overrides; defaults come from the active theme. */
@@ -27,5 +28,5 @@ export function resetThemeParameters(tuning: AppearanceSettings, parameters: rea
 export function resetColorOverrides(tuning: AppearanceSettings, tokensToReset: readonly string[]): AppearanceSettings {
   const tokens = { ...tuning.tokens };
   for (const token of tokensToReset) delete tokens[token];
-  return { ...tuning, mode: null, tokens };
+  return { ...tuning, tokens };
 }

@@ -146,7 +146,6 @@
 .springboard-float {
   position: fixed;
   z-index: 60;
-  transform: translate(-50%, -50%) scale(1.06);
   pointer-events: none;
   filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.4));
 }
@@ -304,44 +303,19 @@
   background: linear-gradient(155deg, var(--glyph-light), var(--glyph-dark));
   box-shadow: inset 0 1px 2px #ffffff80, inset 0 -2px 6px #0002;
 }
-.app-icon-glyph[data-glyph="0"] { --glyph-light: #ffb64c; --glyph-dark: #d54d26; }
-.app-icon-glyph[data-glyph="store"], .app-icon-glyph[data-glyph="1"] { --glyph-light: #58c3fb; --glyph-dark: #2852c1; }
-.app-icon-glyph[data-glyph="settings"], .app-icon-glyph[data-glyph="2"] { --glyph-light: #91a6be; --glyph-dark: #394968; }
-.app-icon-glyph[data-glyph="3"] { --glyph-light: #56c5a1; --glyph-dark: #136755; }
-.app-icon-glyph[data-glyph="4"] { --glyph-light: #b38bf7; --glyph-dark: #6942b8; }
-.app-icon-glyph[data-glyph="5"] { --glyph-light: #ff8e9a; --glyph-dark: #b93764; }
-.app-icon-glyph[data-glyph="6"] { --glyph-light: #4bc7d7; --glyph-dark: #17668e; }
 .shell .app-icon-glyph[data-glyph] > svg { width: 54%; height: 54%; color: inherit; }
-.app-icon-glyph[data-glyph="editor"] {
-  --glyph-light: color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, white);
-  --glyph-dark: color-mix(in srgb, var(--rumahl-ui-color-accent) 68%, black);
-}
-.shell .app-icon-glyph[data-glyph="editor"] > svg { width: 78%; height: 78%; stroke: none; }
-.shell .folder-preview .app-icon-glyph[data-glyph] { border-radius: 26%; font-size: 9px; }
+.shell .folder-preview .app-icon-glyph[data-glyph] { border-radius: var(--app-icon-radius); font-size: 9px; }
 .shell .os-dock .dock-item:has(.app-icon-glyph) { padding: 0; background: transparent; }
 .shell .dock-item:has(.app-icon-glyph) > span { width: 100%; height: 100%; border-radius: inherit; }
 .shell .desktop-icon__art > .app-icon-pets { width: 100%; height: 100%; border-radius: inherit; }
 .shell .springboard-grid[data-compact] .springboard-cell { width: 80px; }
 .shell .springboard-cell .app-tile-item { width: 100%; min-width: 0; }
-.shell .springboard-cell .app-tile > span:nth-child(2) {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Only layout here: the button is a Floating rumahl/ui Button. */
 .launcher-edit {
   align-self: center;
 }
-.launcher-board.is-editing .springboard-cell {
-  animation: launcher-jiggle 2.6s ease-in-out infinite;
-}
-.launcher-board.is-editing .springboard-cell:nth-child(2n) {
-  animation-delay: -1.3s;
-}
-@keyframes launcher-jiggle {
-  0%, 100% { transform: rotate(-0.7deg); }
-  50% { transform: rotate(0.7deg); }
+.launcher-board.is-editing .springboard-cell:not(.launcher-widget-cell) .app-tile {
+  border-color: rgb(255 255 255 / .15);
 }
 .launcher-folder-overlay {
   position: fixed;
@@ -430,7 +404,7 @@
   width: 100%;
 }
 /* The overlay is portaled to <body>, so re-apply the launcher tile look here. */
-.launcher-folder .app-tile {
+:is(.launcher-folder, .launcher-folder-drag) .app-tile {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -445,7 +419,7 @@
   overflow-wrap: anywhere;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
 }
-.launcher-folder .app-tile__icon {
+:is(.launcher-folder, .launcher-folder-drag) .app-tile__icon {
   border-radius: 20px;
   box-shadow:
     0 6px 16px rgba(0, 0, 0, 0.28),
@@ -467,9 +441,16 @@
   font: inherit;
   text-align: center;
   outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
-.launcher-rename:focus {
+.launcher-rename:hover {
+  border-color: rgba(255, 255, 255, 0.68);
+  background: rgba(0, 0, 0, 0.48);
+}
+.launcher-rename:focus-visible {
   border-color: #fff;
+  outline: 2px solid #fff;
+  outline-offset: -2px;
 }
 @keyframes launcher-overlay-in {
   from { opacity: 0; }

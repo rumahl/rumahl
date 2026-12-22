@@ -9,19 +9,19 @@ export function parseSearchMemory(value: string | null): SearchMemory {
     if (!parsed || typeof parsed !== "object") return emptySearchMemory();
     const data = parsed as Record<string, unknown>;
     const ids = (value: unknown) => Array.isArray(value)
-      ? [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length < 256 && id !== "typed" && id !== "design.rl"))].slice(0, LIMIT)
+      ? [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length < 256 && id !== "typed" && id !== "design.rux"))].slice(0, LIMIT)
       : [];
     return { favorites: ids(data.favorites), recent: ids(data.recent) };
   } catch { return emptySearchMemory(); }
 }
 
 export function rememberSearch(memory: SearchMemory, id: string): SearchMemory {
-  if (id === "typed" || id === "design.rl") return memory;
+  if (id === "typed" || id === "design.rux") return memory;
   return { ...memory, recent: [id, ...memory.recent.filter(value => value !== id)].slice(0, LIMIT) };
 }
 
 export function toggleSearchFavorite(memory: SearchMemory, id: string): SearchMemory {
-  if (id === "typed" || id === "design.rl") return memory;
+  if (id === "typed" || id === "design.rux") return memory;
   return { ...memory, favorites: memory.favorites.includes(id)
     ? memory.favorites.filter(value => value !== id)
     : [...memory.favorites, id].slice(-LIMIT) };

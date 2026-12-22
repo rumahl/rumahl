@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AdminPolicies, AdminPolicyValue } from "../admin/api";
-import { replaceAssignment } from "../admin/policy-editor";
+import { UNLIMITED_BYTES, replaceAssignment } from "../admin/policy-editor";
 
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("../components/SettingsHeading", () => ({ SettingsHeading: ({ title }: { title: string }) => <h1>{title}</h1> }));
@@ -11,6 +11,7 @@ vi.mock("../routing/ShellLink", () => ({ ShellLink: (props: React.AnchorHTMLAttr
 vi.mock("@rumahl/ui/components", () => ({
   DefaultAvatar: () => <img alt="" />,
   RumahlInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
+  RumahlSwitchInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input type="checkbox" role="switch" {...props} />,
   RumahlModal: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="dialog">{children}</div> : null,
 }));
 
@@ -23,11 +24,11 @@ const initialPolicies: AdminPolicies = {
     { key: "rumahl.session.lifetime_seconds", area: "session", kind: "number", default: 43200, minimum: 300, maximum: 2592000, description: "Session lifetime." },
     { key: "rumahl.os.advanced_mode", area: "os", kind: "boolean", default: true, minimum: null, maximum: null, description: "Advanced exposure mode." },
     { key: "rumahl.home.cross_user_read", area: "home", kind: "boolean", default: false, minimum: null, maximum: null, description: "Administrators may read other homes." },
-    { key: "rumahl.files.quota_bytes", area: "files", kind: "number", default: 134217728, minimum: 16777216, maximum: 68719476736, description: "Personal files budget." },
+    { key: "rumahl.files.quota_bytes", area: "files", kind: "number", default: UNLIMITED_BYTES, minimum: 16777216, maximum: UNLIMITED_BYTES, description: "Personal files budget." },
     { key: "rumahl.apps.allowed_publishers", area: "apps", kind: "list", default: [], minimum: null, maximum: 64, description: "Trusted publishers." },
   ],
   assignments: [
-    { subject: "device", key: "rumahl.files.quota_bytes", value: 33554432 },
+    { subject: "device", key: "rumahl.files.quota_bytes", value: 32 * 1024 ** 3 },
     { subject: "device", key: "rumahl.apps.allowed_publishers", value: ["com.rumahl"] },
   ],
 };
@@ -68,6 +69,7 @@ beforeEach(() => {
 const row = (key: string) => document.querySelector<HTMLElement>(`[data-policy-key="rumahl.${key}"]`)!;
 const source = (key: string) => row(key).querySelector(".policy-row__source")!;
 async function ready() { await waitFor(() => expect(row("os.advanced_mode")).not.toBeNull()); }
+function apply(key: string) { return within(row(key)).getByRole("button", { name: "settings.system.apply" }); }
 function tab(label: string) { return screen.getByRole("tab", { name: label }); }
 
 test("the scope is visible as tabs: device starts selected with every rule editable", async () => {
@@ -78,7 +80,7 @@ test("the scope is visible as tabs: device starts selected with every rule edita
   expect(tab("admin.policies.tabGroups")).toHaveAttribute("aria-selected", "false");
   expect(tab("admin.policies.tabUsers")).toBeInTheDocument();
   // On the device tab every rule of the catalog appears, nothing disabled.
-  expect(screen.getByText("admin.policies.area.password")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "admin.policies.area.password" })).toBeInTheDocument();
   expect(row("password.min_length")).toBeInTheDocument();
   expect(row("files.quota_bytes")).toBeInTheDocument();
   expect(document.querySelectorAll('[role="switch"]:disabled')).toHaveLength(0);
@@ -88,9 +90,9 @@ test("the scope is visible as tabs: device starts selected with every rule edita
 test("number fields show their unit inside the input", async () => {
   render(<AdminPoliciesSettings />);
   await ready();
-  // Byte budgets carry MiB, the session lifetime min; a plain count
+  // Storage quotas carry GB, the session lifetime min; a plain count
   // (password characters) has no unit label at all.
-  expect(within(row("files.quota_bytes")).getByText("MiB")).toBeInTheDocument();
+  expect(within(row("files.quota_bytes")).getByText("GB")).toBeInTheDocument();
   expect(within(row("session.lifetime_seconds")).getByText("min")).toBeInTheDocument();
   expect(within(row("password.min_length")).queryByText("s")).toBeNull();
 });
@@ -123,34 +125,36 @@ test("group rows show inherited device values and allow overrides", async () => 
   await ready();
   fireEvent.click(tab("admin.policies.tabGroups"));
   // Inherited from the device, labelled as such, pre-filled with its value.
-  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("32 MiB · admin.policies.subjectDevice"));
+  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("32 GB · admin.policies.subjectDevice"));
   expect((within(row("files.quota_bytes")).getByRole("spinbutton") as HTMLInputElement).value).toBe("32");
   const input = within(row("files.quota_bytes")).getByRole("spinbutton");
   await act(async () => {
     fireEvent.change(input, { target: { value: "64" } });
     fireEvent.blur(input);
+    expect(setPolicy).not.toHaveBeenCalled();
+    fireEvent.click(apply("files.quota_bytes"));
   });
-  expect(setPolicy).toHaveBeenCalledExactlyOnceWith("group:engineering", "rumahl.files.quota_bytes", 64 * 1024 * 1024);
-  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("64 MiB · admin.policies.assignedHere"));
+  expect(setPolicy).toHaveBeenCalledExactlyOnceWith("group:engineering", "rumahl.files.quota_bytes", 64 * 1024 ** 3);
+  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("64 GB · admin.policies.assignedHere"));
   // The own assignment makes Clear available, which removes the override.
-  await act(async () => { fireEvent.click(within(row("files.quota_bytes")).getByRole("button", { name: "admin.policies.clear" })); });
+  await act(async () => { fireEvent.click(within(row("files.quota_bytes")).getByRole("button", { name: "admin.policies.reset" })); });
   expect(setPolicy).toHaveBeenLastCalledWith("group:engineering", "rumahl.files.quota_bytes", null);
-  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("32 MiB · admin.policies.subjectDevice"));
+  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("32 GB · admin.policies.subjectDevice"));
 });
 
 test("account rows resolve group inheritance", async () => {
-  policies.assignments.push({ subject: "group:engineering", key: "rumahl.files.quota_bytes", value: 16 * 1024 * 1024 });
+  policies.assignments.push({ subject: "group:engineering", key: "rumahl.files.quota_bytes", value: 16 * 1024 ** 3 });
   render(<AdminPoliciesSettings />);
   await ready();
   fireEvent.click(tab("admin.policies.tabUsers"));
   // Account chips; bob is picked after alice (first is auto-selected).
   expect(screen.getByRole("group", { name: "admin.policies.chooseUser" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /bob/i }));
-  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("16 MiB · admin.policies.subjectGroup"));
+  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("16 GB · admin.policies.subjectGroup"));
   expect((within(row("files.quota_bytes")).getByRole("spinbutton") as HTMLInputElement).value).toBe("16");
 });
 
-test("number edits apply immediately with unit conversion", async () => {
+test("number edits require Apply and preserve unit conversion", async () => {
   render(<AdminPoliciesSettings />);
   await ready();
   const input = within(row("files.quota_bytes")).getByRole("spinbutton") as HTMLInputElement;
@@ -158,15 +162,16 @@ test("number edits apply immediately with unit conversion", async () => {
   await act(async () => {
     fireEvent.change(input, { target: { value: "64" } });
     fireEvent.blur(input);
+    expect(setPolicy).not.toHaveBeenCalled();
+    fireEvent.click(apply("files.quota_bytes"));
   });
-  expect(setPolicy).toHaveBeenCalledExactlyOnceWith("device", "rumahl.files.quota_bytes", 64 * 1024 * 1024);
-  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("64 MiB"));
-  // Unchanged or out-of-bounds edits write nothing.
-  await act(async () => { fireEvent.blur(input); });
-  await act(async () => {
-    fireEvent.change(input, { target: { value: "1" } }); // below the 16 MiB minimum
-    fireEvent.blur(input);
-  });
+  expect(setPolicy).toHaveBeenCalledExactlyOnceWith("device", "rumahl.files.quota_bytes", 64 * 1024 ** 3);
+  await waitFor(() => expect(source("files.quota_bytes")).toHaveTextContent("64 GB"));
+  expect(within(row("files.quota_bytes")).queryByRole("button", { name: "settings.system.apply" })).toBeNull();
+  const updatedInput = within(row("files.quota_bytes")).getByRole("spinbutton");
+  fireEvent.change(updatedInput, { target: { value: "0.001" } });
+  expect(apply("files.quota_bytes")).toBeDisabled();
+  expect(within(row("files.quota_bytes")).getByText("admin.error.invalid")).toBeInTheDocument();
   expect(setPolicy).toHaveBeenCalledTimes(1);
 });
 
@@ -177,7 +182,7 @@ test("session lifetime edits apply in minutes", async () => {
   expect(input.value).toBe("720");
   await act(async () => {
     fireEvent.change(input, { target: { value: "10" } });
-    fireEvent.blur(input);
+    fireEvent.click(apply("session.lifetime_seconds"));
   });
   expect(setPolicy).toHaveBeenCalledExactlyOnceWith("device", "rumahl.session.lifetime_seconds", 600);
 });
@@ -188,7 +193,7 @@ test("booleans apply on toggle and clear back to inheritance", async () => {
   const toggle = within(row("home.cross_user_read")).getByRole("switch");
   await act(async () => { fireEvent.click(toggle); });
   expect(setPolicy).toHaveBeenCalledExactlyOnceWith("device", "rumahl.home.cross_user_read", true);
-  const clear = await within(row("home.cross_user_read")).findByRole("button", { name: "admin.policies.clear" });
+  const clear = await within(row("home.cross_user_read")).findByRole("button", { name: "admin.policies.reset" });
   await act(async () => { fireEvent.click(clear); });
   expect(setPolicy).toHaveBeenLastCalledWith("device", "rumahl.home.cross_user_read", null);
   await waitFor(() => expect(source("home.cross_user_read")).toHaveTextContent("admin.policies.off · admin.policies.sourceDefault"));
@@ -201,12 +206,12 @@ test("publisher lists apply one entry per line; empty is an explicit empty list"
   expect(field.value).toBe("com.rumahl");
   await act(async () => {
     fireEvent.change(field, { target: { value: "com.rumahl\n org.example\n" } });
-    fireEvent.blur(field);
+    fireEvent.click(apply("apps.allowed_publishers"));
   });
   expect(setPolicy).toHaveBeenCalledExactlyOnceWith("device", "rumahl.apps.allowed_publishers", ["com.rumahl", "org.example"]);
   await act(async () => {
-    fireEvent.change(field, { target: { value: "" } });
-    fireEvent.blur(field);
+    fireEvent.change(within(row("apps.allowed_publishers")).getByRole("textbox"), { target: { value: "" } });
+    fireEvent.click(apply("apps.allowed_publishers"));
   });
   expect(setPolicy).toHaveBeenLastCalledWith("device", "rumahl.apps.allowed_publishers", []);
 });
@@ -219,9 +224,11 @@ test("failed saves surface the error and keep the catalog unchanged", async () =
   await act(async () => {
     fireEvent.change(input, { target: { value: "64" } });
     fireEvent.blur(input);
+    expect(setPolicy).not.toHaveBeenCalled();
+    fireEvent.click(apply("files.quota_bytes"));
   });
   expect(await screen.findByText("admin.error.save")).toBeInTheDocument();
-  expect(source("files.quota_bytes")).toHaveTextContent("32 MiB");
+  expect(source("files.quota_bytes")).toHaveTextContent("32 GB");
 });
 
 test("the search filters by label, key and description on every tab", async () => {
@@ -234,6 +241,18 @@ test("the search filters by label, key and description on every tab", async () =
   await act(async () => { fireEvent.change(filter, { target: { value: "rumahl.password" } }); });
   expect(row("password.min_length")).not.toBeNull();
   expect(row("apps.allowed_publishers")).toBeNull();
+});
+
+test("categories narrow the list and scope tabs support arrow keys", async () => {
+  render(<AdminPoliciesSettings />);
+  await ready();
+  fireEvent.change(screen.getByRole("combobox", { name: "admin.policies.category" }), { target: { value: "password" } });
+  expect(row("password.min_length")).toBeInTheDocument();
+  expect(row("files.quota_bytes")).toBeNull();
+  fireEvent.keyDown(tab("admin.policies.subjectDevice"), { key: "ArrowRight" });
+  expect(tab("admin.policies.tabGroups")).toHaveFocus();
+  expect(await screen.findByRole("button", { name: "engineering" })).toHaveAttribute("aria-pressed", "true");
+  expect(row("files.quota_bytes")).toBeInTheDocument();
 });
 
 test("load failure shows the error and no writable rows", async () => {

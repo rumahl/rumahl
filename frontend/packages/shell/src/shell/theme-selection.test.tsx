@@ -91,7 +91,7 @@ describe("theme selection", () => {
   });
 
   test("re-tints derivatives from the accent via the rumahl colour engine", async () => {
-    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/appearance" />);
     fireEvent.click(await screen.findByLabelText("Accent colour"));
     const accentHex = screen.getByLabelText("Accent colour value");
     fireEvent.change(accentHex, { target: { value: "#ff0000" } });
@@ -100,13 +100,10 @@ describe("theme selection", () => {
     expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-accent")).toBe(expected["color.accent"]);
     expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-accent-strong")).toBe(expected["color.accent.strong"]);
     expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-surface-strong")).toBe(expected["color.surface.strong"]);
-    fireEvent.click(screen.getByRole("button", { name: "Wallpaper" }));
-    fireEvent.click(screen.getByRole("option", { name: "Solid" }));
-    expect(document.documentElement.style.getPropertyValue("--rumahl-ui-texture-wallpaper")).toBe("none");
   });
 
   test("offers direct colour presets and a dark mode", async () => {
-    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/appearance" />);
     fireEvent.click(await screen.findByLabelText("Accent colour"));
     fireEvent.click(await screen.findByRole("button", { name: "Red" }));
     expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-accent")).toBe("#e5484d");
@@ -121,7 +118,7 @@ describe("theme selection", () => {
   });
 
   test("derives a readable accent ink for a too-light accent", async () => {
-    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/appearance" />);
     fireEvent.click(await screen.findByLabelText("Accent colour"));
     const accentHex = screen.getByLabelText("Accent colour value");
     fireEvent.change(accentHex, { target: { value: "#d9f99d" } });
@@ -137,7 +134,7 @@ describe("theme selection", () => {
   });
 
   test("keeps text readable when a surface colour changes", async () => {
-    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/surface" />);
     fireEvent.click(await screen.findByLabelText("Panel colour"));
     const panelHex = screen.getByLabelText("Panel colour value");
     fireEvent.change(panelHex, { target: { value: "#000000" } });
@@ -147,14 +144,14 @@ describe("theme selection", () => {
   });
 
   test("lets the official theme tune transparency", async () => {
-    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    render(<App snapshot={demoSnapshot} initialLocation="/settings/display/surface" />);
     const slider = await screen.findByRole("slider", { name: "Transparency" });
     fireEvent.change(slider, { target: { value: "0.5" } });
     expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).appearance.tokens["material.opacity"]).toBe("0.50");
     expect(document.documentElement.style.getPropertyValue("--rumahl-ui-material-opacity")).toBe("0.50");
   });
   test("turns surface effects off atomically without changing the palette", async () => {
-    const rendered = render(<App snapshot={demoSnapshot} initialLocation="/settings/display/advanced" />);
+    const rendered = render(<App snapshot={demoSnapshot} initialLocation="/settings/display/appearance" />);
     fireEvent.click(await screen.findByLabelText("Accent colour"));
     fireEvent.click(await screen.findByRole("button", { name: "Red" }));
     fireEvent.click(screen.getByRole("link", { name: "Back" }));

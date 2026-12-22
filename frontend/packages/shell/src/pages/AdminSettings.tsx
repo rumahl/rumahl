@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { ShellUserRole } from "@rumahl/contracts";
-import { DefaultAvatar, RumahlDialog, RumahlInput, RumahlModal, RumahlSelect } from "@rumahl/ui/components";
+import { DefaultAvatar, RumahlDialog, RumahlInput, RumahlModal, RumahlSelect, RumahlSwitchInput } from "@rumahl/ui/components";
 import { SettingsHeading } from "../components/SettingsHeading";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button } from "../components/Button";
@@ -13,13 +13,10 @@ import {
   createAdminUser,
   deleteAdminUser,
   listAdminAudit,
-  listAdminSessions,
   listAdminUsers,
   resetAdminPassword,
-  revokeAdminSession,
   updateAdminUser,
   type AdminAuditEntry,
-  type AdminSession,
   type AdminUser,
   type AdminUserStatus,
 } from "../admin/api";
@@ -146,7 +143,7 @@ function AddUserModal({ open, onClose, onCreated }: { open: boolean; onClose: ()
           <strong>{t("admin.users.adminToggle")}</strong>
           <small>{t("admin.users.adminToggleHelp")}</small>
         </span>
-        <input type="checkbox" role="switch" checked={administrator} onChange={(event) => setAdministrator(event.currentTarget.checked)} />
+        <RumahlSwitchInput aria-label={t("admin.users.adminToggle")} checked={administrator} onChange={(event) => setAdministrator(event.currentTarget.checked)} />
       </label>
       <details className="user-modal-username">
         <summary>{t("admin.users.changeUsername")}</summary>
@@ -223,7 +220,10 @@ export function AdminUsersSettings() {
         <h3 className="section-title">{t("admin.users.list")}</h3>
         <p className="user-settings__lead">{t("admin.users.listHelp")}</p>
       </div>
-      <Button variant="primary" onClick={() => setAdding(true)}>{t("admin.users.add")}</Button>
+      <div className="user-settings__actions">
+        <ShellLink className="btn btn--secondary btn--sm" to="/settings/admin/users/sessions">{t("admin.users.sessionsAction")}</ShellLink>
+        <Button variant="primary" onClick={() => setAdding(true)}>{t("admin.users.add")}</Button>
+      </div>
     </div>
 
     <div className="user-list">
@@ -346,9 +346,7 @@ export function AdminUserDetailSettings() {
             <p>{t("admin.accessHelp")}</p>
           </div>
           <div className="visual">
-            <input
-              type="checkbox"
-              role="switch"
+            <RumahlSwitchInput
               aria-label={t("admin.statusLabel", { name: user.displayName })}
               checked={user.status === "active"}
               disabled={busy}
@@ -373,7 +371,7 @@ export function AdminUserDetailSettings() {
             <p>{t("admin.users.sessionsHelp")}</p>
           </div>
           <div className="visual">
-            <ShellLink className="btn btn--secondary btn--sm" to="/settings/admin/sessions">{t("admin.users.manageSessions")}</ShellLink>
+            <ShellLink className="btn btn--secondary btn--sm" to="/settings/admin/users/sessions">{t("admin.users.manageSessions")}</ShellLink>
           </div>
         </div>
 
@@ -401,41 +399,6 @@ export function AdminUserDetailSettings() {
         destructive
       />
     </>}
-  </section>;
-}
-
-export function AdminSessionsSettings() {
-  const { t, time } = useLabels();
-  const sessions = useLoad(listAdminSessions);
-  const [error, setError] = useState<string | null>(null);
-
-  async function revoke(session: AdminSession) {
-    setError(null);
-    try {
-      await revokeAdminSession(session.sessionId);
-      sessions.reload();
-    } catch {
-      setError("revoke");
-    }
-  }
-
-  return <section className="display-settings admin-settings">
-    <SettingsHeading title={t("admin.sessions.title")} help={t("admin.sessions.help")} back="/settings" />
-    <div className="settings-group admin-list">
-      {sessions.error ? <RequestError error={sessions.error} /> : sessions.value === null ? <LoadingStatus label={t("admin.loading")} /> : sessions.value.length === 0 ? <p>{t("admin.sessions.empty")}</p> : sessions.value.map((session) => <div className="admin-session-row" key={session.sessionId}>
-        <div className="admin-session__identity">
-          <strong>{session.displayName}</strong>
-          <small>@{session.username} · {session.sessionId}</small>
-        </div>
-        <div className="admin-session__times">
-          <span>{t("admin.sessions.lastSeen")}: {time(session.lastSeenAt)}</span>
-          <span>{t("admin.sessions.expires")}: {time(session.expiresAt)}</span>
-        </div>
-        <span className={`admin-status admin-status--${session.active ? "active" : "revoked"}`}>{session.active ? t("admin.sessions.active") : t("admin.sessions.revoked")}</span>
-        <Button size="sm" variant="danger" disabled={!session.active} onClick={() => void revoke(session)}>{t("admin.sessions.revoke")}</Button>
-      </div>)}
-      <RequestError error={error} />
-    </div>
   </section>;
 }
 

@@ -4,14 +4,14 @@ import { UnavailablePage } from "./UnavailablePage";
 import { openEmergency } from "../shell/emergency";
 
 /**
- * Resolves rumahl `.rl` documents in the normal OS. `recovery.rl` and
- * `sensors.rl` open the Emergency & Recovery Center; any other `<surface>.rl`
+ * Resolves rumahl `.rux` programs in the normal OS. `recovery.rux` and
+ * `sensors.rux` open the Emergency & Recovery Center; any other `<surface>.rux`
  * routes to that surface. Everything else is "not found".
  */
 export function Resolver() {
   const location = useLocation();
   const navigate = useNavigate();
-  const match = /^\/([a-z0-9][a-z0-9-]*)\.rl$/i.exec(location.pathname);
+  const match = /^\/([a-z0-9][a-z0-9-]*)\.rux$/i.exec(location.pathname);
   const document = match?.[1]?.toLowerCase();
   useEffect(() => {
     if (!document) return;

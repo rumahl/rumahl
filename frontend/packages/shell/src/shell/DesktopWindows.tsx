@@ -29,7 +29,7 @@ const WINDOW_GAP = 12;
  * streams and pages are not flush.
  */
 export function isInstalledAppWindow(id: string): boolean {
-  const appId = id.startsWith("app:") ? id.slice("app:".length) : undefined;
+  const appId = id.startsWith("app:") ? id.slice("app:".length).split("#", 1)[0] : undefined;
   return appId !== undefined && findFirstPartyApp(appId) === undefined;
 }
 
@@ -45,7 +45,7 @@ export function DesktopWindows({ animations = true }: { animations?: boolean } =
   const [dockReserve, setDockReserve] = useState(0);
   useEffect(() => {
     if (!clearance) { setDockReserve(0); return; }
-    const dock = document.querySelector<HTMLElement>(".os-dock");
+    const dock = document.querySelector<HTMLElement>(".os-dock:not(.dock-preview)");
     if (!dock) { setDockReserve(0); return; }
     const measure = () => {
       const layerRect = layer.current?.getBoundingClientRect();
@@ -95,7 +95,7 @@ export function DesktopWindows({ animations = true }: { animations?: boolean } =
   </div>;
 }
 function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabled = true }: { item: ShellWindow; area: WorkArea | null; dockReserve: number; zIndex: number; animations?: boolean }) {
-  const { state, dispatch, open, mode } = useShell();
+  const { state, dispatch, open, mode, closeWindow } = useShell();
   const { t } = useI18n();
   const workspace = useWorkspace();
   const { variants, tokens } = useTheme();
@@ -112,9 +112,10 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
   const flush = isInstalledAppWindow(item.id);
   // Chrome belongs to this window, not the globally active route. Otherwise
   // focusing Settings strips Files' header (and lends it to other windows).
-  const topbarApp = item.id.startsWith("app:") ? findFirstPartyApp(item.id.slice(4)) : undefined;
-  const customTopbar = topbarApp?.customTopbar === true;
-  const customTopbarFullscreen = customTopbar && topbarApp?.customTopbarFullscreen === true;
+  const topbarApp = item.id.startsWith("app:") ? findFirstPartyApp(item.id.slice(4).split("#", 1)[0]!) : undefined;
+  const topbarRoute = item.id.startsWith("app:") ? undefined : describeRoute(item.location ?? "/");
+  const customTopbar = topbarApp ? topbarApp.customTopbar === true : topbarRoute?.customTopbar === true;
+  const customTopbarFullscreen = customTopbar && (topbarApp?.customTopbarFullscreen ?? topbarRoute?.customTopbarFullscreen) === true;
   const isFullscreen = item.fullscreen === true;
   const hidden = item.minimized || (isLauncher && active !== item.id);
   // The usable desktop ends above the dock when clearance is on. Fullscreen
@@ -290,7 +291,10 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
   // hydrated tree, which left a newly focused window behind the old one.
   useLayoutEffect(() => { if (position.current) position.current.style.zIndex = String(zIndex); }, [zIndex]);
   const animate = motionEnabled && typeof window !== "undefined" && typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const enter = isLauncher && !mobileShell ? { opacity: 0, y: 140, scale: 0.94 } : { opacity: 0, y: 10, scale: 0.985 };
+  const enter = isLauncher && !mobileShell ? { opacity: 0, y: 140, scale: 0.94 } : { opacity: 0, y: 18, scale: 0.95 };
+  const exit = isLauncher && !mobileShell
+    ? { opacity: 0, y: 140, scale: 0.94 }
+    : { opacity: 0, y: 10, scale: 0.97, transition: { duration: 0.18, ease: "easeIn" as const } };
   // The focus z-index lives on a plain wrapper: motion owns the inner element's
   // style for its entrance animation and drops foreign style props.
   return <div
@@ -301,16 +305,16 @@ function HostedWindow({ item, area, dockReserve, zIndex, animations: motionEnabl
     style={{ zIndex }}>
   <motion.div
     className="window-motion"
-    {...(animate ? { initial: enter, exit: enter } : { initial: false })}
+    {...(animate ? { initial: enter, exit } : { initial: false })}
     animate={{ opacity: 1, y: 0, scale: 1 }}
-    transition={mobileShell ? { duration: 0.18, ease: "easeOut" } : isLauncher ? { type: "spring", stiffness: 320, damping: 30 } : { type: "spring", stiffness: 430, damping: 34, mass: 0.82 }}
+    transition={mobileShell ? { duration: 0.18, ease: "easeOut" } : isLauncher ? { type: "spring", stiffness: 320, damping: 30 } : { type: "spring", stiffness: 380, damping: 30, mass: 0.8 }}
     onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
     {snap ? <div aria-hidden="true" className={`snap-preview snap-preview--${snap}`} /> : null}
     <MobileNavSlotContext.Provider value={mobileShell ? mobileNavSlot : null}>
     <TopbarWindowContext.Provider value={item.id}>
     <ProtectedWindow customTopbar={customTopbar} fullscreenTopbar={customTopbarFullscreen} flush={flush} id={item.id} focused={state.focusedWindowId === item.id}
       style={area ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height } : undefined}
-      onClose={() => { dispatch({ type: "close-window", id: item.id }); if (active === item.id) open("/"); }}
+      onClose={() => { if (closeWindow(item.id) && active === item.id) open("/"); }}
       onFocus={focus} onMinimize={() => { dispatch({ type: "toggle-minimize", id: item.id }); if (active === item.id) open("/"); }}
       onMaximize={isLauncher ? undefined : () => dispatch({ type: "set-window-placement", id: item.id, placement: placement !== "floating" ? "floating" : "maximized" })}
       onRestore={isLauncher ? undefined : () => dispatch({ type: "set-window-placement", id: item.id, placement: "floating" })}

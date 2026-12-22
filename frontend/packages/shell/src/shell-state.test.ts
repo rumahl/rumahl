@@ -25,6 +25,14 @@ describe("shellReducer open-window", () => {
     expect(next.focusedWindowId).toBe("app:c");
   });
 
+  test("updates a window title without touching its order or location", () => {
+    const next = shellReducer(twoWindows(), { type: "set-window-title", id: "app:a", title: "Visual Studio Code" });
+    expect(next.windows.map((window) => window.id)).toEqual(["app:a", "app:b"]);
+    expect(next.windows[0]).toMatchObject({ title: "Visual Studio Code" });
+    expect(shellReducer(next, { type: "set-window-title", id: "app:a", title: "Visual Studio Code" })).toBe(next);
+    expect(shellReducer(next, { type: "set-window-title", id: "app:a", title: "" })).toBe(next);
+  });
+
   test("keeps a guest-chrome window frameless across a workspace restore", () => {
     let state = shellReducer(initialShellState, {
       type: "open-window",

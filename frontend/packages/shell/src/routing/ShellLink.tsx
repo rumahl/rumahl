@@ -63,6 +63,7 @@ export function ShellLink({
         const transition = document.startViewTransition(update);
         activeTransition = transition;
         cleanupTimer = window.setTimeout(cleanup, 2000);
+        void transition.ready.catch(() => {});
         void transition.finished.catch(() => {}).finally(cleanup);
       } catch {
         cleanup();

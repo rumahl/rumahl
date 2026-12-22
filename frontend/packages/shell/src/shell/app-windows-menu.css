@@ -148,8 +148,9 @@
 
 .window-menu__foot {
   display: flex;
-  justify-content: flex-end;
-  padding: 6px 4px 2px;
+  padding: 6px 0 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--rumahl-ui-color-border, var(--line));
 }
 
 .shell .window-menu .window-menu__close-all {

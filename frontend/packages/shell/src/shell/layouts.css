@@ -11,7 +11,7 @@
 .menubar__dropdown--right { left: auto; right: 0; }
 .menubar__dropdown button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; color: inherit; background: transparent; font-size: 13px; text-align: left; }
 .menubar__action { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.menubar__app-icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: contain; }
+.menubar__app-icon { width: 16px; height: 16px; flex: none; border-radius: var(--app-icon-radius); object-fit: contain; }
 .menubar__dropdown button:hover:not(:disabled) { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 14%, transparent); }
 .menubar__dropdown button:disabled { opacity: .45; cursor: default; }
 .menubar__dropdown button[role="menuitemradio"][aria-checked="true"]::after { margin-left: 12px; color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); content: "✓"; }
@@ -47,7 +47,7 @@
 .desktop-icon.is-selected { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 30%, transparent); border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 55%, transparent); }
 .desktop-icon.is-dragging { opacity: .45; }
 .desktop-icon:focus-visible { outline: 3px solid #ffffff66; outline-offset: 2px; }
-.desktop-icon__art { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 16px; color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0003; }
+.desktop-icon__art { width: 54px; height: 54px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0003; }
 .desktop-icon__art.is-system { background: linear-gradient(140deg, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)), #488887); }
 .desktop-icon__art svg { width: 26px; height: 26px; stroke: currentColor; stroke-width: 1.5; }
 .desktop-icon__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; max-height: 2.4em !important; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2 !important; white-space: normal; }
@@ -62,11 +62,16 @@
 .desktop-widget__time { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .desktop-widget strong { display: block; font-size: 16px; }
 .desktop-widget > span { display: block; margin-top: 3px; color: #b9cdd2; font-size: 12px; }
-.desktop-menu { position: fixed; z-index: 90; min-width: 224px; max-width: min(280px, calc(100vw - 16px)); padding: 7px; border: 1px solid var(--line); border-radius: 14px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 22px 60px #0006; }
+.desktop-menu { position: fixed; z-index: 90; min-width: 224px; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 7px; border: 1px solid var(--line); border-radius: 14px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 22px 60px #0006; }
 .desktop-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; background: transparent; text-align: left; font-size: 13px; }
 .desktop-menu button svg { width: 14px; height: 14px; flex: none; }
 .desktop-menu button:disabled { opacity: .45; }
 .desktop-menu button:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 12%, transparent); }
+.desktop-menu button.is-danger { color: var(--rumahl-ui-color-danger, #d34a4a); }
+.desktop-menu button.is-danger:hover {
+  color: var(--rumahl-ui-color-danger, #d34a4a);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 15%, transparent);
+}
 .desktop-menu__title { margin: 4px 6px; padding-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)); font-size: 12px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; }
 .desktop-menu__separator { height: 1px; margin: 6px 4px; background: var(--line); }
 .desktop-wordmark { position: absolute; right: 9%; bottom: 16%; display: grid; gap: 10px; text-align: right; color: #dfedf0; pointer-events: none; }
@@ -103,7 +108,7 @@
 .launcher-deck-list h2 { margin: 0 0 6px; font: 500 19px/1.2 Georgia, serif; }
 .launcher-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); text-align: left; }
 .launcher-row:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 7%, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background))); }
-.launcher-row__art, .launcher-card__art { flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; color: #fff; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); }
+.launcher-row__art, .launcher-card__art { flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: #fff; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); }
 .launcher-row__art.is-system, .launcher-card__art.is-system { background: linear-gradient(140deg, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)), #488887); }
 .launcher-row__art svg, .launcher-card__art svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.5; }
 .launcher-row__text { display: grid; gap: 2px; flex: 1; min-width: 0; }
@@ -112,7 +117,7 @@
 .launcher-view--canvas .launcher-canvas { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 14px; scroll-snap-type: x mandatory; }
 .launcher-card { flex: 0 0 auto; display: grid; gap: 8px; width: min(300px, 72vw); padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); text-align: left; scroll-snap-align: center; }
 .launcher-card:hover { border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 40%, var(--line)); }
-.launcher-card__art { width: 64px; height: 64px; border-radius: 19px; }
+.launcher-card__art { width: 64px; height: 64px; border-radius: var(--app-icon-radius); }
 .launcher-card__art svg { width: 30px; height: 30px; }
 .launcher-card strong { margin-top: 10px; font-size: 19px; }
 .launcher-card small { color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)); }
@@ -121,7 +126,7 @@
 .app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 18px; }
 .app-grid .app-tile { display: flex; align-items: center; flex-direction: column; gap: 12px; padding: 16px 8px; background: transparent; border: 1px solid transparent; border-radius: 14px; text-decoration: none; text-align: center; overflow-wrap: anywhere; font-size: 13px; }
 .app-grid .app-tile:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 9%, transparent); border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 20%, transparent); }
-.app-tile__icon { position: relative; width: 62px; height: 62px; display: grid; place-items: center; border-radius: 18px; color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0002; }
+.app-tile__icon { position: relative; width: 62px; height: 62px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0002; }
 .app-tile__status { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-panel-background) 68%, transparent); }
 .app-tile__status--running { background: #3fbf7f; }
 .app-tile__status--stopped { background: #9aa5ad; }
@@ -188,6 +193,28 @@
 .window-resize-edge--nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nw-resize; }
 .window-resize-edge--se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: se-resize; }
 .window-resize-edge--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: sw-resize; }
+/* Corner arcs are decorative; only the two narrow border strips catch a drag. */
+.window-resize-edge[data-corner] {
+  pointer-events: none;
+}
+.window-resize-edge[data-corner]::before,
+.window-resize-edge[data-corner]::after {
+  content: "";
+  position: absolute;
+  pointer-events: auto;
+}
+.window-resize-edge[data-corner]::before {
+  inset-inline: 0;
+  height: 6px;
+}
+.window-resize-edge[data-corner]::after {
+  inset-block: 0;
+  width: 6px;
+}
+.window-resize-edge:is(.window-resize-edge--nw, .window-resize-edge--ne)::before { top: 0; }
+.window-resize-edge:is(.window-resize-edge--sw, .window-resize-edge--se)::before { bottom: 0; }
+.window-resize-edge:is(.window-resize-edge--nw, .window-resize-edge--sw)::after { left: 0; }
+.window-resize-edge:is(.window-resize-edge--ne, .window-resize-edge--se)::after { right: 0; }
 /* Desktop windows, including streamed runtime apps, advertise their resize
    corners with a thicker iOS-style arc that follows the window border and its
    exact corner radius. */
@@ -219,16 +246,18 @@
   width: 28px;
   height: 28px;
 }
-.shell[data-shell-mode="desktop"] .shell-window .window-resize-corner {
-  position: absolute;
-  width: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
-  height: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
-  overflow: visible;
+.resize-corner-stroke {
   fill: none;
   stroke: currentColor;
   stroke-width: 7px;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-corner {
+  position: absolute;
+  width: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  height: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  overflow: visible;
   color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 58%, var(--rumahl-ui-color-text-muted, #8a93a8));
   opacity: 0;
   pointer-events: none;
@@ -255,9 +284,8 @@
   opacity: 1;
   color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
 }
-.shell[data-shell-mode="desktop"] .shell-window > .window-resize { background: none; }
 /* Keep titlebar controls above the corner resize hit zones. */
-.shell .shell-window__controls { position: relative; z-index: 8; }
+.shell .shell-window__controls { position: relative; z-index: 8; cursor: default; }
 /* A streamed app keeps its own input: clicking an unfocused stream window must
    reach the guest and focus the OS window in the same press. Non-stream frames
    still wait for the first press to focus their window, so their content can
@@ -293,7 +321,9 @@
 .shell .shell-window--stream { resize: none; }
 .workspace-settings fieldset { border: 1px solid var(--line); border-radius: 12px; margin-block: 16px; padding: 14px; }
 .workspace-settings button { padding: 8px 12px; margin: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); }
-.workspace-settings input:not([type="checkbox"]) { padding: 8px; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; }
+.workspace-settings input:not([type="checkbox"]) { padding: 8px; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; transition: border-color 0.15s ease, background 0.15s ease; }
+.workspace-settings input:not([type="checkbox"]):hover:not(:disabled) { border-color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
+.workspace-settings input:not([type="checkbox"]):focus-visible { border-color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); outline: 2px solid var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); outline-offset: -2px; }
 .folder-members { display: grid; gap: 8px; margin-block: 16px; }
 .workspace-settings li, .file-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .file-list { padding: 0; list-style: none; }
@@ -318,7 +348,7 @@
   width: 1em;
   height: 1em;
   flex: none;
-  color: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-accent-strong, var(--rumahl-ui-color-accent));
 }
 .folder-artwork > svg {
   display: block;
@@ -326,8 +356,8 @@
   height: 100%;
 }
 .app-icon-folder__art {
-  width: 76%;
-  height: 76%;
+  width: 100%;
+  height: 100%;
   flex: none;
   object-fit: contain;
   color: currentColor;
@@ -335,10 +365,146 @@
 }
 .app-tile__icon .app-icon-folder__art,
 .desktop-icon__art .app-icon-folder__art {
-  width: 42px;
-  height: 42px;
+  width: 100%;
+  height: 100%;
 }
 
 /* Text size also reaches launcher and desktop labels. */
 .shell .app-tile { font-size: calc(13px * var(--rumahl-ui-typography-scale, 1)); }
 .shell .desktop-icon { font-size: calc(12px * var(--rumahl-ui-typography-scale, 1)); }
+
+.app-tile__icon.is-installing,
+.desktop-icon__art.is-installing { position: relative; overflow: visible; }
+.app-tile__icon.is-installing > :not(.app-install-progress),
+.desktop-icon__art.is-installing > :not(.app-install-progress) {
+  filter: brightness(0.58) saturate(0.82);
+  opacity: 0.9;
+  transition: filter 180ms ease, opacity 180ms ease;
+}
+.app-install-progress { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.app-install-progress svg {
+  position: static; display: block; width: 66%; height: 66%;
+  transform: rotate(-90deg); overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.45));
+}
+.app-install-progress circle { fill: none; stroke-width: 6; }
+.app-install-progress__track { stroke: rgba(255,255,255,0.34); }
+.app-install-progress__value {
+  stroke: #fff;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 240ms ease;
+  filter: drop-shadow(0 0 2px rgba(0,0,0,0.25));
+}
+.app-install-progress__label { position: absolute; left: 50%; bottom: -1px; transform: translateX(-50%); padding: 1px 5px; border-radius: 999px; background: rgba(10,14,18,0.88); color: #fff; font-size: 10px; font-weight: 650; line-height: 1.35; letter-spacing: 0.01em; border: 1px solid rgba(255,255,255,0.28); white-space: nowrap; }
+.app-tile.is-installing .app-tile__title,
+.desktop-app.is-installing .desktop-icon__label { opacity: 0.95; }
+.app-tile__title--installing,
+.desktop-icon__label--installing {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  max-height: none !important;
+  -webkit-line-clamp: unset !important;
+  overflow: visible !important;
+  white-space: normal;
+  line-height: 1.15;
+}
+.app-tile__install-name,
+.desktop-icon__install-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  line-height: 1.15;
+  opacity: 0.95;
+}
+.app-tile__install-status,
+.desktop-icon__install-status {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.15;
+  font-weight: 650;
+  color: var(--rumahl-ui-color-accent-strong, var(--rumahl-ui-color-accent, #5ee6a8));
+}
+/* Completion animation: a short pop on the icon plus a check badge. */
+.app-install-complete {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: app-install-complete-pop 1500ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.app-install-complete > span {
+  display: grid;
+  place-items: center;
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  color: #0b2a1d;
+  background: #7ce6aa;
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.88),
+    0 6px 16px rgba(0, 0, 0, 0.35);
+  animation: app-install-complete-badge 1500ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.app-install-complete svg {
+  display: block;
+  width: 68%;
+  height: 68%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: app-install-complete-check 420ms ease-out 180ms forwards;
+}
+.is-install-complete > .app-tile__icon > :not(.app-install-complete),
+.desktop-icon__art.is-install-complete > :not(.app-install-complete) {
+  animation: app-install-complete-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+@keyframes app-install-complete-pop {
+  0% { opacity: 0; transform: scale(0.45); }
+  38% { opacity: 1; transform: scale(1.12); }
+  65% { transform: scale(0.97); }
+  100% { opacity: 0; transform: scale(1.04); }
+}
+@keyframes app-install-complete-badge {
+  0% { opacity: 0; transform: scale(0.4); }
+  35% { opacity: 1; transform: scale(1.16); }
+  55% { transform: scale(1); }
+  82% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.92); }
+}
+@keyframes app-install-complete-check {
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-install-complete,
+  .app-install-complete > span,
+  .app-install-complete svg,
+  .is-install-complete > .app-tile__icon > :not(.app-install-complete),
+  .desktop-icon__art.is-install-complete > :not(.app-install-complete) {
+    animation: none;
+  }
+  .app-install-complete { opacity: 1; }
+  .app-install-complete svg { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-install-progress svg { animation: app-install-rotate 1.4s linear infinite; }
+}
+@keyframes app-install-rotate { to { rotate: 1turn; } }

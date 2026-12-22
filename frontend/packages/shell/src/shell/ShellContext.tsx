@@ -10,11 +10,20 @@ export interface ShellContextValue {
   state: ShellState;
   dispatch: Dispatch<ShellAction>;
   mode: ShellMode;
+  /** Whether the shared Glass Engine is enabled after accessibility and performance settings. */
+  glassActive?: boolean;
   setMode: (mode: ShellMode) => void;
   open: (path: string) => void;
   /** Close a window on behalf of the user, closing its guest toplevel too. */
-  closeWindow: (id: string) => void;
+  closeWindow: (id: string) => boolean;
 }
+export const WINDOW_CLOSE_REQUEST = "rumahl:window-close-request";
+
+export interface WindowCloseRequest {
+  id: string;
+  confirm: () => void;
+}
+
 export const ShellContext = createContext<ShellContextValue | null>(null);
 export function useShell(): ShellContextValue {
   const context = useContext(ShellContext);

@@ -12,3 +12,10 @@ export function buildLabel(buildId: string, demo: boolean): string {
 export function versionLabel(demo: boolean): string {
   return demo ? `DEMO-${SHELL_VERSION}` : SHELL_VERSION;
 }
+
+/** One shared version for system and display: always the backend's version. */
+export function sharedVersionLabel(version: string | null | undefined, demo: boolean): string {
+  const resolved = version?.trim();
+  if (!resolved) return versionLabel(demo);
+  return demo && !resolved.startsWith("DEMO-") ? `DEMO-${resolved}` : resolved;
+}

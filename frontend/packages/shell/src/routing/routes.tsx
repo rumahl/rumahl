@@ -18,6 +18,10 @@ export interface ShellRouteHandle {
   section: ShellSection;
   title: MessageKey;
   presentation: "page" | "window";
+  /** Let a shell page render its own topbar into the native window titlebar. */
+  customTopbar?: boolean;
+  /** Keep the custom topbar visible in exclusive fullscreen. */
+  customTopbarFullscreen?: boolean;
 }
 function route(path: string, element: ReactNode, handle: ShellRouteHandle): RouteObject {
   return { id: path, path, element, handle };
@@ -26,7 +30,7 @@ function route(path: string, element: ReactNode, handle: ShellRouteHandle): Rout
 // API, login, recovery and untrusted app resources are not shell routes.
 export const shellRoutes: RouteObject[] = [
   route("/", <HomePage />, { section: "home", title: "nav.home", presentation: "page" }),
-  route("/activity", <ActivityPage />, { section: "activity", title: "nav.activity", presentation: "window" }),
+  route("/activity", <ActivityPage />, { section: "activity", title: "nav.activity", presentation: "window", customTopbar: true, customTopbarFullscreen: true }),
   route("/settings/*", <SettingsPage />, { section: "settings", title: "nav.settings", presentation: "window" }),
   route("/app/:appId/*", <AppPage />, { section: "apps", title: "route.appUnavailable", presentation: "window" }),
   route("/streams/:sessionId", <StreamPage />, { section: "apps", title: "stream.subtitle", presentation: "window" }),
@@ -35,7 +39,7 @@ export const shellRoutes: RouteObject[] = [
 export function describeRoute(location: string) {
   if (shellLocation(location) === DESIGN_URI) return {
     id: "internal:design", section: "settings" as const, title: "command.design" as const,
-    presentation: "window" as const, stream: false, appId: undefined, streamTitle: undefined
+    presentation: "window" as const, customTopbar: false, customTopbarFullscreen: false, stream: false, appId: undefined, streamTitle: undefined
   };
   const url = new URL(location, "https://shell.invalid");
   const match = matchRoutes(shellRoutes, url.pathname)!.at(-1)!;
@@ -47,10 +51,14 @@ export function describeRoute(location: string) {
   // window and can take over its route.
   const display = Number(url.searchParams.get("display") ?? "0");
   const companion = Number.isInteger(display) && display >= 2 ? `#display${display}` : "";
+  const editorInstance = match.params.appId === "editor" ? url.searchParams.get("editorWindow") : null;
+  const instance = editorInstance && /^[a-f0-9-]{36}$/i.test(editorInstance) ? `#${editorInstance}` : companion;
   return {
     appId: match.params.appId,
     ...handle, title: app?.title ?? handle.title,
-    id: match.params.appId ? `app:${match.params.appId}${companion}` : match.params.sessionId ? `stream:${match.params.sessionId}` : match.route.id!,
+    customTopbar: app?.customTopbar ?? handle.customTopbar ?? false,
+    customTopbarFullscreen: app?.customTopbarFullscreen ?? handle.customTopbarFullscreen ?? false,
+    id: match.params.appId ? `app:${match.params.appId}${instance}` : match.params.sessionId ? `stream:${match.params.sessionId}` : match.route.id!,
     stream: match.params.sessionId !== undefined,
     streamTitle: match.params.sessionId ? url.searchParams.get("title")?.slice(0, 128) : undefined
   };

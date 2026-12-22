@@ -122,3 +122,21 @@ it("uses View Transitions for view replacement when supported", async () => {
   expect(transition).toHaveBeenCalledTimes(1);
   Reflect.deleteProperty(document, "startViewTransition");
 });
+
+
+it("clears a revealed password when switching accounts", async () => {
+  const view = form("alice").replace('<button type="submit">', '<button type="button" data-login-reveal data-show="Show password" data-hide="Hide password">Reveal</button><button type="submit">');
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(view)).mockResolvedValueOnce(response(picker)));
+  click(".account");
+  await waitFor(() => expect(document.querySelector("[data-login-reveal]")).not.toBeNull());
+  const password = document.querySelector<HTMLInputElement>('input[name="password"]')!;
+  password.value = "example-test-password";
+  click("[data-login-reveal]");
+  expect(password.type).toBe("text");
+  expect(document.querySelector("[data-login-reveal]")).toHaveAttribute("aria-label", "Hide password");
+  expect(document.querySelector("[data-login-reveal]")).toHaveAttribute("aria-pressed", "true");
+  click(".login-action");
+  await waitFor(() => expect(document.querySelector(".account")).not.toBeNull());
+  expect(password.value).toBe("");
+  expect(password.type).toBe("password");
+});

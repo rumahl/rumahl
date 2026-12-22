@@ -1967,6 +1967,7 @@ select:focus-visible {
 }
 .shell.scene > .shell__workspace {
   position: relative;
+  z-index: 2; /* keep the wallpaper vignette below windows and desktop content */
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -2104,7 +2105,7 @@ select:focus-visible {
 .shell .desktop-icon__art {
   width: 58px;
   height: 58px;
-  border-radius: 17px;
+  border-radius: var(--app-icon-radius);
 }
 /* Launcher content starts below the top bar. */
 .shell:is([data-shell-mode="launcher"], [data-shell-mode="mobile"]) .launcher-home {
@@ -2254,7 +2255,8 @@ select:focus-visible {
   background: linear-gradient(150deg, #b0a9d7, #6469a5);
   color: #fff;
 }
-.shell[data-material="solid"] .os-dock .dock-item[data-dock-app="activity"] {
+.shell[data-material="solid"] .os-dock .dock-item[data-dock-app="activity"],
+.shell[data-material="solid"] .os-dock .dock-item[data-dock-app="tasks"] {
   background: linear-gradient(145deg, #71a9d7, #457dc1);
   color: #fff;
 }

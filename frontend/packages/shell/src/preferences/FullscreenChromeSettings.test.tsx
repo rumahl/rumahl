@@ -8,7 +8,7 @@ vi.mock("./Workspace", async () => {
   const actual = await vi.importActual<typeof WorkspaceModule>("./Workspace");
   return { ...actual, useWorkspace: () => ({
     ready: true, busy: context.busy, error: null, userWorkspace: null, save: context.save,
-    effective: { ...actual.emptyWorkspace, folders: [{ id: "keep", name: "Keep", apps: [] }], fullscreenChrome: { hideTopbar: false, hideDock: false, dockClearance: true } }
+    effective: { ...actual.emptyWorkspace, folders: [{ id: "keep", name: "Keep", apps: [] }], fullscreenChrome: { hideTopbar: false, hideDock: false, dockClearance: true, streamWindowButton: "menu" } }
   }) };
 });
 import { FullscreenChromeSettings } from "./FullscreenChromeSettings";
@@ -19,14 +19,14 @@ test("chrome reset preserves the visible arrangement and the independent spacing
   fireEvent.click(screen.getByRole("button", { name: "workspace.resetChrome" }));
   expect(context.save).toHaveBeenCalledWith("user", expect.objectContaining({
     folders: [{ id: "keep", name: "Keep", apps: [] }],
-    fullscreenChrome: { hideTopbar: true, hideDock: true, dockClearance: true }
+    fullscreenChrome: { hideTopbar: true, hideDock: true, dockClearance: true, streamWindowButton: "menu" }
   }));
 });
 
 test("spacing reset changes spacing only", () => {
   render(<FullscreenChromeSettings />);
   fireEvent.click(screen.getByRole("button", { name: "workspace.resetSpace" }));
-  expect(context.save).toHaveBeenCalledWith("user", expect.objectContaining({ fullscreenChrome: { hideTopbar: false, hideDock: false, dockClearance: false } }));
+  expect(context.save).toHaveBeenCalledWith("user", expect.objectContaining({ fullscreenChrome: { hideTopbar: false, hideDock: false, dockClearance: false, streamWindowButton: "menu" } }));
 });
 
 test("resets are disabled while a save is pending", () => {

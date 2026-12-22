@@ -148,8 +148,16 @@ export function WeatherWarnings({ live, revision = 0 }: { live: ShellLiveSource 
       if (bannerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
       setPanelOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    const onBlur = () => setPanelOpen(false);
+    const onVisibility = () => { if (document.hidden) setPanelOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [panelOpen]);
 
   useEffect(() => {

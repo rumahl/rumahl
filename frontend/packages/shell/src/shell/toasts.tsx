@@ -39,6 +39,10 @@ export interface ToastOptions {
   source?: ToastSource | undefined;
   /** Urgent notification: persistent, high-contrast and announced as an alert. */
   emergency?: boolean | undefined;
+  /** Runs only when the user explicitly closes or swipes away the banner. */
+  onDismiss?: (() => void) | undefined;
+  /** Opens the notification when the title or body is activated. */
+  onActivate?: (() => void) | undefined;
 }
 export interface Toast extends ToastOptions {
   id: string;
@@ -232,7 +236,7 @@ export function updateToast(id: string, patch: Partial<ToastOptions>): void {
  * remain; explicit UI dismissal and expiry remove the whole group.
  */
 export function dismissToast(id?: string, userInitiated = false, force = false): void {
-  let dismissed: (Toast & { onDismiss?: () => void }) | undefined;
+  let dismissed: Toast | undefined;
   if (id === undefined) {
     toasts = [];
   } else {
@@ -433,7 +437,7 @@ function ToastItem({ toast: item, active, hold = false }: { toast: Toast; active
   const duration = typeof item.duration === "number" && item.duration > 0 ? item.duration : null;
   const primary = item.title ?? item.message;
   const secondary = item.title && item.message && item.message !== item.title ? item.message : "";
-  const closable = item.variant !== "loading" && (item.duration === null || !!item.buttons?.length);
+  const closable = item.variant !== "loading" && (item.duration === null || !!item.buttons?.length || !!item.onDismiss);
   useEffect(() => {
     if (duration === null || held || !active) return;
     const timer = setTimeout(() => expireToast(item.id), duration);
@@ -447,7 +451,7 @@ function ToastItem({ toast: item, active, hold = false }: { toast: Toast; active
     ))}
   </div> : null;
   const close = closable
-    ? <button type="button" className="toast__close" aria-label="Dismiss" onClick={() => dismissToast(item.id, false, true)}>✕</button>
+    ? <button type="button" className="toast__close" aria-label={t("notifications.dismissEntry")} onClick={() => dismissToast(item.id, true)}>✕</button>
     : null;
   const eyebrow = item.source || item.emergency
     ? <div className="toast__eyebrow">
@@ -456,6 +460,10 @@ function ToastItem({ toast: item, active, hold = false }: { toast: Toast; active
         {item.meta ? <span className="toast__meta">{item.meta}</span> : null}
       </div>
     : null;
+  const activate = () => {
+    item.onActivate?.();
+    dismissToast(item.id, false, true);
+  };
   return <div
     className={`toast toast--${item.variant}${item.source ? " toast--app" : ""}${item.source && item.image ? " toast--media" : ""}${item.emergency ? " toast--emergency" : ""}${held ? " is-paused" : ""}${item.count > 1 ? " is-bumping" : ""}`}
     role={item.emergency ? "alert" : "status"}
@@ -469,7 +477,14 @@ function ToastItem({ toast: item, active, hold = false }: { toast: Toast; active
     </span>
     <div className="toast__body" key={`${item.variant}|${primary}|${secondary}|${item.description ?? ""}|${item.progress ?? ""}`}>
       <div className="toast__main">
-        <div className="toast__copy">
+        <div className="toast__copy" role={item.onActivate ? "button" : undefined}
+          tabIndex={item.onActivate ? 0 : undefined}
+          onClick={item.onActivate ? activate : undefined}
+          onKeyDown={item.onActivate ? event => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            activate();
+          } : undefined}>
           {eyebrow}
           {item.source && item.image && !item.title ? <span className="toast__media"><img src={item.image} alt="" /></span> : null}
           <div className="toast__head" key={`${item.count}:${item.createdAt}`}>
@@ -631,7 +646,7 @@ const ToastEntry = forwardRef<HTMLDivElement, { item: Toast; index: number; extr
     dragElastic={0.2}
     whileDrag={{ scale: 0.985, opacity: 0.92 }}
     onDragEnd={(_, info) => {
-      if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 620) dismissToast(item.id, false, true);
+      if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 620) dismissToast(item.id, true);
     }}
     {...(motionOn ? {
       initial: { opacity: 0, y: -70, scale: 0.5, width: 46, height: 46 },

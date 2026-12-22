@@ -4,7 +4,7 @@ import { useLocation } from "react-router";
 import { AppIcon } from "../apps/AppTile";
 import { RumahlMark } from "../components/RumahlMark";
 import { useShellApps } from "../apps/useShellApps";
-import { GridIcon, HomeIcon, PulseIcon, SettingsIcon } from "../icons";
+import { GridIcon, HomeIcon, SettingsIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { describeRoute } from "../routing/routes";
@@ -25,15 +25,17 @@ export function Taskbar() {
   const active = describeRoute(location.pathname + location.search + location.hash).id;
   const [launcher, setLauncher] = useState(false);
   const windows = [...state.windows].sort((a, b) => a.id.localeCompare(b.id));
+  const settingsApp = apps.find(app => app.id === "settings");
+  const activityApp = { id: "activity", title: t("nav.activity"), system: true };
   const links = [
     { to: "/", label: t("nav.home"), icon: <HomeIcon /> },
-    { to: "/activity", label: t("nav.activity"), icon: <PulseIcon /> },
-    { to: "/settings", label: t("nav.settings"), icon: <SettingsIcon /> }
+    { to: "/activity", label: t("nav.activity"), icon: <AppIcon app={activityApp} /> },
+    { to: "/settings", label: t("nav.settings"), icon: settingsApp ? <AppIcon app={settingsApp} /> : <SettingsIcon /> }
   ];
   const extraWindows = windows.filter(item => !links.some(link => windowBelongsToLink(item, link.to)));
   const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(snapshot.systemStatus.observedAtUnixMs));
   const windowIcon = (item: (typeof windows)[number]) => {
-    const app = appForWindow(item, apps);
+    const app = appForWindow(item, apps, t("nav.activity"));
     return app ? <AppIcon app={app} /> : <GridIcon />;
   };
   return <>

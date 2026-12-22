@@ -57,6 +57,7 @@ export interface StreamWindowInfo {
   id: string;
   title: string;
   appId: string;
+  appInstance?: string;
   csd: boolean;
   x: number;
   y: number;
@@ -162,7 +163,7 @@ export async function fetchStreamWindows(request: ShellRequest, id: string): Pro
     const size = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 16384 ? value : 0;
     const signed = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= -16384 && value <= 16384 ? value : 0;
     const display = typeof record.display === "number" && Number.isInteger(record.display) && record.display >= 0 && record.display <= 32 ? record.display : 0;
-    return { id: record.id, title: record.title, appId: record.appId, csd: record.csd, x: signed(record.x), y: signed(record.y), width: size(record.width), height: size(record.height), floating: record.floating === true, dialog: record.dialog === true, display };
+    return { id: record.id, title: record.title, appId: record.appId, ...(typeof record.appInstance === "string" && record.appInstance.length <= 256 ? { appInstance: record.appInstance } : {}), csd: record.csd, x: signed(record.x), y: signed(record.y), width: size(record.width), height: size(record.height), floating: record.floating === true, dialog: record.dialog === true, display };
   });
 }
 
@@ -175,8 +176,7 @@ export function parseStreamWindowEventsPayload(value: unknown): readonly StreamW
 }
 
 export async function fetchStreamWindowEvents(request: ShellRequest, id: string, display = 0): Promise<readonly StreamWindowEvent[]> {
-  const query = display > 0 ? `?display=${display}` : "";
-  const response = await request(`${streamFramePath(id)}window-events${query}`, {
+  const response = await request(`${streamFramePath(id)}window-events?display=${display}`, {
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json" }
@@ -188,15 +188,16 @@ export async function fetchStreamWindowEvents(request: ShellRequest, id: string,
 export async function sendStreamWindowAction(
   request: ShellRequest,
   id: string,
-  action: "focus" | "close",
-  windowId: string
+  action: "focus" | "close" | "state",
+  windowId: string,
+  state?: { minimized: boolean; maximized: boolean; fullscreen: boolean }
 ): Promise<void> {
   const response = await request(`${streamFramePath(id)}window-action`, {
     method: "POST",
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ action, windowId })
+    body: JSON.stringify({ action, windowId, state })
   });
   if (!response.ok) throw new Error(`stream window action unavailable: ${response.status}`);
 }

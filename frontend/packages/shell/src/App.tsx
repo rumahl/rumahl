@@ -97,8 +97,9 @@ function ShellThemeGate({ override, serverTheme, children }: PropsWithChildren<{
     return { ...selected, tokens };
   }, [override, preferences.theme, serverTheme, tuning, systemMode, adaptiveScale, registry]);
   useEffect(() => {
-    rememberLoginAppearance(theme, resolveThemeScheme(theme, tuning.mode, systemMode));
-  }, [theme, tuning.mode, systemMode]);
+    rememberLoginAppearance(theme, resolveThemeScheme(theme, tuning.mode, systemMode),
+      tuning.animations === false || tuning.performanceMode === true || tuning.ultraPerformance === true);
+  }, [theme, tuning.mode, tuning.animations, tuning.performanceMode, tuning.ultraPerformance, systemMode]);
   useEffect(() => {
     const root = document.documentElement;
     const accent = theme.tokens["color.accent"];

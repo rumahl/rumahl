@@ -131,3 +131,30 @@
 }
 .shell .app-tile__icon { position: relative; }
 .shell .app-tile__badge { top: -4px; right: -6px; }
+
+/* Open apps mode: grouped mode gets a clear internal divider and capsule;
+   inline mode leaves them as ordinary neighbours of the pinned apps. */
+.shell .os-dock .dock-separator {
+  width: 1px;
+  height: 34px;
+  flex: none;
+  margin: 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--rumahl-ui-color-text-primary) 28%, transparent) 18%,
+    color-mix(in srgb, var(--rumahl-ui-color-text-primary) 28%, transparent) 82%,
+    transparent
+  );
+  box-shadow: none;
+}
+.shell .os-dock .dock-windows {
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}

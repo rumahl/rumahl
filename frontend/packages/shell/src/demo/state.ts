@@ -109,7 +109,7 @@ function seedWorkspace(): Workspace {
     desktop: { order: [], hidden: [], widgets: true },
     launcherView: null,
     appearance: { ...emptyAppearance },
-    fullscreenChrome: { hideTopbar: true, hideDock: true, dockClearance: false }
+    fullscreenChrome: { hideTopbar: true, hideDock: true, dockClearance: false, streamWindowButton: "menu" }
   };
 }
 

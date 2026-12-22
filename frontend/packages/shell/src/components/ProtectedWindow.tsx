@@ -1,20 +1,15 @@
-import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren, type CSSProperties, type PointerEvent as ReactPointerEvent, type PointerEventHandler, type KeyboardEventHandler, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren, type CSSProperties, type PointerEvent as ReactPointerEvent, type PointerEventHandler, type KeyboardEventHandler, type ReactNode } from "react";
 import type { WindowChromeVariant } from "@rumahl/contracts";
 import { useTheme } from "@rumahl/ui";
 import { renderSlot, type SlotBindings, type SlotComponentProps } from "@rumahl/ui/slots";
 import { useI18n } from "../i18n";
 import { WindowCloseIcon, WindowExitFullscreenIcon, WindowFullscreenIcon, WindowMaximizeIcon, WindowMinimizeIcon, WindowRestoreIcon } from "../icons";
+import { isResizeCorner, ResizeCorner } from "./ResizeCorner";
 import { MenuDropdown } from "../shell/MenuDropdown";
+import { useOptionalWorkspace } from "../preferences/Workspace";
 
 export type WindowResizeEdges = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 const RESIZE_EDGES: WindowResizeEdges[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
-const RESIZE_CORNER_PATHS: Partial<Record<WindowResizeEdges, string>> = {
-  nw: "M 0 50 A 50 50 0 0 1 50 0",
-  ne: "M 50 0 A 50 50 0 0 1 100 50",
-  se: "M 100 50 A 50 50 0 0 1 50 100",
-  sw: "M 50 100 A 50 50 0 0 1 0 50"
-};
-
 const AppTopbarHostContext = createContext<HTMLElement | null>(null);
 
 /** DOM host inside a window titlebar for a first-party app's custom topbar. */
@@ -67,6 +62,8 @@ export function ProtectedWindow({
 }: ProtectedWindowProps) {
   const { t } = useI18n();
   const { theme } = useTheme();
+  const workspace = useOptionalWorkspace();
+  const buttonBehavior = workspace?.effective.fullscreenChrome.streamWindowButton ?? "menu";
   const [topbarHost, setTopbarHost] = useState<HTMLElement | null>(null);
   const [topbarReady, setTopbarReady] = useState(false);
   const [stateMenu, setStateMenu] = useState(false);
@@ -74,6 +71,12 @@ export function ProtectedWindow({
   const titlebar = useRef<HTMLElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const stateGroup = useRef<HTMLDivElement>(null);
+  const canMoveFromTitlebar = useCallback((event: Pick<MouseEvent, "target" | "clientX" | "defaultPrevented">) => {
+    if (event.defaultPrevented || !(event.target instanceof Element) ||
+      event.target.closest(".shell-window__controls, button, input, select, textarea, a, label, [role='button'], [contenteditable='true']")) return false;
+    const buttons = controls.current?.getBoundingClientRect();
+    return !buttons?.width || event.clientX < buttons.left;
+  }, []);
   useEffect(() => {
     if (!customTopbar || !topbarHost) {
       setTopbarReady(false);
@@ -86,8 +89,8 @@ export function ProtectedWindow({
     return () => observer.disconnect();
   }, [customTopbar, topbarHost]);
   useEffect(() => {
-    if (!focused) setStateMenu(false);
-  }, [focused]);
+    if (!focused || buttonBehavior !== "menu") setStateMenu(false);
+  }, [focused, buttonBehavior]);
   useEffect(() => {
     const dismiss = () => setStateMenu(false);
     window.addEventListener("rumahl:dismiss-window-menus", dismiss);
@@ -131,14 +134,12 @@ export function ProtectedWindow({
   useEffect(() => {
     if (!customTopbar || !topbarHost) return;
     const down = (event: globalThis.PointerEvent) => {
-      if ((event.target as HTMLElement).closest("button, input, select, textarea, a, label")) return;
-      onTitlePointerDown?.(event as unknown as ReactPointerEvent<HTMLElement>);
+      if (canMoveFromTitlebar(event)) onTitlePointerDown?.(event as unknown as ReactPointerEvent<HTMLElement>);
     };
     const double = (event: MouseEvent) => {
-      if (!(event.target as HTMLElement).closest("button, input, select, textarea, a")) {
-        if (maximized) onRestore?.();
-        else onMaximize?.();
-      }
+      if (!canMoveFromTitlebar(event)) return;
+      if (maximized) onRestore?.();
+      else onMaximize?.();
     };
     topbarHost.addEventListener("pointerdown", down);
     topbarHost.addEventListener("dblclick", double);
@@ -146,7 +147,7 @@ export function ProtectedWindow({
       topbarHost.removeEventListener("pointerdown", down);
       topbarHost.removeEventListener("dblclick", double);
     };
-  }, [customTopbar, topbarHost, onTitlePointerDown, onMaximize, onRestore, maximized]);
+  }, [customTopbar, topbarHost, canMoveFromTitlebar, onTitlePointerDown, onMaximize, onRestore, maximized]);
   const controlButton = (variantName: string, label: string, action: () => void, icon: ReactNode, extra?: string) => (
     <button className={`window-control window-control--${variantName}${extra ? ` ${extra}` : ""}`} aria-label={label} onClick={action} type="button">{icon}</button>
   );
@@ -155,12 +156,12 @@ export function ProtectedWindow({
     {subtitle ? <p className="titlebar-subtitle">{subtitle}</p> : null}
   </div>;
   const stateAvailable = onMaximize !== undefined || onFullscreen !== undefined;
-  const stateLabel = fullscreen
+  const stateLabel = !fullscreen && buttonBehavior === "fullscreen" ? t("window.menuFullscreen") : fullscreen
     ? t("window.exitFullscreen")
     : maximized
       ? t("window.restore", { title })
       : t("window.maximize", { title });
-  const stateIcon = fullscreen
+  const stateIcon = !fullscreen && buttonBehavior === "fullscreen" ? <WindowFullscreenIcon aria-hidden="true" /> : fullscreen
     ? <WindowExitFullscreenIcon aria-hidden="true" />
     : maximized
       ? <WindowRestoreIcon aria-hidden="true" />
@@ -171,28 +172,37 @@ export function ProtectedWindow({
     ? <button type="button" role="menuitem" aria-label={label} title={label}
         onClick={() => { setStateMenu(false); action(); }}>{icon}</button>
     : null;
+  const activateStateButton = () => {
+    if (buttonBehavior === "maximize") {
+      if (fullscreen) onFullscreen?.();
+      if (maximized || fullscreen) onRestore?.(); else onMaximize?.();
+    } else if (buttonBehavior === "fullscreen") {
+      onFullscreen?.();
+    } else setStateMenu((open) => !open);
+  };
   const stateControl = stateAvailable ? <div className="window-state-group" ref={stateGroup}>
     <button
       ref={stateButton}
       className="window-control window-control--maximize"
       aria-label={stateLabel}
-      aria-haspopup="menu"
-      aria-expanded={stateMenu}
+      aria-haspopup={buttonBehavior === "menu" ? "menu" : undefined}
+      aria-expanded={buttonBehavior === "menu" ? stateMenu : undefined}
       title={stateLabel}
       // Open on the pointer press, before any drag/focus handling or the
       // outside-press listener can consume the click. Keyboard activation
       // arrives as a click with detail 0.
       onPointerDown={(event) => {
+        if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
-        setStateMenu((open) => !open);
+        activateStateButton();
       }}
       onClick={(event) => {
-        if (event.detail === 0) setStateMenu((open) => !open);
+        if (event.detail === 0) activateStateButton();
       }}
       type="button"
     >{stateIcon}</button>
-    <MenuDropdown anchor={stateButton} open={stateMenu} align="right" className="window-state-menu">
+    <MenuDropdown anchor={stateButton} open={buttonBehavior === "menu" && stateMenu} align="right" className="window-state-menu">
       {fullscreen ? <>
         {menuItem(t("window.menuRestore"), <WindowRestoreIcon aria-hidden="true" />,
           onRestore || onFullscreen
@@ -208,7 +218,7 @@ export function ProtectedWindow({
       </>}
     </MenuDropdown>
   </div> : null;
-  const controlsBlock = <div ref={controls} aria-label={t("window.controls")} className="winbuttons shell-window__controls">
+  const controlsBlock = <div ref={controls} role="group" aria-label={t("window.controls")} className="winbuttons shell-window__controls">
     {controlButton("minimize", t("window.minimize", { title }), onMinimize, <WindowMinimizeIcon aria-hidden="true" />)}
     {stateControl}
     {controlButton("close", t("window.close", { title }), onClose, <WindowCloseIcon aria-hidden="true" />)}
@@ -250,12 +260,11 @@ export function ProtectedWindow({
     >
       <header ref={titlebar} hidden={frameless} className="titlebar shell-window__titlebar" data-custom={customTopbar ? "" : undefined} data-fullscreen-topbar={fullscreenTopbar && fullscreen ? "" : undefined} tabIndex={onTitleKeyDown ? 0 : undefined}
         aria-label={onTitleKeyDown ? t("window.move", { title }) : undefined}
-        onPointerDown={onTitlePointerDown} onKeyDown={onTitleKeyDown}
+        onPointerDown={event => { if (canMoveFromTitlebar(event)) onTitlePointerDown?.(event); }} onKeyDown={onTitleKeyDown}
         onDoubleClick={(event) => {
-          if (!(event.target as HTMLElement).closest("button, input, select, textarea, a")) {
-            if (maximized) onRestore?.();
-            else onMaximize?.();
-          }
+          if (!canMoveFromTitlebar(event)) return;
+          if (maximized) onRestore?.();
+          else onMaximize?.();
         }}>
         {customTopbar ? <>
           {topbarReady ? null : <div className="shell-window__topbar-fallback">{titleBlock}</div>}
@@ -268,10 +277,9 @@ export function ProtectedWindow({
         {RESIZE_EDGES.map((edges) => <span
           key={edges}
           className={`window-resize-edge window-resize-edge--${edges}`}
+          data-corner={edges.length === 2 ? "" : undefined}
           onPointerDown={(event) => onResizeEdgePointerDown(edges, event)}
-        >{RESIZE_CORNER_PATHS[edges] ? <svg className="window-resize-corner" viewBox="0 0 100 100" aria-hidden="true">
-          <path d={RESIZE_CORNER_PATHS[edges]} vectorEffect="non-scaling-stroke" />
-        </svg> : null}</span>)}
+        >{isResizeCorner(edges) ? <ResizeCorner corner={edges} className="resize-corner-stroke window-resize-corner" /> : null}</span>)}
       </div> : null}
       {onResizePointerDown ? <button hidden={frameless || maximized} className="window-resize" aria-label={t("window.resize", { title })} onPointerDown={onResizePointerDown} onKeyDown={onResizeKeyDown} type="button" /> : null}
     </section>

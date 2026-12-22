@@ -114,6 +114,7 @@ export function watchShellUpdates(
       active.onopen = () => {
         if (stopped || socket !== active) return;
         retryDelay = 1_000;
+        window.dispatchEvent(new Event("rumahl:live-connected"));
         requestRefresh();
       };
       active.onmessage = (event) => {
@@ -130,6 +131,15 @@ export function watchShellUpdates(
             onSystemState(value.state);
           } else if (value.kind === "warnings_changed") {
             onWarningsChanged();
+          } else if (value.kind === "app_operation") {
+            window.dispatchEvent(new CustomEvent("rumahl:app-operation", { detail: value }));
+          } else if (value.kind === "app_status_changed") {
+            window.dispatchEvent(new Event("rumahl:app-status-changed"));
+          } else if (value.kind === "app_catalog_changed") {
+            window.dispatchEvent(new Event("rumahl:app-catalog-changed"));
+          } else if (value.kind === "state_changed") {
+            window.dispatchEvent(new Event("rumahl:state-changed"));
+            requestRefresh();
           } else if (value.revision !== currentRevision) {
             requestRefresh();
           }

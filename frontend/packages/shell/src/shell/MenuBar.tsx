@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { createPortal } from "react-dom";
 import { OPEN_MOBILE_CONTROLS } from "./MobileAppNav";
 import { RumahlMark } from "../components/RumahlMark";
-import { DesktopIcon, GridIcon, SearchIcon, SlidersIcon } from "../icons";
+import { SearchIcon, SlidersIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { useShellPreferences } from "../preferences/ShellPreferences";
 import { useWorkspace } from "../preferences/Workspace";
@@ -16,9 +16,11 @@ import { openMobileTour } from "./MobileTutorial";
 import { MenuDropdown } from "./MenuDropdown";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { AccountMenu } from "./AccountMenu";
+import { NotificationCenter } from "./NotificationCenter";
 import { WeatherWarnings } from "./WeatherWarnings";
+import { TopbarModeSwitch } from "./TopbarModeSwitch";
 
-type MenuId = "system" | "account" | "control" | `app:${string}`;
+type MenuId = "system" | "account" | "control" | "notifications" | `app:${string}`;
 
 function ControlSheet({ children, close }: { children: ReactNode; close: () => void }) {
   const { t } = useI18n();
@@ -60,6 +62,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
   const now = useClock(1000);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const controlOpen = openMenu === "control";
+  const toggleNotifications = useCallback((value: boolean) => setOpenMenu(value ? "notifications" : null), []);
   const phone = mode === "mobile";
   useEffect(() => {
     if (!phone) return;
@@ -128,19 +131,49 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
     };
   }, [autoHide]);
   useEffect(() => {
-    if (!openMenu || openMenu === "account" || (phone && controlOpen)) return;
+    if (!openMenu || (phone && controlOpen)) return;
+    // Every top-bar menu closes when interaction moves anywhere outside its
+    // own panel: the wallpaper, another window, another top-bar control, an
+    // embedded app frame (window blur) or the browser chrome. Triggers still
+    // receive their click and toggle/open their own menu afterwards.
+    const menuSurface = ".menubar__dropdown, .notification-dropdown, .weather-warning-panel, .phone-sheet";
+    const insidePanel = (target: EventTarget | null) => {
+      const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+      return !!element?.closest(menuSurface);
+    };
+    const currentTrigger = () => {
+      if (openMenu === "notifications") return bar.current?.querySelector(".notification-trigger") ?? null;
+      return anchors.current[openMenu] ?? null;
+    };
+    const isTrigger = (target: EventTarget | null) => {
+      if (!(target instanceof Node)) return false;
+      return !!currentTrigger()?.contains(target);
+    };
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (bar.current?.contains(event.target as Node)) return;
-      if (target?.closest(".menubar__dropdown")) return;
-      if (target?.closest(".control-center")) return;
+      if (insidePanel(event.target) || isTrigger(event.target)) return;
       setOpenMenu(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpenMenu(null); anchors.current[openMenu]?.querySelector("button")?.focus(); } };
-    window.addEventListener("pointerdown", onPointerDown);
+    const onFocusIn = (event: FocusEvent) => {
+      if (insidePanel(event.target) || isTrigger(event.target)) return;
+      setOpenMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpenMenu(null);
+      anchors.current[openMenu]?.querySelector("button")?.focus();
+    };
+    const onBlur = () => setOpenMenu(null);
+    const onVisibility = () => { if (document.hidden) setOpenMenu(null); };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [openMenu, phone, controlOpen]);
@@ -274,6 +307,7 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
 
     <div className="topbar__island topbar__island--right">
       <WeatherWarnings live={live} revision={warningsRevision} />
+      <NotificationCenter expanded={openMenu === "notifications"} onExpandedChange={toggleNotifications} />
       <button className="topbar__button menubar__spotlight" type="button" aria-label={t("search.system")} title={t("menubar.spotlight")}
         aria-expanded={state.commandPaletteOpen} onClick={() => dispatch({ type: "toggle-command-palette" })}><SearchIcon /></button>
       <div className="topbar__anchor" ref={(element) => { anchors.current.control = element; }}>
@@ -284,14 +318,10 @@ export function MenuBar({ warningsRevision = 0 }: { warningsRevision?: number })
             {controls}
           </MenuDropdown>}
       </div>
-      <div className="topbar__mode" role="group" aria-label={t("mode.label")}>
-        <button className="topbar__button" type="button" aria-pressed={mode === "desktop"} aria-label={t("mode.desktop")} title={t("mode.desktop")}
-          disabled={!preferences.ready || preferences.saving} onClick={() => setMode("desktop")}><DesktopIcon /></button>
-        <button className="topbar__button" type="button" aria-pressed={mode === "launcher"} aria-label={t("mode.launcher")} title={t("mode.launcher")}
-          disabled={!preferences.ready || preferences.saving} onClick={() => setMode("launcher")}><GridIcon /></button>
-      </div>
+      <TopbarModeSwitch mode={mode} onSelect={setMode}
+        disabled={!preferences.ready || preferences.saving} />
       <time className="menubar__clock" dateTime={time.toISOString()}>{formatter.format(time)}</time>
-      <div className="menubar__menu">
+      <div className="menubar__menu" ref={(element) => { anchors.current.account = element; }}>
         <AccountMenu className="menubar__item menubar__user" expanded={openMenu === "account"}
           onChange={value => setOpenMenu(value ? "account" : null)} />
       </div>

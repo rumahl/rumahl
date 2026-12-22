@@ -59,3 +59,8 @@
   color: #fff;
   background: #c73545;
 }
+.shell[data-shell-mode="desktop"] .shell-window > .window-resize {
+  /* The keyboard resize button must leave pointer input to the border. */
+  background: none;
+  pointer-events: none;
+}

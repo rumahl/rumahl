@@ -8,7 +8,6 @@ export interface OsModePolicy {
   guided: boolean;
   advancedSettings: boolean;
   browseSystemFiles: boolean;
-  viewPlatformConfig: boolean;
   terminal: boolean;
   ssh: boolean;
   webConsole: boolean;
@@ -21,7 +20,6 @@ export function osModePolicy(mode: OsMode): OsModePolicy {
     guided: mode === "guided",
     advancedSettings: advanced,
     browseSystemFiles: advanced,
-    viewPlatformConfig: advanced,
     terminal: developer,
     ssh: developer,
     webConsole: developer
@@ -33,6 +31,12 @@ type OsModeError = "unavailable" | "conflict" | "forbidden" | null;
 interface OsModeContextValue {
   mode: OsMode;
   policy: OsModePolicy;
+  deviceMode: OsMode | null;
+  terminalAvailable: boolean;
+  keepTerminal: boolean;
+  setKeepTerminal: (keep: boolean) => Promise<boolean>;
+  terminalNative: boolean;
+  terminalSandbox: boolean;
   ready: boolean;
   saving: boolean;
   error: OsModeError;
@@ -54,7 +58,6 @@ export function OsModeProvider({ live, children }: PropsWithChildren<{ live: She
   useEffect(() => {
     const profile = browserProfile();
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     let reading = false;
     let writing = false;
     let generation = 0;
@@ -80,17 +83,20 @@ export function OsModeProvider({ live, children }: PropsWithChildren<{ live: She
         reading = false;
       }
     }
-    async function poll() {
-      await refresh();
-      if (!controller.signal.aborted) timer = setTimeout(() => { void poll(); }, document.hidden ? 15_000 : 5_000);
-    }
     if (!live) apply(guidedSettings);
-    else void poll();
+    else {
+      void refresh();
+      window.addEventListener("rumahl:state-changed", refresh);
+      window.addEventListener("rumahl:live-connected", refresh);
+    }
 
     writer.current = async (scope, mode, password) => {
       if (!live) {
-        const next = mode ?? "guided";
-        apply({ ...guidedSettings, effective: { osMode: next } });
+        const previous = current.current ?? guidedSettings;
+        const user = scope === "user" ? { osMode: mode ?? "guided" } : previous.user;
+        const device = scope === "device" ? { osMode: mode } : previous.device;
+        apply({ ...previous, revision: previous.revision + 1, user, device,
+          effective: { osMode: device.osMode ?? user.osMode } });
         notify();
         return true;
       }
@@ -131,7 +137,8 @@ export function OsModeProvider({ live, children }: PropsWithChildren<{ live: She
     document.addEventListener("visibilitychange", refreshNow);
     return () => {
       controller.abort();
-      clearTimeout(timer);
+      window.removeEventListener("rumahl:state-changed", refresh);
+      window.removeEventListener("rumahl:live-connected", refresh);
       writer.current = async () => false;
       window.removeEventListener("focus", refreshNow);
       document.removeEventListener("visibilitychange", refreshNow);
@@ -139,8 +146,56 @@ export function OsModeProvider({ live, children }: PropsWithChildren<{ live: She
   }, [live]);
 
   const mode = settings?.effective.osMode ?? "guided";
+  const owner = settings?.ownerId;
+  const [terminal, setTerminal] = useState<{ owner: string; keep: boolean; sandbox: boolean; native: boolean } | null>(null);
+  const terminalRevision = useRef(0);
+  const request = live?.request;
+  useEffect(() => {
+    if (!request || !owner) return;
+    const controller = new AbortController();
+    const path = `/api/v1/shell/terminal?device=${browserProfile().id}`;
+    let reading = false;
+    async function refresh() {
+      if (reading || controller.signal.aborted) return;
+      reading = true;
+      const revision = terminalRevision.current;
+      try {
+        const response = await request!(path, { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json() as { keep?: unknown; sandbox?: unknown; native?: unknown };
+        if (!controller.signal.aborted && revision === terminalRevision.current) {
+          setTerminal({ owner: owner!, keep: data.keep === true, sandbox: data.sandbox === true, native: data.native === true });
+        }
+      } catch { /* Retry without changing the last confirmed settings. */ }
+      finally { reading = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [request, owner, mode]);
+  const access = terminal?.owner === owner ? terminal : null;
+  const keepTerminal = access?.keep === true;
+
+  async function setKeepTerminal(keep: boolean) {
+    if (!request || !owner || (keep && mode !== "developer")) return false;
+    try {
+      const response = await request(`/api/v1/shell/terminal?device=${browserProfile().id}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep })
+      });
+      if (!response.ok) return false;
+      terminalRevision.current += 1;
+      setTerminal(previous => ({ owner, keep, sandbox: previous?.sandbox ?? false, native: previous?.native ?? false }));
+      return true;
+    } catch { return false; }
+  }
   return <Context value={{
     mode,
+    deviceMode: settings?.device.osMode ?? null,
+    keepTerminal,
+    terminalAvailable: !!settings && (mode === "developer" || keepTerminal),
+    setKeepTerminal,
+    terminalNative: mode === "developer" && access?.native === true,
+    terminalSandbox: access?.sandbox === true,
     policy: osModePolicy(mode),
     ready: settings !== null,
     saving,
@@ -161,6 +216,10 @@ export function useOsMode() {
 
 export function useOsModePolicy(): OsModePolicy {
   return useOsMode().policy;
+}
+
+export function useTerminalAvailable() {
+  return useContext(Context)?.terminalAvailable ?? false;
 }
 
 /** The policy for components that may render outside the provider; fail closed to guided. */

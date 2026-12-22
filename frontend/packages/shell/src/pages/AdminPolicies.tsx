@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DefaultAvatar, RumahlInput, RumahlModal } from "@rumahl/ui/components";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { DefaultAvatar, RumahlInput, RumahlModal, RumahlSwitchInput } from "@rumahl/ui/components";
 import { SearchIcon, UserIcon } from "../icons";
 import { SettingsHeading } from "../components/SettingsHeading";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button } from "../components/Button";
 import { ShellLink } from "../routing/ShellLink";
+import { useOptionalOsModePolicy } from "../preferences/OsMode";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/locales/en";
 import {
@@ -13,7 +14,7 @@ import {
   type AdminGroup, type AdminPolicies, type AdminPolicyDefinition, type AdminPolicyValue, type AdminUser,
 } from "../admin/api";
 import {
-  devicePolicy, parsePolicyDraft, policyText, policyUnit, replaceAssignment, resolvePolicy, samePolicy,
+  devicePolicy, isByteQuota, isUnlimitedBytes, parsePolicyDraft, policyText, policyUnit, replaceAssignment, resolvePolicy, samePolicy,
 } from "../admin/policy-editor";
 import "./admin-policies.css";
 
@@ -33,6 +34,8 @@ const labels: Record<string, MessageKey> = {
   "rumahl.files.durable_grants": "admin.policies.durableGrants",
   "rumahl.apps.storage_quota_bytes": "admin.policies.appQuotaBytes",
   "rumahl.apps.allowed_publishers": "admin.policies.allowedPublishers",
+  "rumahl.apps.native_enabled": "admin.policies.nativeEnabled",
+  "rumahl.apps.native_publishers": "admin.policies.nativePublishers",
 };
 
 type Scope = "device" | "group" | "user";
@@ -43,23 +46,18 @@ interface EditorData {
   groups: AdminGroup[];
 }
 
-/**
- * The policy editor. The three targets — device, groups, accounts — are tabs,
- * so it is always visible whose rules are on screen; the selected group or
- * account sits right beside them as a chip row. Every rule is one row with
- * its control directly in it and applies immediately; a small source line
- * says where the current value comes from (set here, a group, the device or
- * the system default). Machine-wide rules (passwords, app budget, trusted
- * publishers) only appear on the device tab — never greyed out elsewhere.
- */
 export function AdminPoliciesSettings() {
   const { t, locale } = useI18n();
+  const { advancedSettings, terminal: developer } = useOptionalOsModePolicy();
+  const tabsId = useId();
   const [data, setData] = useState<EditorData | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [scope, setScope] = useState<Scope>("device");
   const [groupId, setGroupId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [areaFilter, setAreaFilter] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
@@ -96,12 +94,14 @@ export function AdminPoliciesSettings() {
     if (busy || !subject) return;
     setBusy(true);
     setError(null);
+    setSaved(null);
     try {
       await setAdminPolicy(subject, key, value);
       setData((previous) => previous && subject ? {
         ...previous,
         catalog: { ...previous.catalog, assignments: replaceAssignment(previous.catalog.assignments, subject, key, value) },
       } : previous);
+      setSaved(key);
     } catch (failure) {
       setError(failure instanceof AdminRequestError && failure.status === 400 ? "invalid" : "save");
     } finally {
@@ -115,20 +115,25 @@ export function AdminPoliciesSettings() {
     () => (data?.catalog.policies ?? []).filter((definition) => devicePolicy(definition.key)),
     [data],
   );
+  const areaOptions = [...new Set((data?.catalog.policies ?? [])
+    .filter((definition) => scope === "device" || !devicePolicy(definition.key))
+    .map((definition) => definition.area))];
   const areas = useMemo(() => {
     const grouped = new Map<string, AdminPolicyDefinition[]>();
     const needle = filter.trim().toLowerCase();
     for (const definition of data?.catalog.policies ?? []) {
       if (scope !== "device" && devicePolicy(definition.key)) continue;
       const label = labels[definition.key] ? t(labels[definition.key]!) : definition.key;
-      const haystack = `${definition.key} ${label} ${definition.description}`.toLowerCase();
+      if (areaFilter && definition.area !== areaFilter) continue;
+      const description = labels[definition.key] ? t(`${labels[definition.key]}.help` as MessageKey) : definition.description;
+      const haystack = `${definition.key} ${label} ${description} ${definition.description}`.toLowerCase();
       if (needle && !haystack.includes(needle)) continue;
       const list = grouped.get(definition.area) ?? [];
       list.push(definition);
       grouped.set(definition.area, list);
     }
     return [...grouped];
-  }, [data, filter, scope, t]);
+  }, [areaFilter, data, filter, scope, t]);
 
   const sourceName = (source: string) => source === "default"
     ? t("admin.policies.sourceDefault")
@@ -140,13 +145,15 @@ export function AdminPoliciesSettings() {
   const formatValue = (definition: AdminPolicyDefinition, value: AdminPolicyValue): string => {
     if (definition.kind === "boolean") return t(value ? "admin.policies.on" : "admin.policies.off");
     if (definition.kind === "number") {
+      if (isByteQuota(definition) && isUnlimitedBytes(value)) return t("settings.system.unlimited");
       const unit = policyUnit(definition);
       const shown = Number(value) / unit.factor;
       return `${shown.toLocaleString(locale, { maximumFractionDigits: 6 })}${unit.label ? ` ${unit.label}` : ""}`;
     }
     if (definition.kind === "list") {
       const items = value as readonly string[];
-      return items.length ? items.join(", ") : t("admin.policies.none");
+      return items.length ? items.join(", ") : t(definition.key === "rumahl.apps.allowed_publishers"
+        ? "admin.policies.allTrustedPublishers" : "admin.policies.none");
     }
     return String(value) || t("admin.policies.none");
   };
@@ -157,79 +164,124 @@ export function AdminPoliciesSettings() {
     { id: "user", label: t("admin.policies.tabUsers") },
   ];
 
+  const changeScope = (next: Scope) => {
+    setScope(next);
+    setAreaFilter("");
+    setError(null);
+    setSaved(null);
+  };
   return <section className="display-settings admin-settings policy-settings">
-    <SettingsHeading title={t("admin.policies.title")} help={t("admin.policies.help")} back="/settings" />
-    <div className="settings-group policy-settings__scope">
-      <div className="policy-settings__tabs" role="tablist" aria-label={t("admin.policies.subjectLabel")}>
+    <SettingsHeading title={t("admin.policies.title")} help={t("admin.policies.intro")} back="/settings" />
+    <div className="policy-settings__scope">
+      <div className="policy-settings__target">
+        <strong>{t("admin.policies.subjectLabel")}</strong>
+        <div className="policy-settings__tabs" role="tablist" aria-label={t("admin.policies.subjectLabel")}
+          onKeyDown={(event) => {
+            if (busy) return;
+            const index = tabs.findIndex((tab) => tab.id === scope);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+              : event.key === "ArrowRight" ? (index + 1) % tabs.length
+              : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : null;
+            if (next === null) return;
+            event.preventDefault();
+            const tab = tabs[next]!;
+            changeScope(tab.id);
+            document.getElementById(`${tabsId}-${tab.id}`)?.focus();
+          }}>
         {tabs.map((tab) => <button
           key={tab.id}
           type="button"
           role="tab"
+          id={`${tabsId}-${tab.id}`}
           aria-selected={scope === tab.id}
+          aria-controls={`${tabsId}-panel`}
+          tabIndex={scope === tab.id ? 0 : -1}
+          disabled={busy}
           className={`policy-settings__tab${scope === tab.id ? " is-selected" : ""}`}
-          onClick={() => setScope(tab.id)}
+          onClick={() => changeScope(tab.id)}
         >{tab.label}</button>)}
-      </div>
-      <div className="policy-settings__filter">
-        <SearchIcon />
-        <input
-          type="search"
-          aria-label={t("admin.policies.filter")}
-          placeholder={t("admin.policies.filter")}
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value)}
-        />
+        </div>
+        <p>{t(`admin.policies.scope.${scope}`)}</p>
       </div>
     </div>
-    {scope === "group" ? <div className="policy-settings__chips" role="group" aria-label={t("admin.policies.chooseGroup")}>
-      {data && data.groups.length === 0 ? <p className="policy-settings__chips-empty">
-        {t("admin.groups.empty")} <ShellLink to="/settings/admin/groups">{t("admin.policies.manageGroups")}</ShellLink>
-      </p> : (data?.groups ?? []).map((group) => <button
-        key={group.id}
-        type="button"
-        className={`policy-chip${selectedGroup?.id === group.id ? " is-selected" : ""}`}
-        aria-pressed={selectedGroup?.id === group.id}
-        disabled={busy}
-        onClick={() => setGroupId(group.id)}
-      >{group.name}</button>)}
-    </div> : null}
-    {scope === "user" ? <div className="policy-settings__chips" role="group" aria-label={t("admin.policies.chooseUser")}>
-      {(data?.users ?? []).map((user) => <button
-        key={user.id}
-        type="button"
-        className={`policy-chip${selectedUser?.id === user.id ? " is-selected" : ""}`}
-        aria-pressed={selectedUser?.id === user.id}
-        disabled={busy}
-        onClick={() => setUserId(user.id)}
-      ><span className="policy-chip__avatar" aria-hidden="true"><DefaultAvatar /></span>{user.displayName || user.username}</button>)}
-    </div> : null}
-    {scope !== "device" && machineWide.length > 0 ? <p className="policy-settings__note">
-      {t("admin.policies.deviceWideNote", { count: machineWide.length })}
-      <button type="button" onClick={() => setScope("device")}>{t("admin.policies.openDeviceTab")}</button>
-    </p> : null}
-    {error ? <p className="settings-footnote" role="alert">{t(`admin.error.${error}` as MessageKey)}</p> : null}
-    {scope !== "device" && subject === null ? <p className="settings-footnote">{t(scope === "group" ? "admin.groups.empty" : "admin.policies.noUsers")}</p> : null}
-    <div className="policy-settings__catalog">
-      {loadError ? <p className="settings-footnote" role="alert">{t("admin.error.load")}</p>
-        : data === null ? <LoadingStatus label={t("admin.loading")} />
-        : subject === null ? null
-        : areas.length === 0 ? <p className="settings-footnote">{t("admin.policies.noMatches")}</p>
-        : areas.map(([area, definitions]) => <div className="policy-settings__area" key={area}>
-          <h3 className="policy-settings__area-title">{t(`admin.policies.area.${area}` as MessageKey)}</h3>
-          <div className="settings-group policy-settings__list">
-            {definitions.map((definition) => <PolicyRow
-              key={definition.key}
-              definition={definition}
-              label={labels[definition.key] ? t(labels[definition.key]!) : definition.key}
-              data={data}
-              subject={subject}
-              busy={busy}
-              sourceName={sourceName}
-              formatValue={formatValue}
-              onSave={save}
-            />)}
-          </div>
-        </div>)}
+    <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${scope}`}>
+      {scope === "group" ? <div className="policy-settings__chips" role="group" aria-label={t("admin.policies.chooseGroup")}>
+        {data && data.groups.length === 0 ? <p className="policy-settings__chips-empty">
+          {t("admin.groups.empty")} <ShellLink to="/settings/admin/groups">{t("admin.policies.manageGroups")}</ShellLink>
+        </p> : (data?.groups ?? []).map((group) => <button
+          key={group.id}
+          type="button"
+          className={`policy-chip${selectedGroup?.id === group.id ? " is-selected" : ""}`}
+          aria-pressed={selectedGroup?.id === group.id}
+          disabled={busy}
+          onClick={() => { setGroupId(group.id); setSaved(null); setError(null); }}
+        >{group.name}</button>)}
+      </div> : null}
+      {scope === "user" ? <div className="policy-settings__chips" role="group" aria-label={t("admin.policies.chooseUser")}>
+        {(data?.users ?? []).map((user) => <button
+          key={user.id}
+          type="button"
+          className={`policy-chip${selectedUser?.id === user.id ? " is-selected" : ""}`}
+          aria-pressed={selectedUser?.id === user.id}
+          disabled={busy}
+          onClick={() => { setUserId(user.id); setSaved(null); setError(null); }}
+        ><span className="policy-chip__avatar" aria-hidden="true"><DefaultAvatar /></span>{user.displayName || user.username}</button>)}
+      </div> : null}
+      <div className="policy-settings__filters">
+        <div className="policy-settings__filter">
+          <SearchIcon />
+          <input
+            type="search"
+            aria-label={t("admin.policies.filter")}
+            placeholder={t("admin.policies.filter")}
+            value={filter}
+            onChange={(event) => setFilter(event.currentTarget.value)}
+          />
+        </div>
+        {areaOptions.length > 1 ? <select className="policy-settings__category" aria-label={t("admin.policies.category")}
+          value={areaFilter} onChange={(event) => setAreaFilter(event.currentTarget.value)}>
+          <option value="">{t("admin.policies.allCategories")}</option>
+          {areaOptions.map((area) => <option value={area} key={area}>{t(`admin.policies.area.${area}` as MessageKey)}</option>)}
+        </select> : null}
+      </div>
+      {advancedSettings ? <details className="policy-settings__inheritance">
+        <summary>{t("admin.policies.inheritance")}</summary>
+        <p>{t("admin.policies.help")}</p>
+      </details> : null}
+      {scope !== "device" && machineWide.length > 0 ? <p className="policy-settings__note">
+        {t("admin.policies.deviceWideNote", { count: machineWide.length })}
+        <button type="button" onClick={() => changeScope("device")}>{t("admin.policies.openDeviceTab")}</button>
+      </p> : null}
+      {error ? <p className="settings-footnote" role="alert">{t(`admin.error.${error}` as MessageKey)}</p> : null}
+      {scope !== "device" && subject === null ? <p className="settings-footnote">{t(scope === "group" ? "admin.groups.empty" : "admin.policies.noUsers")}</p> : null}
+      <div className="policy-settings__catalog">
+        {loadError ? <div className="policy-settings__retry">
+          <p role="alert">{t("admin.error.load")}</p>
+          <Button size="sm" onClick={() => void load()}>{t("settings.system.refresh")}</Button>
+        </div>
+          : data === null ? <LoadingStatus label={t("admin.loading")} />
+          : subject === null ? null
+          : areas.length === 0 ? <p className="settings-footnote">{t("admin.policies.noMatches")}</p>
+          : areas.map(([area, definitions]) => <div className="policy-settings__area" key={area}>
+            <h3 className="policy-settings__area-title">{t(`admin.policies.area.${area}` as MessageKey)}</h3>
+            <div className="settings-group policy-settings__list">
+              {definitions.map((definition) => <PolicyRow
+                key={definition.key}
+                definition={definition}
+                label={labels[definition.key] ? t(labels[definition.key]!) : definition.key}
+                data={data}
+                subject={subject}
+                busy={busy}
+                saved={saved === definition.key}
+                developer={developer}
+                advanced={advancedSettings}
+                sourceName={sourceName}
+                formatValue={formatValue}
+                onSave={save}
+              />)}
+            </div>
+          </div>)}
+      </div>
     </div>
   </section>;
 }
@@ -240,93 +292,84 @@ interface RowProps {
   data: EditorData;
   subject: string;
   busy: boolean;
+  saved: boolean;
+  developer: boolean;
+  advanced: boolean;
   sourceName: (source: string) => string;
   formatValue: (definition: AdminPolicyDefinition, value: AdminPolicyValue) => string;
   onSave: (key: string, value: AdminPolicyValue | null) => Promise<void>;
 }
 
-function PolicyRow({ definition, label, data, subject, busy, sourceName, formatValue, onSave }: RowProps) {
+function PolicyRow({ definition, label, data, subject, busy, saved, developer, advanced, sourceName, formatValue, onSave }: RowProps) {
   const { t } = useI18n();
-  const unit = policyUnit(definition);
   const effective = resolvePolicy(definition, subject, data.groups, data.catalog.assignments);
   const assigned = data.catalog.assignments.find((item) => item.subject === subject && item.key === definition.key);
   const source = assigned ? t("admin.policies.assignedHere") : sourceName(effective.source);
   const value = assigned?.value ?? effective.value;
-  // The key makes the inputs re-mount when the subject or assignment shape
-  // changes, so the shown value always matches the selected target.
-  const key = `${subject}:${definition.key}:${assigned ? "set" : "inherit"}`;
-
-  /** Applies a text/number/list edit; nothing happens on invalid or unchanged input. */
-  const commit = (text: string) => {
-    const parsed = parsePolicyDraft(definition, { mode: "custom", text });
-    if (!parsed.ok || samePolicy(parsed.value, assigned?.value ?? null)) return;
-    void onSave(definition.key, parsed.value);
-  };
-
+  const labelKey = labels[definition.key];
+  const description = labelKey ? t(`${labelKey}.help` as MessageKey) : definition.description;
+  const editorKey = `${subject}:${definition.key}:${Boolean(assigned)}:${JSON.stringify(value)}`;
   return <div className={`setting policy-row${definition.kind === "list" ? " policy-row--wide" : ""}`} data-policy-key={definition.key}>
     <div className="copy">
       <strong>{label}</strong>
-      <p>{definition.description}</p>
+      <p>{description}</p>
       <small className="policy-row__source" data-source={assigned ? "own" : effective.source === "default" ? "default" : "inherited"}>
         {formatValue(definition, value)} · {source}
       </small>
+      {advanced && effective.source !== "default" ? <small className="policy-row__meta">
+        {t("admin.policies.sourceDefault")} · {formatValue(definition, definition.default)}
+      </small> : null}
+      {developer ? <code className="policy-row__meta">{definition.key}</code> : null}
+      <small className="policy-row__saved" role="status">{saved ? t("admin.policies.saved") : ""}</small>
     </div>
-    <div className="visual policy-row__control">
-      {definition.kind === "boolean" ? <>
-        <input
-          key={key}
-          type="checkbox"
-          role="switch"
-          aria-label={label}
-          checked={value === true}
-          disabled={busy}
-          onChange={(event) => void onSave(definition.key, event.currentTarget.checked)}
-        />
-        {assigned ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(definition.key, null)}>{t("admin.policies.clear")}</Button> : null}
-      </> : null}
-      {definition.kind === "number" ? <>
-        <span className="policy-unit">
-          <RumahlInput
-            key={key}
-            type="number"
-            aria-label={label}
-            defaultValue={policyText(definition, value)}
-            min={definition.minimum !== null ? definition.minimum / unit.factor : undefined}
-            max={definition.maximum !== null ? definition.maximum / unit.factor : undefined}
-            disabled={busy}
-            onBlur={(event) => commit(event.currentTarget.value)}
-          />
-          <span className="policy-unit__suffix" aria-hidden="true">{unit.label}</span>
-        </span>
-        {assigned ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(definition.key, null)}>{t("admin.policies.clear")}</Button> : null}
-      </> : null}
-      {definition.kind === "text" ? <>
-        <RumahlInput
-          key={key}
-          type="text"
-          aria-label={label}
-          placeholder={String(definition.default)}
-          defaultValue={policyText(definition, value)}
-          disabled={busy}
-          onBlur={(event) => commit(event.currentTarget.value)}
-        />
-        {assigned ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(definition.key, null)}>{t("admin.policies.clear")}</Button> : null}
-      </> : null}
-      {definition.kind === "list" ? <>
-        <textarea
-          key={key}
-          className="rumahl-textarea policy-row__list"
-          aria-label={label}
-          placeholder={t("admin.policies.listHint")}
-          defaultValue={policyText(definition, value)}
-          disabled={busy}
-          rows={6}
-          onBlur={(event) => commit(event.currentTarget.value)}
-        />
-        {assigned ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(definition.key, null)}>{t("admin.policies.clear")}</Button> : null}
-      </> : null}
-    </div>
+    <PolicyControl key={editorKey} definition={definition} label={label} value={value}
+      assigned={Boolean(assigned)} busy={busy} onSave={(next) => onSave(definition.key, next)} />
   </div>;
+}
+
+function PolicyControl({ definition, label, value, assigned, busy, onSave }: {
+  definition: AdminPolicyDefinition;
+  label: string;
+  value: AdminPolicyValue;
+  assigned: boolean;
+  busy: boolean;
+  onSave: (value: AdminPolicyValue | null) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const unit = policyUnit(definition);
+  const initial = policyText(definition, value);
+  const [draft, setDraft] = useState(initial);
+  const parsed = parsePolicyDraft(definition, { mode: "custom", text: draft });
+  const changed = draft !== initial;
+  const canSave = parsed.ok && !samePolicy(parsed.value, value);
+  const feedbackId = useId();
+  return <form className="visual policy-row__control" noValidate onSubmit={(event) => {
+    event.preventDefault();
+    if (!busy && canSave) void onSave(parsed.value);
+  }}>
+    {definition.kind === "boolean" ? <RumahlSwitchInput aria-label={label} checked={value === true} disabled={busy}
+      onChange={(event) => void onSave(event.currentTarget.checked)} />
+      : definition.kind === "list" ? <textarea className="rumahl-textarea policy-row__list"
+        aria-label={label} aria-invalid={changed && !parsed.ok || undefined} aria-describedby={changed && !parsed.ok ? feedbackId : undefined}
+        value={draft} placeholder={t("admin.policies.listHint")} disabled={busy} rows={6}
+        onChange={(event) => setDraft(event.currentTarget.value)} />
+      : <span className="policy-unit">
+        <RumahlInput type={definition.kind === "number" ? "number" : "text"} aria-label={label}
+          aria-invalid={changed && !parsed.ok || undefined} aria-describedby={changed && !parsed.ok ? feedbackId : undefined}
+          value={draft} placeholder={definition.kind === "number" && initial === "" ? t("settings.system.unlimited") : undefined}
+          disabled={busy} onChange={(event) => setDraft(event.currentTarget.value)}
+          min={definition.kind === "number" && definition.minimum !== null ? definition.minimum / unit.factor : undefined}
+          max={definition.kind === "number" && definition.maximum !== null ? definition.maximum / unit.factor : undefined} />
+        {unit.label ? <span className="policy-unit__suffix" aria-hidden="true">{unit.label}</span> : null}
+      </span>}
+    {definition.kind !== "boolean" && changed ? <Button type="submit" size="sm" disabled={busy || !canSave}>
+      {t("settings.system.apply")}
+    </Button> : null}
+    {assigned ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onSave(null)}>
+      {t("admin.policies.reset")}
+    </Button> : null}
+    {changed && !parsed.ok ? <small className="policy-row__invalid" id={feedbackId} role="status">{t("admin.error.invalid")}</small> : null}
+  </form>;
 }
 
 function useLoad<T>(load: () => Promise<T>) {

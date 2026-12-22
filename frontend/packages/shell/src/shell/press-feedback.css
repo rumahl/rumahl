@@ -1,0 +1,85 @@
+/*
+ * Standard rumahl OS press feedback.
+ *
+ * Every button-like control sinks into its surface: slightly scaled down,
+ * translated by the theme depth and given the pressed inset shadow. The
+ * desktop and launcher sit directly on the wallpaper media, so their icons and
+ * tiles keep their existing drag/selection behaviour without the inset press.
+ */
+:is(
+  button,
+  [role="button"],
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="menuitemcheckbox"],
+  a.btn
+):active:not(:disabled):not([aria-disabled="true"]):not([data-no-press="true"]):not(
+  :where(
+    .desktop-home *,
+    .launcher-home *,
+    .launcher-folder-overlay *,
+    .launcher-folder-drag *,
+    .springboard-float *,
+    .rumahl-chip > button
+  )
+) {
+  scale: 0.975;
+  translate: 0 var(--control-press-depth, 1px);
+  transform: none;
+  box-shadow: var(
+    --control-pressed-shadow,
+    inset 0 3px 7px #00000030,
+    inset 0 1px 2px #00000024,
+    inset 0 -1px 0 #ffffff28
+  );
+}
+
+/* Smooth the press on controls that otherwise only animate colour changes. */
+.shell :is(.window-control, .rumahl-window__control, .window-launcher-controls button) {
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 140ms ease,
+    scale 140ms ease,
+    translate 140ms ease,
+    transform 140ms ease;
+}
+
+/* Persistent active controls use the same inset treatment as the active
+   Settings sidebar item, so selected/active state reads consistently. */
+.shell :is(
+  .btn[data-active="true"],
+  .rumahl-icon-button[data-active="true"],
+  .rumahl-toggle-tile[data-active="true"],
+  .rumahl-tray__item[data-active="true"],
+  .rumahl-button-group > button[aria-pressed="true"],
+  .rumahl-toggle-group[data-selection="multiple"] > button[aria-pressed="true"],
+  .files-nav.is-active
+) {
+  border-color: var(--control-active-border, color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent));
+  background:
+    var(--control-recess),
+    var(--control-active-gradient, linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-accent) 21%, transparent), color-mix(in srgb, var(--rumahl-ui-color-accent) 13%, transparent))),
+    var(--control-fill);
+  color: var(--rumahl-ui-color-text-primary);
+  box-shadow: var(
+    --control-active-shadow,
+    inset 0 3px 6px #00000038,
+    inset 0 1px 2px #00000029,
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 28%, transparent)
+  );
+}
+
+/* Multi-select groups can be painted by dragging across their buttons. */
+.shell .rumahl-toggle-group[data-selection="multiple"][data-dragging="true"] > button[data-drag-preview="true"] {
+  background: var(--control-hover);
+  color: var(--rumahl-ui-color-text-primary);
+}
+
+/* Table rows are selectable items too; they share the standard press. */
+.shell .files-row:active:not(.is-dragging) {
+  scale: 0.995;
+  translate: 0 var(--control-press-depth, 1px);
+  box-shadow: var(--control-pressed-shadow);
+}

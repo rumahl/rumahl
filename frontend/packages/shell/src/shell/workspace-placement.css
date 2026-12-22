@@ -1,0 +1,327 @@
+/* Shared placement guides over the user's wallpaper. */
+.shell .desktop-grid[data-placing],
+.shell .launcher-board[data-placing] {
+  background-image: radial-gradient(circle at 2px 2px, rgb(255 255 255 / .54) 1px, transparent 2px);
+  background-size: var(--placement-step-x) var(--placement-step-y);
+  background-position: var(--placement-offset, 0px) 0;
+}
+.shell .desktop-widget-slot.is-selected {
+  border-radius: var(--rumahl-ui-radius-lg, 18px);
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: 2px;
+}
+.shell .desktop-icon:active,
+.shell .launcher-board[data-placing] .springboard-cell {
+  cursor: grab;
+}
+
+/* Keep navigation and search available over the wallpaper. */
+.shell[data-shell-mode="launcher"] .launcher-workspace {
+  padding-block: clamp(56px, 8vh, 86px) 12px;
+}
+.shell[data-shell-mode="launcher"] .launcher-home {
+  width: min(100%, 1016px);
+  gap: clamp(8px, 1.8vh, 18px);
+}
+.shell[data-shell-mode="launcher"] .launcher-heading .launcher-greeting {
+  display: block;
+  font-size: clamp(19px, 2.4vw, 29px);
+  line-height: 1.2;
+}
+.shell[data-shell-mode="launcher"] .launcher-greeting > span {
+  font-size: inherit;
+  letter-spacing: inherit;
+  white-space: normal;
+}
+.shell .launcher-layout-toggle {
+  position: absolute;
+  inset: 0 0 auto auto;
+}
+.shell .launcher-layout-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+.shell .launcher-home .launcher-search {
+  width: min(100%, 460px);
+  margin: 0 auto;
+}
+.workspace-pager {
+  display: flex;
+  justify-content: safe center;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  order: 4;
+  overflow-x: auto;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.shell .workspace-pager .btn {
+  flex: 0 0 auto;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.shell .springboard-cell.launcher-widget-cell {
+  min-height: 0;
+}
+@media (max-height: 520px) {
+  .shell[data-shell-mode="mobile"] .launcher-top:has(.launcher-layout-toggle) {
+    display: flex;
+    position: relative;
+    inset: auto;
+    min-height: 38px;
+  }
+  .shell[data-shell-mode="mobile"] .launcher-home:has(.launcher-board) .launcher-search:not(:focus-within) {
+    display: block;
+  }
+}
+.workspace-pager[data-single] { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .springboard-grid[data-direction] {
+    animation: workspace-page-enter 180ms ease-out both;
+  }
+  .springboard-grid[data-direction="left"] { --workspace-page-from: 32px; }
+  .springboard-grid[data-direction="right"] { --workspace-page-from: -32px; }
+}
+@keyframes workspace-page-enter {
+  from { transform: translateX(var(--workspace-page-from)); opacity: .65; }
+}
+.shell .desktop-grid .desktop-icon {
+  border-radius: 16px;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.shell .desktop-grid .desktop-icon:hover:not(.is-selected) {
+  background: rgb(255 255 255 / .10);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
+}
+.shell .desktop-grid .desktop-icon__label {
+  font-weight: 550;
+  text-shadow: var(--adaptive-shadow, 0 1px 5px rgb(0 0 0 / .8));
+}
+
+.shell .desktop-grid .desktop-icon {
+  box-sizing: border-box;
+  width: 96px;
+  height: 106px;
+  justify-content: safe center;
+}
+.shell .launcher-board .springboard-cell:not(.launcher-widget-cell) {
+  box-sizing: border-box;
+  width: var(--phone-cell-width, 92px);
+  height: var(--phone-cell-height, 104px);
+  min-height: 0;
+}
+.shell .springboard-cell > .app-tile-item,
+.shell .springboard-cell .app-tile {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+}
+.shell .springboard-cell .app-tile__icon,
+.shell .desktop-grid .desktop-icon__art {
+  flex-shrink: 0;
+}
+.shell .desktop-grid .desktop-icon,
+.shell .springboard-cell[data-dragging] {
+  transform: none !important;
+  scale: none !important;
+}
+.shell .launcher-board [data-dragging],
+.shell .desktop-grid [data-dragging] {
+  cursor: grabbing;
+  animation: none !important;
+}
+.workspace-widget {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  touch-action: none;
+}
+.workspace-widget > .desktop-widget { box-sizing: border-box; }
+.workspace-widget[data-resizing] > .desktop-widget {
+  outline: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 38%, transparent);
+  outline-offset: -1px;
+}
+/* A generous hit box with a visible curve that follows the widget edge. */
+.workspace-widget__grip {
+  position: absolute;
+  inset: auto -2px -2px auto;
+  z-index: 4;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.workspace-widget__grip:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: -2px;
+}
+.shell .workspace-widget__corner {
+  position: absolute;
+  inset: auto 1px 1px auto;
+  width: 36px;
+  height: 36px;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+  opacity: .9;
+}
+.workspace-widget__grip:is(:hover, :focus-visible, :active) .workspace-widget__corner { opacity: 1; }
+.resize-corner-mask { position: absolute; }
+.shell .resize-corner-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 0 0 19px 0;
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background) 44%, transparent);
+}
+.shell .springboard-cell > .app-tile-item,
+.shell :is(.springboard-cell, .launcher-section) .app-tile-item > .app-tile {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+}
+.shell .launcher-home .app-tile {
+  padding: 5px 3px;
+  gap: 5px;
+  justify-content: safe center;
+}
+.shell .launcher-home .app-tile__title,
+.launcher-folder .app-tile__title,
+.launcher-folder-drag .app-tile__title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  text-wrap: normal;
+  line-height: 1.15;
+}
+.shell .launcher-home .springboard-cell .app-tile .folder-tile__label {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: center;
+}
+.shell .launcher-home .springboard-cell .app-tile__icon {
+  width: min(58px, calc(var(--phone-cell-width) - 10px), calc(var(--phone-cell-height) - 44px));
+  height: auto;
+  aspect-ratio: 1;
+}
+.shell .desktop-grid .desktop-icon {
+  padding: 4px 3px;
+  gap: 5px;
+}
+.shell .desktop-grid .desktop-icon__art {
+  width: 56px;
+  height: 56px;
+}
+.shell .desktop-grid .desktop-icon__label {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  max-height: none !important;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  display: block;
+  text-wrap: normal;
+}
+
+.shell .launcher-glass-control {
+  --material-solid: var(--rumahl-ui-color-panel-background);
+  color: var(--rumahl-ui-color-text-primary);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: transparent;
+}
+/* Floating launcher controls sit directly on the wallpaper, not on a theme
+   panel. Follow the sampled wallpaper tone so their ink stays readable in
+   light and dark schemes over any wallpaper (dark leafy walls included). */
+.shell .launcher-home .launcher-glass-control[data-adaptive-text] {
+  color: var(--adaptive-ink, var(--rumahl-ui-color-on-wallpaper, #fff));
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+  text-shadow: var(--adaptive-shadow, none);
+}
+.shell .launcher-home .launcher-search.launcher-glass-control[data-adaptive-text] .rumahl-input {
+  color: inherit;
+  text-shadow: inherit;
+}
+.shell .launcher-home .launcher-search.launcher-glass-control[data-adaptive-text] .rumahl-input::placeholder {
+  color: color-mix(in srgb, currentColor 72%, transparent);
+}
+.shell .launcher-home .launcher-search.launcher-glass-control {
+  border-radius: 18px;
+}
+.shell .launcher-home .launcher-search.launcher-glass-control .rumahl-input-group,
+.shell .launcher-home .launcher-search.launcher-glass-control .rumahl-input {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+  color: inherit;
+  backdrop-filter: none;
+}
+.shell .launcher-home .launcher-search.launcher-glass-control .rumahl-input-group:focus-within {
+  outline-offset: 0;
+}
+.shell .launcher-home .launcher-search.launcher-glass-control .rumahl-input::placeholder {
+  color: color-mix(in srgb, currentColor 72%, transparent);
+}
+.shell .launcher-home .launcher-layout-toggle { position: absolute; }
+.shell .workspace-pager.launcher-glass-control {
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 3px 6px;
+  border-radius: 17px;
+  align-self: center;
+}
+.shell .workspace-pager.launcher-glass-control .btn { color: inherit; }
+
+
+/* Full name tooltip for truncated desktop/launcher labels. */
+.name-tooltip {
+  position: fixed;
+  z-index: 130;
+  max-width: min(320px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(16, 22, 25, 0.94);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.36),
+    0 0 0 1px rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  animation: name-tooltip-in 140ms ease-out both;
+}
+.name-tooltip[data-placement="above"] { transform: translate(-50%, -100%); }
+.name-tooltip[data-placement="below"] { transform: translate(-50%, 0); }
+.name-tooltip[data-kind="click"] {
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.42),
+    0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 65%, transparent);
+}
+@keyframes name-tooltip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

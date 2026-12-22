@@ -22,6 +22,7 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.scheme;
   delete document.documentElement.dataset.material;
+  delete document.documentElement.dataset.loginMotion;
   vi.restoreAllMocks();
 });
 
@@ -62,4 +63,23 @@ it("restores bundled wallpaper but rejects external images and unknown tokens", 
 it("does not interrupt the shell when storage is disabled", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("disabled"); });
   expect(() => rememberLoginAppearance(rumahlTheme, "light")).not.toThrow();
+});
+
+
+it("restores reduced motion on the greeter without account data", () => {
+  rememberLoginAppearance(rumahlTheme, "light", true);
+  restore();
+  expect(document.documentElement.dataset.loginMotion).toBe("reduced");
+});
+
+
+it("keeps floating controls opaque when the user turned transparency off", () => {
+  const theme = {
+    ...rumahlTheme,
+    material: undefined,
+    tokens: { ...rumahlTheme.tokens, "material.morphism": "0", "material.opacity": "1" },
+  };
+  rememberLoginAppearance(theme, "light");
+  restore();
+  expect(document.documentElement.dataset.material).toBe("solid");
 });

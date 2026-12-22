@@ -1301,3 +1301,29 @@ body.animations-off .toast::after {
     height: 112px;
   }
 }
+
+/* Phones: notifications must never cover the mobile navigation bar / back
+   button. Slide the stack below the top chrome, or above the bottom bar for
+   explicitly bottom-anchored notifications, and give actions full targets. */
+@media (max-width: 640px) {
+  .toast-stack {
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    right: 10px;
+    width: calc(100vw - 20px);
+  }
+  .toast-stack[data-position="top-left"] {
+    left: 10px;
+  }
+  .toast-stack[data-position^="bottom"] {
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  }
+  .toast__button,
+  .toast__close {
+    min-height: 44px;
+  }
+  .toast__close {
+    width: 44px !important;
+    height: 44px !important;
+  }
+}

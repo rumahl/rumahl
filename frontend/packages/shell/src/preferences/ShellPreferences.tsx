@@ -43,7 +43,6 @@ export function ShellPreferencesProvider({ live, initial, children }: PropsWithC
     const profile = browserProfile();
     setPersistence(profile.persistence);
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     let reading = false;
     let writing = false;
     let generation = 0;
@@ -64,10 +63,6 @@ export function ShellPreferencesProvider({ live, initial, children }: PropsWithC
       } catch { if (!controller.signal.aborted && started === generation) setError("unavailable"); }
       finally { reading = false; }
     }
-    async function poll() {
-      await refresh();
-      if (!controller.signal.aborted) timer = setTimeout(() => { void poll(); }, document.hidden ? 10_000 : 2_000);
-    }
     if (!live) {
       let mode: ShellMode = "desktop";
       let theme = DEFAULT_THEME_ID;
@@ -81,7 +76,11 @@ export function ShellPreferencesProvider({ live, initial, children }: PropsWithC
       // represented by a non-null device value written later.
       const user = { shellMode: mode, shellTheme: theme };
       apply({ ...demoDefaults, user, device: { shellMode: null, shellTheme: null }, effective: user });
-    } else void poll();
+    } else {
+      void refresh();
+      window.addEventListener("rumahl:state-changed", refresh);
+      window.addEventListener("rumahl:live-connected", refresh);
+    }
     writer.current = (scope, update) => {
       if (writing || !current.current || controller.signal.aborted) return;
       if (!live) {
@@ -120,7 +119,7 @@ export function ShellPreferencesProvider({ live, initial, children }: PropsWithC
     window.addEventListener("focus", refreshNow);
     window.addEventListener("storage", storageChanged);
     document.addEventListener("visibilitychange", refreshNow);
-    return () => { controller.abort(); clearTimeout(timer); writer.current = () => {}; window.removeEventListener("focus", refreshNow); window.removeEventListener("storage", storageChanged); document.removeEventListener("visibilitychange", refreshNow); };
+    return () => { controller.abort(); writer.current = () => {}; window.removeEventListener("focus", refreshNow); window.removeEventListener("storage", storageChanged); document.removeEventListener("visibilitychange", refreshNow); window.removeEventListener("rumahl:state-changed", refresh); window.removeEventListener("rumahl:live-connected", refresh); };
   }, [live]);
   return <Context value={{
     scope, setScope,
