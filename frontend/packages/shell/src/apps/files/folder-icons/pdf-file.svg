@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 188.02399 227.69075">
+  <defs>
+    <style>
+      #paper stop:first-child { stop-color: #fff8f4; }
+      #paper stop:last-child { stop-color: #ffd4d8; }
+      #band stop:first-child { stop-color: #e05d71; }
+      #band stop:last-child { stop-color: #ae354e; }
+    </style>
+    <linearGradient id="paper" x2="90%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+    <linearGradient id="band" x2="90%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+    <clipPath id="page"><rect x="0" y="3.558" width="183.721" height="224.132" rx="38.137"/></clipPath>
+  </defs>
+  <rect x="0" y="3.558" width="183.721" height="224.132" rx="38.137" fill="url(#paper)"/>
+  <g clip-path="url(#page)">
+    <path d="M29 40h55m-55 13h34" stroke="#dbaab0" stroke-width="4" stroke-linecap="round"/>
+    <path d="M53 145c-10-9 10-19 39-26 20-5 41-4 42 3 2 14-29 1-44-21-19-29-12-47-5-45 12 3 3 41-8 62-8 17-19 32-24 27z"
+      fill="none" stroke="#a6354a" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M0 164h184v64H0z" fill="url(#band)"/>
+    <path d="M50 207v-27h12a7 7 0 0 1 0 14H50m31-14h8a9 9 0 0 1 9 9v9a9 9 0 0 1-9 9h-8zm33 27v-27h19m-19 13h14"
+      fill="none" stroke="#fff5f1" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <rect x="1" y="4.558" width="181.721" height="222.132" rx="37.137" fill="none" stroke="#8f293e" stroke-opacity=".24" stroke-width="2"/>
+</svg>

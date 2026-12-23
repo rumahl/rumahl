@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RumahlDialog, useRegisterMobileNav, type MobileIslandNavItem } from "@rumahl/ui/components";
-import { CheckIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon } from "../../icons";
+import { CheckIcon, GridIcon, InfoIcon, RefreshIcon, SearchIcon, SettingsIcon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { useOsModePolicy } from "../../preferences/OsMode";
 import { browserProfile } from "../../preferences/storage";
@@ -10,20 +10,26 @@ import { useShell } from "../../shell/ShellContext";
 import { useRegisterTopbarActions } from "../../shell/TopbarActions";
 import { useAppTopbarHost } from "../../components/ProtectedWindow";
 import { useWindowLocation } from "../../routing/window-location";
-import { useShellApps } from "../../apps/useShellApps";
+import { useShellApps, useShellServices } from "../../apps/useShellApps";
 import { useWorkspace } from "../../preferences/Workspace";
+import { useFriendlyFolderNames } from "../../preferences/friendly-folder-names";
 import { PathBar, type PathCrumb, type PathOption } from "./PathBar";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { ContextMenu, type MenuEntry, type MenuItem } from "./ContextMenu";
 import { FileGrid, FileList, type ViewProps } from "./FileViews";
+import { FilesSkeleton } from "./FilesSkeleton";
 import { ExplorerDialog } from "./ExplorerDialog";
 import { SearchField } from "./SearchField";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { Topbar } from "./Topbar";
-import { AlertIcon, ArrowLeftIcon, DesktopArtwork, DownloadIcon, FilePlusIcon, FolderArtwork, FolderIcon, GridViewIcon, ListViewIcon, MoreIcon, MoveIcon, OpenIcon, PencilIcon, PlusIcon, TrashIcon, UploadIcon } from "./icons";
-import { freshDesktop, freshHost, freshStore, placeLabelKey, ROOT, type Item } from "./types";
+import { AlertIcon, ArrowLeftIcon, DesktopArtwork, DownloadIcon, FilePlusIcon, FolderArtwork, FolderIcon, GridViewIcon, ListViewIcon, MoreIcon, MoveIcon, OpenIcon, PencilIcon, PlusIcon, ScissorsIcon, TrashIcon, UploadIcon } from "./icons";
+import { folderDisplayName } from "./folderNames";
+import { freshDesktop, freshHost, freshRoot, freshStore, freshUsers, placeLabelKey, ROOT, type Item } from "./types";
 import { fileOpenMessage, useFileOpener } from "./openFile";
-import { fetchHostList, parseRumahlPath, PathResolutionError, resolveRumahlPath, type PathResolutionReason } from "../fsClient";
+import { extensionOf, setFileAssociation, type FileHandler } from "./fileTypes";
+import { OpenWithDialog } from "./OpenWithDialog";
+import { DetailsDialog } from "./DetailsDialog";
+import { fetchHostList, parseRumahlPath, PathResolutionError, resolveRumahlPath, userDesktopPath, userHomePath, type PathResolutionReason } from "../fsClient";
 import { useExplorer } from "./useExplorer";
 import { useFileDrop } from "./useFileDrop";
 import { useMarquee } from "./useMarquee";
@@ -33,7 +39,7 @@ import "./files.css";
  * A real file explorer: locations on the left, the current folder on the right
  * with history, breadcrumb, search, grid/list views, selection, a context menu
  * (on items and on empty space), inline rename and new folders/files. Personal
- * files are fully editable; host roots (`/apps`, `/rumahl`) are read-only and
+ * files are fully editable; host roots (`/apps`, `/system`) are read-only and
  * appear from advanced mode upwards.
  */
 type Menu = { x: number; y: number; item: Item | null; anchor: HTMLElement | null };
@@ -50,18 +56,30 @@ const ADDRESS_ERROR_KEYS = {
 const PAGE_SIZE = 200;
 
 export function FilesApp() {
-  const { live, mode, open: openPath } = useShell();
+  const { live, mode, open: openPath, snapshot } = useShell();
   const { t } = useI18n();
+  const username = snapshot?.user?.username || snapshot?.user?.displayName?.toLowerCase() || "user";
   const mobile = mode === "mobile";
   const resolveFile = useFileOpener();
   const topbarHost = useAppTopbarHost();
   const { advancedSettings } = useOsModePolicy();
+  const [friendlyNames] = useFriendlyFolderNames();
   const apps = useShellApps();
+  const catalogApps = useShellApps({ includeDisabled: true, includeBackground: true, includeSystemComponents: true });
+  const services = useShellServices({ includeDisabled: true });
+  const installedApps = useMemo(() => [...catalogApps, ...services], [catalogApps, services]);
   const workspace = useWorkspace();
   // Profile discovery touches storage/cookies; do it once, not on every selection.
   const [device] = useState(() => browserProfile().id);
-  const desktopSources = useMemo(() => ({ apps, folders: workspace.effective.folders }), [apps, workspace.effective.folders]);
-  const desktopKey = useMemo(() => JSON.stringify({ a: apps.map((app) => app.id), f: workspace.effective.folders.map((folderItem) => [folderItem.id, folderItem.apps]) }), [apps, workspace.effective.folders]);
+  const desktopSources = useMemo(() => ({
+    apps, installedApps, folders: workspace.effective.folders, hidden: workspace.effective.desktop.hidden
+  }), [apps, installedApps, workspace.effective.folders, workspace.effective.desktop.hidden]);
+  const desktopKey = useMemo(() => [
+    apps.map((app) => [app.id, app.title, app.path, app.icon ?? "", app.launchable ? "1" : "0"].join("\u001f")).join("\u001e"),
+    installedApps.map((app) => [app.id, app.title, app.icon ?? ""].join("\u001f")).join("\u001e"),
+    workspace.effective.folders.map((folder) => [folder.id, folder.name, folder.apps.join(",")].join("\u001f")).join("\u001e"),
+    workspace.effective.desktop.hidden.join(",")
+  ].join("\u001d"), [apps, installedApps, workspace.effective.folders, workspace.effective.desktop.hidden]);
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -78,8 +96,8 @@ export function FilesApp() {
   };
   const explorer = useExplorer(live ? live.request : null, device, advancedSettings, {
     desktop: desktopSources,
-    openApp: openPath,
     desktopKey,
+    openApp: openPath,
     page,
     pageSize: PAGE_SIZE,
     search: query
@@ -119,9 +137,18 @@ export function FilesApp() {
   const [moving, setMoving] = useState<Item | null>(null);
   const [clipboard, setClipboard] = useState<{ id: string; name: string } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [openWith, setOpenWith] = useState<Item | null>(null);
+  const [details, setDetails] = useState<Item | null>(null);
   const [deleteKeys, setDeleteKeys] = useState<string[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const drop = useFileDrop(!!live && explorer.isWritable && !explorer.busy && !explorer.loading && !sidebarOpen, explorer.uploadMany);
+  const drop = useFileDrop(!!live && explorer.isWritable && !explorer.busy && !explorer.loading && !sidebarOpen, explorer.uploadMany, false, {
+    enabled: !!live && explorer.canMove && !explorer.busy && !explorer.loading && !sidebarOpen,
+    onDrop: (item) => {
+      if (!explorer.canMove || explorer.busy || explorer.nav.place.kind === "host") return;
+      if (explorer.entries.some((entry) => entry.key === item.id)) return;
+      void explorer.move(item.id, item.name);
+    }
+  });
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobilePathOpen, setMobilePathOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null);
@@ -139,7 +166,7 @@ export function FilesApp() {
   const sidebarClose = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const wasSidebarOpen = useRef(false);
-  const createdSearch = useRef(false);
+  const sidebarFolderGeneration = useRef(0);
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search), 180);
     return () => window.clearTimeout(timer);
@@ -159,7 +186,7 @@ export function FilesApp() {
     const measured = () => element.clientWidth > 0
       ? element.clientWidth - padding
       : element.getBoundingClientRect().width - padding - border;
-    const update = (width: number) => setCompact(width <= 980);
+    const update = (width: number) => setCompact(width <= 860);
     update(measured());
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
@@ -179,42 +206,95 @@ export function FilesApp() {
   // A refresh, delete or move can remove entries while they are still selected.
   useEffect(() => { prune(explorer.entries.map((entry) => entry.key)); }, [explorer.entries, prune]);
   useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSidebarOpen(false);
+      sidebarToggle.current?.focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
     if (sidebarOpen) sidebarClose.current?.focus();
     else if (wasSidebarOpen.current) sidebarToggle.current?.focus();
     wasSidebarOpen.current = sidebarOpen;
   }, [sidebarOpen]);
 
-  useEffect(() => { clear(); setSearch(""); setQuery(""); setRenameKey(null); setPendingRename(null); setMenu(null); setMobileMenu(null); setMobileSearchOpen(false); setSidebarOpen(false); createdSearch.current = false; }, [explorer.nav, clear]);
+  useEffect(() => { clear(); setSearch(""); setQuery(""); setRenameKey(null); setPendingRename(null); setMenu(null); setMobileMenu(null); setOpenWith(null); setDetails(null); setMobileSearchOpen(false); setSidebarOpen(false); }, [explorer.nav, clear]);
   useEffect(() => { if (explorer.error) clear(); }, [explorer.error, clear]);
 
   const addressPath = useMemo(() => {
     const place = explorer.nav.place;
-    if (place.kind === "desktop") return "rumahl://desktop";
+    if (place.kind === "root") return "/";
+    if (place.kind === "users") return "/user/";
+    if (place.kind === "desktop") return userDesktopPath(username);
     if (place.kind === "store") {
-      const names = explorer.nav.trail.slice(1).map((crumb) => crumb.name);
-      return names.length ? `rumahl://home/${names.join("/")}` : "rumahl://home";
+      return userHomePath(username, explorer.nav.trail.slice(1).map((crumb) => crumb.name).join("/"));
+    }
+    if (place.area === "home") return userHomePath(username, explorer.nav.segments.join("/"));
+    if (place.area === "shared") {
+      const segments = explorer.nav.segments;
+      return segments.length ? `/user/shared/${segments.join("/")}` : "/user/shared/";
     }
     const segments = explorer.nav.segments;
-    return segments.length ? `rumahl://${place.area}/${segments.join("/")}` : `rumahl://${place.area}`;
-  }, [explorer.nav]);
+    return segments.length ? `/${place.area}/${segments.join("/")}` : `/${place.area}`;
+  }, [explorer.nav, username]);
 
   /** Crumbs from the area root to the current folder, for the path bar. */
   const crumbs = useMemo<PathCrumb[]>(() => {
     const place = explorer.nav.place;
-    if (place.kind === "desktop") return [{ key: "desktop", label: t("files.desktop") }];
-    if (place.kind === "store") return [
-      { key: ROOT.id, label: t("files.root") },
-      ...explorer.nav.trail.slice(1).map((crumb) => ({ key: crumb.id, label: crumb.name }))
+    if (place.kind === "root") return [{ key: "root:/", label: "/" }];
+    if (place.kind === "users") return [
+      { key: "root:/", label: "/" },
+      { key: "users:/user/", label: "user" }
     ];
+    if (place.kind === "desktop") return [{ key: "desktop", label: folderDisplayName("desktop", t, friendlyNames) }];
+    if (place.kind === "store") {
+      const folders = explorer.nav.trail.slice(1);
+      return [
+        { key: ROOT.id, label: username, hidden: folders.length > 0 },
+        ...folders.map((crumb) => ({ key: crumb.id, label: folderDisplayName(crumb.name, t, friendlyNames) }))
+      ];
+    }
+    if (place.area === "home") {
+      return [
+        { key: "area:home", label: username, hidden: explorer.nav.segments.length > 0 },
+        ...explorer.nav.segments.map((name, index) => ({ key: `${index}:${name}`, label: folderDisplayName(name, t, friendlyNames) }))
+      ];
+    }
     return [
-      { key: `area:${place.area}`, label: t(placeLabelKey(place)) },
-      ...explorer.nav.segments.map((name, index) => ({ key: `${index}:${name}`, label: name }))
+      { key: `area:${place.area}`, label: folderDisplayName(placeLabelKey(place) === "files.system" ? "System" : placeLabelKey(place) === "files.applications" ? "Applications" : "shared", t, friendlyNames) },
+      ...explorer.nav.segments.map((name, index) => ({ key: `${index}:${name}`, label: folderDisplayName(name, t, friendlyNames) }))
     ];
-  }, [explorer.nav, t]);
+  }, [explorer.nav, t, friendlyNames, username]);
+
+  const displayPath = useMemo(() => {
+    if (!friendlyNames) return addressPath;
+    const place = explorer.nav.place;
+    if (place.kind === "root") return "/";
+    if (place.kind === "users") return "/user/";
+    const visible = crumbs.filter((crumb) => !crumb.hidden).map((crumb) => crumb.label);
+    if (visible.length) return visible.join(" / ");
+    if (place.kind === "store" || (place.kind === "host" && place.area === "home")) return username;
+    return addressPath;
+  }, [friendlyNames, addressPath, crumbs, explorer.nav.place, username]);
 
   /** Navigates to the crumb at `index`; the last crumb is where we already are. */
   const navigateCrumb = useCallback((index: number) => {
     const nav = explorer.nav;
+    if (nav.place.kind === "root") {
+      if (index === 0) explorer.navigate(freshRoot());
+      return;
+    }
+    if (nav.place.kind === "users") {
+      if (index === 0) explorer.navigate(freshRoot());
+      return;
+    }
     if (nav.place.kind === "desktop") {
       if (index === 0) explorer.navigate(freshDesktop());
       return;
@@ -230,7 +310,7 @@ export function FilesApp() {
   const crumbOptions = useCallback(async (index: number): Promise<readonly PathOption[]> => {
     const nav = explorer.nav;
     const request = live?.request;
-    if (!request || nav.place.kind === "desktop") return [];
+    if (!request || nav.place.kind === "desktop" || nav.place.kind === "root" || nav.place.kind === "users") return [];
     if (nav.place.kind === "store") {
       const parent = nav.trail[index]?.id ?? "root";
       const response = await request(`/api/v1/files?parent=${encodeURIComponent(parent)}&limit=200&offset=0`, { credentials: "same-origin", cache: "no-store" });
@@ -240,7 +320,7 @@ export function FilesApp() {
       return entries
         .filter((entry) => entry.directory)
         .map((entry) => ({
-          label: entry.name,
+          label: folderDisplayName(entry.name, t, friendlyNames),
           onSelect: () => explorer.navigate({
             place: { kind: "store" },
             trail: [...nav.trail.slice(0, index + 1), { id: entry.id, name: entry.name }],
@@ -253,16 +333,16 @@ export function FilesApp() {
     return entries
       .filter((entry) => entry.directory)
       .map((entry) => ({
-        label: entry.name,
+        label: folderDisplayName(entry.name, t, friendlyNames),
         onSelect: () => explorer.navigate({ ...nav, trail: [ROOT], segments: [...nav.segments.slice(0, index), entry.name] })
       }));
-  }, [explorer, live, device]);
+  }, [explorer, live, device, t, friendlyNames]);
 
   // The address line addresses a rumahl area, never a host path. The service
   // resolves it with the same gates as browsing and decides folder vs file.
   const submitAddress = useCallback(async (input: string) => {
     setAddressError(null);
-    const parsed = parseRumahlPath(input);
+    const parsed = parseRumahlPath(input, username);
     if (!parsed) {
       setAddressError("invalid");
       return;
@@ -276,8 +356,17 @@ export function FilesApp() {
       const target = await resolveRumahlPath(live.request, parsed, device, new AbortController().signal);
       if (generation !== addressGeneration.current) return;
       if (target.directory) {
-        if (target.area === "desktop") {
+        if (target.area === "root") {
+          explorer.navigate(freshRoot());
+        } else if (target.area === "users") {
+          explorer.navigate(freshUsers());
+        } else if (target.area === "desktop") {
           explorer.navigate(freshDesktop());
+        } else if (target.area === "shared") {
+          explorer.navigate({ place: { kind: "host", area: "shared" }, trail: [ROOT], segments: target.relative ? target.relative.split("/") : [] });
+        } else if (target.area === "home" && (target.relative === "Shared" || target.relative.startsWith("Shared/"))) {
+          const rest = target.relative === "Shared" ? "" : target.relative.slice("Shared/".length);
+          explorer.navigate({ place: { kind: "host", area: "shared" }, trail: [ROOT], segments: rest ? rest.split("/") : [] });
         } else if (target.area === "home" && target.trail) {
           // The home and the personal store are one tree: address the path,
           // land in the stable-id store view instead of a second home.
@@ -286,12 +375,16 @@ export function FilesApp() {
             trail: [{ id: ROOT.id, name: "" }, ...target.trail.map((entry) => ({ id: entry.id, name: entry.name }))],
             segments: []
           });
-        } else {
+        } else if (target.area === "home") {
+          explorer.navigate({ place: { kind: "host", area: "home" }, trail: [ROOT], segments: target.relative ? target.relative.split("/") : [] });
+        } else if (target.area === "apps" || target.area === "system") {
           explorer.navigate({ place: { kind: "host", area: target.area }, trail: [ROOT], segments: target.relative ? target.relative.split("/") : [] });
+        } else {
+          explorer.navigate(freshStore());
         }
         return;
       }
-      if (target.area === "desktop") { setAddressError("invalid"); return; }
+      if (target.area === "desktop" || target.area === "root" || target.area === "users") { setAddressError("invalid"); return; }
       const result = resolveFile(target.area === "home" && target.id
         ? { name: target.name, id: target.id }
         : { name: target.name, area: target.area, path: target.relative });
@@ -301,9 +394,9 @@ export function FilesApp() {
       if (generation !== addressGeneration.current) return;
       setAddressError(cause instanceof PathResolutionError ? cause.reason : "unavailable");
     }
-  }, [live, device, explorer, openPath, resolveFile]);
+  }, [live, device, explorer, openPath, resolveFile, username]);
 
-  // A deep link (`/app/files?path=rumahl://home/Documents`) opens once, after
+  // A deep link (`/app/files?path=/user/demo/Documents`) opens once, after
   // the live request exists, and never fights later navigation.
   const deepLink = useMemo(() => {
     const search = (windowLocation ?? "").split("?")[1] ?? "";
@@ -329,10 +422,6 @@ export function FilesApp() {
     setRenameKey(null);
     const trimmed = name.trim();
     if (trimmed && trimmed !== item.name) void explorer.rename(item.key, trimmed);
-    if (createdSearch.current) {
-      createdSearch.current = false;
-      setSearch("");
-    }
   }
   useEffect(() => {
     if (!pendingRename) return;
@@ -343,7 +432,7 @@ export function FilesApp() {
     setRenameKey(item.key);
     setPendingRename(null);
   }, [explorer.entries, pendingRename, select]);
-  useEffect(() => { if (explorer.error) { setPendingRename(null); createdSearch.current = false; } }, [explorer.error]);
+  useEffect(() => { if (explorer.error) setPendingRename(null); }, [explorer.error]);
   function uniqueName(base: string, extension: string) {
     const names = new Set(explorer.entries.map((entry) => entry.name.toLocaleLowerCase()));
     let candidate = `${base}${extension}`;
@@ -352,25 +441,55 @@ export function FilesApp() {
   }
   const newFolder = async () => {
     setSearch("");
+    setQuery("");
     const name = uniqueName(t("files.newFolder"), "");
-    if (await explorer.createFolder(name)) {
-      createdSearch.current = true;
-      setSearch(name);
-      setPendingRename(name);
-    }
+    if (await explorer.createFolder(name)) setPendingRename(name);
   };
   const newFile = async () => {
     setSearch("");
+    setQuery("");
     const name = uniqueName(t("files.newFile"), ".txt");
-    if (await explorer.createFile(name)) {
-      createdSearch.current = true;
-      setSearch(name);
-      setPendingRename(name);
-    }
+    if (await explorer.createFile(name)) setPendingRename(name);
   };
 
   function openDesktop() {
     explorer.navigate(freshDesktop());
+  }
+
+  /** Standard home folders open the stable personal-store view, which keeps
+   * drag-and-drop, stable ordering and file ids consistent with "My files". */
+  async function openHomeFolder(path: string) {
+    if (explorer.nav.place.kind === "store" && explorer.nav.trail.length === 1) {
+      const folder = explorer.entries.find((entry) => entry.directory && entry.name === path);
+      if (folder) {
+        explorer.navigate({ ...explorer.nav, trail: [ROOT, { id: folder.key, name: folder.name }], segments: [] });
+        return;
+      }
+    }
+    if (!live) {
+      explorer.navigate({ ...freshHost("home"), segments: [path] });
+      return;
+    }
+    const parsed = parseRumahlPath(userHomePath(username, path), username);
+    if (!parsed) return;
+    const generation = ++sidebarFolderGeneration.current;
+    try {
+      const target = await resolveRumahlPath(live.request, parsed, device, new AbortController().signal);
+      if (generation !== sidebarFolderGeneration.current) return;
+      if (target.directory && target.area === "home" && target.trail) {
+        explorer.navigate({
+          place: { kind: "store" },
+          trail: [{ id: ROOT.id, name: "" }, ...target.trail.map((entry) => ({ id: entry.id, name: entry.name }))],
+          segments: []
+        });
+      } else if (target.directory) {
+        explorer.navigate({ ...freshHost("home"), segments: [path] });
+      }
+    } catch {
+      if (generation === sidebarFolderGeneration.current) {
+        explorer.navigate({ ...freshHost("home"), segments: [path] });
+      }
+    }
   }
 
   async function paste() {
@@ -445,7 +564,6 @@ export function FilesApp() {
     onRenameCommit: commitRename,
     onRenameCancel: () => {
       setRenameKey(null);
-      if (createdSearch.current) { createdSearch.current = false; setSearch(""); }
     },
     onMenu: (item, x, y, anchor) => {
       if (!selected.has(item.key)) select(item, { ctrlKey: false, metaKey: false, shiftKey: false });
@@ -454,68 +572,100 @@ export function FilesApp() {
     onDragStart: (item) => setDraggingKey(item.appPath || item.appFolder ? null : item.key),
     onDragEnd: () => { setDraggingKey(null); setDragOverKey(null); },
     onDragOver: (key) => setDragOverKey(key),
-    onDropOn: (folder) => {
-      if (draggingKey && !folder.appFolder && !folder.appPath) {
-        const item = explorer.entries.find((entry) => entry.key === draggingKey);
-        if (item && explorer.canMove && !item.appPath && !item.appFolder && item.key !== folder.key) void explorer.relocate(item.key, item.name, folder.key);
+    onDropOn: (folder, dragged) => {
+      if (!folder.appFolder && !folder.appPath && explorer.canMove && !explorer.busy) {
+        const source = draggingKey ? explorer.entries.find((entry) => entry.key === draggingKey) : undefined;
+        if (source && !source.appPath && !source.appFolder && source.key !== folder.key) {
+          void explorer.relocate(source.key, source.name, folder.key);
+        } else if (!source && dragged && !folder.host && dragged.id !== folder.key) {
+          void explorer.relocate(dragged.id, dragged.name, folder.key);
+        }
       }
       setDraggingKey(null);
       setDragOverKey(null);
     },
   };
-  const menuItems = (item: Item | null): MenuItem[] => {
+  function openItemWith(item: Item, handler: FileHandler) {
+    const extension = extensionOf(item.name);
+    if (extension) setFileAssociation(extension, handler.id);
+    const target = item.host && explorer.nav.place.kind === "host"
+      ? { name: item.name, area: explorer.nav.place.area, path: item.key }
+      : { name: item.name, id: item.key };
+    // TypeScript keeps the host branch narrowed to the real host areas.
+    const result = resolveFile(target, handler);
+    explorer.reportOpenError("error" in result ? result.error : null);
+    if ("path" in result) openPath(result.path);
+    setOpenWith(null);
+  }
+
+  const menuItems = (item: Item | null): MenuEntry[] => {
     if (item) {
-      return [
-        { label: t("files.open"), icon: <OpenIcon />, onSelect: () => explorer.open(item) },
+      const items: MenuEntry[] = [
+        { label: t("files.open"), icon: <OpenIcon />, shortcut: t("files.shortcut.open"), onSelect: () => explorer.open(item) },
         ...(!item.directory && !item.appPath && !item.appFolder
-          ? [{ label: t("files.download"), icon: <DownloadIcon />, onSelect: () => explorer.download(item) }]
-          : []),
-        ...(explorer.isWritable && !item.appPath && !item.appFolder
           ? [
-              { label: t("files.rename"), icon: <PencilIcon />, disabled: explorer.busy, onSelect: () => setRenameKey(item.key) },
-              ...(explorer.canMove ? [
-                { label: t("files.move"), icon: <MoveIcon />, disabled: explorer.busy, onSelect: () => setMoving(item) },
-                { label: t("files.cut"), disabled: explorer.busy, onSelect: () => setClipboard({ id: item.key, name: item.name }) }
-              ] : []),
-              {
-                label: t("files.delete"),
-                icon: <TrashIcon />,
-                danger: true,
-                disabled: explorer.busy,
-                onSelect: () => requestDelete(selected.has(item.key) ? selected : [item.key])
-              },
+              { label: t("files.openWith"), icon: <OpenIcon />, onSelect: () => setOpenWith(item) },
+              { label: t("files.download"), icon: <DownloadIcon />, onSelect: () => explorer.download(item) },
             ]
           : []),
       ];
+      if (explorer.isWritable && !item.appPath && !item.appFolder) {
+        items.push(
+          "separator",
+          { label: t("files.rename"), icon: <PencilIcon />, shortcut: t("files.shortcut.rename"), disabled: explorer.busy, onSelect: () => setRenameKey(item.key) },
+          ...(explorer.canMove ? [
+            { label: t("files.move"), icon: <MoveIcon />, disabled: explorer.busy, onSelect: () => setMoving(item) },
+            { label: t("files.cut"), icon: <ScissorsIcon />, shortcut: t("files.shortcut.cut"), disabled: explorer.busy, onSelect: () => setClipboard({ id: item.key, name: item.name }) }
+          ] : []),
+          "separator",
+          {
+            label: t("files.delete"),
+            icon: <TrashIcon />,
+            shortcut: t("files.shortcut.delete"),
+            danger: true,
+            disabled: explorer.busy,
+            onSelect: () => requestDelete(selected.has(item.key) ? selected : [item.key])
+          },
+        );
+      }
+      items.push("separator", { label: t("files.details"), icon: <InfoIcon />, onSelect: () => setDetails(item) });
+      return items;
     }
     // Empty space: actions for the current folder.
-    const items: MenuItem[] = [];
+    const items: MenuEntry[] = [];
     if (explorer.isWritable) {
       items.push(
         { label: t("files.newFolder"), icon: <PlusIcon />, disabled: explorer.busy, onSelect: newFolder },
         { label: t("files.newFile"), icon: <FilePlusIcon />, disabled: explorer.busy, onSelect: newFile },
         { label: t("files.upload"), icon: <UploadIcon />, disabled: explorer.busy, onSelect: () => uploadInput.current?.click() },
       );
-      if (clipboard && explorer.canMove) items.push({ label: t("files.moveHere"), icon: <MoveIcon />, disabled: explorer.busy, onSelect: paste });
+      if (clipboard && explorer.canMove) items.push({ label: t("files.moveHere"), icon: <MoveIcon />, shortcut: t("files.shortcut.paste"), disabled: explorer.busy, onSelect: paste });
+      items.push("separator");
     }
     items.push(
-      { label: t("files.selectAll"), onSelect: selectAll },
-      { label: t("files.refresh"), onSelect: explorer.refresh },
+      { label: t("files.selectAll"), shortcut: t("files.shortcut.selectAll"), onSelect: selectAll },
+      { label: t("files.refresh"), shortcut: t("files.shortcut.refresh"), onSelect: explorer.refresh },
     );
     return items;
   };
 
-  const mobileAtRoot = explorer.nav.place.kind === "desktop"
-    ? explorer.nav.trail.length === 0
-    : explorer.nav.place.kind === "store"
-      ? explorer.nav.trail.length <= 1
-      : explorer.nav.segments.length === 0;
+  const mobileAtRoot = explorer.nav.place.kind === "root" || explorer.nav.place.kind === "users"
+    ? true
+    : explorer.nav.place.kind === "desktop"
+      ? explorer.nav.trail.length === 0
+      : explorer.nav.place.kind === "store"
+        ? explorer.nav.trail.length <= 1
+        : explorer.nav.segments.length === 0;
   const locationLabel = t(placeLabelKey(explorer.nav.place));
-  const mobileTitle = explorer.nav.place.kind === "desktop"
-    ? explorer.nav.trail.at(-1)?.name ?? t("files.desktop")
-    : explorer.nav.place.kind === "store"
-      ? explorer.nav.trail.length > 1 ? explorer.nav.trail.at(-1)!.name : t("files.root")
-      : explorer.nav.segments.at(-1) ?? locationLabel;
+  const mobileTitle = explorer.nav.place.kind === "root"
+    ? t("files.osRoot")
+    : explorer.nav.place.kind === "users"
+      ? t("files.userRoot")
+      : explorer.nav.place.kind === "desktop"
+      ? explorer.nav.trail.at(-1)?.name ?? t("files.desktop")
+      : explorer.nav.place.kind === "store"
+        ? explorer.nav.trail.length > 1 ? explorer.nav.trail.at(-1)!.name : t("files.root")
+        : explorer.nav.segments.at(-1) ?? locationLabel;
   const mobileActions: MenuItem[] = [
     { label: t("files.editPath"), icon: <FolderIcon />, onSelect: () => setMobilePathOpen(value => !value) },
     ...(explorer.isWritable ? [
@@ -546,7 +696,10 @@ export function FilesApp() {
     if (target.closest("[data-file-key]")) return;
     if (target.closest("button, a, label, [role='menuitem'], [role='button'], [role='option'], [role='row']")) return;
     const single = selected.size === 1 ? explorer.entries.find((item) => selected.has(item.key)) : undefined;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); selectAll(); return; }
+    const command = event.ctrlKey || event.metaKey;
+    if (command && event.key.toLowerCase() === "a") { event.preventDefault(); selectAll(); return; }
+    if (command && event.key.toLowerCase() === "v" && clipboard && explorer.canMove && !explorer.busy) { event.preventDefault(); void paste(); return; }
+    if (event.key === "F5") { event.preventDefault(); explorer.refresh(); return; }
     if (event.key === "Escape") { if (menu) setMenu(null); else clear(); return; }
     if ((event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") && explorer.entries.length) {
       event.preventDefault();
@@ -560,12 +713,18 @@ export function FilesApp() {
     }
     if ((event.key === "Enter" || event.key === " ") && single) { event.preventDefault(); explorer.open(single); return; }
     if (!explorer.isWritable || explorer.busy) return;
+    if (command && event.key.toLowerCase() === "x" && single && explorer.canMove && !single.appPath && !single.appFolder) {
+      event.preventDefault();
+      setClipboard({ id: single.key, name: single.name });
+      return;
+    }
     if (event.key === "F2" && single && !single.appPath && !single.appFolder) { event.preventDefault(); setRenameKey(single.key); return; }
     if (event.key === "Delete") { event.preventDefault(); requestDelete(selected); }
   }
 
+  const pathAdvanced = advancedSettings && friendlyNames && !mobile;
   const topbar = <Topbar
-    nav={explorer.nav} addressPath={addressPath} crumbs={crumbs} advanced={advancedSettings && !mobile} compact={compact} writable={explorer.isWritable} busy={explorer.busy}
+    nav={explorer.nav} addressPath={addressPath} displayPath={displayPath} crumbs={crumbs} advanced={pathAdvanced} compact={compact} writable={explorer.isWritable} busy={explorer.busy}
     canBack={explorer.canBack} canForward={explorer.canForward} canUp={explorer.canUp}
     canPaste={!!clipboard} view={view} search={search}
     onNavigate={explorer.navigate} onAddress={submitAddress} onNavigateCrumb={navigateCrumb} onCrumbOptions={crumbOptions}
@@ -574,13 +733,14 @@ export function FilesApp() {
     onNewFolder={newFolder} onNewFile={newFile} onUpload={() => uploadInput.current?.click()}
     onPaste={paste}
   />;
-  const fallbackChrome = compact || !topbarHost;
+  const fallbackChrome = !topbarHost;
 
   return <section ref={root} className="files-app" {...drop.handlers} data-view={view} data-mobile={mobile ? "true" : undefined} tabIndex={-1} onKeyDown={handleKeys}
     onPointerDown={(event) => { if (!(event.target as HTMLElement).closest("dialog, [data-file-key], input, textarea, button, label, .files-menu")) root.current?.focus(); }}>
     {drop.overlay}
     {mobile ? null : <h1 className="visually-hidden">{t(placeLabelKey(explorer.nav.place))}</h1>}
-    <Sidebar nav={explorer.nav} advanced={advancedSettings} onNavigate={explorer.navigate} onOpenDesktop={openDesktop} inert={sidebarOpen} />
+    <Sidebar nav={explorer.nav} advanced={advancedSettings} onNavigate={explorer.navigate} onOpenDesktop={openDesktop}
+      onOpenHomeFolder={(path) => { void openHomeFolder(path); }} inert={sidebarOpen} />
     <div className="files-app__main" inert={sidebarOpen}>
       {mobile ? <header className="files-mobile-head">
         <div className="files-mobile-head__row">
@@ -601,7 +761,7 @@ export function FilesApp() {
         {mobileSearchOpen || search.trim() ? <SearchField className="files-search files-mobile-search" value={search} onChange={setSearch} autoFocus={mobileSearchOpen} /> : null}
         {mobilePathOpen ? <div className="files-address files-address--mobile">
           <FolderIcon className="files-address__icon" />
-          <PathBar path={addressPath} crumbs={crumbs} advanced={false} busy={explorer.busy} onNavigate={navigateCrumb} onOptions={crumbOptions} onSubmit={submitAddress} />
+          <PathBar path={addressPath} displayPath={displayPath} crumbs={crumbs} advanced={false} busy={explorer.busy} onNavigate={navigateCrumb} onOptions={crumbOptions} onSubmit={submitAddress} />
           <button type="button" className="files-mobile-head__action" aria-label={t("emergency.close")} onClick={() => setMobilePathOpen(false)}>×</button>
         </div> : null}
       </header> : fallbackChrome ? <>
@@ -610,7 +770,7 @@ export function FilesApp() {
             <FolderIcon /> <span>{t("files.locations")}</span>
           </button>
           <FolderIcon className="files-address__icon" />
-          <PathBar path={addressPath} crumbs={crumbs} advanced={advancedSettings} busy={explorer.busy} onNavigate={navigateCrumb} onOptions={crumbOptions} onSubmit={submitAddress} />
+          <PathBar path={addressPath} displayPath={displayPath} crumbs={crumbs} advanced={pathAdvanced} busy={explorer.busy} onNavigate={navigateCrumb} onOptions={crumbOptions} onSubmit={submitAddress} />
         </div>
         <Toolbar
           writable={explorer.isWritable} busy={explorer.busy}
@@ -622,6 +782,16 @@ export function FilesApp() {
           onPaste={paste}
         />
       </> : null}
+      {!mobile && topbarHost && compact ? <Toolbar
+        showNav={false}
+        writable={explorer.isWritable} busy={explorer.busy}
+        canBack={explorer.canBack} canForward={explorer.canForward} canUp={explorer.canUp}
+        canPaste={!!clipboard} view={view} search={search}
+        onBack={explorer.back} onForward={explorer.forward} onUp={explorer.up}
+        onView={chooseView} onSearch={setSearch}
+        onNewFolder={newFolder} onNewFile={newFile} onUpload={() => uploadInput.current?.click()}
+        onPaste={paste}
+      /> : null}
       {addressError ? <div className="files-alert" role="alert">
         <AlertIcon className="files-alert__icon" />
         <span className="files-alert__text">{t(ADDRESS_ERROR_KEYS[addressError])}</span>
@@ -653,7 +823,7 @@ export function FilesApp() {
         {marquee.rect ? <span className="files-marquee" aria-hidden="true" style={{ left: marquee.rect.x, top: marquee.rect.y, width: marquee.rect.width, height: marquee.rect.height }} /> : null}
         {mounted && !live ? <p className="files-demo" role="status">{t("files.demo")}</p> : null}
         {explorer.loading
-          ? <div className="files-skeleton" aria-hidden="true">{Array.from({ length: 8 }).map((_, index) => <div key={index} className="files-skeleton__cell" />)}</div>
+          ? <FilesSkeleton view={view} hostView={explorer.nav.place.kind === "host"} />
           : explorer.entries.length === 0 ? <div className="files-empty" role="status" aria-live="polite">
               <span className="files-empty__art" aria-hidden="true"><FolderArtwork /></span>
               <p>{search.trim() ? t("files.noMatches") : t("files.empty")}</p>
@@ -687,11 +857,21 @@ export function FilesApp() {
           <h2 className="files-sidebar-drawer__title">{t("files.locations")}</h2>
           <button ref={sidebarClose} className="files-sidebar-close" type="button" aria-label={t("files.dismiss")} onClick={() => setSidebarOpen(false)}>×</button>
         </header>
-        <Sidebar nav={explorer.nav} advanced={advancedSettings} onNavigate={(next) => { explorer.navigate(next); setSidebarOpen(false); }} onOpenDesktop={() => { openDesktop(); setSidebarOpen(false); }} />
+        <Sidebar nav={explorer.nav} advanced={advancedSettings} onNavigate={(next) => { explorer.navigate(next); setSidebarOpen(false); }}
+          onOpenDesktop={() => { openDesktop(); setSidebarOpen(false); }}
+          onOpenHomeFolder={(path) => { setSidebarOpen(false); void openHomeFolder(path); }} />
       </div>
     </div> : null}
     {menu ? <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.item)} label={t("files.actions")} restoreFocus={menu.anchor} onClose={() => setMenu(null)} /> : null}
     {mobileMenu ? <ContextMenu x={mobileMenu.x} y={mobileMenu.y} items={mobileActions} label={t("files.actions")} restoreFocus={mobileMenu.anchor} onClose={() => setMobileMenu(null)} /> : null}
+    {openWith ? <OpenWithDialog fileName={openWith.name} onClose={() => setOpenWith(null)} onChoose={(handler) => openItemWith(openWith, handler)} /> : null}
+    {details ? <DetailsDialog item={details} location={addressPath} writable={explorer.isWritable}
+      onClose={() => setDetails(null)}
+      onSavePermissions={async (mode) => {
+        const saved = await explorer.setPermissions(details, mode);
+        if (saved) setDetails(current => current && current.key === details.key ? { ...current, mode } : current);
+        return saved;
+      }} /> : null}
     {moving ? <ExplorerDialog mode="folder" title={t("files.moveTo", { name: moving.name })} application={t("files.title")}
       exclude={moving.key} onClose={() => setMoving(null)} onChoose={folder => {
         setMoving(null);

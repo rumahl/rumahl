@@ -122,16 +122,23 @@ export interface InlineStyles {
   font?: MarkdownFont;
 }
 
+interface MarkdownList {
+  type: "list";
+  ordered: boolean;
+  start: number;
+  items: { children: Inline[]; checked: boolean | null; lists: MarkdownList[] }[];
+}
+
 type Block =
   | { type: "heading"; level: number; children: Inline[] }
   | { type: "paragraph"; lines: Inline[][] }
   | { type: "code"; language: string; value: string }
-  | { type: "list"; ordered: boolean; items: { children: Inline[]; checked: boolean | null }[] }
+  | MarkdownList
   | { type: "quote"; children: Block[] }
   | { type: "hr" }
   | { type: "table"; header: Inline[][]; rows: Inline[][][] };
 
-const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9|:([a-z0-9_+-]+):/g;
+const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9|:([a-z0-9_+-]+):|\\([\\`*_~[\]<>#!.+:|()-])/g;
 const EMOJI = /:([a-z0-9_+-]+):/gi;
 
 /** GitHub release notes use :shortcode: aliases; render the Unicode emoji. */
@@ -216,6 +223,8 @@ function parseInline(source: string): Inline[] {
       nodes.push({ type: "em", children: parseInline(match[10] ?? "") });
     } else if (match[11] !== undefined) {
       nodes.push({ type: "text", value: nameToEmoji[match[11].toLowerCase()] ?? match[0] });
+    } else if (match[12] !== undefined) {
+      nodes.push({ type: "text", value: match[12] });
     }
     cursor = match.index + match[0].length;
   }
@@ -224,6 +233,44 @@ function parseInline(source: string): Inline[] {
 
 const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TASK_ITEM = /^\[([ xX])\]\s+(.*)$/;
+
+function listMarker(line: string) {
+  const match = LIST_ITEM.exec(line);
+  if (!match) return null;
+  const marker = match[2]!;
+  return {
+    indent: match[1]!.replace(/\t/g, "    ").length,
+    ordered: /^\d/.test(marker),
+    start: Number.parseInt(marker, 10) || 1,
+    content: match[3]!,
+  };
+}
+
+function readMarkdownList(lines: string[], start: number, depth = 0): { block: MarkdownList; end: number } {
+  const first = listMarker(lines[start]!)!;
+  const block: MarkdownList = { type: "list", ordered: first.ordered, start: first.start, items: [] };
+  let end = start;
+  while (end < lines.length) {
+    const marker = listMarker(lines[end]!);
+    if (!marker || marker.ordered !== block.ordered || marker.indent !== first.indent) break;
+    const task = TASK_ITEM.exec(marker.content);
+    const item: MarkdownList["items"][number] = {
+      children: parseInline(task ? task[2]! : marker.content),
+      checked: task ? task[1]!.toLowerCase() === "x" : null,
+      lists: [],
+    };
+    block.items.push(item);
+    end += 1;
+    while (depth < 24 && end < lines.length) {
+      const nested = listMarker(lines[end]!);
+      if (!nested || nested.indent <= first.indent) break;
+      const result = readMarkdownList(lines, end, depth + 1);
+      item.lists.push(result.block);
+      end = result.end;
+    }
+  }
+  return { block, end };
+}
 
 function splitRow(line: string): string[] {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
@@ -247,12 +294,17 @@ export function parseMarkdown(source: string): Block[] {
     const line = lines[index]!;
     if (!line.trim()) { index += 1; continue; }
 
-    const fence = /^\s{0,3}(```|~~~)\s*([\w-]*)\s*$/.exec(line);
+    const fence = /^\s{0,3}(`{3,}|~{3,})\s*([\w-]*)\s*$/.exec(line);
     if (fence) {
       const marker = fence[1]!;
       const body: string[] = [];
       index += 1;
-      while (index < lines.length && !lines[index]!.trimStart().startsWith(marker)) { body.push(lines[index]!); index += 1; }
+      while (index < lines.length) {
+        const closing = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(lines[index]!);
+        if (closing?.[1]?.startsWith(marker)) break;
+        body.push(lines[index]!);
+        index += 1;
+      }
       index += 1;
       blocks.push({ type: "code", language: fence[2] ?? "", value: body.join("\n") });
       continue;
@@ -294,17 +346,9 @@ export function parseMarkdown(source: string): Block[] {
     }
 
     if (LIST_ITEM.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const items: { children: Inline[]; checked: boolean | null }[] = [];
-      while (index < lines.length && LIST_ITEM.test(lines[index]!)) {
-        const raw = LIST_ITEM.exec(lines[index]!)![3] ?? "";
-        const task = TASK_ITEM.exec(raw);
-        items.push(task
-          ? { children: parseInline(task[2] ?? ""), checked: task[1]!.toLowerCase() === "x" }
-          : { children: parseInline(raw), checked: null });
-        index += 1;
-      }
-      blocks.push({ type: "list", ordered, items });
+      const list = readMarkdownList(lines, index);
+      blocks.push(list.block);
+      index = list.end;
       continue;
     }
 
@@ -346,9 +390,9 @@ function blocksToHtml(blocks: Block[]): string {
       case "code": return `<pre><code${block.language ? ` class="language-${escapeHtml(block.language)}"` : ""}>${escapeHtml(block.value)}</code></pre>`;
       case "list": {
         const items = block.items.map((item) => item.checked === null
-          ? `<li>${inlineToHtml(item.children)}</li>`
-          : `<li data-task="true"><input type="checkbox"${item.checked ? " checked" : ""}> ${inlineToHtml(item.children)}</li>`).join("");
-        return block.ordered ? `<ol>${items}</ol>` : `<ul${block.items.some((item) => item.checked !== null) ? ' class="md-tasks"' : ""}>${items}</ul>`;
+          ? `<li>${inlineToHtml(item.children)}${blocksToHtml(item.lists)}</li>`
+          : `<li data-task="true"><input type="checkbox"${item.checked ? " checked" : ""}> ${inlineToHtml(item.children)}${blocksToHtml(item.lists)}</li>`).join("");
+        return block.ordered ? `<ol${block.start !== 1 ? ` start="${block.start}"` : ""}>${items}</ol>` : `<ul${block.items.some((item) => item.checked !== null) ? ' class="md-tasks"' : ""}>${items}</ul>`;
       }
       case "quote": return `<blockquote>${blocksToHtml(block.children)}</blockquote>`;
       case "hr": return "<hr>";
@@ -398,10 +442,11 @@ function blocksToReact(blocks: Block[], key = "md"): ReactNode[] {
       case "code": return <pre key={keyFor}><code className={block.language ? `language-${block.language}` : undefined}>{block.value}</code></pre>;
       case "list": {
         const ListTag = block.ordered ? "ol" : "ul";
-        return <ListTag key={keyFor} className={block.items.some((item) => item.checked !== null) ? "md-tasks" : undefined}>
+        return <ListTag key={keyFor} start={block.ordered ? block.start : undefined} className={block.items.some((item) => item.checked !== null) ? "md-tasks" : undefined}>
           {block.items.map((item, itemIndex) => <li key={itemIndex} className={item.checked !== null ? "md-task" : undefined}>
             {item.checked !== null ? <input type="checkbox" checked={item.checked} readOnly tabIndex={-1} aria-label={item.checked ? "Done" : "Open"} /> : null}
             {inlineToReact(item.children, `${keyFor}.${itemIndex}`)}
+            {blocksToReact(item.lists, `${keyFor}.${itemIndex}.nested`)}
           </li>)}
         </ListTag>;
       }
@@ -425,7 +470,11 @@ export function MarkdownDocument({ source, className }: { source: string; classN
 /* ------------------------------------------------------------------------- */
 
 function inlineFromDom(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(/\u00a0/g, " ");
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.textContent ?? "").replace(/\u00a0/g, " ")
+      .replace(/[\\`*_~[\]<>]/g, "\\$&")
+      .replace(/:([a-z0-9_+-]+):/gi, "\\:$1:");
+  }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as HTMLElement;
   const tag = element.tagName.toLowerCase();
@@ -438,7 +487,7 @@ function inlineFromDom(node: Node): string {
     case "del":
     case "s":
     case "strike": return `~~${inner()}~~`;
-    case "code": return `\`${inner()}\``;
+    case "code": return `\`${element.textContent ?? ""}\``;
     case "a": {
       const href = safeUrl(element.getAttribute("href") ?? "");
       const text = inner();
@@ -494,11 +543,11 @@ function inlineFromDom(node: Node): string {
 function listFromDom(element: HTMLElement, depth: number): string {
   const ordered = element.tagName.toLowerCase() === "ol";
   const lines: string[] = [];
-  let index = 1;
+  let index = ordered ? (element as HTMLOListElement).start : 1;
   for (const child of Array.from(element.children)) {
     if (child.tagName.toLowerCase() !== "li") continue;
     const item = child as HTMLElement;
-    const checkbox = item.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const checkbox = item.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
     const nested = Array.from(item.children).filter((entry) => ["ul", "ol"].includes(entry.tagName.toLowerCase())) as HTMLElement[];
     const content = Array.from(item.childNodes)
       .filter((entry) => !(entry.nodeType === Node.ELEMENT_NODE && ["ul", "ol"].includes((entry as Element).tagName.toLowerCase())))
@@ -516,7 +565,7 @@ function listFromDom(element: HTMLElement, depth: number): string {
 function tableFromDom(element: HTMLElement): string {
   const rows = Array.from(element.querySelectorAll("tr"));
   if (!rows.length) return "";
-  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").trim());
+  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).replace(/\|/g, "\\|").trim());
   const header = cells(rows[0]!);
   const lines = [
     `| ${header.join(" | ")} |`,
@@ -524,6 +573,13 @@ function tableFromDom(element: HTMLElement): string {
     ...rows.slice(1).map((row) => `| ${cells(row).join(" | ")} |`)
   ];
   return lines.join("\n");
+}
+
+function literalParagraph(value: string) {
+  return value.trim()
+    .replace(/^(#{1,6}|[-+])(?=\s)/gm, "\\$1")
+    .replace(/^(\d+)([.)])(?=\s)/gm, "$1\\$2")
+    .replace(/^(?=[-|])(?:(?:-\s*){3,}|\|.*\|)$/gm, "\\$&");
 }
 
 function blockFromDom(node: Node): string | null {
@@ -538,12 +594,12 @@ function blockFromDom(node: Node): string | null {
   switch (tag) {
     case "h1": case "h2": case "h3": case "h4": case "h5": case "h6":
       return `${"#".repeat(Number(tag.slice(1)))} ${inlineFromDom(element).trim()}`;
-    case "p": return inlineFromDom(element).trim();
+    case "p": return literalParagraph(inlineFromDom(element));
     case "div": {
       if (element.querySelector("ul,ol,table,blockquote,pre,h1,h2,h3,h4,h5,h6")) {
         return Array.from(element.childNodes).map(blockFromDom).filter((value): value is string => value !== null).join("\n\n");
       }
-      return inlineFromDom(element).trim();
+      return literalParagraph(inlineFromDom(element));
     }
     case "ul": case "ol": return listFromDom(element, 0);
     case "blockquote": {
@@ -553,7 +609,10 @@ function blockFromDom(node: Node): string | null {
     case "pre": {
       const code = element.querySelector("code");
       const language = /language-([\w-]+)/.exec(code?.className ?? "")?.[1] ?? "";
-      return `\`\`\`${language}\n${code?.textContent ?? element.textContent ?? ""}\n\`\`\``;
+      const value = (code ?? element).innerText ?? element.textContent ?? "";
+      const longest = (value.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 2);
+      const fence = "`".repeat(longest + 1);
+      return `${fence}${language}\n${value}\n${fence}`;
     }
     case "hr": return "---";
     case "table": return tableFromDom(element);
@@ -564,8 +623,24 @@ function blockFromDom(node: Node): string | null {
 
 /** Serializes the rich editor DOM back to Markdown. */
 export function htmlToMarkdown(root: HTMLElement): string {
-  const blocks = Array.from(root.childNodes)
-    .map(blockFromDom)
-    .filter((value): value is string => value !== null && value.trim().length > 0);
-  return blocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  const blockTags = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE", "PRE", "HR", "TABLE"]);
+  const blocks: string[] = [];
+  let inlineRun = "";
+  function flushInline() {
+    if (inlineRun.trim()) blocks.push(literalParagraph(inlineRun));
+    inlineRun = "";
+  }
+
+  for (const node of root.childNodes) {
+    // Browsers can create bare text and inline siblings before the first Enter.
+    if (node instanceof HTMLElement && blockTags.has(node.tagName)) {
+      flushInline();
+      const block = blockFromDom(node);
+      if (block?.trim()) blocks.push(block);
+    } else {
+      inlineRun += inlineFromDom(node);
+    }
+  }
+  flushInline();
+  return blocks.join("\n\n");
 }

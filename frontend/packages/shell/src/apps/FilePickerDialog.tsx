@@ -69,6 +69,7 @@ export function AppFilePickerDialog({ app, request, onDone }: {
       </label>
       {needsPassword
         ? <input
+            className="rumahl-input"
             type="password"
             value={password}
             maxLength={128}

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { useI18n } from "../../i18n";
 import { useDisabledApps } from "../../preferences/disabled-apps";
-import { extensionOf, fileAssociation } from "./fileTypes";
+import { extensionOf, fileAssociation, type FileHandler } from "./fileTypes";
 import type { HostArea } from "./types";
 
 type FileTarget = { name: string } & ({ id: string } | { area: HostArea; path: string });
@@ -10,9 +10,9 @@ type Resolution = { path: string; program: string } | { error: OpenError };
 
 /** Only the shell's registered handlers supply routes. File names and IDs are
  * data and never become a URL, a download, or a grant to an installed app. */
-export function resolveFileOpen(file: FileTarget, disabled: readonly string[] = []): Resolution {
+export function resolveFileOpen(file: FileTarget, disabled: readonly string[] = [], selected?: FileHandler): Resolution {
   const { name } = file;
-  const handler = fileAssociation(name);
+  const handler = selected ?? fileAssociation(name);
   if (!handler) return { error: { name, extension: extensionOf(name) } };
   if (!handler.installed || !handler.appPath || disabled.some(id => handler.appPath === "/app/" + id)) {
     return { error: { name, extension: extensionOf(name), program: handler.label } };
@@ -25,7 +25,7 @@ export function resolveFileOpen(file: FileTarget, disabled: readonly string[] = 
 
 export function useFileOpener() {
   const disabled = useDisabledApps();
-  return useCallback((file: FileTarget) => resolveFileOpen(file, disabled), [disabled]);
+  return useCallback((file: FileTarget, selected?: FileHandler) => resolveFileOpen(file, disabled, selected), [disabled]);
 }
 
 export function fileOpenMessage(error: OpenError, t: ReturnType<typeof useI18n>["t"]) {

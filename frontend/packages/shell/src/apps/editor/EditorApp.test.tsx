@@ -18,6 +18,7 @@ beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
 });
 beforeEach(() => {
+  localStorage.removeItem("rumahl.editor.options");
   state.open.mockClear();
   state.host?.remove(); state.host = null;
   state.location = "/app/editor?id=notes&name=notes.txt";
@@ -59,7 +60,8 @@ test("Markdown uses shared format groups and a native hosted header", async () =
   expect(state.host.querySelector(".editor__bar--hosted")).not.toBeNull();
   expect(view.container.querySelector(".editor__bar")).toBeNull();
   expect(screen.getByRole("group", { name: "editor.format.textGroup" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "editor.mode.preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "editor.modeLabel" }));
+  fireEvent.click(await screen.findByRole("option", { name: "editor.mode.preview" }));
   await waitFor(() => expect(view.container.querySelector(".editor__sheet")).not.toBeNull());
 });
 
@@ -69,7 +71,6 @@ test("host Markdown remains read-only, including every formatting action", async
   const area = await screen.findByRole("textbox", { name: "editor.textArea" });
   expect(area).toHaveAttribute("aria-readonly", "true");
   for (const button of within(screen.getByRole("toolbar")).getAllByRole("button")) expect(button).toBeDisabled();
-  for (const combo of screen.getAllByRole("combobox")) expect(combo).toBeDisabled();
   expect(screen.getByRole("button", { name: "editor.save" })).toBeDisabled();
 });
 
@@ -131,8 +132,7 @@ test("Markdown links and inline code are inserted as nodes with the editor comma
     selection.addRange(range);
   };
   selectAll();
-  fireEvent.click(screen.getByRole("button", { name: "editor.format.more" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "editor.format.code" }));
+  fireEvent.click(screen.getByRole("button", { name: "editor.format.code" }));
   expect(rich.querySelector("code")?.textContent).toBe("Notes");
   expect(rich.innerHTML).not.toContain("insertHTML");
   // Link without a selection: the address is inserted as text and linked by the
@@ -213,7 +213,7 @@ test("canceling a name conflict leaves the untitled draft intact", async () => {
   expect(state.live.request).toHaveBeenCalledTimes(2);
 });
 
-test("opening from the picker asks before replacing an unsaved draft", async () => {
+test("opening from the picker keeps an unsaved draft in its tab", async () => {
   state.location = "/app/editor";
   state.live.request.mockResolvedValueOnce(Response.json([{ id: "one", name: "notes.txt", directory: false, size: 9 }]));
   render(<EditorApp />);
@@ -222,11 +222,10 @@ test("opening from the picker asks before replacing an unsaved draft", async () 
   fireEvent.keyDown(area, { ctrlKey: true, key: "o" });
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("button", { name: "files.open" })).toBeDisabled();
-  fireEvent.click(await within(dialog).findByRole("row", { name: /notes.txt/ }));
-  fireEvent.click(within(dialog).getByRole("button", { name: "files.open" }));
-  fireEvent.click(await screen.findByRole("button", { name: "editor.keepEditing" }));
-  expect(area).toHaveValue("Work in progress");
-  expect(state.live.request).toHaveBeenCalledTimes(1);
+  fireEvent.doubleClick(await within(dialog).findByRole("row", { name: /notes.txt/ }));
+  await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Original text"));
+  fireEvent.click(screen.getByRole("tab", { name: /editor.untitled/ }));
+  expect(screen.getByRole("textbox")).toHaveValue("Work in progress");
 });
 
 test("opening an existing file in the blank editor loads that document and keeps save bound to its id", async () => {
@@ -237,7 +236,7 @@ test("opening an existing file in the blank editor loads that document and keeps
   fireEvent.doubleClick(await screen.findByRole("row", { name: /notes.txt/ }));
   const area = await screen.findByDisplayValue("Original text");
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(state.open).toHaveBeenCalledWith("/app/editor?name=notes.txt&id=two");
+  expect(screen.getByRole("tab", { name: "notes.txt" })).toHaveAttribute("aria-selected", "true");
   expect(state.live.request).toHaveBeenLastCalledWith("/api/v1/files/content?id=two", expect.any(Object));
   fireEvent.change(area, { target: { value: "Hello" } });
   fireEvent.click(screen.getByRole("button", { name: "editor.save" }));
@@ -245,24 +244,21 @@ test("opening an existing file in the blank editor loads that document and keeps
   expect(state.live.request).toHaveBeenLastCalledWith("/api/v1/files/content?id=two", expect.objectContaining({ method: "PUT", body: "Hello" }));
 });
 
-test("opening another file from the shell preserves a draft until confirmed", async () => {
+test("opening another file from the shell adds a tab and reuses it on repeat opens", async () => {
   state.location = "/app/editor";
   const view = render(<EditorApp />);
-  const area = screen.getByRole("textbox", { name: "editor.textArea" });
-  fireEvent.change(area, { target: { value: "Keep me" } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep me" } });
   state.location = "/app/editor?name=main.ts&id=main";
   view.rerender(<EditorApp />);
-  fireEvent.click(await screen.findByRole("button", { name: "editor.keepEditing" }));
-  expect(area).toHaveValue("Keep me");
-  expect(state.live.request).not.toHaveBeenCalled();
-  expect(state.open).toHaveBeenCalledWith("/app/editor");
+  await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Original text"));
+  fireEvent.click(screen.getByRole("tab", { name: /editor.untitled/ }));
+  expect(screen.getByRole("textbox")).toHaveValue("Keep me");
   state.location = "/app/editor";
   view.rerender(<EditorApp />);
   state.location = "/app/editor?name=main.ts&id=main";
   view.rerender(<EditorApp />);
-  fireEvent.click(await screen.findByRole("button", { name: "files.open" }));
-  await waitFor(() => expect(screen.getByRole("textbox", { name: "editor.textArea" })).toHaveValue("Original text"));
-  expect(screen.getByRole("textbox", { name: "editor.textArea" })).toHaveAttribute("data-code", "true");
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  expect(screen.getByRole("tab", { name: "main.ts" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("the open dialog keeps unsupported files in the explorer and explains why", async () => {

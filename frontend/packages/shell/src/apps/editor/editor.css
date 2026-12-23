@@ -1,7 +1,104 @@
 /* Native text editor with a document view for Markdown. Theme-token driven. */
-.shell-window__content:has(> .editor) {
+.shell-window__content:has(> .editor-workspace) {
   padding: 0;
   overflow: hidden;
+}
+
+.editor-workspace {
+  container: editor-workspace / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-block-size: 0;
+  --editor-page: var(--rumahl-ui-color-surface-strong);
+  --editor-chrome: var(--rumahl-ui-color-panel-background);
+  --editor-line: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 13%, transparent);
+  --editor-accent: var(--rumahl-ui-color-accent);
+  --editor-tint: color-mix(in srgb, var(--editor-accent) 13%, transparent);
+  --editor-inset: clamp(12px, 2.6cqi, 24px);
+  color: var(--rumahl-ui-color-text-primary);
+  background: var(--editor-chrome);
+}
+
+.editor-workspace__panel { flex: 1; min-block-size: 0; }
+
+.editor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px var(--editor-inset);
+  background: var(--material-sidebar, var(--editor-chrome));
+  border-block-end: 1px solid var(--editor-line);
+}
+
+.editor-tabs__list {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.editor-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-inline-size: min(112px, 31cqi);
+  max-inline-size: min(230px, 56cqi);
+  padding-inline-end: 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--rumahl-ui-color-text-muted);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.editor-tab:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+.editor-tab[data-active="true"] {
+  border-color: var(--editor-line);
+  background: var(--editor-page);
+  color: var(--rumahl-ui-color-text-primary);
+}
+
+.editor-tab > button, .editor-tabs__add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-block-size: 30px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.editor-tab > [role="tab"] { justify-content: start; flex: 1; min-inline-size: 0; font-size: 12px; }
+.editor-tab[data-active="true"] > [role="tab"] { font-weight: 650; }
+.editor-tab__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.editor-tab__icon { inline-size: 15px; block-size: 15px; flex: none; }
+.editor-tab[data-active="true"] .editor-tab__icon { color: var(--editor-accent); }
+.editor-tab > .editor-tab__close { flex: none; min-block-size: 24px; inline-size: 24px; padding: 0; }
+.editor-tab__close svg { inline-size: 12px; block-size: 12px; }
+.editor-tabs__add { flex: none; min-inline-size: 30px; font-size: 19px; }
+.editor-tab__close:disabled { opacity: 0.4; cursor: default; }
+.editor-tab > .editor-tab__close:hover:not(:disabled), .editor-tabs__add:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.editor-tab > button:focus-visible, .editor-tabs__add:focus-visible {
+  outline: 2px solid var(--editor-accent);
+  outline-offset: -2px;
+}
+
+.editor-tab__dirty {
+  inline-size: 6px;
+  block-size: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--editor-accent);
 }
 
 .editor {
@@ -11,9 +108,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  --editor-writing-font: "Charter", "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
-  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f5f5f7) 72%, var(--rumahl-ui-color-surface-strong, #ffffff));
-  color: var(--rumahl-ui-color-text-primary, #111111);
+  --editor-writing-font: var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  background: var(--editor-chrome);
 }
 
 /* Toolbar ------------------------------------------------------------------ */
@@ -68,59 +164,56 @@
   font-size: 12px;
 }
 
-.editor__actions {
+.editor__view,
+.editor__view-modes,
+.editor__actions,
+.editor__options {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-left: auto;
-}
-
-.editor__modes { flex: none; }
-
-.editor__toggle {
-  display: inline-flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  color: var(--rumahl-ui-color-text-muted, #6b6b70);
-  font-size: 12px;
-  white-space: nowrap;
 }
 
-.editor__toggle input {
-  accent-color: var(--rumahl-ui-color-accent, #28694c);
+.editor__view {
+  justify-content: space-between;
+  flex: none;
+  min-block-size: 46px;
+  padding: 6px var(--editor-inset);
+  background: var(--editor-chrome);
+  border-block-end: 1px solid var(--editor-line);
 }
+
+.editor__view-modes { gap: 8px; }
+.editor__actions { margin-inline-start: auto; }
+
+.editor__options {
+  gap: 8px 18px;
+  padding: 10px var(--editor-inset);
+  background: var(--editor-page);
+  border-block-end: 1px solid var(--editor-line);
+}
+
+.editor__option-note { color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
 
 /* Markdown ribbon ---------------------------------------------------------- */
-/* A Notion-style floating ribbon: stays over the page while the document scrolls. */
 .editor__format {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  z-index: 8;
+  position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  margin: 0;
-  padding: 6px 8px;
-  overflow: visible;
-  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary, #111111) 12%, transparent);
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #ffffff) 86%, transparent);
-  box-shadow: 0 1px 2px #0002, 0 14px 34px #0005;
-  backdrop-filter: blur(20px) saturate(1.1);
-  -webkit-backdrop-filter: blur(20px) saturate(1.1);
-  scrollbar-width: none;
-  transform: translateX(-50%);
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px var(--editor-inset);
+  border-block-end: 1px solid var(--editor-line);
+  background: var(--editor-chrome);
 }
-.editor__more { position: relative; flex: none; }
+.editor__more { position: relative; flex: none; margin-inline-start: auto; }
 .editor__more-button { width: 30px; min-width: 30px; font-size: 17px; line-height: 1; }
 .editor__more-menu {
   position: absolute;
   top: calc(100% + 8px);
-  right: 0;
+  inset-inline-end: 0;
   z-index: 12;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -130,7 +223,7 @@
   border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary, #111111) 12%, transparent);
   border-radius: 12px;
   background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #ffffff) 92%, transparent);
-  box-shadow: 0 16px 34px #0006;
+  box-shadow: 0 10px 24px #0003;
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
 }
@@ -154,69 +247,12 @@
 .editor__more-item svg { width: 15px; height: 15px; flex: none; }
 
 .editor__format-group { display: flex; align-items: center; gap: 2px; flex: none; }
-.editor__format-group--type { gap: 3px; }
 .editor__format-group:last-child { margin-left: 4px; }
 .shell .editor__tool { width: 32px; min-width: 32px; height: 32px; padding: 0; }
 .shell .editor__tool svg { width: 18px; height: 18px; }
 .shell .editor__tool[aria-pressed="true"] {
   background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 20%, transparent);
   color: var(--rumahl-ui-color-text-primary, #111111);
-}
-
-.editor__select {
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.editor__select:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-.editor__select:focus-visible { outline: 2px solid color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 55%, transparent); outline-offset: -1px; }
-.editor__font { min-width: 78px; }
-.editor__size { min-width: 68px; }
-
-.editor__color {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.editor__color:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-.editor__color-swatch {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  box-shadow: 0 0 0 2px var(--rumahl-ui-color-surface-strong, #ffffff);
-}
-.editor__color-swatch--highlight { border-radius: 4px; }
-.editor__color input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.editor__block {
-  height: 32px;
-  padding: 0 6px;
-  border: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.16));
-  border-radius: 5px;
-  background: var(--rumahl-ui-color-surface-strong, #ffffff);
-  color: var(--rumahl-ui-color-text-primary, #111111);
-  font: inherit;
-  font-size: 12px;
 }
 
 .editor__link {
@@ -238,6 +274,16 @@
   color: var(--rumahl-ui-color-text-primary, #111111);
   font: inherit;
   font-size: 12px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.editor__link input:hover {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 55%, var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.18)));
+  background: var(--rumahl-ui-color-panel-background, #ffffff);
+}
+.editor__link input:focus-visible {
+  border-color: var(--rumahl-ui-color-accent, #28694c);
+  outline: 2px solid var(--rumahl-ui-color-accent, #28694c);
+  outline-offset: -2px;
 }
 
 .editor__tool-sep {
@@ -248,60 +294,59 @@
   background: var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
 }
 
-/* Panes -------------------------------------------------------------------- */
+/* Writing and preview */
 .editor__panes {
   display: flex;
   flex: 1;
-  min-height: 0;
-  padding-top: 62px;
+  min-block-size: 0;
 }
 
 .editor__pane {
   display: flex;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-.editor__panes.is-split .editor__pane--write {
-  flex: 1 1 50%;
-  border-right: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
-}
-
-.editor__panes.is-split .editor__pane--preview {
-  flex: 1 1 50%;
-}
-
-.editor__pane--write {
-  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f5f5f7) 72%, var(--rumahl-ui-color-surface-strong, #ffffff));
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--editor-page);
   overflow: auto;
 }
 
-/* A Word-like page: the rich surface is a fixed sheet on the pane, not a
-   full-bleed textarea. Long documents scroll the pane, the sheet stays readable. */
-.editor__rich {
+.editor__panes.is-split .editor__pane { flex: 1 1 50%; overflow: hidden; }
+.editor__panes.is-split .editor__pane--write { border-inline-end: 1px solid var(--editor-line); }
+
+.editor__pane-label {
+  display: flex;
+  align-items: center;
+  min-block-size: 30px;
+  flex: none;
+  padding-inline: var(--editor-inset);
+  border-block-end: 1px solid var(--editor-line);
+  background: var(--editor-chrome);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.editor__paper-scroll { flex: 1; min-block-size: 0; overflow: auto; }
+
+.editor__rich,
+.editor__sheet {
   box-sizing: border-box;
   flex: none;
-  align-self: flex-start;
-  width: min(720px, calc(100% - 56px));
-  min-height: calc(100% - 54px);
-  margin: 10px auto 44px;
-  padding: 46px 54px 62px;
-  overflow: visible;
-  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary, #111111) 10%, transparent);
-  border-radius: 16px;
-  background: var(--rumahl-ui-color-surface-strong, #ffffff);
-  box-shadow: 0 1px 2px #0002, 0 18px 42px #0002;
-  outline: 0;
-  font-size: calc(16.5px * var(--rumahl-ui-typography-scale, 1));
-  line-height: 1.72;
-  caret-color: var(--rumahl-ui-color-accent, #28694c);
-  caret-shape: block;
+  inline-size: 100%;
+  min-block-size: 100%;
+  margin: 0;
+  padding: clamp(16px, 3cqi, 30px) var(--editor-inset) 40px;
+  overflow-wrap: anywhere;
+}
+
+.editor__rich {
+  caret-color: var(--editor-accent);
+  outline: none;
 }
 
 .editor__rich:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 45%, transparent);
-  outline-offset: -2px;
+  box-shadow: inset 0 2px var(--editor-tint);
 }
 
 .editor__rich:empty::before {
@@ -323,38 +368,86 @@
 
 .editor__rich .md-task-line input {
   margin-top: 0.42em;
-  accent-color: var(--rumahl-ui-color-accent, #28694c);
 }
 
-.editor__area {
-  caret-color: var(--rumahl-ui-color-accent);
-  caret-shape: block;
+.editor .markdown input[type="checkbox"] {
+  accent-color: var(--editor-accent);
+}
+
+.editor__source {
+  position: relative;
+  display: flex;
   flex: 1;
-  min-height: 0;
-  width: 100%;
+  min-inline-size: 0;
+  background: var(--rumahl-ui-color-surface-strong);
+  --editor-gutter-rail: clamp(44px, 7cqi, 58px);
+  --editor-gutter-width: var(--editor-inset);
+}
+
+.editor__source[data-numbered="true"] { --editor-gutter-width: calc(var(--editor-gutter-rail) + 14px); }
+
+.editor__source-text {
+  box-sizing: border-box;
+  padding-block: 20px 28px;
+  padding-inline: var(--editor-gutter-width) var(--editor-inset);
+  font: calc(14px * var(--rumahl-ui-typography-scale, 1)) / 1.65 ui-monospace, Menlo, Consolas, monospace;
+  tab-size: 2;
+  white-space: pre;
+  scrollbar-gutter: stable;
+}
+
+.editor__source-text.is-wrapped { white-space: pre-wrap; overflow-wrap: break-word; }
+
+.editor__area {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
   margin: 0;
-  padding: 22px 26px 32px;
   border: 0;
   outline: 0;
+  overflow: auto;
   background: transparent;
   color: inherit;
-  tab-size: 2;
+  caret-color: var(--rumahl-ui-color-accent);
   resize: none;
 }
 
-.editor__area, .editor__rich, .editor__sheet .markdown {
+.editor__gutter {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+  --editor-gutter-direction: to right;
+  background: linear-gradient(var(--editor-gutter-direction),
+    var(--editor-chrome) calc(var(--editor-gutter-rail) - 1px),
+    var(--editor-line) calc(var(--editor-gutter-rail) - 1px) var(--editor-gutter-rail),
+    transparent var(--editor-gutter-rail));
+}
+
+.editor__gutter:dir(rtl) { --editor-gutter-direction: to left; }
+
+.editor__gutter-line span {
+  position: absolute;
+  inset-inline-start: 0;
+  inline-size: calc(var(--editor-gutter-rail) - 8px);
+  color: var(--rumahl-ui-color-text-muted);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor__source:focus-within .editor__gutter-line[data-current="true"] span {
+  color: var(--rumahl-ui-color-text-primary);
+  background: var(--editor-tint);
+  border-radius: 0 4px 4px 0;
+}
+
+.editor__rich,
+.editor__sheet .markdown {
   font-family: var(--editor-writing-font);
   font-size: calc(16.5px * var(--rumahl-ui-typography-scale, 1));
   line-height: 1.72;
 }
-
-.editor__area[data-code="true"] {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: calc(14px * var(--rumahl-ui-typography-scale, 1));
-}
-
-.editor__area.is-wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }
-.editor__area:not(.is-wrapped) { white-space: pre; overflow: auto; }
 
 .editor__area:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 55%, transparent);
@@ -363,23 +456,6 @@
 
 .editor__area[readonly] {
   color: var(--rumahl-ui-color-text-muted, #6b6b70);
-}
-
-.editor__pane--preview {
-  overflow: auto;
-  background: var(--rumahl-ui-color-panel-background);
-}
-
-.editor__sheet {
-  box-sizing: border-box;
-  width: min(720px, calc(100% - 56px));
-  min-height: calc(100% - 44px);
-  margin: 22px auto;
-  padding: 42px 50px 56px;
-  background: var(--rumahl-ui-color-surface-strong, #ffffff);
-  border: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.12));
-  border-radius: 4px;
-  box-shadow: 0 16px 44px rgb(0 0 0 / 0.08);
 }
 
 /* Markdown document -------------------------------------------------------- */
@@ -471,7 +547,10 @@
 
 .markdown .md-task input {
   margin-top: 0.42em;
-  accent-color: var(--rumahl-ui-color-accent, #28694c);
+}
+
+.editor .markdown input[type="checkbox"] {
+  accent-color: var(--editor-accent);
 }
 
 .markdown blockquote {
@@ -537,75 +616,75 @@
 
 .editor__area::placeholder { color: var(--rumahl-ui-color-text-muted); }
 
-/* Status ------------------------------------------------------------------- */
+/* Status */
 .editor__status {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: clamp(7px, 2cqi, 16px);
   flex: none;
-  padding: 6px 14px;
-  background: var(--rumahl-ui-color-panel-background, #f5f5f7);
-  border-top: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
-  color: var(--rumahl-ui-color-text-muted, #6b6b70);
+  min-block-size: 30px;
+  padding: 5px var(--editor-inset);
+  background: var(--editor-chrome);
+  border-block-start: 1px solid var(--editor-line);
+  color: var(--rumahl-ui-color-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.editor__save-state { margin-left: auto; }
+.editor__save-state { margin-inline-start: auto; text-align: end; }
+.editor__save-state[data-state="error"] { color: var(--rumahl-ui-color-danger, #b42318); }
+.editor__save-state[data-state="dirty"] { color: var(--rumahl-ui-color-text-primary); }
+.editor__save-state[data-state="dirty"]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--editor-accent);
+  vertical-align: 0.12em;
+}
 
 .editor__path {
-  max-width: 32%;
+  max-inline-size: 32%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-@container editor (max-width: 700px) {
-  .editor__sheet {
-    width: calc(100% - 24px);
-    padding: 30px 26px 42px;
-  }
-}
-
 @container editor (max-width: 540px) {
   .editor__panes.is-split { flex-direction: column; }
   .editor__panes.is-split .editor__pane--write {
-    flex: 1 1 50%;
-    border-right: 0;
-    border-bottom: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--editor-line);
   }
-  .editor__status { gap: 10px; }
   .editor__path { display: none; }
 }
 
-/* Hosted chrome is a single native titlebar, not a second app toolbar. */
+@container editor (max-width: 400px) {
+  .editor__view-modes,
+  .editor__actions { gap: 3px; }
+  .editor__format { gap: 3px; }
+  .editor__tool-sep { margin-inline: 1px; }
+  .editor__status { font-size: 11px; }
+}
+
 .editor__bar--hosted {
-  width: 100%; height: 100%; min-height: 0; min-width: 0;
-  padding: 0 12px; gap: 12px; border: 0; background: transparent;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
   pointer-events: none;
 }
-.editor__bar--hosted .editor__identity { flex: 1; }
-.editor__bar--hosted .editor__actions { pointer-events: auto; flex: none; gap: 6px; }
 .editor__bar--hosted .editor__titles small { display: none; }
-.editor__glyph svg { width: 18px; height: 18px; }
-.editor__empty-mark svg { width: 28px; height: 28px; }
-.editor__save-state[data-state="error"] { color: var(--rumahl-ui-color-danger, #b42318); }
-.editor__save-state[data-state="dirty"] { color: var(--rumahl-ui-color-text-primary); }
-@container window-topbar (max-width: 850px) {
-  .editor__bar--hosted .editor__toggle, .editor__bar--hosted .editor__reload-label { display: none; }
+.editor__glyph svg { width: 16px; height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-tab { transition: none; }
 }
-@container window-topbar (max-width: 650px) {
-  .editor__bar--hosted { gap: 6px; padding-inline: 8px; }
-  .editor__bar--hosted .editor__glyph { display: none; }
-  .editor__bar--hosted .editor__titles strong { max-width: 100px; }
-  .editor__bar--hosted .editor__modes button { padding-inline: 6px; }
-}
-@container window-topbar (max-width: 480px) {
-  .editor__bar--hosted .editor__identity { display: none; }
-  .editor__bar--hosted .editor__actions { margin-left: 0; width: 100%; justify-content: space-between; }
-}
-.shell[data-mobile="true"] .editor__format { gap: 6px; }
-.shell[data-mobile="true"] .editor__tool { width: 44px; min-width: 44px; height: 44px; }
 
 /* Inline font choices travel through markdown as data-font tokens. */
 .editor__rich [data-font="serif"],
@@ -616,3 +695,27 @@
 .markdown [data-font="sans"] { font-family: "Manrope Variable", system-ui, sans-serif; }
 .editor__rich [data-font="display"],
 .markdown [data-font="display"] { font-family: var(--rumahl-ui-typography-display, "Manrope Variable"), sans-serif; }
+
+.editor-tab[draggable="true"] > [role="tab"] { cursor: grab; }
+.editor-tab[data-dragging="true"] { opacity: 0.55; }
+.editor-tab[data-drop-before="true"]::before,
+.editor-tab[data-drop-after="true"]::after {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  inline-size: 2px;
+  border-radius: 2px;
+  background: var(--editor-accent);
+  pointer-events: none;
+  z-index: 1;
+}
+.editor-tab[data-drop-before="true"]::before { inset-inline-start: 0; }
+.editor-tab[data-drop-after="true"]::after { inset-inline-end: 0; }
+
+.editor__format .rumahl-select { flex: none; }
+.editor__format .editor__link {
+  flex: 1 0 100%;
+  margin-inline: 0;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--editor-line);
+}
