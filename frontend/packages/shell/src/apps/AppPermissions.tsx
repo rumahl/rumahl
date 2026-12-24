@@ -7,6 +7,7 @@ import {
   fetchAppGrantState, revokeAppGrant,
   type AppGrantInfo, type AppGrantState, type AppPermissionRequestInfo, type InstalledApp
 } from "./client";
+import { permissionDescription, permissionLabel } from "./permissions";
 
 /**
  * The consent state of one installed app: which permissions its manifest
@@ -63,7 +64,9 @@ export function AppPermissions({ app }: { app: InstalledApp }) {
               : <ul className="app-data-list">{state.grants.map((grant) =>
                   <li key={grant.id} className="app-permissions__grant">
                     <span>
-                      {grant.permission}
+                      <strong>{permissionLabel(t, grant.permission)}</strong>
+                      {" · "}
+                      <code>{grant.permission}</code>
                       {" · "}
                       {t(grant.validity === "session" ? "appPermissions.session" : "appPermissions.durable")}
                       {grant.expiresAt !== null
@@ -91,11 +94,14 @@ function RequestedPermission({ request }: { request: AppPermissionRequestInfo })
   const { t } = useI18n();
   return <div className="app-setting" data-permission={request.permission}>
     <dt>
-      {request.permission}
+      <strong>{permissionLabel(t, request.permission)}</strong>
       {request.required ? <span className="app-setting__required">{t("appPermissions.required")}</span> : null}
       {" · "}
       <span className="app-setting__type">{t("appPermissions.scope")}: {request.scope}</span>
+      {" · "}
+      <code>{request.permission}</code>
     </dt>
+    {permissionDescription(t, request.permission) ? <dd className="app-setting__description">{permissionDescription(t, request.permission)}</dd> : null}
     {request.reason ? <dd className="app-setting__description">{request.reason}</dd> : null}
   </div>;
 }

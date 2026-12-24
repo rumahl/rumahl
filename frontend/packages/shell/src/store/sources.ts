@@ -239,6 +239,15 @@ export interface StoreAppRequirement {
   minVersion?: string;
 }
 
+export type StoreAppInfoBoxTone = "info" | "warning";
+
+/** Developer-authored callout shown on an app's detail page. */
+export interface StoreAppInfoBox {
+  title?: string;
+  body: string;
+  tone?: StoreAppInfoBoxTone;
+}
+
 export interface StoreAppService {
   id: string;
   /** Pinned container image reference; the digest is authoritative. */
@@ -270,6 +279,10 @@ export interface StoreAppEntry {
   submittedBy?: string;
   maintainer?: string;
   license?: string;
+  /** The app was created entirely with AI and is marked as such in the Store. */
+  ai?: boolean;
+  /** Optional notice the developer attaches to the app detail page. */
+  infoBox?: StoreAppInfoBox;
   distribution?: StoreDistribution;
   /** First-party alpha catalog entry: visible, but installation is staged. */
   alpha?: boolean;
@@ -311,6 +324,8 @@ export interface StoreThemeEntry {
   sourceName: string;
   id: string;
   title: string;
+  version?: string;
+  packageUrl?: string;
   summary: string;
   modes: readonly string[];
   categories: readonly string[];
@@ -411,6 +426,28 @@ function optionalIds(value: unknown, known: ReadonlySet<string>, limit: number):
   return ids;
 }
 
+function parseInfoBox(value: unknown): StoreAppInfoBox | undefined {
+  if (typeof value === "string") {
+    const body = value.trim().slice(0, 6000);
+    return body ? { body } : undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const title = optionalText(record.title, 120);
+  const rawBody = typeof record.body === "string" ? record.body
+    : typeof record.text === "string" ? record.text
+      : typeof record.message === "string" ? record.message
+        : "";
+  const body = rawBody.trim().slice(0, 6000);
+  if (!body) return undefined;
+  const tone = record.tone === "warning" || record.tone === "notice" ? "warning" : "info";
+  return {
+    ...(title ? { title } : {}),
+    body,
+    ...(tone === "warning" ? { tone } : {}),
+  };
+}
+
 const REQUIREMENT_ROLES: ReadonlySet<string> = new Set(["runtime", "service", "component"]);
 
 function parseRequirements(value: unknown): StoreAppRequirement[] {
@@ -457,6 +494,8 @@ function parseThemes(value: unknown, source: StoreSource): StoreThemeEntry[] {
     const theme = item as Record<string, unknown>;
     const id = optionalText(theme.id, 255);
     const title = optionalText(theme.title, 256);
+    const version = optionalText(theme.version, 64);
+    const packageUrl = storePackageUrl(theme.packageUrl, source.url);
     if (!id || !title || seen.has(id)) continue;
     seen.add(id);
     themes.push({
@@ -464,6 +503,8 @@ function parseThemes(value: unknown, source: StoreSource): StoreThemeEntry[] {
       sourceName: source.name,
       id,
       title,
+      ...(version ? { version } : {}),
+      ...(packageUrl ? { packageUrl } : {}),
       summary: optionalText(theme.summary, 600),
       modes: optionalNames(theme.modes, 4, 24),
       categories: optionalNames(theme.categories, 6, 48),
@@ -802,6 +843,8 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     const supportedArchitectures = optionalNames(app.supportedArchitectures, 16, 64);
     const dependencyNames = optionalNames(app.dependencies, 24, 256);
     const integrations = optionalNames(app.integrations, 16, 256);
+    const ai = app.ai === true || app.aiGenerated === true || app.aiCreated === true;
+    const infoBox = parseInfoBox(app.infoBox ?? app.developerInfo ?? app.developerNotice);
     return [{
       sourceId: source.id,
       sourceName: source.name,
@@ -817,6 +860,8 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       submittedBy: optionalText(app.submittedBy, 64),
       maintainer: optionalText(app.maintainer, 256),
       license: optionalText(app.license, 120),
+      ...(ai ? { ai: true } : {}),
+      ...(infoBox ? { infoBox } : {}),
       ...(distribution ? { distribution } : {}),
       alpha: app.alpha === true,
       packageUrl: packageUrl.href,
@@ -891,23 +936,70 @@ export function parseStorePackage(value: unknown): StorePackageFile[] {
   });
 }
 
-export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 2 * 1024 * 1024): Promise<unknown> {
-  const absolute = typeof location === "undefined" ? url : new URL(url, location.origin).href;
-  if (typeof location !== "undefined" && new URL(absolute).origin === location.origin) {
-    const response = await fetch(absolute, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal });
-    const body = await response.text();
-    if (!response.ok) throw new Error("store source unavailable");
-    if (body.length > maximum) throw new Error("store response too large");
-    try { return JSON.parse(body); } catch { throw new Error("store returned invalid JSON"); }
+export interface StoreDownloadProgress {
+  received: number;
+  total: number | null;
+}
+
+async function readStoreDownload(response: Response, maximum: number, onProgress: (progress: StoreDownloadProgress) => void): Promise<string> {
+  const size = Number(response.headers.get("content-length"));
+  const encoding = response.headers.get("content-encoding");
+  const total = Number.isSafeInteger(size) && size > 0 && (!encoding || encoding === "identity") ? size : null;
+  if (total !== null && total > maximum) {
+    await response.body?.cancel();
+    throw new Error("store response too large");
   }
-  const response = await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}`, {
+  onProgress({ received: 0, total });
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let received = 0;
+  let lastReported = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maximum) {
+        await reader.cancel();
+        throw new Error("store response too large");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+      const now = Date.now();
+      if (now - lastReported >= 200) {
+        onProgress({ received, total: total !== null && received <= total ? total : null });
+        lastReported = now;
+      }
+    }
+    if (total !== null && received !== total) throw new Error("store download incomplete");
+    onProgress({ received, total });
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function fetchStoreDocument(
+  request: ShellRequest, url: string, signal: AbortSignal, maximum = 2 * 1024 * 1024,
+  onProgress?: (progress: StoreDownloadProgress) => void,
+): Promise<unknown> {
+  const absolute = typeof location === "undefined" ? url : new URL(url, location.origin).href;
+  const sameOrigin = typeof location !== "undefined" && new URL(absolute).origin === location.origin;
+  const options = {
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
-    signal
-  });
-  const body = await response.text();
-  if (response.status === 428) {
+    signal,
+  } as const;
+  const response = sameOrigin
+    ? await fetch(absolute, options)
+    : await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}${onProgress ? "&stream=true" : ""}`, options);
+  const body = response.ok && onProgress
+    ? await readStoreDownload(response, maximum, onProgress)
+    : await response.text();
+  if (!sameOrigin && response.status === 428) {
     try {
       const value = JSON.parse(body) as Record<string, unknown>;
       if (value.storeError === "untrusted-certificate" &&
@@ -938,9 +1030,11 @@ export async function trustStoreCertificate(request: ShellRequest, host: string,
 }
 
 export async function fetchStoreIndex(request: ShellRequest, source: StoreSource, signal: AbortSignal): Promise<ParsedStoreIndex> {
-  return parseStoreIndex(await fetchStoreDocument(request, source.url, signal), source);
+  // The official index carries release history for every listing and is
+  // already above 1 MiB; keep headroom without accepting unbounded documents.
+  return parseStoreIndex(await fetchStoreDocument(request, source.url, signal, 4 * 1024 * 1024), source);
 }
 
-export async function fetchStorePackage(request: ShellRequest, entry: StoreAppEntry, signal: AbortSignal): Promise<StorePackageFile[]> {
-  return parseStorePackage(await fetchStoreDocument(request, entry.packageUrl, signal, 44 * 1024 * 1024));
+export async function fetchStorePackage(request: ShellRequest, entry: StoreAppEntry, signal: AbortSignal, onProgress?: (progress: StoreDownloadProgress) => void): Promise<StorePackageFile[]> {
+  return parseStorePackage(await fetchStoreDocument(request, entry.packageUrl, signal, 44 * 1024 * 1024, onProgress));
 }

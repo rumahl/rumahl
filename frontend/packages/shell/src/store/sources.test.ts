@@ -5,6 +5,37 @@ import { fetchStoreDocument, formatCertificateFingerprint, isLocalDeveloperStore
 const source = { id: "https://store.example/index.json", name: "Example", url: "https://store.example/index.json", enabled: true };
 
 describe("store source protocol", () => {
+  test.each([true, false])("reports received bytes while streaming (known total: %s)", async (knownTotal) => {
+    const encoder = new TextEncoder();
+    const prefix = encoder.encode('{"title":"');
+    const suffix = encoder.encode('Grüße"}');
+    const total = prefix.length + suffix.length;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const request: ShellRequest = async (input) => {
+      expect(String(input)).toContain("&stream=true");
+      return new Response(new ReadableStream({
+        start(controller) { stream = controller; stream.enqueue(prefix); },
+      }), { headers: knownTotal ? { "content-length": String(total) } : {} });
+    };
+    const seen: { received: number; total: number | null }[] = [];
+    const result = fetchStoreDocument(request, "https://store.example/package.json", new AbortController().signal, 1024, (progress) => {
+      seen.push(progress);
+      if (progress.received === prefix.length) {
+        stream.enqueue(suffix);
+        stream.close();
+      }
+    });
+    await expect(result).resolves.toEqual({ title: "Grüße" });
+    expect(seen).toContainEqual({ received: prefix.length, total: knownTotal ? total : null });
+    expect(seen.at(-1)).toEqual({ received: total, total: knownTotal ? total : null });
+  });
+
+  test("does not accept an incomplete package with an advertised size", async () => {
+    const request: ShellRequest = async () => new Response("{}", { headers: { "content-length": "10" } });
+    await expect(fetchStoreDocument(request, "https://store.example/package.json", new AbortController().signal, 1024, () => {}))
+      .rejects.toThrow("store download incomplete");
+  });
+
   test("parses and resolves a store index", () => {
     const index = parseStoreIndex({
       storeVersion: 1,
@@ -118,7 +149,7 @@ describe("store source protocol", () => {
       storeVersion: 1,
       name: "Store",
       apps: [
-        { id: "com.rumahl.streaming", title: "Streaming Engine", version: "1.0.0", packageUrl: "https://store.rumahl.com/streaming.json", system: "service" },
+        { id: "com.rumahl.streaming", title: "rumahl Display Engine", version: "1.0.0", packageUrl: "https://store.rumahl.com/streaming.json", system: "service" },
         { id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.rumahl.com/notes.json" }
       ]
     };
@@ -135,7 +166,7 @@ describe("store source protocol", () => {
     const index = {
       storeVersion: 1,
       name: "Local Store",
-      apps: [{ id: "com.rumahl.streaming", title: "Streaming Engine", version: "1.0.0", packageUrl: "https://127.0.0.1:8787/site/packages/streaming-engine.package.json", system: "service" }]
+      apps: [{ id: "com.rumahl.streaming", title: "rumahl Display Engine", version: "1.0.0", packageUrl: "https://127.0.0.1:8787/site/packages/streaming-engine.package.json", system: "service" }]
     };
     expect(isLocalDeveloperStore(local)).toBe(true);
     expect(isLocalDeveloperStore("https://127.0.0.1:8787/other.json")).toBe(false);
@@ -240,6 +271,35 @@ describe("store metadata", () => {
     });
     expect(storeImageUrl("https://store.example/media/notes.png"))
       .toBe("/api/v1/shell/store/image?url=https%3A%2F%2Fstore.example%2Fmedia%2Fnotes.png");
+  });
+
+  test("parses AI provenance and the developer info box for app details", () => {
+    const index = parseStoreIndex({
+      storeVersion: 1,
+      name: "Example Store",
+      apps: [
+        {
+          id: "com.example.ai", title: "AI App", version: "1.0.0", packageUrl: "ai.json",
+          ai: true,
+          infoBox: { title: "Beta notice", body: "Please **read** this first.", tone: "warning" }
+        },
+        {
+          id: "com.example.plain", title: "Plain App", version: "1.0.0", packageUrl: "plain.json",
+          developerInfo: "A plain developer note."
+        },
+        {
+          id: "com.example.empty", title: "Empty", version: "1.0.0", packageUrl: "empty.json",
+          infoBox: { title: "Nothing", body: "   " }
+        }
+      ]
+    }, source);
+    expect(index.apps[0]).toMatchObject({
+      ai: true,
+      infoBox: { title: "Beta notice", body: "Please **read** this first.", tone: "warning" }
+    });
+    expect(index.apps[1]?.infoBox).toEqual({ body: "A plain developer note." });
+    expect(index.apps[1]?.ai).toBeUndefined();
+    expect(index.apps[2]?.infoBox).toBeUndefined();
   });
 
   test("parses browser distribution, provenance and alpha metadata", () => {

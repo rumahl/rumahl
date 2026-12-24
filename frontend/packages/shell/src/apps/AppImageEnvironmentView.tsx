@@ -26,21 +26,26 @@ export function AppImageEnvironmentView({ app }: { app: InstalledApp }) {
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [live, app.id, app.installationId, app.version]);
-  return <div className="app-image" data-app-id={app.id}>
-    <h2>{t("appSettings.imageTitle")}</h2>
-    {failed
-      ? <p role="alert">{t("appSettings.imageUnavailable")}</p>
-      : !environment
-        ? <LoadingStatus label={t("apps.loading")} />
-        : <>
-            <p className="app-settings__path">{environment.image ?? t("appSettings.imageNone")}</p>
-            {environment.entries.length === 0
-              ? <p>{t("appSettings.imageEmpty")}</p>
-              : <dl className="app-image-list">{environment.entries.map((entry) =>
-                  <div className="app-setting" data-image-variable={entry.name} key={entry.name}>
-                    <dt>{entry.name}</dt>
-                    <dd className="app-setting__type"><code>{entry.value}</code></dd>
-                  </div>)}</dl>}
-          </>}
-  </div>;
+  return <section className="app-image" data-app-id={app.id}>
+    <h3 className="section-title">{t("appSettings.imageTitle")}</h3>
+    <div className="settings-group">
+      {failed
+        ? <div className="setting"><div className="copy"><p role="alert">{t("appSettings.imageUnavailable")}</p></div></div>
+        : !environment
+          ? <div className="setting"><div className="copy"><LoadingStatus className="loading-status--inline" label={t("apps.loading")} /></div></div>
+          : <>
+              <div className="setting setting--value">
+                <div className="copy"><strong>{t("appSettings.imageTitle")}</strong></div>
+                <div className="visual"><code>{environment.image ?? t("appSettings.imageNone")}</code></div>
+              </div>
+              {environment.entries.length === 0
+                ? <div className="setting"><div className="copy"><p>{t("appSettings.imageEmpty")}</p></div></div>
+                : environment.entries.map((entry) =>
+                    <div className="setting setting--value" data-image-variable={entry.name} key={entry.name}>
+                      <div className="copy"><strong><code>{entry.name}</code></strong></div>
+                      <div className="visual"><code>{entry.value}</code></div>
+                    </div>)}
+            </>}
+    </div>
+  </section>;
 }

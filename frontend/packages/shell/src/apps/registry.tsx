@@ -6,6 +6,8 @@ import { PetsApp } from "./pets/PetsApp";
 import { StoreApp } from "./StoreApp";
 import { ActivityManagerApp } from "./activity-manager/ActivityManagerApp";
 
+import { TerminalApp } from "./terminal/TerminalApp";
+
 export interface FirstPartyApp {
   id: string;
   title: MessageKey;
@@ -22,6 +24,7 @@ export interface FirstPartyApp {
 // Trusted first-party modules only. Installed app manifests never import React
 // here. They need a Rust-authorized descriptor and an isolated app host.
 export const firstPartyApps: readonly FirstPartyApp[] = [
+  { id: "terminal", title: "terminal.title", customTopbar: true, preferredSize: { width: 940, height: 610 }, routes: [{ index: true, Component: TerminalApp }] },
   { id: "files", title: "files.title", customTopbar: true, customTopbarFullscreen: true, routes: [{ index: true, Component: FilesApp }] },
   { id: "editor", title: "editor.title", customTopbar: true, preferredSize: { width: 900, height: 620 }, routes: [{ index: true, Component: EditorApp }] },
   { id: "tasks", title: "tasks.title", customTopbar: true, preferredSize: { width: 1060, height: 760 }, routes: [{ index: true, Component: ActivityManagerApp }] },

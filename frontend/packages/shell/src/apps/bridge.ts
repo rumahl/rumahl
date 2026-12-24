@@ -53,6 +53,7 @@ export interface AppBridgeHandlers {
   /** Sets the app icon badge counter; 0 clears it. */
   badgeSet?: (count: number) => void;
   windowControl(action: BridgeWindowAction): void;
+  report?: (event: "background-error" | "app-activity" | "bridge-allowed" | "bridge-denied" | "bridge-failed", action: string) => void;
   /** Invokes a capability provided by another installed app, on behalf of the user. */
   invokeCapability(capability: string, resource?: BridgeCapabilityResource): Promise<BridgeCapabilityResult>;
   /** Active pet state for apps with the `rumahl.pets.interact` capability. */
@@ -117,6 +118,16 @@ export function handleBridgeRequest(message: BridgeRequest, handlers: AppBridgeH
         });
       case "os.theme.get":
         return respond(true, { result: handlers.theme() });
+      case "os.diagnostics": {
+        const params = message.params;
+        if (!params || typeof params !== "object" || !("event" in params) || !("action" in params) ||
+            typeof params.action !== "string" || !/^[a-z][a-z0-9._-]{0,63}$/.test(params.action) ||
+            (params.event !== "background-error" && params.event !== "app-activity")) {
+          return respond(false, { error: { code: "invalid-params", message: "valid diagnostic event required" } });
+        }
+        handlers.report?.(params.event, params.action);
+        return respond(true, { result: null });
+      }
       case "os.badge.set": {
         const count = normalizeBadgeCount(message.params);
         if (count === null) return respond(false, { error: { code: "invalid-params", message: "a badge count between 0 and 9999 is required" } });
@@ -653,7 +664,15 @@ export function attachAppBridge(iframe: HTMLIFrameElement, handlers: AppBridgeHa
       return;
     }
     if (message.kind !== "request") return;
-    void Promise.resolve(handleBridgeRequestAsync(message, handlers)).then((response) => post(response)).catch(() => undefined);
+    void Promise.resolve(handleBridgeRequestAsync(message, handlers)).then(response => {
+      post(response);
+      if (!BRIDGE_METHODS.some(method => method === message.method) ||
+          ["os.info", "os.theme.get", "os.diagnostics", "os.net.request", "pets.state"].includes(message.method)) return;
+      const declinedFiles = message.method === "os.files.request" && response.ok && response.result === null;
+      const outcome = declinedFiles || response.error?.code === "denied" ? "bridge-denied" :
+        response.ok ? "bridge-allowed" : "bridge-failed";
+      handlers.report?.(outcome, message.method);
+    }).catch(() => undefined);
   };
   window.addEventListener("message", onMessage);
   return { dispose: () => window.removeEventListener("message", onMessage), ready };

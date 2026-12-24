@@ -72,7 +72,7 @@ function browserEntry(browser: AlphaBrowser): StoreAppEntry {
     rating: null,
     downloads: null,
     featured: browser.featured === true,
-    permissions: ["com.rumahl.os.network", "com.rumahl.os.clipboard", "com.rumahl.os.background"]
+    permissions: ["com.rumahl.os.network", "com.rumahl.os.network.private", "com.rumahl.os.network.internal", "com.rumahl.os.files", "com.rumahl.os.clipboard", "com.rumahl.os.notification", "com.rumahl.os.background"]
   };
 }
 
@@ -158,7 +158,7 @@ export const LINUX_RUNTIME_ALPHA_APPS: readonly StoreAppEntry[] = [
     title: "rumahl Linux Runtime",
     version: "Alpha 1",
     summary: "The isolated Linux environment that runs streamed desktop apps.",
-    description: "The rumahl Linux Runtime prepares a per-installation rootfs, verifies the vendor package and runs desktop software inside an isolated session. Browsers and other streamed apps use this runtime instead of shipping a separate Linux image. The runtime itself uses the rumahl Streaming Engine to present its windows.",
+    description: "The rumahl Linux Runtime prepares a per-installation rootfs, verifies the vendor package and runs desktop software inside an isolated session. Browsers and other streamed apps use this runtime instead of shipping a separate Linux image. The runtime itself uses the rumahl Display Engine to present its windows.",
     publisher: "rumahl",
     developer: "rumahl",
     maintainer: "rumahl",
@@ -185,10 +185,10 @@ export const LINUX_RUNTIME_ALPHA_APPS: readonly StoreAppEntry[] = [
     sourceId: LINUX_RUNTIME_ALPHA_SOURCE.id,
     sourceName: LINUX_RUNTIME_ALPHA_SOURCE.name,
     id: "com.rumahl.streaming",
-    title: "Streaming Engine",
+    title: "rumahl Display Engine",
     version: "Alpha 1",
-    summary: "Presents streamed app windows and forwards input and audio.",
-    description: "The Streaming Engine is a shared rumahl system service. It presents windows from the Linux Runtime to the shell and forwards input, audio and clipboard events. One engine installation is shared by compatible streamed apps.",
+    summary: "Presents app windows from the rumahl Linux Runtime and forwards input and audio.",
+    description: "The rumahl Display Engine is a shared rumahl system service and the Selkies fork used by rumahl OS. It presents windows from the rumahl Linux Runtime to the shell and forwards input, audio and clipboard events. One installation is shared by compatible apps.",
     publisher: "rumahl",
     developer: "rumahl",
     maintainer: "rumahl",

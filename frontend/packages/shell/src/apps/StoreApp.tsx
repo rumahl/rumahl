@@ -1,27 +1,36 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AppNavLayout, Button, IconButton, RumahlInputGroup, RumahlModal, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
+import { AppNavLayout, Button, GroupContainer, GroupRow, IconButton, List, ListItem, RumahlInputGroup, RumahlModal, RumahlSearchField, SidenavItem, SidenavSection, type MobileIslandNavItem } from "@rumahl/ui/components";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { MobileNavBar } from "../components/MobileNavBar";
-import { ArrowIcon, ArrowLeftIcon, CheckIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
+import { ArrowIcon, ArrowLeftIcon, CheckIcon, DocumentIcon, GridIcon, RefreshIcon, SearchIcon, SettingsIcon, ShieldIcon, SparkIcon, StoreIcon, WindowStackIcon } from "../icons";
 import { useAppTopbarHost } from "../components/ProtectedWindow";
+import { useElementWidth } from "../components/useElementWidth";
+import { AppIcon } from "./AppTile";
 import { useI18n } from "../i18n";
 import { useShell } from "../shell/ShellContext";
 import { APP_ID, appPath } from "../routing/paths";
 import { useWindowLocation } from "../routing/window-location";
-import { useAppCatalog, CATALOG_REFRESH_EVENT } from "./AppCatalog";
+import { useAppCatalog, CATALOG_REFRESH_EVENT, rememberStoreAppIcon, storeAppIconSrc, useStoreAppIcons } from "./AppCatalog";
 import { browserProfile } from "../preferences/storage";
 import { useThemeTuning } from "../preferences/theme-tuning";
-import { fetchAppDependents, importPackage, SystemComponentRequiredError, uninstallApp, type AppDependency, type InstalledApp } from "./client";
+import { AppActionError, appOperationActionLabel, fetchAppDependents, formatAppActionError, importPackage, isTechnicalDetail, operationStageLabel, operationStatusLabel, SystemComponentRequiredError, uninstallApp, type AppDependency, type AppOperation, type InstalledApp } from "./client";
+import { CustomPackageError, readCustomPackageZip, type CustomPackageZip } from "./customPackage";
 import { useFeature } from "../features/ShellFeatures";
-import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, fetchStorePackage, formatCertificateFingerprint, isLocalDeveloperStore, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreAppRequirement, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
+import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, formatCertificateFingerprint, isLocalDeveloperStore, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreAppRequirement, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
 import { LINUX_RUNTIME_ALPHA_APPS, LINUX_RUNTIME_ALPHA_SOURCE } from "../store/linux-runtime-alpha";
 import { previewMatches } from "../store/preview";
 import { SourceKindTag } from "../store/SourceKindTag";
 import { isUnverifiedSystemEntry } from "../store/system";
 import { showToast } from "../shell/toasts";
-import { CategoryGlyph, StoreIconImage, categoryTone } from "./store-art";
+import { CategoryGlyph, categoryTone } from "./store-art";
+import { installStorePackage, packageInstallLabel, type PackageInstallStatus } from "./install-status";
+import { PackageInstallProgress } from "./PackageInstallProgress";
+import { AppIconImage } from "./AppIconImage";
+import { AiBadge, AppInfoBox } from "./AppDetails";
+import { firstPartyAppDetails } from "./first-party-details";
 import { MarkdownDocument } from "./editor/markdown";
+import { permissionDescription, permissionLabel } from "./permissions";
 
 interface SourceState {
   status: "loading" | "ready" | "error";
@@ -30,7 +39,7 @@ interface SourceState {
   editorial: StoreEditorial | null;
 }
 
-type StoreView = "discover" | "all" | "library" | "categories" | "sources" | "search";
+type StoreView = "discover" | "all" | "library" | "activity" | "categories" | "sources" | "search";
 
 const entryKey = (entry: StoreAppEntry) => `${entry.sourceId}:${entry.id}`;
 
@@ -91,14 +100,129 @@ function isNewerVersion(next: string, current: string): boolean {
 }
 
 function AppArtwork({ id, title, iconUrl, large = false }: { id: string; title: string; iconUrl?: string | null | undefined; large?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [iconUrl]);
+  const storeIcons = useStoreAppIcons();
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cached = storeAppIconSrc(storeIcons, id);
+  const candidates = [iconUrl ? storeImageUrl(iconUrl) : null, cached].filter((value, index, list): value is string =>
+    Boolean(value) && list.indexOf(value) === index);
+  const src = candidates.find((candidate) => candidate !== failedSrc) ?? null;
   const initial = title.trim().slice(0, 1).toLocaleUpperCase() || "·";
-  return <span className={`store-art${large ? " store-art--large" : ""}`} data-app={id} aria-hidden="true">
-    {iconUrl && !failed
-      ? <StoreIconImage src={storeImageUrl(iconUrl)} onError={() => setFailed(true)} />
+  return <span className={`store-art${large ? " store-art--large" : ""}`} data-app={id} data-app-icon aria-hidden="true">
+    {src
+      ? <AppIconImage key={src} src={src} loading="lazy" onError={() => setFailedSrc(src)} />
       : <span className="store-art__glyph">{initial}</span>}
   </span>;
+}
+
+function StoreInstallRing() {
+  return <svg className="store-install-ring store-install-ring--busy" viewBox="0 0 64 64" aria-hidden="true">
+    <circle className="store-install-ring__track" cx="32" cy="32" r="29" />
+    <circle className="store-install-ring__value" cx="32" cy="32" r="29" strokeDasharray="42 141" />
+  </svg>;
+}
+
+interface StoreInstallingItem {
+  key: string;
+  appId: string | null;
+  title: string;
+  iconUrl: string | null;
+  status: PackageInstallStatus;
+  entry?: StoreAppEntry | undefined;
+}
+
+function StoreInstallingApps({ items, onDetails }: { items: readonly StoreInstallingItem[]; onDetails: (entry: StoreAppEntry) => void }) {
+  const { t } = useI18n();
+  if (items.length === 0) return null;
+  return <section className="store-installing" aria-label={t("store.installingApps")}>
+    <header className="store-installing__head">
+      <h2>{t("store.installingApps")}</h2>
+      <span className="store-installing__count">{t("store.installingAppsCount", { count: items.length })}</span>
+    </header>
+    <GroupContainer>
+      <List className="store-installing__list">
+        {items.map((item) => <ListItem key={item.key} className="store-installation-row"
+          title={item.title}
+          leading={<AppArtwork id={item.appId ?? "app"} title={item.title} iconUrl={item.iconUrl} />}
+          trailing={item.entry ? <Button variant="ghost" size="sm" onClick={() => { if (item.entry) onDetails(item.entry); }}>{t("store.installOpenDetails")}</Button> : undefined}>
+          <PackageInstallProgress status={item.status} appId={item.appId} />
+        </ListItem>)}
+      </List>
+    </GroupContainer>
+  </section>;
+}
+
+function StoreInstallLog({ operations, entries, onDetails }: {
+  operations: readonly AppOperation[];
+  entries: readonly StoreAppEntry[];
+  onDetails: (entry: StoreAppEntry) => void;
+}) {
+  const { t, locale } = useI18n();
+  const formatTime = (seconds: number) => {
+    try {
+      return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(seconds * 1000));
+    } catch {
+      return "";
+    }
+  };
+  const [filter, setFilter] = useState<"all" | "succeeded" | "failed">("all");
+  const history = operations.filter((operation) => operation.state !== "running");
+  const visible = history.filter((operation) => filter === "all" || operation.state === filter);
+  if (history.length === 0) {
+    return <section className="store-empty store-install-log-empty">
+      <span className="store-empty__logo" aria-hidden="true"><DocumentIcon /></span>
+      <h2>{t("store.installLogEmpty")}</h2>
+      <p>{t("store.installLogEmptyHelp")}</p>
+    </section>;
+  }
+  return <section className="store-install-log" aria-label={t("store.installHistory")}>
+    <header className="store-install-log__toolbar">
+      <h2>{t("store.installHistory")}</h2>
+      <div className="store-install-log__filters" role="group" aria-label={t("store.installHistory")}>
+        {(["all", "succeeded", "failed"] as const).map((value) => <Button key={value} size="sm"
+          variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+          {t(value === "all" ? "store.installFilterAll" : value === "succeeded" ? "apps.status.completed" : "apps.status.failed")}
+        </Button>)}
+      </div>
+    </header>
+    {visible.length === 0 ? <p className="store-operation-status">{t("store.installHistoryNoMatch")}</p> : null}
+    {visible.map((operation) => {
+      const entry = operation.appId ? entries.find((candidate) => candidate.id === operation.appId) : undefined;
+      const title = operation.title?.trim() || entry?.title || operation.appId || t("store.installLogUnknownApp");
+      const status = operation.state === "failed"
+        ? t("apps.status.failed")
+        : operation.state === "succeeded"
+          ? t("apps.status.completed")
+          : operationStatusLabel(t, operation.stage, operation.action);
+      const errorText = operation.error
+        ? formatAppActionError(t, new AppActionError(operation.error.code, operation.error.detail, operation.error.retryable))
+        : null;
+      return <article key={operation.operationId} className="store-install-log__item" data-state={operation.state}>
+        <header className="store-install-log__head">
+          {entry
+            ? <button type="button" className="store-install-log__identity" onClick={() => onDetails(entry)}>
+                <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
+                <span><strong>{title}</strong><small>{appOperationActionLabel(t, operation.action)} · {formatTime(operation.startedAt)}</small></span>
+              </button>
+            : <span className="store-install-log__identity">
+                <AppArtwork id={operation.appId ?? "app"} title={title} iconUrl={null} />
+                <span><strong>{title}</strong><small>{appOperationActionLabel(t, operation.action)} · {formatTime(operation.startedAt)}</small></span>
+              </span>}
+          <span className="store-install-log__status" data-state={operation.state}>{status}</span>
+        </header>
+        {errorText ? <p className="store-install-log__error" role="alert">{errorText}</p> : null}
+        <details className="store-install-log__steps">
+          <summary>{t("store.installLogDetails")}</summary>
+          {operation.log.length === 0
+            ? <p className="store-install-log__no-steps">{operationStageLabel(t, operation.stage)}</p>
+            : <ol>{operation.log.map((step, stepIndex) => <li key={`${operation.operationId}:${stepIndex}`}>
+                <time>{formatTime(step.at)}</time>
+                <span className="store-install-log__stage">{operationStageLabel(t, step.stage)}</span>
+                {step.detail ? <small>{step.detail}</small> : null}
+              </li>)}</ol>}
+        </details>
+      </article>;
+    })}
+  </section>;
 }
 
 function ratingLabel(value: number): string {
@@ -115,6 +239,17 @@ function publisherLabel(entry: StoreAppEntry): string {
 
 function publisherKey(entry: StoreAppEntry): string {
   return entry.publisher.trim().toLocaleLowerCase();
+}
+
+/** Merge trusted native metadata (for example AI provenance) into a listing. */
+function withFirstPartyDetails(entry: StoreAppEntry): StoreAppEntry {
+  const details = firstPartyAppDetails(entry.id);
+  if (!details) return entry;
+  return {
+    ...entry,
+    ...(details.ai ? { ai: true } : {}),
+    ...(entry.infoBox || !details.infoBox ? {} : { infoBox: details.infoBox }),
+  };
 }
 
 function StoreAction({ entry, app, installing, busy, onInstall, onOpen, onUninstall, compact = false }: {
@@ -134,15 +269,20 @@ function StoreAction({ entry, app, installing, busy, onInstall, onOpen, onUninst
   const variant = compact ? "secondary" : "primary";
   const update = app ? isNewerVersion(entry.version, app.version) : false;
   const system = app?.system ?? entry.system;
+  if (installing) {
+    return <Button variant={variant} size={size} disabled>
+      {t(app ? "apps.status.updating" : "store.installing")}
+    </Button>;
+  }
   if (app) {
     return <span className="store-actions">
-      {update && !demo ? <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{t("store.update")}</Button> : null}
-      <Button variant={variant} size={size} rightIcon={<ArrowIcon />} disabled={busy || Boolean(system)} title={system ? t("store.systemOpenUnavailable") : undefined} onClick={() => onOpen(app)}>{t("store.open")}</Button>
+      {update && !demo ? <Button variant={variant} size={size} disabled={busy} onClick={() => onInstall(entry)}>{t("store.update")}</Button> : null}
+      <Button variant={variant} size={size} disabled={busy || Boolean(system)} title={system ? t("store.systemOpenUnavailable") : undefined} onClick={() => onOpen(app)}>{t(app.launchable ? "store.open" : "settings.appManage")}</Button>
       {onUninstall && !demo ? <Button variant="danger" size={size} disabled={busy} onClick={() => onUninstall(app)}>{t("store.uninstall")}</Button> : null}
     </span>;
   }
   if (demo) return <span className="store-demo-action">{t("store.demoOnly")}</span>;
-  return <Button variant={variant} size={size} loading={installing} disabled={busy} onClick={() => onInstall(entry)}>{installing ? t("store.installing") : t("store.install")}</Button>;
+  return <Button variant={variant} size={size} disabled={busy} onClick={() => onInstall(entry)}>{t("store.install")}</Button>;
 }
 
 function StoreShot({ entry, className, alt = "" }: { entry: StoreAppEntry; className: string; alt?: string }) {
@@ -191,20 +331,33 @@ function StoreGridCard({ entry, app, installing, busy, onDetails, onInstall, onO
   onUninstall?: ((app: InstalledApp) => void) | undefined;
 }) {
   const { t, locale } = useI18n();
-  return <article className="store-grid-card">
+  const catalog = useAppCatalog();
+  const active = installing
+    ? catalog.operations.find((operation) => operation.appId === entry.id && (operation.action === "install" || operation.action === "update"))
+    : undefined;
+  const installStage = active?.stage ?? "queued";
+  const installLabel = installing ? operationStatusLabel(t, installStage, active?.action ?? "install") : null;
+  return <article className="store-grid-card" data-installing={installing || undefined}>
     <button type="button" className="store-grid-card__media" onClick={() => onDetails(entry)} aria-label={entry.title}>
       <StoreShot entry={entry} className="store-grid-card__shot" alt={entry.title} />
     </button>
     <div className="store-grid-card__body">
       <div className="store-grid-card__head">
         <button type="button" className="store-grid-card__identity" onClick={() => onDetails(entry)}>
-          <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
+          <span className={`store-grid-card__art${installing ? " is-installing" : ""}`}>
+            <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
+            {installing ? <>
+              <StoreInstallRing />
+              <span className="store-grid-card__install-status" role="status">{installLabel}</span>
+            </> : null}
+          </span>
           <span className="store-grid-card__title"><strong>{entry.title}</strong><small>{entry.sourceName}</small></span>
         </button>
         <StoreAction entry={entry} app={app} installing={installing} busy={busy} onInstall={onInstall} onOpen={onOpen} onUninstall={onUninstall} compact />
       </div>
       <p className="store-grid-card__summary">{entry.summary || t("store.noDescription")}</p>
       <div className="store-grid-card__meta">
+        {entry.ai ? <AiBadge compact /> : null}
         {entry.rating !== null ? <span className="store-rating">{ratingLabel(entry.rating)}</span> : null}
         {entry.downloads !== null ? <span>{downloadsLabel(locale, entry.downloads)}</span> : null}
         {entry.categories[0] ? <span className="store-tag">{entry.categories[0]}</span> : null}
@@ -309,13 +462,15 @@ function StoreLightbox({ title, images, index, onIndexChange, onClose, returnFoc
   </div>, host);
 }
 
-function StoreDeveloper({ developer, entries, backLabel, installing, busy, installed, onBack, onDetails, onInstall, onOpen, onUninstall }: {
+function StoreDeveloper({ developer, entries, backLabel, installing, busy, installed, error, progress, onBack, onDetails, onInstall, onOpen, onUninstall }: {
   developer: string;
   entries: readonly StoreAppEntry[];
   backLabel: string;
   installing: string | null;
   busy: boolean;
   installed: (entry: StoreAppEntry) => InstalledApp | undefined;
+  error?: string | null | undefined;
+  progress?: string | null | undefined;
   onBack: () => void;
   onDetails: (entry: StoreAppEntry) => void;
   onInstall: (entry: StoreAppEntry) => void;
@@ -323,34 +478,25 @@ function StoreDeveloper({ developer, entries, backLabel, installing, busy, insta
   onUninstall?: ((app: InstalledApp) => void) | undefined;
 }) {
   const { t } = useI18n();
-  const lead = entries.find((entry) => entry.screenshots.length > 0) ?? entries[0];
+  const lead = entries.find((entry) => entry.screenshots.length > 0);
+  const preview = lead?.screenshots[0];
   const sourceCount = new Set(entries.map((entry) => entry.sourceName)).size;
-  const initial = developer.trim().slice(0, 1).toLocaleUpperCase() || "·";
-  return <div className="store-developer-page">
-    <div className="store-detail-bar">
-      <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
-      <span>{t("store.developer")}</span>
+  return <div className="store-web store-developer-page">
+    <div className="store-discover-stage store-developer-stage" data-tone={categoryTone(lead?.categories[0])}>
+      {preview ? <div className="store-stage-wash" aria-hidden="true"><img src={storeImageUrl(preview)} alt="" /></div> : null}
+      <div>
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon />} onClick={onBack}>{t("store.backTo", { place: backLabel })}</Button>
+      </div>
+      <header className="store-discover-head">
+        <h1>{developer}</h1>
+        <p>{t("store.appCount", { count: entries.length })} · {t("store.sourceCount", { count: sourceCount })}</p>
+      </header>
     </div>
 
-    <header className="store-developer-hero">
-      {lead ? <div className="store-developer-hero__backdrop" aria-hidden="true"><StoreShot entry={lead} className="store-developer-hero__bg" /></div> : null}
-      <span className="store-developer-hero__scrim" aria-hidden="true" />
-      <div className="store-developer-hero__identity">
-        <span className="store-developer-hero__mark" aria-hidden="true">{initial}</span>
-        <div>
-          <p className="store-kicker">{t("store.developer")}</p>
-          <h1>{developer}</h1>
-          <p>{t("store.appCount", { count: entries.length })} <span>·</span> {t("store.sourceCount", { count: sourceCount })}</p>
-        </div>
-      </div>
-    </header>
-
-    <section className="store-developer-apps">
-      <div className="store-section-head">
-        <div><p className="store-kicker">{t("store.catalog")}</p><h2>{t("store.appsByDeveloper", { developer })}</h2></div>
-        <span>{t("store.appCount", { count: entries.length })}</span>
-      </div>
-      <p className="store-developer-help">{t("store.developerHelp")}</p>
+    <section className="store-section">
+      <StoreSectionHead title={t("store.appsByDeveloper", { developer })} />
+      {error ? <p className="store-source-error" role="alert">{error}</p> : null}
+      {progress ? <p className="store-operation-status" role="status">{progress}</p> : null}
       <div className="store-grid store-developer-grid">
         {entries.map((entry) => <StoreGridCard key={entryKey(entry)} entry={entry} app={installed(entry)} installing={installing === entryKey(entry)} busy={busy} onDetails={onDetails} onInstall={onInstall} onOpen={onOpen} onUninstall={onUninstall} />)}
       </div>
@@ -391,7 +537,12 @@ function StorePermissionCard({ id, runtime }: { id: string; runtime?: string | u
       }
     : known
     ? NETWORK_PERMISSION[runtime === "native" ? "native" : runtime === "web" ? "web" : "container"]
-    : { title: id.replace(/^com\.rumahl\.os\./, "").replace(/[._-]+/g, " "), summary: t("store.permissionsHelp"), can: [] as string[], cannot: [] as string[] };
+    : {
+        title: permissionLabel(t, id),
+        summary: permissionDescription(t, id) || t("store.permissionsHelp"),
+        can: [] as string[],
+        cannot: [] as string[]
+      };
   return <article className="store-permission-card">
     <header className="store-permission-card__head">
       <strong>{detail.title}</strong>
@@ -411,7 +562,7 @@ function StorePermissionCard({ id, runtime }: { id: string; runtime?: string | u
   </article>;
 }
 
-function StoreDetail({ entry, app, source, more, catalog, installing, busy, backLabel, initialVersion, onSource, onBack, onBrowseAll, onCategory, onDetails, onDeveloper, onInstall, onOpen, onUninstall }: {
+function StoreDetail({ entry, app, source, more, catalog, installing, busy, backLabel, initialVersion, error, installState, onSource, onBack, onBrowseAll, onCategory, onDetails, onDeveloper, onInstall, onOpen, onUninstall }: {
   entry: StoreAppEntry;
   app: InstalledApp | undefined;
   source: StoreSource | undefined;
@@ -421,6 +572,8 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
   busy: boolean;
   backLabel: string;
   initialVersion?: string | null;
+  error?: string | null | undefined;
+  installState?: PackageInstallStatus | null | undefined;
   onSource: () => void;
   onBack: () => void;
   onBrowseAll: () => void;
@@ -462,16 +615,16 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
   };
   const wash = entry.screenshots[0] ? storeImageUrl(entry.screenshots[0]) : entry.iconUrl ? storeImageUrl(entry.iconUrl) : null;
   const versionId = useId();
-  const runtimeLabel = entry.distribution
-    ? t("store.runtimeStreaming")
+  const runtimeLabel = entry.system === "service"
+    ? t("store.systemService")
     : entry.runtime === "container"
       ? t("store.runtimeContainer")
-      : entry.runtime === "upstream"
-        ? t("store.runtimeStreaming")
+      : entry.runtime === "upstream" || entry.distribution
+        ? t("store.runtimeLinuxRuntimeApp")
         : entry.runtime === "runtime"
           ? t("store.runtimeLinuxRuntime")
           : entry.runtime === "native"
-            ? t("store.runtimeNative")
+            ? entry.system === "app" ? t("store.systemApp") : t("store.runtimeNative")
             : entry.runtime === "web"
               ? t("store.runtimeWeb")
               : t("store.runsLocally");
@@ -636,7 +789,9 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
       <header className="store-app-head store-app-head--artwork">
         {wash ? <img className="store-app-head__wash" src={wash} alt="" /> : null}
         <div className="store-app-head__identity">
-          <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />
+          <span className="store-app-head__art" aria-hidden="true">
+            <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
+          </span>
           <div className="store-app-head__copy">
             <div className="store-app-head__eyebrow">
               {entry.system ? <><ShieldIcon aria-hidden="true" /><span>{t(entry.system === "service" ? "store.systemService" : "store.systemApp")}</span><span>·</span></> : <>
@@ -648,6 +803,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
                 : entry.signed
                   ? <><CheckIcon aria-hidden="true" /><span>{t("store.signed")}</span></>
                   : <span>{sourceKindLabel}</span>}
+              {entry.ai ? <><span>·</span><AiBadge /></> : null}
               {entry.developerVerified ? <><span>·</span><span>{t("store.verified")}</span></> : null}
             </div>
             <h1>{entry.title}</h1>
@@ -660,6 +816,12 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
         </div>
       </header>
 
+      {installState ? <GroupContainer className="store-detail-install">
+        <GroupRow className="shell-install-progress-row">
+          <PackageInstallProgress status={installState} appId={entry.id} />
+        </GroupRow>
+      </GroupContainer> : null}
+      {error ? <p className="store-source-error" role="alert">{error}</p> : null}
       {isUnverifiedSystemEntry(entry) ? <p className="store-community-note store-community-note--warning" role="alert">
         <ShieldIcon aria-hidden="true" />
         <span><strong>{t("store.systemUnsignedBadge")}.</strong> {t("store.systemUnsignedWarning")}</span>
@@ -675,6 +837,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
           ? <button type="button" className="store-link-button" onClick={() => onCategory(entry.categories[0]!)}>{entry.categories[0]}</button>
           : "—"}</dd></div>
         <div><dt>{t("store.runtime")}</dt><dd>{runtimeLabel}</dd></div>
+        {entry.ai ? <div><dt>{t("store.ai")}</dt><dd>{t("store.aiCreated")}</dd></div> : null}
         <div><dt>{t("store.developer")}</dt><dd>{entry.developer
           ? <button type="button" className="store-link-button" onClick={() => onDeveloper(entry)}>{entry.developer}</button>
           : publisherLabel(entry)}</dd></div>
@@ -723,6 +886,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
 
       <div className="store-app-body">
         <div className="store-app-body__main">
+          {entry.infoBox ? <AppInfoBox info={entry.infoBox} /> : null}
           <section className="store-app-section" id={`${versionId}-about`}>
             <span className="store-kicker">{t("store.about")}</span>
             <h2>{t("store.about")} {entry.title}</h2>
@@ -898,6 +1062,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
           <section className="store-app-details">
             <span className="store-kicker">{t("store.appDetails")}</span>
             <dl>
+              {entry.ai ? <div><dt>{t("store.ai")}</dt><dd>{t("store.aiCreated")}</dd></div> : null}
               <div><dt>{t("store.lifecycle")}</dt><dd>{lifecycleLabel}</dd></div>
               <div><dt>{t("store.sourceCode")}</dt><dd>{entry.sourceUrl
                 ? <a href={entry.sourceUrl} target="_blank" rel="noreferrer">{t("store.openProject")} ↗</a>
@@ -933,7 +1098,8 @@ function StoreAppListCard({ entry, app, onDetails }: {
     <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} />
     <span className="store-app-list-card__body">
       <strong>{entry.title}</strong>
-      {system || isUnverifiedSystemEntry(entry) || app ? <span className="store-app-list-card__badges">
+      {system || isUnverifiedSystemEntry(entry) || entry.ai || app ? <span className="store-app-list-card__badges">
+        {entry.ai ? <AiBadge compact /> : null}
         {system ? <span className="store-pill store-pill--system">{t(system === "service" ? "store.systemService" : "store.systemApp")}</span> : null}
         {isUnverifiedSystemEntry(entry) ? <span className="store-pill store-pill--warning">{t("store.unsigned")}</span> : null}
         {app ? <span className="store-pill store-pill--installed">{t("store.installedShort")}</span> : null}
@@ -966,6 +1132,7 @@ function StorePromoCard({ entry, onDetails, showCategory = true }: {
     {shot ? <span className="store-promo-card__media"><img src={storeImageUrl(shot)} alt="" loading="lazy" draggable={false} /></span> : null}
     <span className="store-promo-card__copy">
       <AppArtwork id={entry.id} title={entry.title} iconUrl={entry.iconUrl} large />
+      {entry.ai ? <AiBadge compact /> : null}
       {showCategory ? <span className="store-promo-card__category">{entry.categories[0] ?? entry.sourceName}</span> : null}
       <span className="store-promo-card__title">{entry.title}</span>
       <span className="store-promo-card__summary">{entry.summary || entry.categories.join(" · ") || entry.sourceName}</span>
@@ -1035,17 +1202,14 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
   onFeatureTarget: () => void;
 }) {
   const { t } = useI18n();
-  const slides = [...(featured.length ? featured : entries)]
-    .sort((left, right) => Number(right.screenshots.length > 0) - Number(left.screenshots.length > 0))
-    .slice(0, 5);
+  const slides = (featured.length ? featured : entries).slice(0, 6);
   const slideKey = slides.map(entryKey).join("|");
   const [slide, setSlide] = useState(0);
   useEffect(() => setSlide(0), [slideKey]);
   const index = Math.min(slide, Math.max(slides.length - 1, 0));
   const current = slides[index];
   const move = (next: number) => { if (slides.length > 1) setSlide((next + slides.length) % slides.length); };
-  const pending = entries.filter((entry) => !installed(entry));
-  const ready = (pending.length ? pending : entries).slice(0, 6);
+  const ready = entries.filter((entry) => !entry.alpha && !installed(entry)).slice(0, 6);
   const rail = entries.filter((entry) => entry.screenshots.length > 0).slice(0, 8);
   const cards = collections.length
     ? collections
@@ -1077,11 +1241,7 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
 
       {current ? <section className="store-section store-spotlight-section" aria-roledescription="carousel" aria-label={t("store.spotlight")}>
         <StoreSectionHead title={t("store.spotlight")} action={<Button variant="ghost" size="sm" onClick={onBrowseAll} rightIcon={<ArrowIcon />}>{t("store.browseFeatured")}</Button>} />
-        <div className="store-carousel-viewport">
-          <div className="store-spotlight-group" data-count="1">
-            <StorePromoCard entry={current} onDetails={onDetails} />
-          </div>
-        </div>
+        <StorePromoCard entry={current} onDetails={onDetails} />
         {slides.length > 1 ? <div className="store-carousel-controls">
           <div className="store-carousel-dots" aria-label={t("store.spotlight")}>
             {slides.map((entry, dotIndex) => <button
@@ -1141,12 +1301,12 @@ function StoreDiscoverHome({ entries, featured, popular, recent, categories, col
       </section> : null}
     </div> : null}
 
-    {themes.length ? <section className="store-section">
+    <section className="store-section">
       <StoreSectionHead title={t("store.themesForShell")} action={<Button variant="ghost" size="sm" onClick={onManageThemes} rightIcon={<ArrowIcon />}>{t("store.manageThemes")}</Button>} />
-      <div className="store-theme-row">
+      {themes.length ? <div className="store-theme-row">
         {themes.slice(0, 3).map((theme) => <StoreThemeCard key={`${theme.sourceId}:${theme.id}`} theme={theme} />)}
-      </div>
-    </section> : null}
+      </div> : <p className="store-theme-empty">{t("store.noCatalogThemes")}</p>}
+    </section>
 
     {feature ? <section className="store-feature-band">
       <div className="store-feature-band__copy">
@@ -1172,6 +1332,8 @@ export function StoreApp() {
   const { tuning } = useThemeTuning();
   const windowLocation = useWindowLocation();
   const topbarHost = useAppTopbarHost();
+  const topbarWidth = useElementWidth(topbarHost);
+  const stackedTitlebar = topbarHost !== null && topbarWidth > 0 && topbarWidth < 760;
   const sources = useStoreSources();
   const catalog = useAppCatalog();
   const installFeature = useFeature("app.install");
@@ -1188,6 +1350,9 @@ export function StoreApp() {
   const [searchFocusTick, setSearchFocusTick] = useState(0);
   const [reload, setReload] = useState(0);
   const [installing, setInstalling] = useState<string | null>(null);
+  const [installProgress, setInstallProgress] = useState<string | null>(null);
+  const [installState, setInstallState] = useState<PackageInstallStatus | null>(null);
+  const [currentOperation, setCurrentOperation] = useState<AppOperation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [focusVersion, setFocusVersion] = useState<string | null>(null);
@@ -1202,6 +1367,11 @@ export function StoreApp() {
   const [uninstallPrompt, setUninstallPrompt] = useState<InstalledApp | null>(null);
   const [uninstallDependents, setUninstallDependents] = useState<AppDependency[]>([]);
   const [uninstalling, setUninstalling] = useState(false);
+  const [customZip, setCustomZip] = useState<CustomPackageZip | null>(null);
+  const [customAccepted, setCustomAccepted] = useState(false);
+  const [customInstalling, setCustomInstalling] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const customInputRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const searchFieldRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -1342,7 +1512,12 @@ export function StoreApp() {
   }, [sources.sources]);
   const allEntries = useMemo(() => enabledSources.flatMap((source) =>
     source.id === LINUX_RUNTIME_ALPHA_SOURCE.id ? LINUX_RUNTIME_ALPHA_APPS : states[source.id]?.apps ?? []
-  ), [enabledSources, states]);
+  ).map(withFirstPartyDetails), [enabledSources, states]);
+  useEffect(() => {
+    for (const entry of allEntries) {
+      if (entry.iconUrl) rememberStoreAppIcon(entry.id, entry.iconUrl);
+    }
+  }, [allEntries]);
   const loading = Boolean(live) && enabledSources.some((source) =>
     source.id !== LINUX_RUNTIME_ALPHA_SOURCE.id && (!states[source.id] || states[source.id]?.status === "loading")
   );
@@ -1350,6 +1525,18 @@ export function StoreApp() {
     source.id !== LINUX_RUNTIME_ALPHA_SOURCE.id && states[source.id]?.status === "error"
   );
   const installed = (entry: StoreAppEntry) => catalog.apps.find((app) => app.id === entry.id);
+  const activeOperationProgress = useMemo(() => {
+    const operations = catalog.operations ?? [];
+    let operation: { action: string; stage: string; state: string; detail: string | null } | undefined = currentOperation?.state === "running" ? currentOperation : undefined;
+    if (!operation && selectedKey) {
+      const appId = selectedKey.slice(selectedKey.lastIndexOf(":") + 1);
+      operation = operations.find((candidate) => candidate.appId === appId);
+    }
+    if (!operation && !selectedKey && !developerKey) operation = operations[0];
+    if (!operation || operation.state !== "running") return null;
+    const detail = operation.detail && !isTechnicalDetail(operation.detail) ? operation.detail : null;
+    return [appOperationActionLabel(t, operation.action), operationStageLabel(t, operation.stage), detail].filter(Boolean).join(" · ");
+  }, [catalog.operations, currentOperation, developerKey, selectedKey, t]);
 
   useEffect(() => {
     if (!launchRequest || loading || selectedKey) return;
@@ -1362,6 +1549,16 @@ export function StoreApp() {
   }, [launchRequest, allEntries, loading, selectedKey, windowLocation]);
   const selected = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
   const selectedApp = selected ? installed(selected) : undefined;
+  const selectedActiveOperation = selected
+    ? catalog.operations.find((operation) => operation.appId === selected.id && (operation.action === "install" || operation.action === "update"))
+    : undefined;
+  const selectedInstallState: PackageInstallStatus | null = selected
+    ? installing === entryKey(selected) && installState
+      ? installState
+      : selectedActiveOperation
+        ? { stage: "operation", operationStage: selectedActiveOperation.stage, operationDetail: selectedActiveOperation.detail }
+        : null
+    : null;
   const selectedSource = selected ? enabledSources.find((source) => source.id === selected.sourceId) : undefined;
   const developerEntries = useMemo(() => developerKey ? allEntries.filter((entry) => publisherKey(entry) === developerKey) : [], [allEntries, developerKey]);
   const developer = developerKey && developerEntries.length ? { name: publisherLabel(developerEntries[0]!), entries: developerEntries } : null;
@@ -1443,7 +1640,40 @@ export function StoreApp() {
     .filter((app) => app.system !== "service")
     .map((app) => ({ app, entry: allEntries.find((entry) => entry.id === app.id) }))
     .filter(({ app, entry }) => !query.trim() || `${app.title} ${app.id} ${entry?.publisher ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [allEntries, catalog.apps, query]);
-  const installedFallback = (app: InstalledApp): StoreAppEntry => ({
+  const installingApps = useMemo<StoreInstallingItem[]>(() => {
+    const rows: StoreInstallingItem[] = (catalog.operations ?? [])
+      .filter((operation) => operation.state === "running" && (operation.action === "install" || operation.action === "update"))
+      .map((operation) => {
+        const entry = operation.appId ? allEntries.find((candidate) => candidate.id === operation.appId) : undefined;
+        return {
+          key: operation.operationId,
+          appId: operation.appId,
+          title: operation.title?.trim() || entry?.title || operation.appId || t("store.installLogUnknownApp"),
+          iconUrl: entry?.iconUrl ?? null,
+          status: { stage: "operation", operationStage: operation.stage, operationDetail: operation.detail },
+          entry,
+        };
+      });
+    if (installing && installState) {
+      const entry = allEntries.find((candidate) => entryKey(candidate) === installing);
+      const appId = entry?.id ?? installing.slice(installing.lastIndexOf(":") + 1) ?? null;
+      const active = rows.find((row) => row.appId === appId);
+      if (active) {
+        active.status = installState;
+      } else {
+        rows.unshift({
+          key: `local:${appId ?? installing}`,
+          appId,
+          title: entry?.title || t("store.installLogUnknownApp"),
+          iconUrl: entry?.iconUrl ?? null,
+          status: installState,
+          entry,
+        });
+      }
+    }
+    return rows;
+  }, [catalog.operations, catalog.apps, allEntries, installing, installState, t]);
+  const installedFallback = (app: InstalledApp): StoreAppEntry => withFirstPartyDetails({
     sourceId: "installed",
     sourceName: t("store.onDevice"),
     id: app.id,
@@ -1506,7 +1736,8 @@ export function StoreApp() {
   const mobileIslandItems: MobileIslandNavItem[] = [
     { id: "discover", label: t("store.discover"), icon: <SparkIcon aria-hidden="true" /> },
     { id: "all", label: t("store.allApps"), icon: <GridIcon aria-hidden="true" /> },
-    { id: "library", label: t("store.myApps"), icon: <WindowStackIcon aria-hidden="true" /> },
+    { id: "library", label: t("store.libraryTab"), icon: <WindowStackIcon aria-hidden="true" /> },
+    { id: "activity", label: t("store.installTab"), icon: <DocumentIcon aria-hidden="true" /> },
     { id: "search", label: t("store.searchTab"), icon: <SearchIcon aria-hidden="true" /> }
   ];
   const navigateFromIsland = (id: string) => {
@@ -1515,10 +1746,19 @@ export function StoreApp() {
     else if (id === "categories") showOverview("categories");
     else if (id === "library") showLibrary();
     else if (id === "sources") showOverview("sources");
+    else if (id === "activity") showActivity();
     else if (id === "search") openSearch();
   };
   const showLibrary = () => {
     setView("library");
+    setSourceFilter("all");
+    setCategoryFilter(null);
+    setQuery("");
+    setSelectedKey(null);
+    resetDeveloper();
+  };
+  const showActivity = () => {
+    setView("activity");
     setSourceFilter("all");
     setCategoryFilter(null);
     setQuery("");
@@ -1613,11 +1853,16 @@ export function StoreApp() {
   };
 
   const openInstalled = (app: InstalledApp) => {
+    if (!app.launchable && app.runtime === "container") {
+      open(`/settings/apps/${encodeURIComponent(app.id)}`);
+      return;
+    }
     open(appPath(app.id));
   };
 
   const runInstall = async (entry: StoreAppEntry, release: StoreAppRelease | undefined, system: boolean): Promise<boolean> => {
-    if (!live || installing || installFeature.state !== "ready") return false;
+    if (!live || installing || customInstalling || installFeature.state !== "ready" ||
+        catalog.operations.some((operation) => operation.appId === entry.id && (operation.action === "install" || operation.action === "update"))) return false;
     if (live.demo) {
       setError(t("store.demoOnly"));
       return false;
@@ -1629,13 +1874,17 @@ export function StoreApp() {
     const target = release
       ? { ...entry, version: release.version, packageUrl: release.packageUrl! }
       : entry;
+    if (target.iconUrl) rememberStoreAppIcon(target.id, target.iconUrl);
     const updating = Boolean(catalog.apps.find((app) => app.id === entry.id));
     setInstalling(entryKey(entry));
     setError(null);
+    const action = updating ? "update" : "install";
     const controller = new AbortController();
     try {
-      const files = await fetchStorePackage(live.request, target, controller.signal);
-      await importPackage(live.request, files, browserProfile().id, controller.signal, system ? "system-store" : "store");
+      await installStorePackage(live.request, target, controller.signal, action, (status) => {
+        setInstallState(status);
+        setInstallProgress(packageInstallLabel(t, status));
+      }, system ? "system-store" : "store");
       window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
       showToast({ title: entry.title, message: updating ? t("store.updated") : t("store.installed"), variant: "success" });
       return true;
@@ -1649,15 +1898,18 @@ export function StoreApp() {
         setCertificate({ host: failure.host, fingerprint: failure.fingerprint, sourceName: entry.sourceName });
       } else {
         const existing = catalog.apps.find((app) => app.id === entry.id);
+        const reason = formatAppActionError(t, failure);
         setError(release && existing && release.version !== existing.version
-          ? t("store.versionInstallFailed", { title: entry.title, version: release.version })
+          ? `${t("store.versionInstallFailed", { title: entry.title, version: release.version })} ${reason}`
           : updating
-            ? t("store.updateFailed", { title: entry.title })
-            : t("store.installFailed", { title: entry.title }));
+            ? `${t("store.updateFailed", { title: entry.title })} ${reason}`
+            : `${t("store.installFailed", { title: entry.title })} ${reason}`);
       }
       return false;
     } finally {
       setInstalling(null);
+      setInstallProgress(null);
+      setInstallState(null);
     }
   };
 
@@ -1725,14 +1977,22 @@ export function StoreApp() {
     setUninstalling(true);
     setError(null);
     try {
-      await uninstallApp(live.request, pending, new AbortController().signal, uninstallDependents.length > 0);
+      await uninstallApp(live.request, pending, new AbortController().signal, uninstallDependents.length > 0, (operation) => {
+        setCurrentOperation(operation);
+        const detail = operation.detail && !isTechnicalDetail(operation.detail) ? operation.detail : null;
+        setInstallProgress(operation.state === "running"
+          ? [appOperationActionLabel(t, operation.action), operationStageLabel(t, operation.stage), detail].filter(Boolean).join(" · ")
+          : null);
+      });
       window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
       showToast({ title: pending.title, message: t("store.uninstalled"), variant: "success" });
       setUninstallPrompt(null);
-    } catch {
-      setError(t("store.uninstallFailed", { title: pending.title }));
+    } catch (failure) {
+      setError(`${t("store.uninstallFailed", { title: pending.title })} ${formatAppActionError(t, failure)}`);
     } finally {
       setUninstalling(false);
+      setInstallProgress(null);
+      setCurrentOperation(null);
     }
   };
 
@@ -1752,22 +2012,66 @@ export function StoreApp() {
     }
   };
 
+  const chooseCustomZip = async (file: File) => {
+    setCustomError(null);
+    setCustomAccepted(false);
+    try {
+      setCustomZip(await readCustomPackageZip(file));
+    } catch (failure) {
+      setCustomZip(null);
+      setCustomError(failure instanceof CustomPackageError && failure.code === "too-large"
+        ? t("store.customTooLarge")
+        : t("store.customInvalid"));
+    }
+  };
+
+  const closeCustomZip = () => {
+    if (customInstalling) return;
+    setCustomZip(null);
+    setCustomAccepted(false);
+    setCustomError(null);
+  };
+
+  const installCustomZip = async () => {
+    if (!customZip || !live || live.demo || installing || customInstalling || !customAccepted) return;
+    if (installFeature.state !== "ready") {
+      setCustomError(t("store.installUnavailable"));
+      return;
+    }
+    setCustomInstalling(true);
+    setCustomError(null);
+    const controller = new AbortController();
+    try {
+      await importPackage(live.request, customZip.files, browserProfile().id, controller.signal, "custom", true, {
+        onUpdate: setCurrentOperation,
+      });
+      window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
+      showToast({ title: customZip.title, message: t("store.customInstalled"), variant: "success" });
+      setCustomZip(null);
+      setCustomAccepted(false);
+    } catch (failure) {
+      setCustomError(`${t("store.customInstallFailed")} ${formatAppActionError(t, failure)}`);
+    } finally {
+      setCustomInstalling(false);
+      setCurrentOperation(null);
+    }
+  };
+
   const searching = view === "search";
-  const returnLabel = searching ? query.trim() ? t("store.results") : t("store.search") : query.trim() ? t("store.results") : view === "library" ? t("store.myApps") : sourceFilter !== "all" ? sourceName : categoryFilter ?? (view === "all" ? t("store.allApps") : t("store.discover"));
+  const returnLabel = searching ? query.trim() ? t("store.results") : t("store.search") : query.trim() ? t("store.results") : view === "library" ? t("store.myApps") : view === "activity" ? t("store.installLog") : sourceFilter !== "all" ? sourceName : categoryFilter ?? (view === "all" ? t("store.allApps") : t("store.discover"));
   const detailBackLabel = developer ? developer.name : returnLabel;
-  const headerKicker = searching ? query.trim() ? t("store.results") : t("store.searchTab") : view === "categories" ? t("store.browse") : view === "sources" ? t("store.catalog") : selected ? t("store.catalog") : query.trim() ? t("store.results") : view === "library" ? t("store.library") : sourceFilter !== "all" ? t("store.source") : categoryFilter ? t("store.category") : view === "all" ? t("store.catalog") : t("store.today");
-  const headerTitle = searching ? query.trim() ? t("store.resultsFor", { query: query.trim() }) : t("store.search") : view === "categories" ? t("store.categories") : view === "sources" ? t("store.sources") : selected ? selected.sourceName : query.trim() ? t("store.resultsFor", { query: query.trim() }) : view === "library" ? t("store.myApps") : sourceFilter !== "all" ? sourceName : categoryFilter ?? (view === "all" ? t("store.allApps") : t("store.discover"));
-  const headerHelp = searching ? query.trim() ? t("store.appCount", { count: entries.length }) : t("store.searchHelp") : view === "categories" ? t("store.categoriesHelp") : view === "sources" ? t("store.sourcesHelp") : selected ? selectedSourceHost ?? selected.sourceName : query.trim() ? t("store.appCount", { count: entries.length }) : view === "library" ? t("store.libraryHelp") : sourceFilter !== "all" ? t("store.appCount", { count: sourceEntries.length }) : categoryFilter ? t("store.appCount", { count: entries.length }) : view === "all" ? t("store.allAppsHelp") : t("store.headlineHelp");
-  const headerAside = searching ? loading ? <LoadingStatus className="loading-status--inline" label={t("store.loading")} /> : query.trim() ? "" : t("store.appCount", { count: allEntries.length }) : view === "sources" || view === "categories" ? "" : loading ? <LoadingStatus className="loading-status--inline" label={t("store.loading")} /> : view === "library" ? t("store.appCount", { count: libraryEntries.length }) : query.trim() || sourceFilter !== "all" || categoryFilter ? "" : view === "all" ? t("store.appCount", { count: entries.length }) : today;
+  const headerKicker = searching ? query.trim() ? t("store.results") : t("store.searchTab") : view === "categories" ? t("store.browse") : view === "sources" ? t("store.catalog") : selected ? t("store.catalog") : query.trim() ? t("store.results") : view === "library" || view === "activity" ? t("store.library") : sourceFilter !== "all" ? t("store.source") : categoryFilter ? t("store.category") : view === "all" ? t("store.catalog") : t("store.today");
+  const headerTitle = searching ? query.trim() ? t("store.resultsFor", { query: query.trim() }) : t("store.search") : view === "categories" ? t("store.categories") : view === "sources" ? t("store.sources") : selected ? selected.sourceName : query.trim() ? t("store.resultsFor", { query: query.trim() }) : view === "library" ? t("store.myApps") : view === "activity" ? t("store.installLog") : sourceFilter !== "all" ? sourceName : categoryFilter ?? (view === "all" ? t("store.allApps") : t("store.discover"));
+  const headerHelp = searching ? query.trim() ? t("store.appCount", { count: entries.length }) : t("store.searchHelp") : view === "categories" ? t("store.categoriesHelp") : view === "sources" ? t("store.sourcesHelp") : selected ? selectedSourceHost ?? selected.sourceName : query.trim() ? t("store.appCount", { count: entries.length }) : view === "library" ? t("store.libraryHelp") : view === "activity" ? t("store.installLogHelp") : sourceFilter !== "all" ? t("store.appCount", { count: sourceEntries.length }) : categoryFilter ? t("store.appCount", { count: entries.length }) : view === "all" ? t("store.allAppsHelp") : t("store.headlineHelp");
+  const headerAside = searching ? loading ? <LoadingStatus className="loading-status--inline" label={t("store.loading")} /> : query.trim() ? "" : t("store.appCount", { count: allEntries.length }) : view === "sources" || view === "categories" || view === "activity" ? "" : loading ? <LoadingStatus className="loading-status--inline" label={t("store.loading")} /> : view === "library" ? t("store.appCount", { count: libraryEntries.length }) : query.trim() || sourceFilter !== "all" || categoryFilter ? "" : view === "all" ? t("store.appCount", { count: entries.length }) : today;
 
   const searchLabel = view === "library" ? t("store.searchInstalled") : sourceFilter !== "all" ? t("store.searchInSource", { source: sourceName }) : t("store.search");
   const topbar = <div className="store-topbar">
-    <span className="store-topbar__nav-surface" aria-hidden="true" />
     <div className="store-topbar__brand">
-      <span className="store-topbar__mark" aria-hidden="true"><StoreIcon /></span>
+      <span className="store-topbar__mark" aria-hidden="true"><AppIcon app={{ id: "store", title: t("store.title"), system: true }} /></span>
       <strong>{t("store.title")}</strong>
     </div>
-    <div className="store-topbar__search" ref={previewRef}>
+    {!stackedTitlebar ? <div className="store-topbar__search" ref={previewRef}>
       <RumahlInputGroup prefix={<SearchIcon aria-hidden="true" />} type="search" value={previewQuery}
         onChange={(event) => updatePreviewQuery(event.target.value)}
         onFocus={() => setPreviewOpen(Boolean(previewQuery.trim()))}
@@ -1794,6 +2098,7 @@ export function StoreApp() {
             <small>{entry.summary || t("store.noDescription")}</small>
           </span>
           <span className="store-live-preview__tags">
+            {entry.ai ? <AiBadge compact /> : null}
             {entry.system ? <span className="store-pill store-pill--system">{t(entry.system === "service" ? "store.systemService" : "store.systemApp")}</span> : null}
             {isUnverifiedSystemEntry(entry) ? <span className="store-pill store-pill--warning">{t("store.unsigned")}</span> : null}
             {installed(entry) ? <span className="store-pill store-pill--installed">{t("store.installedShort")}</span> : null}
@@ -1805,8 +2110,25 @@ export function StoreApp() {
           <ArrowIcon aria-hidden="true" />
         </button>
       </div> : null}
-    </div>
+    </div> : null}
     <IconButton label={t("store.refresh")} title={t("store.refresh")} size="sm" variant="ghost" loading={loading} onClick={() => setReload((value) => value + 1)}><RefreshIcon /></IconButton>
+  </div>;
+
+  const customZipInput = <input ref={customInputRef} type="file" hidden accept=".zip,application/zip,application/x-zip-compressed"
+    onChange={(event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) void chooseCustomZip(file);
+    }} />;
+  const customZipButton = <Button variant="secondary" disabled={customInstalling || !live || Boolean(live.demo) || installFeature.state !== "ready"}
+    onClick={() => customInputRef.current?.click()}>{t("store.customChoose")}</Button>;
+  const customZipBanner = <div className="store-custom-banner" role="note">
+    <ShieldIcon aria-hidden="true" />
+    <div>
+      <strong>{t("store.customTitle")}</strong>
+      <p>{t("store.customWarning")}</p>
+      <p className="store-custom-banner__help">{t("store.customHelp")}</p>
+    </div>
   </div>;
 
   return <>
@@ -1821,8 +2143,8 @@ export function StoreApp() {
           : undefined}
         actions={<IconButton label={t("store.refresh")} title={t("store.refresh")} size="sm" variant="ghost" loading={loading} onClick={() => setReload((value) => value + 1)}><RefreshIcon /></IconButton>}
       /> : null}
-      {fullscreen || !topbarHost ? <div className="store-inline-tools">
-        <div className="store-inline-tools__search"><RumahlInputGroup prefix={<SearchIcon aria-hidden="true" />} type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder={searchLabel} aria-label={searchLabel} /></div>
+      {fullscreen || !topbarHost || stackedTitlebar ? <div className="store-inline-tools">
+        <div className="store-inline-tools__search"><RumahlSearchField value={query} onValueChange={updateQuery} placeholder={searchLabel} aria-label={searchLabel} clearLabel={t("store.clearSearch")} /></div>
         <IconButton label={t("store.refresh")} title={t("store.refresh")} size="sm" variant="ghost" loading={loading} onClick={() => setReload((value) => value + 1)}><RefreshIcon /></IconButton>
       </div> : null}
 
@@ -1840,6 +2162,7 @@ export function StoreApp() {
           </SidenavSection>
           <SidenavSection title={t("store.onDevice")}>
             <SidenavItem as="button" type="button" aria-current={view === "library" ? "page" : undefined} onClick={showLibrary} icon={<WindowStackIcon />}>{t("store.myApps")}</SidenavItem>
+            <SidenavItem as="button" type="button" aria-current={view === "activity" ? "page" : undefined} onClick={showActivity} icon={<DocumentIcon />}>{t("store.installLog")}</SidenavItem>
           </SidenavSection>
           <SidenavSection title={t("store.sources")}>
             <SidenavItem as="button" type="button" current={view === "sources"} onClick={() => showOverview("sources")} icon={<StoreIcon />}>{t("store.sourcesOverview")}</SidenavItem>
@@ -1864,31 +2187,33 @@ export function StoreApp() {
           onChange: navigateFromIsland
         }}
       >
-          {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} catalog={allEntries} installing={installing === entryKey(selected)} busy={installing !== null || installFeature.state !== "ready"} initialVersion={focusVersion}
-            backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onBrowseAll={browseAll} onCategory={selectCategory} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} onUninstall={requestUninstall} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} onUninstall={requestUninstall} /> : <>
+          {selected ? <StoreDetail entry={selected} app={selectedApp} source={selectedSource} more={moreFromSource} catalog={allEntries} installing={installing === entryKey(selected) || Boolean(selectedActiveOperation)} busy={installing !== null || Boolean(selectedActiveOperation) || installFeature.state !== "ready"} initialVersion={focusVersion} error={error} installState={selectedInstallState}
+            backLabel={detailBackLabel} onSource={() => selectSource(selected.sourceId)} onBack={closeDetails} onBrowseAll={browseAll} onCategory={selectCategory} onDetails={openDetails} onDeveloper={openDeveloper} onInstall={install} onOpen={openInstalled} onUninstall={requestUninstall} /> : developer ? <StoreDeveloper developer={developer.name} entries={developer.entries} backLabel={developerBackLabel} installing={installing} busy={installing !== null || installFeature.state !== "ready"} installed={installed} error={error} progress={installProgress ?? activeOperationProgress} onBack={closeDeveloper} onDetails={openDetails} onInstall={install} onOpen={openInstalled} onUninstall={requestUninstall} /> : <>
             {home || view === "all" ? null : <header className="store-page-head">
               <div>
-                <p className="store-kicker">{headerKicker}</p>
+                {view !== "activity" ? <p className="store-kicker">{headerKicker}</p> : null}
                 <h1>{headerTitle}</h1>
                 <p>{headerHelp}</p>
               </div>
               <div className="store-page-head__aside">
+                {view === "library" ? <>{customZipButton}{customZipInput}</> : null}
                 <span>{headerAside}</span>
               </div>
             </header>}
 
             {!home && view === "all" && filteredSourceKind === "community" ? <p className="store-community-note"><ShieldIcon aria-hidden="true" />{t("store.communitySourceNotice")}</p> : null}
 
-            {failing.map((source) => <p className="store-source-error" role="status" key={source.id}>{t("store.sourceUnavailable", { name: source.name })}</p>)}
+            {view !== "activity" && failing.map((source) => <p className="store-source-error" role="status" key={source.id}>{t("store.sourceUnavailable", { name: source.name })}</p>)}
             {error ? <p className="store-source-error" role="alert">{error}</p> : null}
+            {view !== "activity" && !(view === "library" && installingApps.length) && (installProgress || activeOperationProgress) ? <p className="store-operation-status" role="status">{installProgress ?? activeOperationProgress}</p> : null}
             {installFeature.state !== "ready" && !live?.demo ? <p className="store-source-error" role="status">{t("store.installUnavailable")}</p> : null}
-            {view !== "library" && sources.sources.length === 0 && allEntries.length === 0 ? <section className="store-empty"><StoreIcon aria-hidden="true" /><h2>{t("store.noSources")}</h2><p>{t("store.noSourcesHelp")}</p><Button variant="primary" onClick={addOfficialStore}>{t("storeSources.addOfficial")}</Button><Button onClick={() => open("/settings/store")}>{t("store.addSource")}</Button></section> : null}
-            {view !== "library" && loading && allEntries.length === 0 ? <div className="store-skeleton" role="status" aria-label={t("store.loading")}><div /><div /></div> : null}
+            {view !== "library" && view !== "activity" && sources.sources.length === 0 && allEntries.length === 0 ? <section className="store-empty"><span className="store-empty__logo" aria-hidden="true"><AppIcon app={{ id: "store", title: t("store.title"), system: true }} /></span><h2>{t("store.noSources")}</h2><p>{t("store.noSourcesHelp")}</p><Button variant="primary" onClick={addOfficialStore}>{t("storeSources.addOfficial")}</Button><Button onClick={() => open("/settings/store")}>{t("store.addSource")}</Button></section> : null}
+            {view !== "library" && view !== "activity" && loading && allEntries.length === 0 ? <div className="store-skeleton" role="status" aria-label={t("store.loading")}><div /><div /></div> : null}
 
             {view === "search" ? <div className="store-search-page">
               <div className="store-search-page__field" ref={searchFieldRef}>
-                <RumahlInputGroup prefix={<SearchIcon aria-hidden="true" />} type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder={t("store.search")} aria-label={t("store.search")}
-                  suffix={query ? <IconButton label={t("store.clearSearch")} size="xs" variant="ghost" onClick={() => updateQuery("")}>×</IconButton> : undefined} />
+                <RumahlSearchField value={query} onValueChange={updateQuery} placeholder={t("store.search")}
+                  aria-label={t("store.search")} clearLabel={t("store.clearSearch")} />
               </div>
               {query.trim()
                 ? entries.length === 0 && !loading ? <section className="store-empty"><SearchIcon aria-hidden="true" /><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section>
@@ -1921,11 +2246,17 @@ export function StoreApp() {
               onCollections={() => showOverview("categories")}
               onManageThemes={() => open("/settings/display/themes")}
               onFeatureTarget={runFeatureTarget}
-            /> : view === "library" ? <>
+            /> : view === "library" ? <div className="store-library-view">
+              <StoreInstallingApps items={installingApps} onDetails={openDetails} />
+              {customZipBanner}
+              {customError && !customZip ? <p className="store-source-error" role="alert">{customError}</p> : null}
               {catalog.status === "loading" ? <div className="store-skeleton" role="status" aria-label={t("store.loading")}><div /><div /></div>
-                : libraryEntries.length === 0 ? <section className="store-empty"><StoreIcon aria-hidden="true" /><h2>{query.trim() ? t("store.empty") : t("store.noInstalled")}</h2><p>{query.trim() ? t("store.emptyHelp") : t("store.noInstalledHelp")}</p><Button variant="primary" onClick={browseAll}>{t("store.allApps")}</Button></section>
-                : <div className="store-app-list-grid store-installed-grid">{libraryEntries.map(({ app, entry }) => <StoreAppListCard key={app.id} entry={entry ?? installedFallback(app)} app={app} onDetails={openDetails} />)}</div>}
-            </> : <div className="store-catalog">
+                : libraryEntries.length === 0 && installingApps.length === 0 ? <section className="store-empty"><span className="store-empty__logo" aria-hidden="true"><AppIcon app={{ id: "store", title: t("store.title"), system: true }} /></span><h2>{query.trim() ? t("store.empty") : t("store.noInstalled")}</h2><p>{query.trim() ? t("store.emptyHelp") : t("store.noInstalledHelp")}</p><Button variant="primary" onClick={browseAll}>{t("store.allApps")}</Button></section>
+                : libraryEntries.length > 0 ? <div className="store-app-list-grid store-installed-grid">{libraryEntries.map(({ app, entry }) => <StoreAppListCard key={app.id} entry={entry ?? installedFallback(app)} app={app} onDetails={openDetails} />)}</div> : null}
+            </div> : view === "activity" ? <div className="store-install-activity">
+              <StoreInstallingApps items={installingApps} onDetails={openDetails} />
+              <StoreInstallLog operations={catalog.history} entries={allEntries} onDetails={openDetails} />
+            </div> : <div className="store-catalog">
               <header className="store-catalog-head">
                 <h1>{t("store.allApps")}<span>.</span></h1>
                 <nav className="store-category-strip" aria-label={t("store.categories")}>
@@ -1967,7 +2298,7 @@ export function StoreApp() {
                   </section>)}
                 </div>}
             </div>}
-            {view !== "library" && sources.sources.length > 0 && !loading && allEntries.length === 0 && failing.length === 0 ? <section className="store-empty"><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section> : null}
+            {view !== "library" && view !== "activity" && sources.sources.length > 0 && !loading && allEntries.length === 0 && failing.length === 0 ? <section className="store-empty"><h2>{t("store.empty")}</h2><p>{t("store.emptyHelp")}</p></section> : null}
           </>}
       </AppNavLayout>
 
@@ -2013,6 +2344,28 @@ export function StoreApp() {
           </div>
         </RumahlModal>;
       })() : null}
+
+      {customZip ? <RumahlModal open kind="alert" onClose={closeCustomZip} title={t("store.customTitle")} description={t("store.customHelp")} application={t("store.brandName")} closeLabel={t("store.systemCancel")}><div className="store-certificate">
+        <p className="store-certificate__warning">{t("store.customWarning")}</p>
+        {!customZip.signed ? <p className="store-certificate__warning">{t("store.customUnsigned")}</p> : null}
+        <dl>
+          <div><dt>{t("store.labelVersion")}</dt><dd>{customZip.title} · {customZip.version}</dd></div>
+          <div><dt>{t("store.labelAppId")}</dt><dd><code>{customZip.appId}</code></dd></div>
+          <div><dt>{t("store.customFiles")}</dt><dd>{t("store.customFileCount", { count: customZip.fileCount })}</dd></div>
+        </dl>
+        <label className="store-custom-consent">
+          <input type="checkbox" checked={customAccepted} disabled={customInstalling} onChange={(event) => setCustomAccepted(event.target.checked)} />
+          <span>{t("store.customAccept")}</span>
+        </label>
+        {customInstalling ? <PackageInstallProgress appId={customZip.appId} status={currentOperation?.state === "running"
+          ? { stage: "operation", operationStage: currentOperation.stage, operationDetail: currentOperation.detail }
+          : { stage: "submitting" }} /> : null}
+        {customError ? <p className="store-source-error" role="alert">{customError}</p> : null}
+        <div className="store-certificate__actions">
+          <Button variant="secondary" disabled={customInstalling} onClick={closeCustomZip}>{t("store.systemCancel")}</Button>
+          <Button variant="danger" loading={customInstalling} disabled={!customAccepted || Boolean(installing) || customInstalling || !live || Boolean(live.demo)} onClick={() => void installCustomZip()}>{t("store.customInstall")}</Button>
+        </div>
+      </div></RumahlModal> : null}
 
       {componentPrompt ? (() => {
         const required = componentPrompt.required;

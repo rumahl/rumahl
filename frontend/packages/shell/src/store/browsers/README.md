@@ -16,7 +16,7 @@ them if the trademark guidelines for a product require it.
 | `chromium.svg` | Chromium logo, Wikimedia Commons |
 | `chromium-shot.png` | Wikipedia homepage on Chromium, Wikimedia Commons |
 | `linux-runtime.svg`, `linux-runtime-shot.png` | rumahl Linux Runtime artwork, original for this repository |
-| `streaming-engine.svg` | rumahl Streaming Engine artwork, original for this repository |
+| `streaming-engine.svg` | rumahl Display Engine artwork, original for this repository |
 
 The Wikimedia assets are used under the free licences stated on their file
 pages. Chrome and Edge product imagery is used from the vendors' own product
