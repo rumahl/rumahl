@@ -184,7 +184,7 @@ export function StreamDebug({ frameRef, session, display, connection, frameUrl, 
     <header className="stream-debug__header">
       <span className={live ? "stream-debug__dot is-live" : "stream-debug__dot"} aria-hidden="true" />
       <div className="stream-debug__identity">
-        <strong>Streaming Engine</strong>
+        <strong>rumahl Display Engine</strong>
         <span>{session.slice(0, 8)} · {displayId(display)}</span>
       </div>
       <button type="button" className="stream-debug__close" onClick={onClose} aria-label="Close diagnostics">×</button>

@@ -30,6 +30,17 @@ const CHECK_LABEL: Record<string, MessageKey> = {
   apps: "emergency.check.apps",
   sensors: "emergency.check.sensors"
 };
+const COMPONENT_LABEL: Record<string, MessageKey> = {
+  shell: "tasks.serviceShell",
+  platform: "tasks.servicePlatform",
+  renderer: "tasks.serviceRenderer",
+  audit: "tasks.serviceAudit",
+  apps: "tasks.serviceApps",
+  monitor: "tasks.serviceMonitor",
+  diagnostics: "tasks.serviceDiagnostics",
+  accounts: "tasks.serviceAccounts",
+  updates: "tasks.serviceUpdates"
+};
 
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86_400);
@@ -82,6 +93,18 @@ export function EmergencyShell() {
     return () => { active = false; clearInterval(timer); };
   }, [request, section]);
 
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPending(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [pending, busy]);
+
   const installed = apps.filter((app) => app.launchable);
   function ask(action: Pending) { setPending(action); }
   async function confirm() {
@@ -91,7 +114,6 @@ export function EmergencyShell() {
     setBusy(true);
     try { await action.run(); } finally { setBusy(false); }
   }
-  const reloadShell = () => window.location.reload();
   const restartApp = (appId: string, installationId: string) => {
     if (!request) return;
     ask({ title: t("emergency.restartApp"), body: t("emergency.restartAppBody", { name: appId }), confirm: t("emergency.confirm"), run: () => restartComponent(request, "app", { appId, installationId }).then(() => undefined) });
@@ -165,10 +187,10 @@ export function EmergencyShell() {
           <ul className="emergency__list">
             {components.map((component) => <li key={component.id} className="emergency__row">
               <span className={`emergency__state is-${component.state}`} aria-hidden="true" />
-              <span className="emergency__name">{component.id}</span>
+              <span className="emergency__name">{t(COMPONENT_LABEL[component.id] ?? "tasks.servicePlatform")}</span>
               <span className="emergency__kind">{component.kind}</span>
               <span className="emergency__stateText">{component.state}</span>
-              {component.id === "shell" ? <button type="button" className="btn" disabled={busy} onClick={() => ask({ title: t("emergency.restartShell"), body: t("emergency.restartShellBody"), confirm: t("emergency.confirm"), run: reloadShell })}>{t("emergency.restart")}</button> : null}
+              {component.core ? <span className="emergency__kind">{t("emergency.coreProtected")}</span> : null}
             </li>)}
           </ul>
           <h3>{t("emergency.appsHeading")}</h3>
@@ -209,7 +231,6 @@ export function EmergencyShell() {
           <p className="emergency__muted">{t("emergency.recoveryHint")}</p>
           <div className="emergency__actions">
             <button type="button" className="btn" disabled={busy} onClick={selfHeal}>{t("emergency.runSelfHeal")}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => ask({ title: t("emergency.restartShell"), body: t("emergency.restartShellBody"), confirm: t("emergency.confirm"), run: reloadShell })}>{t("emergency.restartShell")}</button>
             <a className="btn" href="/logout">{t("emergency.signOut")}</a>
             <a className="btn" href="/recovery">{t("emergency.openRecovery")}</a>
           </div>

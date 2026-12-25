@@ -26,6 +26,7 @@ const ACTION_KEYS: Readonly<Record<string, MessageKey>> = {
   "app-launch-failed": "audit.action.app-launch-failed",
   "app-runtime-started": "audit.action.app-runtime-started",
   "app-runtime-stopped": "audit.action.app-runtime-stopped",
+  "app-operation-started": "audit.action.app-operation-started",
   "app-installed": "audit.action.app-installed",
   "app-uninstalled": "audit.action.app-uninstalled",
   "app-imported": "audit.action.app-imported",
@@ -50,9 +51,12 @@ const ACTION_KEYS: Readonly<Record<string, MessageKey>> = {
 };
 
 const FAILURE_TITLE_KEYS: Readonly<Record<string, MessageKey>> = {
+  "activity": "audit.action.activity-failed",
+  "host-file-changed": "audit.action.host-file-failed",
   "app-runtime-started": "audit.action.app-start-failed",
   "app-runtime-stopped": "audit.action.app-stop-failed",
-  "app-uninstalled": "audit.action.app-remove-failed"
+  "app-uninstalled": "audit.action.app-remove-failed",
+  "app-installed": "audit.action.app-install-failed"
 };
 
 export function auditActionLabel(t: Translate, action: string): string {
@@ -94,7 +98,12 @@ function friendlyTarget(t: Translate, target: string | null | undefined): string
   if (target === "sensor critical" || target === "sensor warning" || target === "sensor recovered" || target === "sensor") return t("audit.target.sensors");
   if (target === "runtime-file-picker" || target === "file-picker") return t("audit.target.file-picker");
   if (target === "linux-runtime") return t("audit.target.app-window");
+  if (target === "app") return t("audit.target.app");
   return target;
+}
+
+function withCause(t: Translate, help: string, detail: string | null): string {
+  return detail ? `${help} ${t("audit.help.cause", { detail })}` : help;
 }
 
 function appById(apps: readonly AuditAppLookup[], id: string | null): AuditAppLookup | undefined {
@@ -137,6 +146,16 @@ function activityCopy(t: Translate, event: AuditEvent, apps: readonly AuditAppLo
     return { description: t("audit.activity.theme-revoke", { name }), target: name };
   }
   if (/^(POST|PUT|PATCH|DELETE) \/api\//.test(value)) {
+    if (event.outcome !== "success") {
+      const [action, ...parts] = value.split(" · ");
+      const status = parts.find((part) => /^HTTP \d{3}$/.test(part))?.slice(5) ?? "?";
+      const detail = parts.filter((part) => !/^HTTP \d{3}$/.test(part)).join(" · ");
+      const description = t("audit.activity.api-failed", { status, action: action ?? value });
+      return {
+        description: detail ? `${description} · ${detail}` : description,
+        target: t("audit.target.system"),
+      };
+    }
     return { description: t("audit.activity.generic"), target: t("audit.target.system") };
   }
   if (sourceApp) {
@@ -164,9 +183,13 @@ export function describeAuditEvent(
 ): DescribedAuditEvent {
   const actorAppId = event.actor.startsWith("app:") ? event.actor.slice("app:".length) : null;
   const actorApp = appById(apps, actorAppId);
-  const targetAppId = event.target && apps.some((app) => app.id === event.target && !app.subapp) ? event.target : null;
+  const rawTarget = event.target ?? null;
+  const detailSeparator = rawTarget?.indexOf(" · ") ?? -1;
+  const targetKey = detailSeparator >= 0 ? rawTarget!.slice(0, detailSeparator) : rawTarget;
+  const targetDetail = detailSeparator >= 0 ? rawTarget!.slice(detailSeparator + 3) : null;
+  const targetAppId = targetKey && apps.some((app) => app.id === targetKey && !app.subapp) ? targetKey : null;
   const app = actorApp ?? appById(apps, targetAppId);
-  const appName = app?.title ?? actorAppId ?? friendlyTarget(t, targetAppId) ?? t("audit.target.system");
+  const appName = app?.title ?? actorAppId ?? friendlyTarget(t, targetAppId) ?? friendlyTarget(t, targetKey) ?? t("audit.target.system");
   const level = auditLevel(event.outcome);
 
   const source = actorApp?.title
@@ -185,17 +208,19 @@ export function describeAuditEvent(
 
   let description: string | null = null;
   let advice: string | null = null;
-  let target = friendlyTarget(t, event.target) ?? "—";
+  let target = friendlyTarget(t, targetKey) ?? "—";
 
-  const subapp = apps.find((entry) => entry.subapp && `app:${entry.subapp.parent}` === event.actor && event.target === `subapp:${entry.subapp.id}`);
+  const subapp = apps.find((entry) => entry.subapp && `app:${entry.subapp.parent}` === event.actor && targetKey === `subapp:${entry.subapp.id}`);
   if (subapp) target = subapp.title;
   else if (targetAppId) target = app?.title ?? targetAppId;
 
   switch (event.action) {
-    case "app-launch-failed":
-      description = t("audit.help.app-launch-failed", { app: appName });
+    case "app-launch-failed": {
+      const help = t("audit.help.app-launch-failed", { app: appName });
+      description = withCause(t, help, targetDetail);
       target = app?.title ?? appName;
       break;
+    }
     case "app-crashed":
       description = t("audit.help.app-crashed", { app: appName });
       target = app?.title ?? appName;
@@ -210,23 +235,37 @@ export function describeAuditEvent(
       target = app?.title ?? appName;
       break;
     }
+    case "app-operation-started":
+      description = t("audit.help.app-operation-started", { app: appName });
+      target = app?.title ?? appName;
+      break;
     case "app-runtime-started":
       if (event.outcome !== "success") {
-        description = t("audit.help.app-runtime-start-failed", { app: appName });
+        const help = t("audit.help.app-runtime-start-failed", { app: appName });
+        description = withCause(t, help, targetDetail);
       }
-      target = app?.title ?? friendlyTarget(t, event.target) ?? target;
+      target = app?.title ?? friendlyTarget(t, targetKey) ?? target;
       break;
     case "app-runtime-stopped":
       if (event.outcome !== "success") {
-        description = t("audit.help.app-runtime-stop-failed", { app: appName });
+        const help = t("audit.help.app-runtime-stop-failed", { app: appName });
+        description = withCause(t, help, targetDetail);
       }
-      target = app?.title ?? friendlyTarget(t, event.target) ?? target;
+      target = app?.title ?? friendlyTarget(t, targetKey) ?? target;
       break;
     case "app-uninstalled":
       if (event.outcome !== "success") {
-        description = t("audit.help.app-uninstall-failed", { app: appName });
+        const help = t("audit.help.app-uninstall-failed", { app: appName });
+        description = withCause(t, help, targetDetail);
       }
       target = app?.title ?? appName;
+      break;
+    case "app-installed":
+      if (event.outcome !== "success") {
+        const help = t("audit.help.app-install-failed", { app: appName });
+        description = withCause(t, help, targetDetail);
+        target = app?.title ?? appName;
+      }
       break;
     case "capability-denied": {
       const detail = methodPhrase(t, event.target);
@@ -253,7 +292,9 @@ export function describeAuditEvent(
       description = t("audit.help.service-stale");
       break;
     case "self-heal":
-      if (event.outcome !== "success") description = t("audit.help.self-heal-failure");
+      if (event.outcome !== "success") {
+        description = withCause(t, t("audit.help.self-heal-failure"), targetDetail);
+      }
       break;
     case "activity": {
       const copy = activityCopy(t, event, apps, actorApp);
@@ -265,7 +306,11 @@ export function describeAuditEvent(
       break;
   }
 
-  if (!description && event.outcome !== "success") description = t("audit.help.generic-failure");
+  if (!description && event.outcome !== "success") {
+    description = targetDetail
+      ? t("audit.help.generic-failure-detail", { detail: targetDetail })
+      : t("audit.help.generic-failure");
+  }
   if (!description && event.outcome === "success") description = null;
 
   return {

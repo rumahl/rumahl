@@ -1,89 +1,181 @@
-/* Activity log: uses the same RUI layout, materials and typography as the
-   Activity Manager and Settings pages instead of the emergency console skin. */
-.shell .activity-page {
-  display: grid;
-  gap: 18px;
-  min-height: 100%;
+/* Activity log: compact Files-style page with a custom window topbar, a fixed
+   filter toolbar and a scrollable table on the right. */
+.shell-window__content:has(> .activity-page) {
+  display: flex;
+  flex-direction: column;
   padding: 0;
+  overflow: hidden;
+}
+.shell .activity-page {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   border-radius: 0;
   background: transparent;
   color: var(--rumahl-ui-color-text-primary);
 }
-.shell .activity-page__head {
+
+/* Custom window topbar (same pattern as Files, Store and Activity Manager). */
+.activity-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 12px 0 18px;
+  pointer-events: none;
+}
+.activity-topbar > * { pointer-events: auto; }
+.activity-topbar--inline {
+  flex: none;
+  height: 54px;
+  border-bottom: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
+  background: var(--rumahl-ui-color-panel-background);
+  pointer-events: auto;
+}
+.activity-topbar__brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.activity-topbar__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, var(--rumahl-ui-color-accent), #488887));
+  color: var(--rumahl-ui-color-on-accent);
+  box-shadow: var(--control-button-shadow);
+}
+.activity-topbar__mark svg { width: 17px; height: 17px; }
+.activity-topbar__mark { overflow: hidden; background: transparent; color: inherit; }
+.activity-topbar__mark > .app-icon-image { width: 100%; height: 100%; object-fit: cover; }
+.activity-topbar__brand strong { overflow: hidden; font-size: 13px; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.activity-topbar__spacer { flex: 1 1 auto; }
+.activity-topbar__search { flex: 1 1 240px; min-width: 120px; margin-inline: 4px; }
+.activity-topbar__search .rumahl-input-group { width: 100%; }
+.activity-topbar__controls { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
+.activity-topbar__controls .rumahl-toggle-group { flex: 0 1 auto; min-width: 0; max-width: 340px; }
+.activity-topbar__controls .event-monitor__tools { margin-inline-start: 0; flex-wrap: nowrap; gap: 4px; }
+.activity-tools {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px 18px;
-  margin: 0;
-}
-.shell .activity-page__eyebrow {
-  display: block;
-  margin-bottom: 5px;
-  color: var(--rumahl-ui-color-text-muted);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-.shell .activity-page h1 {
-  margin: 0;
-  font-size: clamp(24px, 2.4vw, 30px);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -.035em;
-}
-.shell .activity-page .activity-page__task-link.btn {
-  height: auto;
+  align-items: center;
+  gap: 8px 10px;
   padding: 8px 14px;
+  border-bottom: 1px solid var(--material-line, var(--surface-edge));
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 1.4%, transparent);
+}
+.activity-tools__search { flex: 1 1 220px; min-width: 160px; }
+.activity-tools__search .rumahl-input-group { width: 100%; }
+.activity-tools__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.activity-tools__controls .rumahl-toggle-group { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.activity-tools__controls .event-monitor__tools { margin-inline-start: 0; flex-wrap: wrap; gap: 4px; }
+.activity-topbar .activity-topbar__link.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--control-border);
   border-radius: 999px;
   background: var(--control-fill);
   color: var(--rumahl-ui-color-text-primary);
-  font-size: 12.5px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.shell .event-monitor { display: grid; gap: 14px; min-width: 0; }
+.shell .event-monitor {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.shell .event-monitor__toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--material-line, var(--surface-edge));
+}
+.shell .event-monitor__mobileSearch { display: none; }
+.shell .event-monitor__search { flex: 1 1 220px; min-width: 180px; }
+.shell .event-monitor__search .rumahl-input-group { width: 100%; }
+.shell .event-monitor__toolbar .rumahl-toggle-group { flex: 0 1 auto; min-width: 0; }
+.shell .event-monitor__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
+
 .shell .event-monitor__filters {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px 12px;
   margin: 0;
-  padding: 14px;
-  border: var(--group-border, 1px solid var(--rumahl-ui-color-outline));
-  border-radius: var(--group-radius, 16px);
-  background: var(--group-background, var(--rumahl-ui-color-surface));
-  box-shadow: var(--group-shadow, none);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--material-line, var(--surface-edge));
 }
 .shell .event-monitor__filter {
   display: grid;
   flex: 1 1 170px;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 .shell .event-monitor__filterLabel {
   color: var(--rumahl-ui-color-text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: .06em;
   text-transform: uppercase;
 }
 .shell .event-monitor__filter .rumahl-input,
 .shell .event-monitor__filter .rumahl-select { width: 100%; min-width: 0; }
-.shell .event-monitor__apply { align-self: flex-end; }
+.shell .event-monitor__filterActions { display: flex; align-items: center; gap: 6px; }
 
+.shell .event-monitor__body {
+  flex: 1 1 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.shell .event-monitor__results {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
 .shell .event-monitor__scroll {
-  max-height: min(58vh, 620px);
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
   overflow: auto;
-  border: var(--group-border, 1px solid var(--rumahl-ui-color-outline));
-  border-radius: var(--group-radius, 16px);
-  background: var(--group-background, var(--rumahl-ui-color-surface));
-  box-shadow: var(--group-shadow, none);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   overscroll-behavior: contain;
 }
 .shell .event-monitor__table {
   width: 100%;
+  min-height: 100%;
   border-collapse: collapse;
   color: var(--rumahl-ui-color-text-primary);
   font-size: 12.5px;
@@ -91,11 +183,10 @@
 .shell .event-monitor__table thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
-  padding: 11px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
-  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, var(--surface-base)) 94%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
+  z-index: 2;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--control-border, var(--surface-edge));
+  background: var(--rumahl-ui-color-panel-background, var(--surface-fill));
   color: var(--rumahl-ui-color-text-muted);
   font-size: 10.5px;
   font-weight: 700;
@@ -104,7 +195,7 @@
   text-transform: uppercase;
 }
 .shell .event-monitor__table td {
-  padding: 11px 14px;
+  padding: 10px 14px;
   border-top: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
   vertical-align: top;
 }
@@ -173,14 +264,19 @@
 }
 
 .shell .event-monitor__details {
+  flex: 0 0 min(360px, 38%);
   display: grid;
+  align-content: start;
   gap: 12px;
+  min-height: 0;
   margin: 0;
-  padding: 16px;
-  border: var(--group-border, 1px solid var(--rumahl-ui-color-outline));
-  border-radius: var(--group-radius, 16px);
-  background: var(--group-background, var(--rumahl-ui-color-surface));
-  box-shadow: var(--group-shadow, none);
+  padding: 14px;
+  overflow: auto;
+  border: 0;
+  border-inline-start: 1px solid var(--material-line, var(--surface-edge));
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .shell .event-monitor__detailsHead {
   display: flex;
@@ -190,7 +286,7 @@
   margin: 0;
 }
 .shell .event-monitor__detailsHead > div { display: grid; gap: 4px; min-width: 0; }
-.shell .event-monitor__detailsHead strong { font-size: 15px; font-weight: 680; letter-spacing: -.015em; }
+.shell .event-monitor__detailsHead strong { font-size: 14px; font-weight: 680; letter-spacing: -.015em; }
 .shell .event-monitor__detailsEyebrow {
   color: var(--rumahl-ui-color-text-muted);
   font-size: 10.5px;
@@ -202,7 +298,7 @@
   display: grid;
   gap: 4px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
 }
@@ -217,7 +313,7 @@
 .shell .event-monitor__explain p {
   margin: 0;
   color: var(--rumahl-ui-color-text-primary);
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1.5;
 }
 .shell .event-monitor__facts.rumahl-group { margin: 0; }
@@ -227,22 +323,45 @@
 }
 .shell .event-monitor__hint { margin: 0; color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; }
 .shell .event-monitor__empty {
+  display: grid;
+  flex: 1 1 auto;
+  place-items: center;
   margin: 0;
   padding: 22px;
-  border: var(--group-border, 1px solid var(--rumahl-ui-color-outline));
-  border-radius: var(--group-radius, 16px);
-  background: var(--group-background, var(--rumahl-ui-color-surface));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--rumahl-ui-color-text-muted);
   font-size: 12.5px;
 }
 .shell .event-monitor__pager {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin: 0;
+  padding: 6px 14px 10px;
+  border-top: 1px solid var(--material-line, var(--surface-edge));
+}
+.shell .event-monitor__count {
+  margin-inline-end: auto;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 760px) {
+  .shell .shell-window__content:has(> .activity-page) { overflow: auto; }
+  .shell .activity-page { display: block; height: auto; overflow: visible; }
+  .shell .event-monitor { display: block; overflow: visible; }
+  .shell .event-monitor__toolbar { padding: 10px 0; border-bottom: 0; }
+  .shell .event-monitor__mobileSearch { display: block; flex: 1 1 100%; margin-bottom: 4px; }
+  .shell .event-monitor__mobileSearch .rumahl-input-group { width: 100%; }
+  .shell .event-monitor__filters { padding: 10px 0; border: var(--group-border, 1px solid var(--rumahl-ui-color-outline)); border-radius: var(--group-radius, 16px); background: var(--group-background, var(--rumahl-ui-color-surface)); padding: 12px; margin-bottom: 12px; }
+  .shell .event-monitor__body { display: block; padding: 0; overflow: visible; }
+  .shell .event-monitor__details { margin-top: 12px; }
+  .shell .event-monitor__pager { padding: 10px 0 0; }
   .shell .event-monitor__table thead { display: none; }
   .shell .event-monitor__table,
   .shell .event-monitor__table tbody,
@@ -269,3 +388,102 @@
     text-transform: uppercase;
   }
 }
+
+@container window-topbar (max-width: 420px) {
+  .activity-topbar__brand strong { display: none; }
+}
+
+.activity-topbar .activity-topbar__link .app-icon-image { width: 16px; height: 16px; object-fit: cover; }
+
+.activity-channel {
+  flex: none;
+  padding: 8px 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--material-line, var(--surface-edge));
+}
+.activity-channel .rumahl-toggle-group { width: max-content; }
+.activity-logs {
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.activity-logs > .rumahl-group { margin: 0; }
+.activity-logs__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.activity-logs__table { overflow-x: auto; }
+.activity-logs__table table { width: 100%; }
+.activity-logs__table td:first-child { white-space: nowrap; }
+.activity-logs__table td:nth-child(2) { overflow-wrap: anywhere; min-width: 90px; }
+.activity-logs__table small { display: block; color: var(--rumahl-ui-color-text-muted); }
+.activity-logs__message {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 4px 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  background: transparent;
+  cursor: pointer;
+}
+.activity-logs__message:hover { text-decoration: underline; }
+.activity-logs__details pre {
+  margin: 0;
+  padding: 0 16px 12px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Readable log viewer: parsed levels, routine-noise control and details. */
+.shell .event-monitor__level.is-debug {
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-muted) 14%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+}
+.activity-logs__noise {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--control-border, var(--surface-edge));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 4%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+.activity-logs__detailMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+.activity-logs__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.activity-logs__more {
+  margin-top: 2px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+}
+.activity-logs__count {
+  margin-inline-end: auto;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.shell .activity-logs__table td:nth-child(2) { white-space: nowrap; }

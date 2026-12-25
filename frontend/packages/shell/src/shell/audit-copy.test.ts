@@ -29,6 +29,51 @@ describe("describeAuditEvent", () => {
     expect(copy.technical.action).toBe("app-launch-failed");
   });
 
+  test("keeps the launch failure cause readable without breaking the app target", () => {
+    const copy = describeAuditEvent(t, event({
+      actor: "app:app.immich.server", action: "app-launch-failed", outcome: "failure",
+      target: "app.immich.server · runtime-conflict: outdated container"
+    }), [{ id: "app.immich.server", title: "Immich" }]);
+    expect(copy.source).toBe("Immich");
+    expect(copy.target).toBe("Immich");
+    expect(copy.description).toContain("Immich could not start");
+    expect(copy.description).toContain("runtime-conflict: outdated container");
+  });
+
+  test("shows the concrete cause for a failed app installation", () => {
+    const copy = describeAuditEvent(t, event({
+      actor: "user:abc", action: "app-installed", outcome: "failure",
+      target: "com.adguard.home.server · image-pull-failed: failed to register layer: lsetxattr security.capability: operation not supported"
+    }));
+    expect(copy.title).toBe("App installation failed");
+    expect(copy.target).toBe("com.adguard.home.server");
+    expect(copy.description).toContain("com.adguard.home.server could not be installed");
+    expect(copy.description).toContain("Cause:");
+    expect(copy.description).toContain("image-pull-failed: failed to register layer");
+    expect(copy.technical.target).toContain("security.capability");
+  });
+
+  test("shows the concrete cause for a failed app runtime action", () => {
+    const copy = describeAuditEvent(t, event({
+      actor: "user:abc", action: "app-runtime-stopped", outcome: "failure",
+      target: "com.nginxproxymanager.server · container-start-failed: port 80 is already allocated"
+    }), [{ id: "com.nginxproxymanager.server", title: "Nginx Proxy Manager" }]);
+    expect(copy.title).toBe("App could not stop");
+    expect(copy.target).toBe("Nginx Proxy Manager");
+    expect(copy.description).toContain("Nginx Proxy Manager could not be stopped");
+    expect(copy.description).toContain("container-start-failed: port 80 is already allocated");
+  });
+
+  test("explains failed API requests with their HTTP status and error detail", () => {
+    const copy = describeAuditEvent(t, event({
+      actor: "user:abc", action: "activity", outcome: "failure",
+      target: "POST /api/v1/shell/apps/app.immich.server/runtime · HTTP 503 · runtime-supervisor-unavailable: not running"
+    }));
+    expect(copy.title).toBe("Action failed");
+    expect(copy.description).toContain("Request failed (503)");
+    expect(copy.description).toContain("runtime-supervisor-unavailable: not running");
+  });
+
   test("explains background errors without exposing the raw code in the main copy", () => {
     const copy = describeAuditEvent(t, event({
       actor: "app:com.google.chrome", action: "app-background-error", outcome: "failure", target: "script-error"

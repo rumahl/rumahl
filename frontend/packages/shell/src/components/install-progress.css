@@ -1,0 +1,18 @@
+.shell-install-progress { display: grid; width: 100%; gap: 6px; min-width: 0; }
+.shell-install-progress .rumahl-progress > span { min-width: 0; overflow-wrap: anywhere; }
+.shell-install-progress .rumahl-progress > output { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.shell-install-progress__details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: .92em;
+  font-variant-numeric: tabular-nums;
+}
+.rumahl-group__row.shell-install-progress-row {
+  display: grid;
+  align-items: start;
+  gap: 8px;
+}
+.rumahl-group__row.shell-install-progress-row > .rumahl-group__visual { width: 100%; max-width: none; }

@@ -1,0 +1,12 @@
+.event-diagnosis { display: grid; gap: 16px; max-height: min(65dvh, 620px); overflow: auto; }
+.event-diagnosis .rumahl-group { margin: 0; }
+.event-diagnosis h3, .event-diagnosis p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.event-diagnosis ol { margin: 8px 0 0; padding: 0; list-style: none; }
+.event-diagnosis li { padding: 8px 10px; border-block-start: 1px solid var(--surface-edge); }
+.event-diagnosis li[aria-current] { border-radius: 8px; background: var(--control-hover); }
+.event-diagnosis li > div { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.event-diagnosis li p, .event-diagnosis pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.event-diagnosis time, .event-diagnosis dt { color: var(--rumahl-ui-color-text-muted); }
+.event-diagnosis pre { max-height: 12em; overflow: auto; }
+.event-diagnosis dd { margin: 0 0 6px; overflow-wrap: anywhere; }
+.event-diagnosis-buttons { display: flex; flex-wrap: wrap; gap: 6px; }

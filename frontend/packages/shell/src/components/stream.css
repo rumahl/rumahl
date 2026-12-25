@@ -426,9 +426,17 @@
   border-top: 1px solid var(--sd-border);
 }
 
-/* The shell's own loading and unavailable states use the same glass card as
-   the rest of the OS, instead of a streaming-specific tint. */
-.stream-surface.stream-surface--loading .route-failure,
+/* Use the same startup surface while the runtime creates the session and
+   while the stream waits for its first frame. */
+.stream-surface--loading {
+  --stream-launch-surface: var(--rumahl-ui-color-panel-background, var(--control-base, Canvas));
+  overflow: auto;
+  padding: clamp(14px, 4%, 32px);
+  background:
+    radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--rumahl-ui-color-accent, currentColor) 9%, transparent), transparent 68%),
+    var(--stream-launch-surface);
+}
+
 .stream-surface.stream-surface--state .route-failure {
   width: min(390px, 100%);
   min-height: 0;
@@ -440,85 +448,77 @@
 .stream-loading {
   display: grid;
   justify-items: center;
-  gap: 0;
+  gap: 12px;
+  width: min(100%, 360px);
+  padding: clamp(18px, 5%, 34px);
+  border: 1px solid var(--control-border);
+  border-radius: 22px;
+  background: var(--rumahl-ui-color-surface-strong, var(--control-popup, var(--stream-launch-surface)));
   text-align: center;
 }
-.stream-loading .route-failure__content { text-align: center; justify-items: center; }
-.stream-loading .route-failure__content > div { text-align: center; }
 
-.stream-loading__status {
-  display: block;
-  margin: 4px auto 0;
-  color: var(--rumahl-ui-color-accent, #3e8f68);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-  text-align: center;
+.stream-loading__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 25%;
+  background: var(--app-icon-tint, var(--app-icon-tile, var(--control-fill)));
+  color: var(--rumahl-ui-color-text-muted);
 }
-.stream-loading__detail {
-  display: block;
-  width: 100%;
-  max-width: 34ch;
-  margin: 6px auto 0;
-  color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
-  font-size: 12px;
+
+.stream-loading__icon > img { width: 100%; height: 100%; object-fit: contain; }
+.stream-loading__icon > svg { width: 30px; height: 30px; }
+
+.stream-loading h2 {
+  margin: 0;
+  font-size: clamp(18px, 3vw, 24px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
+.stream-loading p {
+  margin: 0;
+  font-size: 13px;
   line-height: 1.5;
-  text-align: center;
 }
+.stream-loading p.stream-loading__detail {
+  max-width: 34ch;
+  margin-top: 5px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+
 .stream-loading__bar {
-  display: block;
   position: relative;
-  width: 100%;
-  height: 4px;
-  margin-top: 20px;
+  width: min(144px, 70%);
+  height: 3px;
+  margin-top: 6px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--control-fill, color-mix(in srgb, currentColor 8%, transparent));
-}
-
-.stream-loading__bar::before {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rumahl-ui-color-accent, #3e8f68) 28%, transparent), transparent);
-  animation: stream-loading-sheen 1.7s ease-in-out infinite;
-  content: "";
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .stream-loading__bar::after {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 34%;
+  width: 36%;
   border-radius: inherit;
-  background: var(--rumahl-ui-color-accent, #3e8f68);
-  animation: stream-loading-progress 1.25s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  background: var(--rumahl-ui-color-accent, currentColor);
+  animation: stream-loading-progress 1.4s ease-in-out infinite;
   content: "";
 }
 
-@keyframes stream-loading-sheen {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}
-
 @keyframes stream-loading-progress {
-  from { transform: translateX(-120%); }
-  to { transform: translateX(320%); }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(280%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .stream-connection__spinner { animation: none; }
-  /* The progress bar is the only indication that a launch is still alive. */
-  .stream-loading__bar::before {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rumahl-ui-color-accent, #3e8f68) 28%, transparent), transparent);
-  animation: stream-loading-sheen 1.7s ease-in-out infinite;
-  content: "";
-}
-
-.stream-loading__bar::after { animation-duration: 2.5s; }
+  .stream-loading__bar::after { left: 32%; animation: none; }
 }
 
 @media (max-width: 640px) {
