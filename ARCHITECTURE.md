@@ -121,6 +121,31 @@ Integration of rumahl OS platform components into the system image.
 
 Buildroot is an implementation detail of the OS image and not part of the application-facing platform API.
 
+## Repository boundaries
+
+This monorepo contains the rumahl OS platform and its direct integrations: the
+Rust platform services and contracts, the React shell and SDK packages, the
+Buildroot image, documentation, contracts and the test fixtures needed by those
+tests. For streamed apps it keeps the OS-side supervisor, gateway,
+`StreamRenderer` and the [guest window protocol](docs/architecture/guest-window-protocol.md).
+
+The following belong to separate repositories and must not be copied back into
+this monorepo:
+
+- **Display Engine** — the Selkies-based streaming engine, capture fork and
+  multi-display patches live in [`rumahl/streaming-engine`](https://github.com/rumahl/streaming-engine).
+- **rumahl Linux Runtime Engine** — the guest runtime image, guest compositor and
+  window bridge implementation live in [`rumahl/linux-runtime`](https://github.com/rumahl/linux-runtime).
+  This repository only holds the integration contract and tests for the OS side.
+- **Examples** — example apps, themes and stories live outside this repository
+  in [`rumahl/example`](https://github.com/rumahl/example). The monorepo keeps
+  only small test fixtures under `tests/fixtures/` where its own tests require
+  them.
+- **Assets, apps and store catalogs** — [`rumahl/assets`](https://github.com/rumahl/assets),
+  [`rumahl/apps`](https://github.com/rumahl/apps) and the Store repositories are
+  separate. Shared UI components such as the glass effect stay in the shell
+  package with their license and notice files.
+
 ## Important boundaries
 
 ### Core vs. infrastructure

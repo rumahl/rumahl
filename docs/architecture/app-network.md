@@ -13,10 +13,15 @@ Both are generic platform resources, not Home-Assistant features:
 - `com.rumahl.os.network` lets an app ask the OS to perform an HTTP(S)
   request to an origin the user explicitly approved for that installation.
   The app never receives a socket, a cookie jar or the secret plaintext.
+  `com.rumahl.os.network.private` is required for private/LAN addresses and
+  `com.rumahl.os.network.internal` for loopback/internal services. Each class
+  must be declared in the manifest and granted by the user.
 
 Neither resource is granted by installation alone. The signed manifest
 declares the capability; the platform re-checks the live installation,
-account and session on every call.
+account and session on every call. On first launch the shell shows a
+confirmation for the app's required permissions and records durable grants;
+permissions can be reviewed or revoked in Settings → Apps.
 
 ## Manifest
 
@@ -139,5 +144,10 @@ consent or an upstream failure; the app must not interpret these as success.
 - No arbitrary headers, proxy configuration, client certificates or
   self-signed-certificate bypass.
 - No direct app socket, no cookie/session sharing and no native bridge.
-- No network access from an app that did not declare the capability, even if
-  the user approved an origin earlier for another app.
+- No network access from an app that did not declare the capability and hold
+  the matching active grant, even if the user approved an origin earlier for
+  another app.
+- The permission catalog also defines local-files, clipboard, notifications,
+  emergency, camera, microphone, location, USB, Bluetooth, printing, power,
+  startup, account and other app capabilities so manifests have explicit,
+  reviewable consent surfaces.

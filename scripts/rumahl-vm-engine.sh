@@ -15,9 +15,6 @@
 # filesystem, display or credential.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-portal_source="$repo_root/guest/compositor/file-portal.py"
-
 remote="${RUMAHL_VM_SSH:-kaimdt@100.123.35.1}"
 key="${RUMAHL_VM_KEY:-$HOME/.ssh/rumahl-vm}"
 image="${RUMAHL_VM_IMAGE:-rumahl/streaming-engine:dev}"
@@ -29,11 +26,18 @@ if [[ -n "${RUMAHL_VM_DOCKER_ARGS:-}" ]]; then
   read -r -a docker_extra <<< "${RUMAHL_VM_DOCKER_ARGS}"
 fi
 entrypoint="${RUMAHL_VM_ENTRYPOINT:-/usr/local/bin/selkies}"
-session_command="${RUMAHL_VM_SESSION_COMMAND:-${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session --enable-features=PeriodicBackgroundSync}}"
+session_command="${RUMAHL_VM_SESSION_COMMAND:-${RUMAHL_VM_FALLBACK_SESSION_COMMAND:-/opt/rumahl-compositor/run.sh -- google-chrome --disable-dev-shm-usage --start-maximized --restore-last-session --enable-features=PeriodicBackgroundSync}}"
 case "$session_command" in
   *google-chrome*|*chromium*|*microsoft-edge*|*brave*|*app-run.sh*)
     case "$session_command" in *PeriodicBackgroundSync*) ;; *) session_command="$session_command --enable-features=PeriodicBackgroundSync" ;; esac
     ;;
+esac
+# Every VM session is captured from our own guest compositor. A bare app
+# command would never start sway on the configured host display, so wrap the
+# fallback as well as explicit/upstream commands.
+case "$session_command" in
+  *rumahl-compositor/run.sh*) ;;
+  *) session_command="/opt/rumahl-compositor/run.sh -- $session_command" ;;
 esac
 # Development target mapping: the "default" entrypoint is the demo whose app
 # has no client-side topbar; the streaming host draws the rumahl default one.
@@ -184,21 +188,12 @@ trap 'exit 143' TERM
 
 "${ssh_base[@]}" "mkdir -p '$remote_dir' '$remote_bridge_dir' && chmod 700 '$remote_dir' '$remote_bridge_dir'"
 
-# The dev image's baked file portal may lag behind the compositor sources in
-# this tree. Mount the current portal over it so sub-app icons and file dialogs
-# use the same code as the branch under test.
-portal_mount=""
-if [[ -f "$portal_source" ]]; then
-  scp -q -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$portal_source" "$remote:$remote_dir/file-portal.py"
-  "${ssh_base[@]}" "chmod 644 '$remote_dir/file-portal.py'"
-  portal_mount="$remote_dir/file-portal.py:/opt/rumahl-compositor/file-portal.py:ro"
-fi
-
 # Managed browser policy (also overrides older baked dev images): keep Chrome
 # alive after its last window closes so background sync can run while the app
-# has permission to stay in the background. Downloads still land in the OS home.
+# has permission to stay in the background. The download folder stays under
+# Chrome's own settings (persisted in the browser profile).
 local_policy="$(mktemp /tmp/rumahl-engine-policy.XXXXXX)"
-printf '%s\n' '{"DownloadDirectory":"/home/rumahl/Downloads","PromptForDownload":false,"BackgroundModeEnabled":true}' > "$local_policy"
+printf '%s\n' '{"BackgroundModeEnabled":true}' > "$local_policy"
 scp -q -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$local_policy" "$remote:$remote_dir/rumahl-policy.json"
 rm -f "$local_policy"
 "${ssh_base[@]}" "chmod 644 '$remote_dir/rumahl-policy.json'"
@@ -232,16 +227,6 @@ fi
 # home; the VM stands in for it in development.
 host_home="${RUMAHL_STREAM_HOST_HOME:-$remote_home/rumahl-vm/home}"
 home_dirs=(Desktop Documents Downloads Music Pictures Videos)
-# The app's Downloads path follows the per-installation folder choice; the
-# other standard folders stay available under their own names.
-downloads_dir="${RUMAHL_STREAM_DOWNLOADS_DIR:-Downloads}"
-# Any home-relative folder is allowed, but never an absolute or traversing
-# path. The folder is created if it does not exist yet.
-downloads_dir="${downloads_dir#./}"
-if [[ -z "$downloads_dir" || "$downloads_dir" == /* || "$downloads_dir" == *".."* ]]; then
-  downloads_dir=Downloads
-fi
-"${ssh_base[@]}" "mkdir -p $(printf '%q' "$host_home/$downloads_dir") && chmod 700 $(printf '%q' "$host_home/$downloads_dir")"
 "${ssh_base[@]}" "mkdir -p $(printf '%q ' "${home_dirs[@]/#/$host_home/}") && chmod 700 $(printf '%q ' "$host_home" "${home_dirs[@]/#/$host_home/}")"
 
 # An upstream app's vendor rootfs lives beside the supervisor's state. The VM
@@ -418,9 +403,6 @@ create=(
 for dir in "${home_dirs[@]}"; do
   create+=(-v "$host_home/$dir:/home/rumahl/$dir")
 done
-if [[ "$downloads_dir" != "Downloads" ]]; then
-  create+=(-v "$host_home/$downloads_dir:/home/rumahl/Downloads")
-fi
 if [[ -n "$state_config" ]]; then
   create+=(-v "$state_config" -v "$state_share")
 fi
@@ -431,9 +413,6 @@ if [[ -n "$bridge_local" ]]; then
   # The bridge socket lives beside the engine runtime dir (which Selkies
   # empties), so mount its directory explicitly.
   create+=(-v "$remote_bridge_dir:$remote_bridge_dir")
-fi
-if [[ -n "$portal_mount" ]]; then
-  create+=(-v "$portal_mount")
 fi
 create+=(-v "$remote_dir/rumahl-policy.json:/etc/opt/chrome/policies/managed/rumahl.json:ro"
   -v "$remote_dir/rumahl-policy.json:/etc/chromium/policies/managed/rumahl.json:ro")

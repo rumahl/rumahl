@@ -161,7 +161,7 @@ describe("store source protocol", () => {
     expect(() => parseStoreIndex({ ...index, apps: [{ ...index.apps[0], system: "daemon" }] }, official)).toThrow();
   });
 
-  test("allows system entries from the local HTTPS example store in development", () => {
+  test("allows system entries from a local HTTPS developer store in development", () => {
     const local = { id: "https://127.0.0.1:8787/site/store.json", name: "Local", url: "https://127.0.0.1:8787/site/store.json", enabled: true };
     const index = {
       storeVersion: 1,

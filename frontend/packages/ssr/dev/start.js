@@ -362,9 +362,9 @@ try {
     RUMAHL_RECOVERY_AUTH_FILE: join(state, "recovery-auth.json"),
     RUMAHL_GATEWAY_SOCKET: join(runtime, "gateway.sock"), RUMAHL_GATEWAY_SOCKET_ACCESS: "owner",
     RUMAHL_SSR_SOCKET: join(runtime, "ssr.sock"), RUMAHL_SSR_SOCKET_ACCESS: "owner",
-    // Store installs use the same signed-package path as production. Example
-    // store keys are generated in .rumahl-dev/keys; web apps never contact the
-    // runtime supervisor.
+    // Store installs use the same signed-package path as production.
+    // Development trust keys are generated in .rumahl-dev/keys; web apps never
+    // contact the runtime supervisor.
     RUMAHL_RUNTIME_UID: String(process.getuid()),
     RUMAHL_RUNTIME_CONTROL_SOCKET: join(runtime, "control.sock"),
     RUMAHL_RUNTIME_SECRET_SOCKET: join(runtime, "secret.sock"),

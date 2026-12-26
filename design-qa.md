@@ -231,7 +231,7 @@ Screenshots open the shared UI Lightbox with zoom, thumbnails, arrow navigation,
 a failed-image state and native modal focus restoration. The Store now uses its
 own window-scoped viewer instead of the OS modal; see the latest Store QA round.
 
-Browser verification used intercepted example-store data, including two images
+Browser verification used intercepted store test data, including two images
 and optional metadata. Checked desktop Discover/detail views and 390px detail,
 gallery and Discover layouts without horizontal document overflow. Verified
 arrow navigation, zoom/reset, Escape preserving the detail page and focus

@@ -184,10 +184,12 @@ Optional metadata drives the storefront's editorial layout:
 - `permissions` is an optional list of human-readable permissions declared by
   the source. The detail page shows it as source metadata; the signed package
   manifest remains authoritative.
-- `themes` is an optional list of theme entries (`id`, `title`, `summary`,
-  `modes`, `categories`, `iconUrl`, `screenshots`, `featured`). The Store shows
-  them as preview cards on Discover; installing and switching themes stays in
-  Settings → Display → Themes.
+- `themes` is an optional list of theme entries (`id`, `title`, optional
+  `version` and `packageUrl`, `summary`, `modes`, `categories`, `iconUrl`,
+  `screenshots`, `featured`). The Store shows them as preview cards on Discover;
+  installing and switching themes stays in Settings → Display → Themes.
+  Settings → Updates checks installed theme versions against enabled sources and
+  installs newer `packageUrl` theme JSON packages.
 - `editorial` is an optional object with `featured`, `popular` and `recent`
   app-id lists, a `feature` object (`eyebrow`, `title`, `summary`, `cta`,
   `target`, `appIds`) and up to six `collections` (`id`, `title`, `summary`,
@@ -226,6 +228,17 @@ Optional metadata drives the storefront's editorial layout:
   `integrations` feed the technical-details section, matching the public
   storefront fields.
 
+- `ai: true` marks an app whose code and content were created entirely with AI.
+  The Store shows a compact **AI** badge on cards and app details and lists the
+  status explicitly in the metadata and App details sections. Native first-party
+  apps can carry the same provenance through the shell's trusted metadata map
+  (Pets is marked as fully AI-created).
+- `infoBox` is an optional developer-authored callout for the app detail page:
+  `{ "title": "Beta note", "body": "Markdown text", "tone": "info" }`. `title`
+  and `tone` (`info` or `warning`) are optional; the body is bounded and
+  rendered as safe Markdown. A plain string is accepted as the body. The Store
+  renders it above the About section as a clearly attributed note from the
+  developer. The legacy alias `developerInfo` is also accepted.
 - `developer`, `maintainer`, `license` and `distribution` separate the software
   author from the package maintainer and state where the software comes from.
   `distribution` is optional descriptive metadata:
@@ -333,12 +346,12 @@ A first-party app is publication-ready when all of the following are true:
   `redistribution: false`, the vendor repository, package, key fingerprint,
   terms and relative executable. rumahl does not republish the vendor binary.
 
-The example catalog builder performs the mechanical checks: it validates that
-`catalog.json` and `apps/` stay in sync, signs every package, copies raster
-media and emits the public catalog fields.
+Catalog builders (in the Store or catalog repositories) validate that the
+catalog and app directory stay in sync, sign every package, copy raster media
+and emit the public catalog fields.
 
 The production signing key is deliberately not in this repository. Local
-development uses the generated `example-store` and `system-store` keys under
+development uses generated development and system trust keys under
 `.rumahl-dev/keys`, which are gitignored. Publishing to `store.rumahl.com`
 requires the production `com.rumahl` private key (or a deliberate trust-root
 rotation); a local key can never impersonate the public catalog.
@@ -357,7 +370,7 @@ The first-party Linux Runtime listings use this chain:
   `com.rumahl.linux-runtime` as their `runtime`.
 - `com.rumahl.linux-runtime` requires `com.rumahl.streaming` (capability
   `com.rumahl.streaming.v1`) as its `service`.
-- The Streaming Engine is a shared system service and has no further app
+- The rumahl Display Engine is a shared system service and has no further app
   requirements.
 
 The browser packages themselves still go through the upstream rootfs installer.
@@ -380,7 +393,7 @@ Store's version list installs another version as a separate installation and
 the capability resolver picks a provider that satisfies the dependent's minimum
 version. A non-system app keeps the normal one-installation update model. The
 component is shared by every compatible app. Settings lists installed system
-services (including the Streaming Engine) as app entries with their own
+services (including the rumahl Display Engine) as app entries with their own
 management page, while the desktop and launcher keep services out of the app
 grid. An app's Settings page shows the engine dependency and links to the engine
 service.
@@ -406,16 +419,6 @@ component, stopping their stream sessions first.
   cookies to the source.
 - Adding a source is an explicit user action. A source URL can still target a
   host reachable by the device, so only add sources you trust.
-
-## Local example store
-
-`scripts/dev-example-store.sh` builds and signs twenty example apps, writes the
-index/package documents and starts a local HTTPS server. If Playwright is
-available it also captures an icon and screenshot for every app so the media
-bridge and editorial layout can be tested; otherwise the store falls back to
-generated monogram artwork. Its certificate is self-signed, so the Store shows
-the certificate prompt once. The signing key is added to the development trust
-store used by the app importer.
 
 ## Follow-up work
 

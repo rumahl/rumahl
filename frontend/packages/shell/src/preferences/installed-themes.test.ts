@@ -68,9 +68,9 @@ function buildZip(files: Record<string, string>): ArrayBuffer {
 
 describe("theme packages", () => {
   test("installs a ZIP package and inlines its stylesheet and code", async () => {
-    const manifest = JSON.parse(readFileSync("../../../examples/themes/hallows/theme.json", "utf8"));
-    const styles = readFileSync("../../../examples/themes/hallows/styles.css", "utf8");
-    const code = readFileSync("../../../examples/themes/hallows/code.js", "utf8");
+    const manifest = JSON.parse(readFileSync("../../../tests/fixtures/themes/hallows/theme.json", "utf8"));
+    const styles = readFileSync("../../../tests/fixtures/themes/hallows/styles.css", "utf8");
+    const code = readFileSync("../../../tests/fixtures/themes/hallows/code.js", "utf8");
     const zip = buildZip({
       "hallows/theme.json": JSON.stringify({
         ...manifest,
@@ -92,7 +92,7 @@ describe("theme packages", () => {
   });
 
   test("exports a package and uninstalls it again", async () => {
-    const manifest = JSON.parse(readFileSync("../../../examples/themes/hallows/theme.json", "utf8"));
+    const manifest = JSON.parse(readFileSync("../../../tests/fixtures/themes/hallows/theme.json", "utf8"));
     const zip = buildZip({
       "theme.json": JSON.stringify({ ...manifest, id: "com.example.removable", name: "Removable", css: "theme.css", code: "theme.js" }),
       "theme.css": ".removable { color: red; }",

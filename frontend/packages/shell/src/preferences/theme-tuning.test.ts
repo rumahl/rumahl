@@ -178,7 +178,7 @@ describe("glass colour preferences", () => {
 });
 
 
-const packageFile = (name: string) => readFileSync(`${process.cwd()}/../../../examples/themes/hallows/${name}`, "utf8");
+const packageFile = (name: string) => readFileSync(`${process.cwd()}/../../../tests/fixtures/themes/hallows/${name}`, "utf8");
 const hallowsTheme = themeFromPackage(
   JSON.parse(packageFile("theme.json")),
   packageFile("styles.css"),

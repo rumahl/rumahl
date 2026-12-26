@@ -26,6 +26,14 @@ rumahl OS frontend.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system overview and
 [`docs/architecture`](docs/architecture/) for detailed architecture documents.
 
+The [Display Engine](https://github.com/rumahl/streaming-engine) and the
+[rumahl Linux Runtime Engine](https://github.com/rumahl/linux-runtime) are
+maintained in separate repositories, as are
+[example data](https://github.com/rumahl/example), assets and app catalogs. This
+monorepo contains the OS platform, shell, Buildroot image and their direct
+integration contracts; see
+[Repository boundaries](ARCHITECTURE.md#repository-boundaries).
+
 ## Current development milestone
 
 The current implementation connects the real platform service and SQLite-backed

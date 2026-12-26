@@ -128,13 +128,46 @@ The host sends only actions the user could perform on the OS window. The guest
 applies them through its normal window manager paths so application state and
 protocols (maximized hints, fullscreen, close requests) stay correct.
 
+### Drag and drop
+
+Dragging a rumahl Files entry onto a stream is a native drag-and-drop gesture,
+not an implicit share. The Shell starts a temporary drop staged through the
+guest file mirror, then sends the normalized pointer position to the guest
+compositor. The compositor creates a `wl_data_source` offering `text/uri-list`
+and delivers real enter, motion, drop and cancel events to the application under
+the pointer, including its negotiated drop action. The application's accept or
+reject decision and action are reported back before any persistent grant is
+published in rumahl OS.
+
+Host to guest:
+
+```json
+{ "type": "drag_begin", "token": "…", "path": "/home/rumahl/Files/report.pdf",
+  "directory": false, "display": 0, "x": 0.5, "y": 0.5,
+  "actions": "copyMove" }
+{ "type": "drag_move", "token": "…", "x": 0.52, "y": 0.54 }
+{ "type": "drag_drop", "token": "…" }
+{ "type": "drag_cancel", "token": "…" }
+```
+
+Guest to host:
+
+```json
+{ "type": "drag_state", "token": "…", "accepted": true, "action": "copy" }
+{ "type": "drag_result", "token": "…", "accepted": true, "action": "copy" }
+```
+
+If the target rejects the drag, or the gesture is cancelled, the temporary
+grant and guest mirror are removed and no share appears in rumahl OS. An
+accepted drop keeps the grant that backs the opened file.
+
 ### Intents
 
 An application launch that belongs to the host is a typed intent, not a shell
 command:
 
 ```json
-{ "type": "intent", "intent": "open", "app": "files", "path": "/home/user/report.pdf" }
+{ "type": "intent", "intent": "open", "app": "files", "path": "/user/demo/report.pdf" }
 { "type": "intent", "intent": "open", "app": "store", "route": "/app/com.example" }
 { "type": "intent", "intent": "open", "app": "settings", "page": "display" }
 ```

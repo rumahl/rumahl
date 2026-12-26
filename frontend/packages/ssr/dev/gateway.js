@@ -4,8 +4,8 @@ import { realpathSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
-import { chmod, readFile, stat } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { chmod, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { URL } from "node:url";
 import { Readable } from "node:stream";
 import { createServer as createViteServer } from "vite";
@@ -49,12 +49,6 @@ export async function startGateway({ repo, runtime, state, cert, key, port, host
   // spinner first, then tips). Serving the same file keeps dev and production in
   // step; the inline fallback only covers a missing checkout.
   const offlineHtml = await readFile(join(repo, "platform-web/src/offline/index.html"), "utf8").catch(() => recoveryFallback());
-  // The signed example store is a local, same-origin source in development.
-  // Serving it here keeps the browser catalogue usable when the public store
-  // is unreachable and avoids a second TLS endpoint and certificate prompt.
-  const exampleStoreRoot = join(state, "example-store");
-  const exampleStoreUrl = await stat(join(exampleStoreRoot, "site", "store.json")).then(() => "/example-store/site/store.json").catch(() => "");
-  const exampleStoreTypes = { ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".avif": "image/avif", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
   let vite;
   let origin = configuredOrigin;
   const edge = createHttpsServer({ cert: await readFile(cert), key: await readFile(key) }, async (request, response) => {
@@ -70,23 +64,6 @@ export async function startGateway({ repo, runtime, state, cert, key, port, host
       return;
     }
     const path = request.url.split("?")[0];
-    if (!appHost && exampleStoreUrl && path.startsWith("/example-store/")) {
-      if (!["GET", "HEAD"].includes(request.method)) { response.writeHead(405).end(); return; }
-      const relative = path.slice("/example-store/".length);
-      if (!relative || relative.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
-        response.writeHead(404).end();
-        return;
-      }
-      const body = await readFile(join(exampleStoreRoot, relative)).catch(() => null);
-      if (!body) { response.writeHead(404).end(); return; }
-      response.writeHead(200, {
-        "Cache-Control": "no-store",
-        "Content-Type": exampleStoreTypes[extname(relative).toLowerCase()] ?? "application/octet-stream",
-        "X-Content-Type-Options": "nosniff"
-      });
-      response.end(body);
-      return;
-    }
     if (appHost) {
       if (!["GET", "HEAD"].includes(request.method)) { response.writeHead(405).end(); return; }
       delete request.headers.cookie;
@@ -199,7 +176,7 @@ export async function startGateway({ repo, runtime, state, cert, key, port, host
       appType: "custom",
       mode: "development",
       cacheDir: join(repo, "frontend/node_modules/.vite-rumahl-dev", createHash("sha256").update(state).digest("hex").slice(0, 12)),
-      define: { __RUMAHL_SHELL_BUILD_ID__: JSON.stringify(buildId), __RUMAHL_DEV_STORE_URL__: JSON.stringify(exampleStoreUrl) },
+      define: { __RUMAHL_SHELL_BUILD_ID__: JSON.stringify(buildId) },
       html: { cspNonce: NONCE_PLACEHOLDER },
       ssr: { noExternal: [/^@rumahl\//] },
       server: {

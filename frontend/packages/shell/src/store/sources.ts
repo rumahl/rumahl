@@ -7,13 +7,9 @@ export interface StoreSource {
   name: string;
   url: string;
   enabled: boolean;
-  /** A local development source that the shell supplies itself. */
-  builtin?: boolean;
   /** The built-in official store: always listed, can be disabled, never removed. */
   official?: boolean;
 }
-
-declare const __RUMAHL_DEV_STORE_URL__: string | undefined;
 
 function officialSource(): StoreSource {
   return {
@@ -23,14 +19,6 @@ function officialSource(): StoreSource {
     enabled: true,
     official: true
   };
-}
-
-function builtinSources(): StoreSource[] {
-  if (typeof __RUMAHL_DEV_STORE_URL__ === "undefined" || !__RUMAHL_DEV_STORE_URL__) return [];
-  const url = typeof location === "undefined"
-    ? __RUMAHL_DEV_STORE_URL__
-    : new URL(__RUMAHL_DEV_STORE_URL__, location.origin).href;
-  return [{ id: `builtin:${url}`, name: "Example Store (dev)", url, enabled: true, builtin: true }];
 }
 
 export const OFFICIAL_STORE_HOST = "store.rumahl.com";
@@ -55,7 +43,7 @@ export function storeSourceKind(source: Pick<StoreSource, "url"> | string | null
   }
 }
 
-/** The local HTTPS example store is trusted for system-entry previews only in
+/** A local HTTPS developer store is trusted for system-entry previews only in
  * development builds. A copied public store is still a community source. */
 export function isLocalDeveloperStore(source: Pick<StoreSource, "url"> | string | null | undefined): boolean {
   if (!import.meta.env.DEV) return false;
@@ -107,7 +95,6 @@ function parseSources(value: unknown): StoreSource[] {
 }
 
 function read(): StoreSource[] {
-  const development = builtinSources();
   let stored: StoreSource[] = [];
   if (typeof localStorage !== "undefined") {
     try { stored = parseSources(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")); } catch { stored = []; }
@@ -119,13 +106,12 @@ function read(): StoreSource[] {
   };
   return [
     official,
-    ...development,
-    ...stored.filter((source) => storeSourceKind(source) !== "official" && !source.url.includes("/example-store/"))
+    ...stored.filter((source) => storeSourceKind(source) !== "official")
   ];
 }
 
 function write(sources: StoreSource[]): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sources.filter((source) => !source.builtin))); } catch { /* private mode */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sources)); } catch { /* private mode */ }
   if (typeof window !== "undefined") window.dispatchEvent(new Event(STORE_CHANGED));
 }
 

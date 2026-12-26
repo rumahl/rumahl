@@ -1,5 +1,15 @@
 # Native streamed apps
 
+The Display Engine implementation lives in the separate
+[`rumahl/streaming-engine`](https://github.com/rumahl/streaming-engine) repository,
+and the rumahl Linux Runtime Engine guest stack (runtime image, guest compositor
+and window bridge) lives in
+[`rumahl/linux-runtime`](https://github.com/rumahl/linux-runtime). This document
+and the [guest window protocol](guest-window-protocol.md) are the integration
+contract owned by this repository: the OS-side supervisor, gateway, shell stream
+surface and window protocol handshake. Engine sources, guest compositor sources
+and their build patches do not belong in this monorepo.
+
 Status: proposed integration. Implemented so far: the signed package preference
 contract, install/update resolution of `requiredSystemCapabilities`, removal
 guards for the last provider of a required capability, the catalog's stream
@@ -56,13 +66,13 @@ guest launcher reports `session_closed` over the private bridge when the app
 command exits, and the supervisor watches the engine process as well. Either
 signal makes the supervisor report `window_closed` for the session's main
 toplevel and stop the engine after a short grace, instead of letting the
-streaming engine restart the dead app. The Shell then closes the OS window.
+display engine restart the dead app. The Shell then closes the OS window.
 Minimize, maximize and fullscreen requests from the app (including its own
 server-side/client-side controls) are forwarded as state events.
 
-Settings lists the shared system components as apps: the Streaming Engine has
-its own management page (version, enabled state, logs, runtime and uninstall),
-and every app that declares the streaming capability shows a "Streaming Engine"
+Settings lists the shared system components as apps: the rumahl Display Engine
+has its own management page (version, enabled state, logs, runtime and uninstall),
+and every app that declares the streaming capability shows a "rumahl Display Engine"
 row with its dependency state and a link to the engine. The desktop, launcher
 and Start menu do not list services. Dock and taskbar items expose a
 running app's windows on hover, right click and touch long press; the same card
@@ -89,8 +99,9 @@ move/resize, so the OS window and stream stay 1:1. Closing the companion sends a
 `close` action for its guest window; closing one of several windows does not end
 the session.
 
-Adding a window does not interrupt the streams already shown. The Selkies fork
-removed the one-secondary takeover: a new display never stops another display's
+Adding a window does not interrupt the streams already shown. The rumahl
+Display Engine (the Selkies fork used by rumahl OS) removed the one-secondary
+takeover: a new display never stops another display's
 capture, and a reconnect only replaces the client for its own display. When the
 layout changes, existing captures follow the new rectangles live rather than
 restarting. The engine still has to expose the output before a `displayN` client
@@ -123,7 +134,7 @@ last provider cannot be removed while a dependent remains installed.
 
 ## Installation and ownership
 
-The rumahl Store installs the native Streaming Engine once per device as an
+The rumahl Store installs the native rumahl Display Engine once per device as an
 optional system capability (`com.rumahl.streaming.v1`). It is not a library
 each package installs or updates on its own. If the engine is missing or
 incompatible, the Shell can explain what is missing and offer the Store entry;
@@ -232,12 +243,10 @@ container presents itself as rumahl OS (account, `/etc/os-release`, hostname),
 so the base distribution is not part of the product surface. The VM adapter
 takes the host home from `RUMAHL_STREAM_HOST_HOME` (default
 `~/rumahl-vm/home` on the container host); production points it at the
-account's real home. The per-installation Downloads folder is a free
-home-relative path chosen in the app settings (typed or picked in Files) and
-passed as `RUMAHL_STREAM_DOWNLOADS_DIR`; the chosen OS folder is created if
-needed and mounted at `/home/rumahl/Downloads`. Only browser apps show the
-setting; other streamed apps have no download preference. The Files app exposes the same home
-through `RUMAHL_HOME_ROOT`.
+account's real home. The browser owns its download location in Chrome's own
+settings; the profile keeps that choice across sessions and the standard home
+folders are mounted so downloads land in the OS home. The Files app exposes
+the same home through `RUMAHL_HOME_ROOT`.
 
 The session runtime is disposable; the installation's **state directory** is
 not. It holds the app's profile and data (for a browser: history, logins,
