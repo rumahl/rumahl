@@ -43,8 +43,12 @@ type Props<T extends string> = {
 export function RumahlButtonGroup<T extends string>(props: Props<T>) {
   const groupRef = useRef<HTMLDivElement>(null);
   const trailingRef = useRef<HTMLSpanElement>(null);
-  const drag = useRef<{ id: number; start: number; moved: boolean } | null>(null);
+  const drag = useRef<{ id: number; start: number; moved: boolean; startValue: string | null; visited: Set<string> } | null>(null);
   const suppressClick = useRef(false);
+  const latestProps = useRef(props);
+  latestProps.current = props;
+  const multipleValue = useRef<T[]>(props.multiple ? [...props.value] : []);
+  if (!drag.current && props.multiple) multipleValue.current = [...props.value];
   const [preview, setPreview] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -98,6 +102,15 @@ export function RumahlButtonGroup<T extends string>(props: Props<T>) {
             buttons.length;
     buttons[next]?.focus();
   }
+  function toggleDraggedValue(value: string | null | undefined) {
+    const current = latestProps.current;
+    if (!value || current.disabled || current.mode === "actions" || !current.multiple) return;
+    const optionValue = value as T;
+    const selected = multipleValue.current.includes(optionValue);
+    const next = selected ? multipleValue.current.filter(item => item !== optionValue) : [...multipleValue.current, optionValue];
+    multipleValue.current = next;
+    current.onChange(next);
+  }
   return (
     <div
       ref={groupRef}
@@ -112,14 +125,21 @@ export function RumahlButtonGroup<T extends string>(props: Props<T>) {
       aria-label={props.label}
       data-size={props.size}
       onKeyDown={keyboard}
-      data-draggable={props.mode !== "actions" && !props.multiple && !props.disabled ? "true" : undefined}
+      data-draggable={props.mode !== "actions" && !props.disabled ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       onPointerDown={event => {
         suppressClick.current = false;
-        if (props.disabled || props.multiple || props.mode === "actions" || event.button !== 0 || event.isPrimary === false) return;
+        if (props.disabled || props.mode === "actions" || event.button !== 0 || event.isPrimary === false) return;
         if (!(event.target instanceof Element) || event.target.closest("button")?.matches(":disabled")) return;
         if (event.target.closest("select, input, textarea")) return;
-        drag.current = { id: event.pointerId, start: event.clientX, moved: false };
+        const startButton = optionAt(event.currentTarget, event.clientX, event.clientY);
+        drag.current = {
+          id: event.pointerId,
+          start: event.clientX,
+          moved: false,
+          startValue: startButton?.dataset.value ?? null,
+          visited: new Set(),
+        };
       }}
       onPointerMove={event => {
         const current = drag.current;
@@ -129,16 +149,30 @@ export function RumahlButtonGroup<T extends string>(props: Props<T>) {
           const group = event.currentTarget;
           group.setPointerCapture?.(event.pointerId);
           setDragging(true);
-          // Track the finger pixel-perfectly: centre the shared thumb on the
-          // pointer, clamped to the track, instead of snapping to a button.
-          const rect = group.getBoundingClientRect();
-          const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
           const hovered = optionAt(group, event.clientX, event.clientY);
-          const width = hovered?.offsetWidth ?? buttons[0]?.offsetWidth ?? 0;
-          const left = Math.max(0, Math.min(event.clientX - rect.left - width / 2, group.clientWidth - width));
-          group.dataset.hasSelection = "true";
-          group.style.setProperty("--selection-left", `${left}px`);
-          group.style.setProperty("--selection-width", `${width}px`);
+          if (props.multiple) {
+            // Paint independent toggles while the pointer sweeps across them,
+            // visiting each option at most once per gesture.
+            if (current.startValue && !current.visited.has(current.startValue)) {
+              current.visited.add(current.startValue);
+              toggleDraggedValue(current.startValue);
+            }
+            const value = hovered?.dataset.value ?? null;
+            if (value && !current.visited.has(value)) {
+              current.visited.add(value);
+              toggleDraggedValue(value);
+            }
+          } else {
+            // Track the finger pixel-perfectly: centre the shared thumb on the
+            // pointer, clamped to the track, instead of snapping to a button.
+            const rect = group.getBoundingClientRect();
+            const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+            const width = hovered?.offsetWidth ?? buttons[0]?.offsetWidth ?? 0;
+            const left = Math.max(0, Math.min(event.clientX - rect.left - width / 2, group.clientWidth - width));
+            group.dataset.hasSelection = "true";
+            group.style.setProperty("--selection-left", `${left}px`);
+            group.style.setProperty("--selection-width", `${width}px`);
+          }
           setPreview(hovered?.dataset.value ?? null);
         }
       }}
@@ -153,7 +187,14 @@ export function RumahlButtonGroup<T extends string>(props: Props<T>) {
         suppressClick.current = true;
         const button = optionAt(event.currentTarget, event.clientX, event.clientY);
         const option = props.options.find(item => item.value === button?.dataset.value);
-        if (!props.disabled && !props.multiple && props.mode !== "actions" && option && !option.disabled) {
+        if (props.multiple) {
+          const value = button?.dataset.value ?? null;
+          if (value && !current.visited.has(value)) {
+            current.visited.add(value);
+            toggleDraggedValue(value);
+          }
+          button?.focus();
+        } else if (!props.disabled && props.mode !== "actions" && option && !option.disabled) {
           button?.focus();
           if (option.value !== props.value) props.onChange(option.value);
         }

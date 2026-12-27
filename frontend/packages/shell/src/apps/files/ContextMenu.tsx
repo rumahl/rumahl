@@ -2,17 +2,31 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { createPortal } from "react-dom";
 
 export interface MenuItem {
+  id?: string;
   label: string;
   icon?: ReactNode;
+  shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  checked?: boolean;
   onSelect: () => void;
+}
+
+export interface MenuNodeItem {
+  id: string;
+  node: ReactNode;
+}
+
+export type MenuEntry = MenuItem | MenuNodeItem | "separator";
+
+function isMenuNode(entry: MenuEntry): entry is MenuNodeItem {
+  return typeof entry === "object" && entry !== null && "node" in entry;
 }
 
 interface ContextMenuProps {
   x: number;
   y: number;
-  items: MenuItem[];
+  items: readonly MenuEntry[];
   onClose: () => void;
   label?: string;
   /** Element that opened the menu; focus returns here when it closes. */
@@ -22,7 +36,9 @@ interface ContextMenuProps {
 const VIEWPORT_MARGIN = 8;
 
 function enabledButtons(menu: HTMLElement | null): HTMLButtonElement[] {
-  return menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')) : [];
+  return menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>(
+    '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled), [role="menuitemradio"]:not(:disabled)'
+  )) : [];
 }
 
 /**
@@ -35,6 +51,7 @@ export function ContextMenu({ x, y, items, onClose, label = "File actions", rest
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const reserveIcon = items.some((entry) => entry !== "separator" && !isMenuNode(entry) && entry.icon != null);
 
   useEffect(() => {
     const menu = ref.current;
@@ -117,13 +134,25 @@ export function ContextMenu({ x, y, items, onClose, label = "File actions", rest
     onKeyDown={handleKeys}
     onPointerDown={(event) => event.stopPropagation()}
     onContextMenu={(event) => event.preventDefault()}>
-    {items.map((item) => <button key={item.label} type="button" role="menuitem" disabled={item.disabled} className={item.danger ? "is-danger" : undefined} onClick={() => {
-      if (item.disabled) return;
-      item.onSelect();
-      onClose();
-    }}>
-      {item.icon}{item.label}
-    </button>)}
+    {items.map((item, index) => item === "separator"
+      ? <div key={`separator-${index}`} className="files-menu__separator" role="separator" />
+      : isMenuNode(item)
+        ? <div key={item.id} className="files-menu__node">{item.node}</div>
+        : <button key={item.id ?? item.label} type="button"
+            role={item.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
+            aria-checked={item.checked !== undefined ? item.checked : undefined}
+            disabled={item.disabled}
+            className={item.danger ? "is-danger" : undefined}
+            onClick={() => {
+              if (item.disabled) return;
+              item.onSelect();
+              onClose();
+            }}>
+            {reserveIcon ? <span className="files-menu__icon" aria-hidden="true">{item.icon}</span> : null}
+            <span className="files-menu__label">{item.label}</span>
+            {item.shortcut ? <span className="files-menu__shortcut" aria-hidden="true">{item.shortcut}</span> : null}
+            {item.checked !== undefined ? <span className="files-menu__check" aria-hidden="true">{item.checked ? "✓" : ""}</span> : null}
+          </button>)}
   </div>;
   return typeof document === "undefined" ? menu : createPortal(menu, document.body);
 }

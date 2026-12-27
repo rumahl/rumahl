@@ -290,7 +290,7 @@ operation journal.
 Always-on container apps receive OS events and invocation-scoped file access
 over one Unix socket. The platform service listens on
 `RUMAHL_CHANNEL_SOCKET` (production:
-`/run/rumahl-platform/channel/channel.sock`); the supervisor mounts that
+`/run/rumahl-channel/channel.sock`); the supervisor mounts that
 directory read-only into every app container at `/run/rumahl/channel`. Before
 a container is prepared, the service writes `<data>/.rumahl/channel.json`
 (mode `0600`) with the protocol, installation ID, container socket path and a
@@ -304,7 +304,7 @@ keeps the connection open; frames are JSON lines versioned by
 the capability invocation that is still in flight, never with the app's own
 claim. A missing token, an unknown installation or a stale invocation denies
 the request. A file request may carry `path` instead of `key`:
-`/home/<caller>/Documents/...` or `rumahl://home/Documents/...` is resolved with
+`/user/<caller>/Documents/...` is resolved with
 the invocation's identity, every other account and area is rejected, and the
 resolved personal-file id is then authorized exactly like a key request. The listener bounds hello/frame sizes and concurrent connections,
 and a channel directory that cannot be delivered leaves the app running

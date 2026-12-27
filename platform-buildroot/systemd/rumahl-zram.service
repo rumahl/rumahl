@@ -1,0 +1,15 @@
+[Unit]
+Description=Enable compressed RAM swap (ZRAM)
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=systemd-udev-settle.service local-fs.target
+Before=rumahl-runtime-supervisor.service docker.service rumahl-platform.service
+ConditionPathExists=/usr/libexec/rumahl-zram
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rumahl-zram
+TimeoutStartSec=30s
+
+[Install]
+WantedBy=multi-user.target

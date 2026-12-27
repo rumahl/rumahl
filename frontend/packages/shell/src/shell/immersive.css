@@ -86,3 +86,12 @@
   outline-offset: 2px;
 }
 .window-exit-fullscreen svg { width: 14px; height: 14px; }
+
+/* A stream owns the top-right corner with the app's own controls. Keep the
+   host's fullscreen exit away from them (and from the shell dock). */
+.window-exit-fullscreen.window-exit-fullscreen--stream {
+  top: auto;
+  right: auto;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+}

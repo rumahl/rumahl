@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
 import { App } from "../../App";
 import { demoSnapshot } from "../../demo/snapshot";
@@ -27,6 +27,16 @@ describe("launcher shell", () => {
     expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
     fireEvent.click(files, { detail: 2 });
     expect(await screen.findByRole("region", { name: "Files" })).toBeInTheDocument();
+  });
+
+  test("moves an app into a folder from its launcher context menu", async () => {
+    localStorage.setItem("rumahl.demo.workspace", JSON.stringify({ version: 1, windows: [], folders: [{ id: "work", name: "Work", apps: [] }] }));
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const files = await screen.findByRole("link", { name: "Files" });
+    fireEvent.contextMenu(files);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Move to .*Work/ }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].apps).toContain("files"));
+    expect(screen.queryByRole("link", { name: "Files" })).toBeNull();
   });
 
   test("shows a greeting and the app grid", async () => {

@@ -1,1 +1,66 @@
 @import "@rumahl/ui/components/controls.css";
+
+/* A frameless window (guest-owned chrome) must not render its Shell titlebar;
+   the unlayered titlebar flex rule would otherwise win over the layered
+   [hidden] rule. */
+.shell .shell-window__titlebar[hidden] {
+  display: none !important;
+}
+
+/* Three window buttons: minimize, state (with menu), close. The state menu
+   offers maximize/restore and fullscreen at the button position. */
+.window-state-group {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Two context actions as a compact icon row, not a text menu. */
+.window-state-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background, #151c18));
+  box-shadow: 0 16px 40px #0007;
+}
+
+.window-state-menu button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary, inherit));
+  background: transparent;
+  cursor: pointer;
+}
+
+.window-state-menu button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.window-state-menu button:hover,
+.window-state-menu button:focus-visible {
+  background: #ffffff14;
+}
+
+/* A close control is destructive everywhere in the Shell. Streaming windows
+   keep their guest chrome, so only the Shell-owned windows take this state. */
+.shell .shell-window:not(.shell-window--stream) .window-control--close:hover,
+.shell .shell-window:not(.shell-window--stream) .window-control--close:focus-visible {
+  color: #fff;
+  background: #c73545;
+}
+.shell[data-shell-mode="desktop"] .shell-window > .window-resize {
+  /* The keyboard resize button must leave pointer input to the border. */
+  background: none;
+  pointer-events: none;
+}

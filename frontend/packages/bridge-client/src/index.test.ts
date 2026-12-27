@@ -78,6 +78,18 @@ describe("connectRumahlBridge", () => {
     await expect(bridge.theme()).rejects.toMatchObject({ code: "timeout" });
   });
 
+  test("reports background errors without sending the message or stack", () => {
+    const { target, posted } = fakeParent();
+    active = connectRumahlBridge({ target });
+    deliver(target, { ...welcome(), methods: ["os.diagnostics"] });
+    window.dispatchEvent(new ErrorEvent("error", { message: "private application detail" }));
+    window.dispatchEvent(new ErrorEvent("error", { message: "second detail" }));
+    const diagnostics = posted.filter(message => message.method === "os.diagnostics");
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.params).toEqual({ event: "background-error", action: "script-error" });
+    deliver(target, response(diagnostics[0]?.id as string, null));
+  });
+
   test("dispatches OS events to subscribers", async () => {
     const { target } = fakeParent();
     const bridge = active = connectRumahlBridge({ target, timeoutMs: 100 });

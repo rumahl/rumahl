@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch the persistent data disk for runtime growth
+ConditionPathExists=/usr/libexec/rumahl-grow-data
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=rumahl-grow-data-online.service
+
+[Install]
+WantedBy=timers.target

@@ -1,45 +1,69 @@
+import { TerminalSettings } from "../apps/terminal/TerminalSettings";
+import { findFirstPartyApp } from "../apps/registry";
+import { firstPartyAppDetails } from "../apps/first-party-details";
+import { AiBadge, AppInfoBox } from "../apps/AppDetails";
+import { pinRuntimeSubapp, useRuntimeSubapps } from "../apps/runtime-subapps";
 import { AccountMenu } from "../shell/AccountMenu";
 import { useAccount } from "../preferences/AccountProfile";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { AppIcon } from "../apps/AppTile";
 import { CATALOG_REFRESH_EVENT, useAppCatalog } from "../apps/AppCatalog";
-import { controlAppRuntime, fetchAppRuntime, fetchAppSettings, uninstallApp, type AppRuntime, type InstalledApp } from "../apps/client";
-import { fetchAudit, fetchSensors, restartComponent, type AuditEvent, type Sensors } from "../apps/recovery-client";
-import { useShellApps, type ShellApp } from "../apps/useShellApps";
-import { appPath } from "../routing/paths";
+import {
+  controlAppRuntime, fetchAppGrantState, fetchAppRuntime, formatAppActionError, issueAppGrant, revokeAppGrant,
+  uninstallApp, updateAppLifecycle, type AppGrantState, type AppLifecycle, type AppRuntime, type AppRuntimeUsage, type InstalledApp
+} from "../apps/client";
+import { appCategory } from "../apps/taxonomy";
+import { AppLogsPanel } from "../apps/AppLogsDialog";
+import { AppEnvironmentEditor } from "../apps/AppEnvironmentEditor";
+import { AppManifestSettings } from "../apps/AppSettings";
+import { AppPorts } from "../apps/AppPorts";
+import { AppMemory } from "../apps/AppMemory";
+import { AppStorage } from "../apps/AppStorage";
+import { AppDataBrowser } from "../apps/AppDataBrowser";
+import { AppImageEnvironmentView } from "../apps/AppImageEnvironmentView";
+import { AppServerNetwork } from "../apps/AppServerNetwork";
+import { isResourceScopedPermission, permissionDescription, permissionLabel } from "../apps/permissions";
+import { compareVersions } from "../apps/updates";
+import { fetchSystemInfo, useSystemInfo, type SystemSensors } from "../system-info";
+import { shellAppTitle, useShellApps, type ShellApp } from "../apps/useShellApps";
+import { SettingsMenuIcon, SettingsNavContext } from "../components/settings-nav";
 import { useOsModePolicy } from "../preferences/OsMode";
 import { setAppStatusIndicators, useAppStatusIndicators } from "../preferences/app-status-indicators";
 import { setAppEnabled, useDisabledApps } from "../preferences/disabled-apps";
-import { DeviceSettings } from "./DeviceSettings";
+import { ClientSettingsPage } from "./DeviceSettings";
 import { MobileSettings } from "./MobileSettings";
 import { StoreSettings } from "./StoreSettings";
 import { themes } from "@rumahl/ui/themes";
 import { useTheme } from "@rumahl/ui";
-import { GroupContainer, GroupRow } from "@rumahl/ui/components";
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { EmptyState, GroupContainer, GroupRow, RumahlSearchField, RumahlSwitch, RumahlTooltip } from "@rumahl/ui/components";
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useShellPreferences } from "../preferences/ShellPreferences";
-import { WorkspaceSettings } from "../preferences/WorkspaceSettings";
 import { FullscreenChromeSettings } from "../preferences/FullscreenChromeSettings";
 import { Navigate, useLocation, useParams, useRoutes } from "react-router";
 import { DisplayOverview, DisplaySettings, displayOverviewRows } from "./DisplaySettings";
+import { DockGlyph, DockSettings } from "./DockSettings";
+import { WallpaperSettings } from "./WallpaperSettings";
 import { ThemeManager } from "./ThemeManager";
 import { ThemeSettings } from "./ThemeSettings";
-import { AdminAuditSettings, AdminSessionsSettings, AdminUserDetailSettings, AdminUsersSettings, isAdministrator } from "./AdminSettings";
+import { AdminAuditSettings, AdminUserDetailSettings, AdminUsersSettings, isAdministrator } from "./AdminSettings";
+import { AccountSessionsSettings, AdminSessionsSettings } from "./SessionsSettings";
 import { AdminGroupsSettings, AdminPoliciesSettings } from "./AdminPolicies";
-import { SystemInfo } from "./SystemInfo";
-import { buildLabel, versionLabel } from "../system-labels";
+import { HardwareSettings, SystemSettings } from "./SystemSettings";
+import { NetworkSettings } from "./NetworkSettings";
+import { StorageSettings } from "./StorageSettings";
+import { UpdatesSettings } from "./UpdatesSettings";
+import { ReleaseSettings } from "./ReleaseSettings";
 import { OsModeSettings } from "./OsModeSettings";
 import { RumahlMark } from "../components/RumahlMark";
 import { SettingsHeading } from "../components/SettingsHeading";
+import { formatNumber, ResourceMetricCard } from "../components/ResourceCharts";
 import { LoadingStatus } from "../components/LoadingStatus";
 import { Button, ButtonLink } from "../components/Button";
-import { RumahlButtonGroup } from "../components/RumahlButtonGroup";
-import { SearchIcon, HomeIcon, SettingsIcon, DesktopIcon, GridIcon, PulseIcon, ShieldIcon, InfoIcon, DocumentIcon, ExternalLinkIcon, PhoneIcon, StoreIcon, PlayIcon, StopIcon, RefreshIcon, UserIcon } from "../icons";
+import { SearchIcon, HomeIcon, DesktopIcon, GridIcon, PulseIcon, ShieldIcon, InfoIcon, DocumentIcon, ExternalLinkIcon, PhoneIcon, PlayIcon, StopIcon, RefreshIcon, StoreIcon, UserIcon, WindowCloseIcon } from "../icons";
 import { useI18n } from "../i18n";
 import { ShellLink } from "../routing/ShellLink";
 import { UnavailablePage } from "./UnavailablePage";
-import { useThemeTuning } from "../preferences/theme-tuning";
+import { AccessibilitySettings } from "./AccessibilitySettings";
 import { useShell } from "../shell/ShellContext";
 import { osName } from "../system-labels";
 
@@ -61,8 +85,14 @@ export function SettingsPage() {
   const { theme } = useTheme();
   const { snapshot, live, mode } = useShell();
   const admin = isAdministrator(snapshot.user.role);
+  const { data: systemData } = useSystemInfo(live?.request);
+  const storageAlert = systemData?.system.storage.level === "error" ? "error" as const
+    : systemData?.system.storage.level === "warning" ? "warning" as const
+      : undefined;
+  const contentsRef = useRef<HTMLDivElement>(null);
   const [navWidth, setNavWidth] = useState<number | null>(null);
   const [resizing, setResizing] = useState(false);
+  const [navOverlayOpen, setNavOverlayOpen] = useState(false);
   const stopResize = useRef<(() => void) | null>(null);
   useEffect(() => {
     try {
@@ -71,6 +101,13 @@ export function SettingsPage() {
     } catch { /* storage may be unavailable */ }
     return () => stopResize.current?.();
   }, []);
+  useEffect(() => { setNavOverlayOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!navOverlayOpen) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setNavOverlayOpen(false); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [navOverlayOpen]);
   const persistNavWidth = (value: number) => {
     try { localStorage.setItem("rumahl.settings.sidenav-width", String(value)); } catch { /* ignore */ }
   };
@@ -115,84 +152,144 @@ export function SettingsPage() {
   };
   const content = useRoutes([
     { index: true, element: <SettingsOverview /> },
-    { path: "device", element: <Navigate to="/settings/system/device" replace /> },
+    { path: "device", element: <Navigate to="/settings/system/client" replace /> },
     { path: "account", Component: AccountSettings },
+    { path: "account/sessions", Component: AccountSessionsSettings },
     { path: "display", Component: DisplayOverview },
+    { path: "display/dock", Component: DockSettings },
     { path: "display/appearance", element: <DisplaySettings section="appearance" /> },
+    { path: "display/wallpaper", Component: WallpaperSettings },
     { path: "display/typography", element: <DisplaySettings section="typography" /> },
     { path: "display/surface", element: <DisplaySettings section="surface" /> },
-    { path: "display/advanced", element: <DisplaySettings section="advanced" /> },
+    { path: "display/advanced", element: <Navigate to="/settings/display/appearance" replace /> },
     { path: "display/windows", Component: FullscreenChromeSettings },
     { path: "display/themes", Component: ThemeManager },
     { path: "display/themes/settings", Component: ThemeSettings },
-    { path: "workspace", Component: WorkspaceSettings },
+    { path: "workspace", element: <Navigate to="/settings" replace /> },
     { path: "store", Component: StoreSettings },
     { path: "apps", Component: AppsSettings },
-    { path: "apps/:appId", Component: AppManagement },
+    { path: "apps/system/:systemId", Component: SystemAppSettings },
+    { path: "apps/:appId", element: <AppManagement page="info" /> },
+    { path: "apps/:appId/settings", element: <AppManagement page="settings" /> },
+    { path: "apps/:appId/logs", element: <AppManagement page="logs" /> },
+    { path: "apps/:appId/subapps/:subappId", Component: AppManagement },
     { path: "accessibility", Component: AccessibilitySettings },
     { path: "mobile", Component: MobileSettings },
+    { path: "updates", Component: UpdatesSettings },
     { path: "os", Component: OsModeSettings },
     { path: "system", Component: SystemSettings },
-    { path: "system/device", Component: DeviceSettings },
-    { path: "system/version", Component: SystemVersion },
+    { path: "system/hardware", Component: HardwareSettings },
+    { path: "system/network", Component: NetworkSettings },
+    { path: "system/storage", Component: StorageSettings },
+    { path: "system/client", Component: ClientSettingsPage },
+    { path: "system/device", element: <Navigate to="/settings/system/client" replace /> },
+    { path: "system/version", element: <Navigate to="/settings/system" replace /> },
     { path: "system/about", Component: AboutSettings },
+    { path: "system/releases", Component: ReleaseSettings },
     { path: "system/licenses", Component: LicenseSettings },
     ...(admin ? [
       { path: "admin/users", Component: AdminUsersSettings },
+      { path: "admin/users/sessions", Component: AdminSessionsSettings },
       { path: "admin/users/roles", element: <Navigate to="/settings/admin/users" replace /> },
       { path: "admin/users/:id", Component: AdminUserDetailSettings },
       { path: "admin/roles", element: <Navigate to="/settings/admin/users" replace /> },
-      { path: "admin/sessions", Component: AdminSessionsSettings },
+      { path: "admin/sessions", element: <Navigate to="/settings/admin/users/sessions" replace /> },
       { path: "admin/policies", Component: AdminPoliciesSettings },
       { path: "admin/groups", Component: AdminGroupsSettings },
       { path: "admin/audit", Component: AdminAuditSettings }
     ] : []),
     { path: "*", Component: UnavailablePage }
   ]);
+  const themeName = themes.find(item => item.id === theme.id)?.name ?? theme.name;
+  const dockSettingsActive = pathname === "/settings/display/dock" || pathname.startsWith("/settings/display/dock/");
+  const systemArea = (area: string) => pathname === `/settings/system/${area}` || pathname.startsWith(`/settings/system/${area}/`);
+  const navGroups: { key: string; title?: string; items: { to: string; label: string; icon: ReactNode; active: boolean; alert?: "warning" | "error" }[] }[] = [
+    { key: "start", items: [
+      { to: "/settings", label: t("settings.start"), icon: <HomeIcon />, active: pathname === "/settings" }
+    ] },
+    { key: "personal", title: t("settings.group.personal"), items: [
+      { to: "/settings/account", label: t("settings.account"), icon: <UserIcon />, active: pathname.startsWith("/settings/account") },
+      { to: "/settings/display", label: t("settings.personalization"), icon: <DesktopIcon />, active: pathname.startsWith("/settings/display") && !dockSettingsActive },
+      { to: "/settings/display/dock", label: t("settings.dock"), icon: <DockGlyph />, active: dockSettingsActive },
+      { to: "/settings/accessibility", label: t("settings.accessibility"), icon: <PulseIcon />, active: pathname.startsWith("/settings/accessibility") },
+      ...(mode === "mobile" ? [{ to: "/settings/mobile", label: t("settings.mobile"), icon: <PhoneIcon />, active: pathname.startsWith("/settings/mobile") }] : [])
+    ] },
+    { key: "apps", title: t("settings.group.apps"), items: [
+      { to: "/settings/store", label: t("storeSources.title"), icon: <StoreIcon />, active: pathname.startsWith("/settings/store") },
+      { to: "/settings/apps", label: t("settings.apps"), icon: <GridIcon />, active: pathname.startsWith("/settings/apps") }
+    ] },
+    { key: "system", title: t("settings.group.system"), items: [
+      { to: "/settings/updates", label: t("settings.updates"), icon: <RefreshIcon />, active: pathname.startsWith("/settings/updates") },
+      { to: "/settings/os", label: t("settings.osMode"), icon: <ShieldIcon />, active: pathname.startsWith("/settings/os") },
+      { to: "/settings/system/hardware", label: t("settings.system.hardware"), icon: <GridIcon />, active: systemArea("hardware") },
+      { to: "/settings/system/network", label: t("settings.system.network"), icon: <PulseIcon />, active: systemArea("network") },
+      { to: "/settings/system/storage", label: t("settings.system.storage"), icon: <GridIcon />, active: systemArea("storage"), ...(storageAlert ? { alert: storageAlert } : {}) },
+      { to: "/settings/system", label: t("settings.system"), icon: <ShieldIcon />, active: pathname.startsWith("/settings/system") && !["hardware", "network", "storage", "client", "releases"].some(systemArea) },
+      { to: "/settings/system/client", label: t("settings.system.client"), icon: <DesktopIcon />, active: systemArea("client") },
+      { to: "/settings/system/releases", label: t("updates.releaseSettings"), icon: <RefreshIcon />, active: systemArea("releases") }
+    ] },
+    ...(admin ? [{ key: "admin", title: t("settings.group.admin"), items: [
+      { to: "/settings/admin/users", label: t("settings.admin.users"), icon: <UserIcon />, active: pathname.startsWith("/settings/admin/users") },
+      { to: "/settings/admin/policies", label: t("settings.admin.policies"), icon: <ShieldIcon />, active: pathname.startsWith("/settings/admin/policies") },
+      { to: "/settings/admin/groups", label: t("settings.admin.groups"), icon: <UserIcon />, active: pathname.startsWith("/settings/admin/groups") },
+      { to: "/settings/admin/audit", label: t("settings.admin.audit"), icon: <DocumentIcon />, active: pathname.startsWith("/settings/admin/audit") }
+    ] }] : [])
+  ];
   const layoutStyle = navWidth === null ? undefined : ({ "--settings-nav-width": `${navWidth}px` } as CSSProperties);
-  return <div className="window-body settings-layout" data-resizing={resizing ? "true" : undefined} style={layoutStyle}><aside className="sidebar settings-sidebar">
-    <div className="side-profile settings-identity">
-      <AccountMenu className="settings-avatar" align="left" />
-      <div><strong>{snapshot.user.displayName}</strong><div className="small">{t(`mode.${preferences.mode}`)} · {themes.find(item => item.id === theme.id)?.name ?? theme.name}</div></div>
+  const toggleNav = () => setNavOverlayOpen(value => !value);
+  return <SettingsNavContext value={{ open: navOverlayOpen, toggle: toggleNav }}>
+    <div className="window-body settings-layout" data-resizing={resizing ? "true" : undefined} data-nav-overlay={navOverlayOpen ? "true" : undefined} style={layoutStyle}>
+      <button type="button" className="settings-skip-content" onClick={() => {
+        setNavOverlayOpen(false);
+        contentsRef.current?.focus();
+      }}>{t("settings.accessibility.skipSettingsNav")}</button>
+      {navOverlayOpen ? <button type="button" className="settings-nav-backdrop" tabIndex={-1}
+        aria-label={t("settings.closeNavigation")} onClick={() => setNavOverlayOpen(false)} /> : null}
+      <aside id="settings-sidebar" className="sidebar settings-sidebar">
+        <RumahlTooltip content={t(navOverlayOpen ? "settings.closeNavigation" : "settings.openNavigation")}>
+          <button type="button" className="settings-nav-overlay-toggle"
+            aria-label={t(navOverlayOpen ? "settings.closeNavigation" : "settings.openNavigation")}
+            aria-expanded={navOverlayOpen} aria-controls="settings-sidebar" onClick={toggleNav}>
+            {navOverlayOpen ? <WindowCloseIcon /> : <SettingsMenuIcon />}
+          </button>
+        </RumahlTooltip>
+        <div className="side-profile settings-identity">
+          <AccountMenu className="settings-avatar" align="left" />
+          <div><strong>{snapshot.user.displayName}</strong><div className="small">{t(`mode.${preferences.mode}`)} · {themeName}</div></div>
+        </div>
+        <nav aria-label={t("nav.settings")}>
+          {navGroups.map(group => <Fragment key={group.key}>
+            {group.title ? <div className="nav-heading">{group.title}</div> : null}
+            {group.items.map(item => <RumahlTooltip key={item.to} content={item.label}>
+              <ShellLink className="nav-item" to={item.to}
+                aria-label={item.label} aria-current={item.active ? "page" : undefined}
+                onClick={() => setNavOverlayOpen(false)}>
+                {item.icon}<span>{item.label}</span>
+                {item.alert ? <span className="settings-nav__alert" data-level={item.alert} role="img" aria-label={t("storage.low.indicator")} title={t("storage.low.indicator")}>!</span> : null}
+              </ShellLink>
+            </RumahlTooltip>)}
+          </Fragment>)}
+        </nav>
+        <div className="side-bottom"><div className="build">{live?.demo ? osName(true) : <>rumahl OS <b>Preview</b></>}<br />{themeName}</div></div>
+      </aside>
+      <div className="settings-resizer" role="separator" aria-orientation="vertical" aria-label={t("settings.resizeSidebar")}
+        aria-valuemin={150} aria-valuemax={420} aria-valuenow={Math.round(navWidth ?? 232)} tabIndex={0}
+        onPointerDown={beginResize} onKeyDown={resizeWithKeyboard}
+        onDoubleClick={() => { setNavWidth(null); try { localStorage.removeItem("rumahl.settings.sidenav-width"); } catch { /* ignore */ } }} />
+      <div ref={contentsRef} className="content settings-content" key={pathname} tabIndex={-1}
+        role="region" aria-label={t("settings.accessibility.settingsContent")}>
+        <div className="settings-column">{content}</div>
+      </div>
     </div>
-    <nav aria-label={t("nav.settings")}>
-      <ShellLink className="nav-item" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}><HomeIcon /><span>{t("settings.start")}</span></ShellLink>
-      <div className="nav-heading">{t("settings.group.personal")}</div>
-      <ShellLink className="nav-item" to="/settings/account" aria-current={pathname.startsWith("/settings/account") ? "page" : undefined}><UserIcon /><span>{t("settings.account")}</span></ShellLink>
-      <ShellLink className="nav-item" to="/settings/display" aria-current={pathname.startsWith("/settings/display") ? "page" : undefined}><DesktopIcon /><span>{t("settings.personalization")}</span></ShellLink>
-      <ShellLink className="nav-item" to="/settings/workspace" aria-current={pathname.startsWith("/settings/workspace") ? "page" : undefined}><GridIcon /><span>{t("workspace.title")}</span></ShellLink>
-      <ShellLink className="nav-item" to="/settings/accessibility" aria-current={pathname.startsWith("/settings/accessibility") ? "page" : undefined}><PulseIcon /><span>{t("settings.accessibility")}</span></ShellLink>
-      {mode === "mobile" ? <ShellLink className="nav-item" to="/settings/mobile" aria-current={pathname.startsWith("/settings/mobile") ? "page" : undefined}><PhoneIcon /><span>{t("settings.mobile")}</span></ShellLink> : null}
-      <div className="nav-heading">{t("settings.group.apps")}</div>
-      <ShellLink className="nav-item" to="/settings/store" aria-current={pathname.startsWith("/settings/store") ? "page" : undefined}><StoreIcon /><span>{t("storeSources.title")}</span></ShellLink>
-      <ShellLink className="nav-item" to="/settings/apps" aria-current={pathname.startsWith("/settings/apps") ? "page" : undefined}><GridIcon /><span>{t("settings.apps")}</span></ShellLink>
-      <div className="nav-heading">{t("settings.group.system")}</div>
-      <ShellLink className="nav-item" to="/settings/os" aria-current={pathname.startsWith("/settings/os") ? "page" : undefined}><ShieldIcon /><span>{t("settings.osMode")}</span></ShellLink>
-      <ShellLink className="nav-item" to="/settings/system" aria-current={pathname.startsWith("/settings/system") ? "page" : undefined}><ShieldIcon /><span>{t("settings.system")}</span></ShellLink>
-      {admin ? <>
-        <div className="nav-heading">{t("settings.group.admin")}</div>
-        <ShellLink className="nav-item" to="/settings/admin/users" aria-current={pathname.startsWith("/settings/admin/users") ? "page" : undefined}><UserIcon /><span>{t("settings.admin.users")}</span></ShellLink>
-        <ShellLink className="nav-item" to="/settings/admin/sessions" aria-current={pathname.startsWith("/settings/admin/sessions") ? "page" : undefined}><PulseIcon /><span>{t("settings.admin.sessions")}</span></ShellLink>
-        <ShellLink className="nav-item" to="/settings/admin/policies" aria-current={pathname.startsWith("/settings/admin/policies") ? "page" : undefined}><ShieldIcon /><span>{t("settings.admin.policies")}</span></ShellLink>
-        <ShellLink className="nav-item" to="/settings/admin/groups" aria-current={pathname.startsWith("/settings/admin/groups") ? "page" : undefined}><UserIcon /><span>{t("settings.admin.groups")}</span></ShellLink>
-        <ShellLink className="nav-item" to="/settings/admin/audit" aria-current={pathname.startsWith("/settings/admin/audit") ? "page" : undefined}><DocumentIcon /><span>{t("settings.admin.audit")}</span></ShellLink>
-      </> : null}
-    </nav>
-    <div className="side-bottom"><div className="build">{live?.demo ? osName(true) : <>rumahl OS <b>Preview</b></>}<br />{themes.find(item => item.id === theme.id)?.name ?? theme.name}</div></div>
-  </aside>
-  <div className="settings-resizer" role="separator" aria-orientation="vertical" aria-label={t("settings.resizeSidebar")}
-    aria-valuemin={150} aria-valuemax={420} aria-valuenow={Math.round(navWidth ?? 184)} tabIndex={0}
-    onPointerDown={beginResize} onKeyDown={resizeWithKeyboard}
-    onDoubleClick={() => { setNavWidth(null); try { localStorage.removeItem("rumahl.settings.sidenav-width"); } catch { /* ignore */ } }} />
-  <div className="content settings-content" key={pathname}>{content}</div></div>;
+  </SettingsNavContext>;
 }
 
 function useSystemRows() {
   const { t } = useI18n();
   return [
-    { to: "/settings/system/device", icon: <DesktopIcon />, title: t("device.title"), subtitle: t("device.help") },
-    { to: "/settings/system/version", icon: <InfoIcon />, title: t("settings.system.version"), subtitle: t("settings.system.versionHelp") },
     { to: "/settings/system/about", icon: <InfoIcon />, title: t("settings.system.about"), subtitle: t("settings.system.aboutHelp") },
+    { to: "/app/tasks", icon: <span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={{ id: "tasks", title: t("tasks.title"), system: true }} /></span>, title: t("tasks.title"), subtitle: t("settings.tasksHelp") },
+    { to: "/activity", icon: <span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={{ id: "activity", title: t("nav.activity"), system: true }} /></span>, title: t("nav.activity"), subtitle: t("settings.system.activityHelp") },
     { to: "/settings/system/licenses", icon: <DocumentIcon />, title: t("settings.system.licenses"), subtitle: t("settings.system.licensesHelp") }
   ];
 }
@@ -200,7 +297,11 @@ function useSystemRows() {
 function SettingsOverview() {
   const { t } = useI18n();
   const settings = useShellPreferences();
-  const { mode, snapshot } = useShell();
+  const { mode, snapshot, live } = useShell();
+  const { data: systemData } = useSystemInfo(live?.request);
+  const storageAlert = systemData?.system.storage.level === "error" ? "error" as const
+    : systemData?.system.storage.level === "warning" ? "warning" as const
+      : undefined;
   const { theme } = useTheme();
   const [query, setQuery] = useState("");
   const systemRows = useSystemRows();
@@ -209,25 +310,29 @@ function SettingsOverview() {
     { key: "personal", title: t("settings.group.personal"), rows: [
       { to: "/settings/account", icon: <UserIcon />, title: t("settings.account"), subtitle: t("settings.accountHelp") },
       { to: "/settings/display", icon: <DesktopIcon />, title: t("settings.personalization"), subtitle: `${t(`mode.${settings.mode}`)} · ${themes.find(item => item.id === theme.id)?.name ?? theme.name}` },
-      { to: "/settings/workspace", icon: <GridIcon />, title: t("workspace.title"), subtitle: t("settings.workspaceHelp") },
+      { to: "/settings/display/dock", icon: <DockGlyph />, title: t("settings.dock"), subtitle: t("settings.dockHelp") },
       { to: "/settings/accessibility", icon: <PulseIcon />, title: t("settings.accessibility"), subtitle: t("settings.accessibilityHelp") },
       ...(mode === "mobile" ? [{ to: "/settings/mobile", icon: <PhoneIcon />, title: t("settings.mobile"), subtitle: t("mobile.help") }] : []),
-      ...(needle ? displayOverviewRows.map(row => ({
+      ...(needle ? displayOverviewRows.filter(row => row.to !== "/settings/display/dock").map(row => ({
         to: row.to, title: t(row.title), subtitle: t(row.help), icon: <DesktopIcon />
       })) : [])
     ] },
     { key: "apps", title: t("settings.group.apps"), rows: [
-      { to: "/settings/store", icon: <StoreIcon />, title: t("storeSources.title"), subtitle: t("storeSources.overviewHelp") },
+      { to: "/settings/store", icon: <span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={{ id: "store", title: t("store.title"), system: true }} /></span>, title: t("storeSources.title"), subtitle: t("storeSources.overviewHelp") },
       { to: "/settings/apps", icon: <GridIcon />, title: t("settings.apps"), subtitle: t("settings.appsHelp") }
     ] },
     { key: "system", title: t("settings.group.system"), rows: [
+      { to: "/settings/updates", icon: <RefreshIcon />, title: t("settings.updates"), subtitle: t("settings.updatesHelp") },
       { to: "/settings/os", icon: <ShieldIcon />, title: t("settings.osMode"), subtitle: t("settings.osModeHelp") },
+      { to: "/settings/system/hardware", icon: <GridIcon />, title: t("settings.system.hardware"), subtitle: t("settings.system.hardwareHelp") },
+      { to: "/settings/system/network", icon: <PulseIcon />, title: t("settings.system.network"), subtitle: t("settings.system.networkHelp") },
+      { to: "/settings/system/storage", icon: <GridIcon />, title: t("settings.system.storage"), subtitle: t("settings.system.storageHelp"), ...(storageAlert ? { alert: storageAlert } : {}) },
       { to: "/settings/system", icon: <ShieldIcon />, title: t("settings.system"), subtitle: t("settings.systemHelp") },
+      { to: "/settings/system/client", icon: <DesktopIcon />, title: t("settings.system.client"), subtitle: t("settings.system.clientHelp") },
       ...(needle ? systemRows : [])
     ] },
     { key: "admin", title: t("settings.group.admin"), rows: isAdministrator(snapshot.user.role) ? [
       { to: "/settings/admin/users", icon: <UserIcon />, title: t("settings.admin.users"), subtitle: t("settings.admin.usersHelp") },
-      { to: "/settings/admin/sessions", icon: <PulseIcon />, title: t("settings.admin.sessions"), subtitle: t("settings.admin.sessionsHelp") },
       { to: "/settings/admin/policies", icon: <ShieldIcon />, title: t("settings.admin.policies"), subtitle: t("settings.admin.policiesHelp") },
       { to: "/settings/admin/groups", icon: <UserIcon />, title: t("settings.admin.groups"), subtitle: t("settings.admin.groupsHelp") },
       { to: "/settings/admin/audit", icon: <DocumentIcon />, title: t("settings.admin.audit"), subtitle: t("settings.admin.auditHelp") }
@@ -239,20 +344,19 @@ function SettingsOverview() {
 
   return <section className="display-settings settings-overview">
     <SettingsHeading title={t("settings.start")} help={t("settings.overviewHelp")} />
-    <label className="settings-find">
-      <SearchIcon />
-      <input type="search" aria-label={t("settings.search")} placeholder={t("settings.search")} value={query}
-        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-          if (event.key === "Escape" && query) { event.stopPropagation(); event.preventDefault(); setQuery(""); }
-        }} />
-    </label>
-    {groups.length === 0 ? <p role="status">{t("settings.noResults")}</p> : null}
-    {groups.map(group => <section key={group.key} data-category={group.key}>
-      <h3 className="section-title">{group.title}</h3>
-      <div className="settings-group settings-nav">
-        {group.rows.map(row => <NavRow key={row.to} {...row} />)}
-      </div>
-    </section>)}
+    <div className="settings-find">
+      <RumahlSearchField aria-label={t("settings.search")} placeholder={t("settings.search")}
+        clearLabel={t("settings.clearSearch")} value={query} onValueChange={setQuery} />
+    </div>
+    {groups.length === 0 ? <EmptyState announce title={t("settings.noResults")} icon={<SearchIcon />} /> : null}
+    {groups.length > 0 ? <div className="settings-overview__groups">
+      {groups.map(group => <section key={group.key} data-category={group.key}>
+        <h3 className="section-title">{group.title}</h3>
+        <div className="settings-group settings-nav">
+          {group.rows.map(row => <NavRow key={row.to} {...row} />)}
+        </div>
+      </section>)}
+    </div> : null}
   </section>;
 }
 
@@ -279,6 +383,9 @@ function AccountSettings() {
     {account?.failed && <p role="alert">{t("profile.loadFailed")}</p>}
     <h3 className="section-title">{t("settings.account.session")}</h3>
     <GroupContainer>
+      <GroupRow title={t("settings.account.sessions")} description={t("settings.account.sessionsRowHelp")}>
+        <ShellLink className="btn btn--secondary btn--sm" to="/settings/account/sessions">{t("settings.account.manageSessions")}</ShellLink>
+      </GroupRow>
       <GroupRow title={t("settings.account.signOut")} description={t("settings.account.signOutHelp")}>
         <Button variant="danger" type="submit" form="rumahl-sign-out" disabled={!canSignOut}>{t("settings.account.signOut")}</Button>
       </GroupRow>
@@ -289,165 +396,340 @@ function AccountSettings() {
 function AppsSettings() {
   const statusId = useId();
   const { t } = useI18n();
-  const { dispatch } = useShell();
   const statusIndicators = useAppStatusIndicators();
   const disabled = useDisabledApps();
-  const managed = useShellApps({ includeDisabled: true });
-  const apps = managed.filter((app) => app.managePath);
+  const managed = useShellApps({ includeDisabled: true, includeSystemComponents: true, includeBackground: true });
+  const apps = managed.filter((app) => app.managePath && !app.subapp);
+  const subapps = managed.filter((app) => app.subapp);
   const systemApps = managed.filter((app) => app.system && app.kind === "app");
   return <section className="display-settings">
     <SettingsHeading title={t("settings.apps")} help={t("settings.appsHelp")} back="/settings" />
     <GroupContainer>
       <GroupRow title={t("settings.appStatusIndicators")} description={t("settings.appStatusIndicatorsHelp")} controlId={statusId}>
-        <input id={statusId} type="checkbox" role="switch" checked={statusIndicators} onChange={(event) => setAppStatusIndicators(event.target.checked)} />
+        <RumahlSwitch id={statusId} checked={statusIndicators} onChange={(event) => setAppStatusIndicators(event.target.checked)} />
       </GroupRow>
     </GroupContainer>
     {apps.length
       ? <div className="settings-group settings-nav">
           {apps.map((app) => <NavRow key={app.id} to={app.managePath!} title={app.title}
-            subtitle={disabled.includes(app.id) ? t("settings.appDisabled") : t("settings.appManage")}
-            icon={<span className="settings-nav__app" aria-hidden="true"><AppIcon app={app} /></span>} />)}
+            subtitle={disabled.includes(app.id) ? t("settings.appDisabled") : app.background ? t("settings.appBackground") : t("settings.appManage")}
+            icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>} />)}
         </div>
       : <p className="settings-footnote">{t("settings.appsEmpty")}</p>}
+    {subapps.length ? <>
+      <h3 className="section-title">{t("stream.subapps")}</h3>
+      <div className="settings-group settings-nav">
+        {subapps.map(app => <NavRow key={app.id} to={app.managePath!} title={app.title}
+          subtitle={managed.find(parent => parent.id === app.subapp?.parent)?.title ?? ""}
+          icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>} />)}
+      </div>
+    </> : null}
     {systemApps.length ? <>
       <h3 className="section-title">{t("settings.systemApps")}</h3>
       <div className="settings-group">
-        {systemApps.map((app) => <div className="setting" key={app.id}>
-          <span className="settings-nav__app" aria-hidden="true"><AppIcon app={app} /></span>
-          <div className="copy"><strong>{app.title}</strong><p>{disabled.includes(app.id) ? t("settings.appDisabled") : t("settings.appEnabledHelp")}</p></div>
-          <div className="visual"><input type="checkbox" role="switch" aria-label={app.title} checked={!disabled.includes(app.id)} onChange={(event) => { const enabled = event.target.checked; setAppEnabled(app.id, enabled); if (!enabled) dispatch({ type: "close-window", id: `app:${app.id}` }); }} /></div>
-        </div>)}
+        {systemApps.map(app => <NavRow key={app.id} to={app.settingsPath!} title={app.title}
+          subtitle={disabled.includes(app.id) ? t("settings.appDisabled") : t("settings.appManage")}
+          icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>} />)}
       </div>
     </> : null}
   </section>;
 }
 
-function AppManagement() {
-  const { appId = "" } = useParams();
-  const { apps, status } = useAppCatalog();
-  const shellApps = useShellApps({ includeDisabled: true });
+function SystemAppSettings() {
+  const { systemId } = useParams();
   const { t } = useI18n();
-  const app = shellApps.find((entry) => entry.id === appId && entry.managePath);
+  const { dispatch } = useShell();
+  const id = useId();
+  const disabled = useDisabledApps();
+  const app = useShellApps({ includeDisabled: true }).find(item => item.system && item.kind === "app" && item.id === systemId);
+  if (!app) return <UnavailablePage />;
+  const extraSettings = findFirstPartyApp(app.id)?.settingsPath;
+  const appDetails = firstPartyAppDetails(app.id);
+  return <section className="display-settings">
+    <SettingsHeading title={app.title} help={t("settings.appManage")} back="/settings/apps" />
+    <AppSettingsOverview app={app} status={disabled.includes(app.id) ? t("settings.appDisabled") : undefined} />
+    {appDetails?.infoBox ? <AppInfoBox info={appDetails.infoBox} /> : null}
+    <GroupContainer>
+      <GroupRow title={t("settings.appEnabled")} description={t("settings.appEnabledHelp")} controlId={id}>
+        <RumahlSwitch id={id} checked={!disabled.includes(app.id)} onChange={event => {
+          const enabled = event.target.checked;
+          setAppEnabled(app.id, enabled);
+          if (!enabled) dispatch({ type: "close-window", id: `app:${app.id}` });
+        }} />
+      </GroupRow>
+    </GroupContainer>
+    {app.id === "terminal" ? <TerminalSettings /> : null}
+    {extraSettings ? <div className="settings-group settings-nav">
+      <NavRow to={extraSettings} title={t("appSettings.open")} />
+    </div> : null}
+  </section>;
+}
+
+function AppSettingsOverview({ app, version, typeLabel, status, background }: {
+  app: ShellApp;
+  version?: string | undefined;
+  typeLabel?: string | undefined;
+  status?: ReactNode;
+  background?: boolean;
+}) {
+  const { t } = useI18n();
+  const { open } = useShell();
+  const appDetails = firstPartyAppDetails(app.id);
+  return <div className="settings-group app-management__overview">
+    <div className="setting app-management__identity">
+      <span className="app-management__icon" data-app-icon aria-hidden="true"><AppIcon app={app} /></span>
+      <div className="copy">
+        <strong>{app.title}</strong>
+        <p>{app.id}</p>
+        {typeLabel || version || status || appDetails?.ai || background ? <ul className="app-management__facts">
+          {appDetails?.ai ? <li className="app-management__ai-fact"><AiBadge /><span>{t("store.aiCreated")}</span></li> : null}
+          {background ? <li>{t("settings.appBackground")}</li> : null}
+          {typeLabel ? <li>{typeLabel}</li> : null}
+          {version ? <li>{t("settings.appVersion")} {version}</li> : null}
+          {status ? <li>{status}</li> : null}
+        </ul> : null}
+      </div>
+      <div className="visual">
+        {background
+          ? null
+          : <Button size="sm" variant="primary" disabled={!app.launchable} onClick={() => open(app.path)}>{t("settings.appOpen")}</Button>}
+      </div>
+    </div>
+  </div>;
+}
+
+type AppManagementPage = "info" | "settings" | "logs";
+
+function AppManagement({ page = "info" }: { page?: AppManagementPage }) {
+  const { appId = "", subappId } = useParams();
+  const { apps, status } = useAppCatalog();
+  const shellApps = useShellApps({ includeDisabled: true, includeSystemComponents: true, includeBackground: true });
+  const { t } = useI18n();
+  const app = shellApps.find((entry) => entry.id === appId && (entry.managePath || subappId));
   if (status === "loading" && !app) return <LoadingStatus label={t("apps.loading")} />;
   if (!app) return <section className="display-settings">
     <SettingsHeading title={t("settings.apps")} help={t("settings.appsHelp")} back="/settings/apps" />
     <p role="alert">{t("settings.appMissing")}</p>
   </section>;
-  return <AppManagementBody app={app} details={apps.find((entry) => entry.id === app.id)} />;
+  if (subappId) return <SubappManagement parent={app} subappId={subappId} />;
+  return <AppManagementBody app={app} details={apps.find((entry) => entry.id === app.id)} page={page} />;
 }
 
-function AppManagementBody({ app, details }: { app: ShellApp; details?: InstalledApp | undefined }) {
+function SubappManagement({ parent, subappId }: { parent: ShellApp; subappId: string }) {
+  const { t } = useI18n();
+  const { owner, inventory } = useRuntimeSubapps();
+  const apps = useShellApps({ includeDisabled: true });
+  const app = apps.find(entry => entry.subapp?.parent === parent.id && entry.subapp.id === subappId);
+  const child = inventory[parent.id]?.find(entry => entry.id === subappId);
+  return <section className="display-settings">
+    <SettingsHeading title={app?.title ?? t("stream.subapps")} help={parent.title} back={parent.managePath ?? "/settings/apps"} />
+    {app && child ? <>
+      <AppSettingsOverview app={app} />
+      <GroupContainer>
+        <GroupRow title={t("settings.subappDesktop")} controlId="subapp-desktop-shortcut">
+          <RumahlSwitch id="subapp-desktop-shortcut" checked={child.pinned} disabled={!owner}
+            onChange={event => { if (owner) pinRuntimeSubapp(owner, parent.id, child.id, event.target.checked); }} />
+        </GroupRow>
+      </GroupContainer>
+    </> : <p role="status">{t("settings.appMissing")}</p>}
+  </section>;
+}
+
+function AppManagementBody({ app, details, page }: { app: ShellApp; details?: InstalledApp | undefined; page: AppManagementPage }) {
   const { t, locale } = useI18n();
   const { live, open, state, dispatch } = useShell();
   const policy = useOsModePolicy();
   const disabled = useDisabledApps();
-  const [ownSettings, setOwnSettings] = useState(false);
+  const managedApps = useShellApps({ includeDisabled: true, includeSystemComponents: true, includeBackground: true });
+  const sectionId = useId();
+  const subapps = managedApps.filter((entry) => entry.subapp?.parent === app.id);
+  const catalog = useAppCatalog();
+  const [grantState, setGrantState] = useState<AppGrantState | null>(null);
+  const [grantFailed, setGrantFailed] = useState(false);
+  const [grantBusy, setGrantBusy] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<AppRuntime["state"] | null>(null);
+  const [runtimeUsage, setRuntimeUsage] = useState<AppRuntimeUsage>();
   const [runtimeBusy, setRuntimeBusy] = useState(false);
-  const [runtimeError, setRuntimeError] = useState(false);
-  const [logsOpen, setLogsOpen] = useState(false);
-  const [logs, setLogs] = useState<readonly AuditEvent[] | null>(null);
-  const [logsError, setLogsError] = useState(false);
-  const [logsRevision, setLogsRevision] = useState(0);
-  const [logsOffset, setLogsOffset] = useState(0);
-  const [logsNext, setLogsNext] = useState<number | null>(null);
-  const [logsView, setLogsView] = useState<"simple" | "detailed">("simple");
-  const [sensors, setSensors] = useState<Sensors | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [lifecycleMode, setLifecycleMode] = useState<AppLifecycle>(
+    details?.lifecycle === "always-on" ? "always-on" : "on-demand",
+  );
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
+  const [sensors, setSensors] = useState<SystemSensors | null>(null);
+  const [resourceHistory, setResourceHistory] = useState<readonly SystemSensors["metrics"][]>([]);
   const [sensorsError, setSensorsError] = useState(false);
-  const [containerOptions, setContainerOptions] = useState({ startOnBoot: false, watchdog: false, autoUpdate: false });
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
-  const [uninstallError, setUninstallError] = useState(false);
+  const [uninstallError, setUninstallError] = useState<string | null>(null);
+  const firstPartyDetails = firstPartyAppDetails(app.id);
   const isContainer = details?.runtime === "container";
-  const lifecycle = details?.lifecycle ?? "on-demand";
+  const background = app.background === true;
+  const lifecycle = lifecycleMode;
   const runtimeKind = details?.runtime;
-  const typeLabel = runtimeKind === "container"
-    ? t("settings.appType.container")
-    : runtimeKind === "web" || runtimeKind === "native"
-      ? t("settings.appType.native")
-      : t("settings.appType.unknown");
-  const nativeRunning = state.windows.some((item) => !item.minimized && (item.location === app.path || item.location?.startsWith(`${app.path}/`)));
+  const category = details ? appCategory(details) : null;
+  const typeLabel = category === "server"
+    ? t(background ? "settings.appType.background" : "settings.appType.server")
+    : category === "linuxRuntime"
+      ? t("settings.appType.linuxRuntime")
+      : category === "systemApp"
+        ? t("settings.appType.systemApp")
+        : category === "systemService"
+          ? t("settings.appType.systemService")
+          : category === "native"
+            ? t("settings.appType.native")
+            : t("settings.appType.unknown");
+  const nativeRunning = state.windows.some((item) => item.id === `app:${app.id}` || item.id.startsWith(`app:${app.id}#`) || item.location === app.path || item.location?.startsWith(`${app.path}/`));
+  const linuxRuntime = catalog.apps
+    .filter((entry) => entry.id === "com.rumahl.linux-runtime")
+    .sort((left, right) => compareVersions(right.version, left.version))[0];
 
   useEffect(() => {
-    if (!live || !details) { setOwnSettings(false); return; }
+    if (!live || !details) { setGrantState(null); setGrantFailed(false); return; }
     const controller = new AbortController();
-    fetchAppSettings(live.request, details, controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setOwnSettings(value.manifest.length > 0); })
-      .catch(() => { if (!controller.signal.aborted) setOwnSettings(false); });
+    fetchAppGrantState(live.request, details, controller.signal)
+      .then((value) => { if (!controller.signal.aborted) { setGrantState(value); setGrantFailed(false); } })
+      .catch(() => { if (!controller.signal.aborted) setGrantFailed(true); });
     return () => controller.abort();
   }, [live, details]);
 
   useEffect(() => {
-    if (!live || !details || !isContainer) { setRuntime(null); return; }
+    setLifecycleMode(details?.lifecycle === "always-on" ? "always-on" : "on-demand");
+    setLifecycleError(null);
+  }, [app.id, details?.installationId, details?.version, details?.lifecycle]);
+
+  const changeLifecycle = async (alwaysOn: boolean): Promise<void> => {
+    if (!live || !details || lifecycleBusy) return;
+    setLifecycleBusy(true);
+    setLifecycleError(null);
+    try {
+      const result = await updateAppLifecycle(
+        live.request,
+        details,
+        alwaysOn ? "always-on" : "on-demand",
+        new AbortController().signal,
+      );
+      setLifecycleMode(result.lifecycle);
+      window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
+    } catch (failure) {
+      setLifecycleError(formatAppActionError(t, failure));
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const refreshGrants = async (): Promise<void> => {
+    if (!live || !details) return;
+    try {
+      setGrantState(await fetchAppGrantState(live.request, details, new AbortController().signal));
+      setGrantFailed(false);
+    } catch {
+      setGrantFailed(true);
+    }
+  };
+
+  const allowPermission = async (permission: string): Promise<void> => {
+    if (!live || !details || grantBusy) return;
+    setGrantBusy(permission);
+    try {
+      await issueAppGrant(live.request, details, { permission, resources: [], validity: "durable" }, new AbortController().signal);
+      await refreshGrants();
+    } catch {
+      setGrantFailed(true);
+    } finally {
+      setGrantBusy(null);
+    }
+  };
+
+  const revokePermission = async (permission: string): Promise<void> => {
+    if (!live || !details || grantBusy || !grantState) return;
+    const now = Math.floor(Date.now() / 1000);
+    const active = grantState.grants.filter((grant) =>
+      grant.permission === permission && (grant.expiresAt === null || grant.expiresAt > now));
+    if (active.length === 0) return;
+    setGrantBusy(permission);
+    try {
+      for (const grant of active) {
+        await revokeAppGrant(live.request, details, grant.id, new AbortController().signal);
+      }
+      await refreshGrants();
+    } catch {
+      setGrantFailed(true);
+    } finally {
+      setGrantBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    setRuntime(null);
+    setRuntimeUsage(undefined);
+    const request = live?.request;
+    if (!request || !details || !isContainer) return;
     const controller = new AbortController();
-    fetchAppRuntime(live.request, details, controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setRuntime(value.state); })
-      .catch(() => { if (!controller.signal.aborted) setRuntime(null); });
-    return () => controller.abort();
+    let timer: number | undefined;
+    const load = async () => {
+      try {
+        const value = await fetchAppRuntime(request, details, controller.signal, true);
+        if (!controller.signal.aborted) {
+          setRuntime(value.state);
+          setRuntimeUsage(value.usage);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setRuntime(null);
+          setRuntimeUsage(undefined);
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(() => { void load(); }, 5000);
+      }
+    };
+    void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [live, details, isContainer]);
 
   useEffect(() => {
-    if (!live || !details || !isContainer) { setSensors(null); setSensorsError(false); return; }
-    const controller = new AbortController();
-    const load = () => {
-      fetchSensors(live.request)
-        .then((value) => { if (!controller.signal.aborted) { setSensors(value); setSensorsError(false); } })
-        .catch(() => { if (!controller.signal.aborted) { setSensors(null); setSensorsError(true); } });
+    setResourceHistory([]);
+    if (!live || !details || !isContainer || page !== "info") { setSensors(null); setSensorsError(false); return; }
+    let stopped = false;
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = (await fetchSystemInfo(live.request)).hardware.sensors;
+        if (stopped) return;
+        setSensors(value);
+        setSensorsError(false);
+        setResourceHistory((previous) => [...previous, value.metrics].slice(-30));
+      } catch {
+        if (!stopped) { setSensors(null); setSensorsError(true); }
+      } finally {
+        pending = false;
+      }
     };
-    load();
-    const timer = window.setInterval(load, 5000);
-    return () => { controller.abort(); window.clearInterval(timer); };
-  }, [live, details, isContainer]);
-
-  useEffect(() => {
-    if (!isContainer) return;
-    const key = `rumahl.app.container.${app.id}`;
-    let stored: Partial<typeof containerOptions>;
-    try { stored = JSON.parse(localStorage.getItem(key) ?? "null") ?? {}; } catch { stored = {}; }
-    setContainerOptions({
-      startOnBoot: details?.lifecycle === "always-on",
-      watchdog: false,
-      autoUpdate: false,
-      ...stored
-    });
-  }, [app.id, isContainer, details?.lifecycle]);
-
-  useEffect(() => {
-    if (!logsOpen || !live || !details) return;
-    const controller = new AbortController();
-    const load = () => {
-      fetchAudit(live.request, { target: details.id, limit: 20, offset: logsOffset })
-        .then((value) => { if (!controller.signal.aborted) { setLogs(value.events); setLogsNext(value.nextOffset); setLogsError(false); } })
-        .catch(() => { if (!controller.signal.aborted) { setLogs([]); setLogsNext(null); setLogsError(true); } });
-    };
-    load();
-    const timer = logsOffset === 0 ? window.setInterval(load, 5000) : undefined;
-    return () => { controller.abort(); if (timer !== undefined) window.clearInterval(timer); };
-  }, [logsOpen, live, details, logsRevision, logsOffset]);
-
-  useEffect(() => {
-    if (!logsOpen) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setLogsOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [logsOpen]);
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 5000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [live, details, isContainer, page]);
 
   async function runRuntime(action: "start" | "stop" | "restart") {
     if (!live || !details || !isContainer || runtimeBusy) return;
     setRuntimeBusy(true);
-    setRuntimeError(false);
+    setRuntimeError(null);
     const controller = new AbortController();
     try {
       if (action === "restart") {
-        const response = await restartComponent(live.request, "app", { appId: details.id, installationId: details.installationId });
-        if (!response.ok) throw new Error("restart failed");
-        setRuntime("running");
+        await controlAppRuntime(live.request, details, "stop", controller.signal, () => setRuntime("stopped"));
+        const value = await controlAppRuntime(live.request, details, "start", controller.signal, () => setRuntime("running"));
+        setRuntime(value.state);
       } else {
-        const value = await controlAppRuntime(live.request, details, action, controller.signal);
+        const value = await controlAppRuntime(live.request, details, action, controller.signal, (operation) => {
+          if (operation.state === "running") setRuntime(action === "start" ? "running" : "stopped");
+        });
         setRuntime(value.state);
       }
-    } catch {
-      setRuntimeError(true);
+    } catch (failure) {
+      setRuntimeError(formatAppActionError(t, failure));
     } finally {
       setRuntimeBusy(false);
     }
@@ -456,230 +738,249 @@ function AppManagementBody({ app, details }: { app: ShellApp; details?: Installe
   async function uninstall() {
     if (!live || !details || uninstalling) return;
     setUninstalling(true);
-    setUninstallError(false);
+    setUninstallError(null);
     const controller = new AbortController();
     try {
-      await uninstallApp(live.request, details, controller.signal);
+      await uninstallApp(live.request, details, controller.signal, false, (operation) => {
+        if (operation.state === "running") setUninstallError(null);
+      });
       window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
       open("/settings/apps");
-    } catch {
-      setUninstallError(true);
+    } catch (failure) {
+      setUninstallError(formatAppActionError(t, failure));
     } finally {
       setUninstalling(false);
     }
   }
 
-  function setContainerOption(key: keyof typeof containerOptions, value: boolean) {
-    const next = { ...containerOptions, [key]: value };
-    setContainerOptions(next);
-    try { localStorage.setItem(`rumahl.app.container.${app.id}`, JSON.stringify(next)); } catch { /* storage remains in memory */ }
-  }
+  const tabs: { id: AppManagementPage; to: string; label: string }[] = [
+    { id: "info", to: `/settings/apps/${encodeURIComponent(app.id)}`, label: t("settings.appTabInfo") },
+    { id: "settings", to: `/settings/apps/${encodeURIComponent(app.id)}/settings`, label: t("settings.appTabSettings") },
+    { id: "logs", to: `/settings/apps/${encodeURIComponent(app.id)}/logs`, label: t("settings.appTabLogs") },
+  ];
 
-  function openLogs() {
-    setLogs(null);
-    setLogsError(false);
-    setLogsOffset(0);
-    setLogsNext(null);
-    setLogsOpen(true);
-  }
-
-  const capabilities = details?.capabilities ?? [];
   return <>
-    <section className="display-settings app-management">
+    <section className="display-settings app-management" data-app-page={page}>
       <SettingsHeading title={app.title} help={t("settings.appManageHelp")} back="/settings/apps" />
-      <div className="settings-group">
-        <div className="setting app-management__identity">
-          <span className="app-management__icon" aria-hidden="true"><AppIcon app={app} /></span>
-          <div className="copy"><strong>{app.title}</strong><p>{app.id}{details ? ` · ${t("settings.appVersion")} ${details.version}` : ""}</p></div>
-          <div className="visual"><Button size="sm" variant="primary" disabled={!app.launchable} onClick={() => open(app.path)}>{t("settings.appOpen")}</Button></div>
-        </div>
-        {details ? <div className="setting setting--value">
-          <div className="copy"><strong>{t("settings.appType")}</strong></div>
-          <div className="visual"><span className="app-management__value">{typeLabel}</span></div>
-        </div> : null}
-        {details ? <div className="setting">
-          <div className="copy"><strong>{t("settings.appEnabled")}</strong><p>{t("settings.appEnabledHelp")}</p></div>
-          <div className="visual"><input type="checkbox" role="switch" aria-label={t("settings.appEnabled")} checked={!disabled.includes(app.id)} onChange={(event) => {
-            const enabled = event.target.checked;
-            setAppEnabled(app.id, enabled);
-            if (!enabled) {
-              dispatch({ type: "close-window", id: `app:${app.id}` });
-              if (isContainer && live && details) void controlAppRuntime(live.request, { id: details.id, installationId: details.installationId }, "stop", new AbortController().signal).catch(() => undefined);
-            }
-          }} /></div>
-        </div> : null}
-        {details ? <div className="setting setting--value">
-          <div className="copy"><strong>{t("settings.appStartBehavior")}</strong><p>{t(`settings.appStartBehavior.${lifecycle}Help`)}</p></div>
-          <div className="visual"><span className="app-management__value">{t(`settings.appStartBehavior.${lifecycle}`)}</span></div>
-        </div> : null}
-        {details && !isContainer && runtimeKind ? <div className="setting setting--value">
-          <div className="copy"><strong>{t("settings.appStatus")}</strong></div>
-          <div className="visual"><span className={`app-management__status app-management__status--${nativeRunning ? "running" : "stopped"}`}><i aria-hidden="true" />{nativeRunning ? t("settings.appRuntime.running") : t("settings.appRuntime.closed")}</span></div>
-        </div> : null}
-        {policy.advancedSettings && details ? <div className="setting setting--value">
-          <div className="copy"><strong>{t("settings.appInstallation")}</strong></div>
-          <div className="visual"><code>{details.installationId}</code></div>
-        </div> : null}
-      </div>
+      <nav className="app-management__tabs" aria-label={t("settings.appSections")}>
+        {tabs.map((tab) => <ShellLink key={tab.id} to={tab.to} className="app-management__tab"
+          aria-current={page === tab.id ? "page" : undefined}>
+          {tab.label}
+          {tab.id === "info" && isContainer ? <span className={`app-management__tab-dot app-management__status--${runtime === "running" ? "running" : runtime === "stopped" ? "stopped" : "unknown"}`} aria-hidden="true" /> : null}
+        </ShellLink>)}
+      </nav>
 
-      {details ? <>
-        <h3 className="section-title">{t("settings.appPermissions")}</h3>
-        <div className="settings-group">
-          {capabilities.length
-            ? capabilities.map((capability) => <div className="setting setting--value" key={capability}>
-                <div className="copy"><strong>{permissionLabel(capability)}</strong><p>{capability}</p></div>
-                <div className="visual"><span className="app-management__granted">{t("settings.appGranted")}</span></div>
-              </div>)
-            : <div className="setting">
-                <div className="copy"><strong>{t("settings.appNoPermissions")}</strong><p>{t("settings.appNoPermissionsHelp")}</p></div>
-              </div>}
-        </div>
-        <p className="settings-footnote">{t("settings.appPermissionsHelp")}</p>
+      {page === "info" ? <>
+        <AppSettingsOverview
+          app={app}
+          version={details?.version}
+          typeLabel={details ? typeLabel : undefined}
+          background={background}
+          status={isContainer
+            ? <span className={`app-management__status app-management__status--${runtime === "running" ? "running" : runtime === "stopped" ? "stopped" : "unknown"}`}>
+                <i aria-hidden="true" />{t(runtime === "running" ? "settings.appRuntime.running" : runtime === "stopped" ? "settings.appRuntime.stopped" : "settings.appRuntime.unavailable")}
+              </span>
+            : disabled.includes(app.id)
+              ? t("settings.appDisabled")
+              : runtimeKind
+                ? <span className={`app-management__status app-management__status--${nativeRunning ? "running" : "unknown"}`}>
+                    <i aria-hidden="true" />{t(nativeRunning ? "settings.appRuntime.running" : "settings.appRuntime.closed")}
+                  </span>
+                : undefined}
+        />
+        {firstPartyDetails?.infoBox ? <AppInfoBox info={firstPartyDetails.infoBox} /> : null}
 
-        {isContainer ? <>
-          <h3 className="section-title">{t("settings.appRuntime")}</h3>
+        {details ? <>
+          <h3 id={`${sectionId}-general`} tabIndex={-1} className="section-title app-management__section-title">{t("settings.appGeneral")}</h3>
           <div className="settings-group">
+            {category === "linuxRuntime" ? <div className="setting setting--value">
+              <div className="copy"><strong>{t("settings.appLinuxRuntime")}</strong><p>{t("settings.appLinuxRuntimeHelp")}</p></div>
+              <div className="visual">
+                {linuxRuntime
+                  ? <span className="app-management__runtime">
+                      <span className="app-management__value">{shellAppTitle(linuxRuntime.id, linuxRuntime.title)}</span>
+                      <span className="app-management__runtime-version">{linuxRuntime.version}</span>
+                    </span>
+                  : <span className="app-management__value">{t("settings.appLinuxRuntimeMissing")}</span>}
+              </div>
+            </div> : null}
             <div className="setting">
+              <div className="copy"><strong>{t("settings.appEnabled")}</strong><p>{t("settings.appEnabledHelp")}</p></div>
+              <div className="visual"><RumahlSwitch aria-label={t("settings.appEnabled")} checked={!disabled.includes(app.id)} onChange={(event) => {
+                const enabled = event.target.checked;
+                setAppEnabled(app.id, enabled);
+                if (!enabled) {
+                  dispatch({ type: "close-window", id: `app:${app.id}` });
+                  if (isContainer && live) void controlAppRuntime(live.request, { id: details.id, installationId: details.installationId }, "stop", new AbortController().signal).catch(() => undefined);
+                }
+              }} /></div>
+            </div>
+            {isContainer && details ? <div className="setting">
               <div className="copy">
-                <strong>{t("settings.appRuntime")}</strong>
-                <p><span className={`app-management__status app-management__status--${runtime ?? "unknown"}`}><i aria-hidden="true" />{runtime ? t(`settings.appRuntime.${runtime}`) : t("settings.appRuntime.unavailable")}</span></p>
+                <strong>{t("settings.appAlwaysOn")}</strong>
+                <p>{t("settings.appAlwaysOnHelp")}</p>
               </div>
-              <div className="visual app-management__actions">
-                <Button size="sm" variant="primary" leftIcon={<PlayIcon />} disabled={runtimeBusy || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
-                <Button size="sm" variant="danger" leftIcon={<StopIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("stop")}>{t("settings.appStop")}</Button>
-                <Button size="sm" variant="danger" leftIcon={<RefreshIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("restart")}>{t("settings.appRestart")}</Button>
+              <div className="visual">
+                <RumahlSwitch
+                  aria-label={t("settings.appAlwaysOn")}
+                  checked={lifecycleMode === "always-on"}
+                  disabled={lifecycleBusy || disabled.includes(app.id)}
+                  onChange={(event) => void changeLifecycle(event.target.checked)}
+                />
               </div>
+            </div> : <div className="setting setting--value">
+              <div className="copy"><strong>{t("settings.appStartBehavior")}</strong><p>{t(`settings.appStartBehavior.${lifecycle}Help`)}</p></div>
+              <div className="visual"><span className="app-management__value">{t(`settings.appStartBehavior.${lifecycle}`)}</span></div>
+            </div>}
+            {lifecycleError ? <p className="settings-footnote" role="alert">{lifecycleError}</p> : null}
+            {policy.advancedSettings ? <div className="setting setting--value">
+              <div className="copy"><strong>{t("settings.appInstallation")}</strong></div>
+              <div className="visual"><code>{details.installationId}</code></div>
+            </div> : null}
+          </div>
+
+          {subapps.length ? <>
+            <h3 id={`${sectionId}-subapps`} tabIndex={-1} className="section-title app-management__section-title">{t("stream.subapps")}</h3>
+            <div className="settings-group settings-nav">
+              {subapps.map(entry => <NavRow key={entry.id} to={entry.managePath!} title={entry.title}
+                icon={<span className="settings-nav__app" data-app-icon aria-hidden="true"><AppIcon app={entry} /></span>} />)}
             </div>
-            {runtimeError ? <p className="settings-footnote" role="alert">{t("settings.appRuntimeFailed")}</p> : null}
-          </div>
-        </> : null}
+          </> : null}
 
-        {isContainer ? <>
-          <h3 className="section-title">{t("settings.appContainerOptions")}</h3>
-          <div className="settings-group">
-            <div className="setting">
-              <div className="copy"><strong>{t("settings.appStartOnBoot")}</strong><p>{t("settings.appStartOnBootHelp")}</p></div>
-              <div className="visual"><input type="checkbox" role="switch" aria-label={t("settings.appStartOnBoot")} checked={containerOptions.startOnBoot} onChange={(event) => setContainerOption("startOnBoot", event.target.checked)} /></div>
-            </div>
-            <div className="setting">
-              <div className="copy"><strong>{t("settings.appWatchdog")}</strong><p>{t("settings.appWatchdogHelp")}</p></div>
-              <div className="visual"><input type="checkbox" role="switch" aria-label={t("settings.appWatchdog")} checked={containerOptions.watchdog} onChange={(event) => setContainerOption("watchdog", event.target.checked)} /></div>
-            </div>
-            <div className="setting">
-              <div className="copy"><strong>{t("settings.appAutoUpdate")}</strong><p>{t("settings.appAutoUpdateHelp")}</p></div>
-              <div className="visual"><input type="checkbox" role="switch" aria-label={t("settings.appAutoUpdate")} checked={containerOptions.autoUpdate} onChange={(event) => setContainerOption("autoUpdate", event.target.checked)} /></div>
-            </div>
-          </div>
-
-          <h3 className="section-title">{t("settings.appResources")}</h3>
-          <div className="settings-group">
-            {sensors ? <>
-              <div className="setting setting--value"><div className="copy"><strong>{t("settings.appHostname")}</strong></div><div className="visual"><code>{sensors.host ?? "—"}</code></div></div>
-              {sensors.metrics.map((metric) => <div className="setting setting--value" key={metric.id}>
-                <div className="copy"><strong>{metric.id === "cpu" ? t("settings.appMetric.cpu") : metric.id === "memory" ? t("settings.appMetric.memory") : metric.id === "temperature" ? t("settings.appMetric.temperature") : metric.label}</strong></div>
-                <div className="visual"><span className="app-management__value">{metric.value}{metric.unit}</span></div>
-              </div>)}
-              {sensors.uptime !== null ? <div className="setting setting--value"><div className="copy"><strong>{t("settings.appUptime")}</strong></div><div className="visual"><span className="app-management__value">{formatUptime(sensors.uptime)}</span></div></div> : null}
-            </> : <div className="setting"><div className="copy">{sensorsError ? <strong>{t("settings.appResourcesUnavailable")}</strong> : <LoadingStatus className="loading-status--inline" label={t("settings.appResourcesLoading")} />}</div></div>}
-          </div>
-        </> : null}
-
-        <h3 className="section-title">{t("settings.appLogs")}</h3>
-        <div className="settings-group">
-          <div className="setting">
-            <div className="copy"><strong>{t("settings.appLogs")}</strong><p>{t("settings.appLogsHelp")}</p></div>
-            <div className="visual"><Button size="sm" onClick={openLogs}>{t("settings.appOpenLogs")}</Button></div>
-          </div>
-        </div>
-
-        {ownSettings ? <>
-          <h3 className="section-title">{t("settings.appOwnSection")}</h3>
-          <div className="settings-group settings-nav">
-            <NavRow to={appPath(app.id, ["settings"])} icon={<SettingsIcon />} title={t("appSettings.open")} subtitle={t("settings.appOwnSettingsHelp")} />
-          </div>
-        </> : null}
-
-        <h3 className="section-title">{t("settings.appDanger")}</h3>
-        <div className="settings-group">
-          {confirmUninstall
-            ? <div className="setting">
-                <div className="copy"><strong>{t("settings.appUninstallConfirm")}</strong><p>{t("settings.appUninstallWarning")}</p></div>
+          {isContainer ? <>
+            <h3 id={`${sectionId}-server`} tabIndex={-1} className="section-title app-management__section-title">{t("settings.appControl")}</h3>
+            <div className="settings-group">
+              <div className="setting">
+                <div className="copy">
+                  <strong>{t("settings.appRuntime")}</strong>
+                  <p><span className={`app-management__status app-management__status--${runtime ?? "unknown"}`}><i aria-hidden="true" />{runtime ? t(`settings.appRuntime.${runtime}`) : t("settings.appRuntime.unavailable")}</span></p>
+                </div>
                 <div className="visual app-management__actions">
-                  <Button size="sm" disabled={uninstalling} onClick={() => setConfirmUninstall(false)}>{t("settings.appCancel")}</Button>
-                  <Button size="sm" variant="danger" disabled={uninstalling} onClick={() => void uninstall()}>{uninstalling ? t("settings.appUninstalling") : t("settings.appUninstall")}</Button>
+                  <Button size="sm" variant="primary" leftIcon={<PlayIcon />} disabled={runtimeBusy || runtime === "running"} onClick={() => void runRuntime("start")}>{t("settings.appStart")}</Button>
+                  <Button size="sm" variant="danger" leftIcon={<StopIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("stop")}>{t("settings.appStop")}</Button>
+                  <Button size="sm" variant="secondary" leftIcon={<RefreshIcon />} disabled={runtimeBusy || runtime !== "running"} onClick={() => void runRuntime("restart")}>{t("settings.appRestart")}</Button>
                 </div>
               </div>
-            : <div className="setting">
-                <div className="copy"><strong>{t("settings.appUninstall")}</strong><p>{t("settings.appUninstallHelp")}</p></div>
-                <div className="visual"><Button size="sm" variant="danger" onClick={() => setConfirmUninstall(true)}>{t("settings.appUninstall")}</Button></div>
-              </div>}
-          {uninstallError ? <p className="settings-footnote" role="alert">{t("settings.appUninstallFailed")}</p> : null}
-        </div>
+              {details.connectors?.length ? <div className="setting setting--value">
+                <div className="copy"><strong>{t("settings.appServerConnections")}</strong><p>{t("settings.appServerConnectionsHelp")}</p></div>
+                <div className="visual app-management__connectors">{details.connectors.map((connector) => <code key={connector}>{connector}</code>)}</div>
+              </div> : null}
+              {runtimeError ? <p className="settings-footnote" role="alert">{runtimeError}</p> : null}
+            </div>
+
+            <AppPorts app={details} />
+
+            <h3 className="section-title">{t("settings.appResources")}</h3>
+            <GroupContainer>
+              <GroupRow title={t("tasks.metric.cpu")} value={runtime === "running" && runtimeUsage ? `${formatNumber(locale, runtimeUsage.cpuPercent)} %` : "—"} />
+              <GroupRow title={t("tasks.metric.memory")} value={runtime === "running" && runtimeUsage ? `${formatNumber(locale, runtimeUsage.memoryBytes / 1024 ** 2)} MiB` : "—"} />
+            </GroupContainer>
+            <h4 className="section-title">{t("tasks.usage.host")}</h4>
+            <div className="settings-group">
+              {sensors ? <>
+                <div className="setting setting--value"><div className="copy"><strong>{t("settings.appHostname")}</strong></div><div className="visual"><code>{sensors.host ?? "—"}</code></div></div>
+                {sensors.metrics.map((metric) => <div className="setting setting--value" key={metric.id}>
+                  <div className="copy"><strong>{metric.id === "cpu" ? t("settings.appMetric.cpu") : metric.id === "memory" ? t("settings.appMetric.memory") : metric.id === "temperature" ? t("settings.appMetric.temperature") : metric.label}</strong></div>
+                  <div className="visual"><span className="app-management__value">{metric.value}{metric.unit}</span></div>
+                </div>)}
+                {sensors.uptime !== null ? <div className="setting setting--value"><div className="copy"><strong>{t("settings.appUptime")}</strong></div><div className="visual"><span className="app-management__value">{formatUptime(sensors.uptime)}</span></div></div> : null}
+              </> : <div className="setting"><div className="copy">{sensorsError ? <strong>{t("settings.appResourcesUnavailable")}</strong> : <LoadingStatus className="loading-status--inline" label={t("settings.appResourcesLoading")} />}</div></div>}
+            </div>
+            {sensors?.metrics.length ? <>
+              <p className="settings-footnote">{t("settings.appResourceChartHelp")}</p>
+              <div className="activity-manager__metrics app-management__resource-charts">
+                {sensors.metrics.map((metric) => <ResourceMetricCard key={metric.id}
+                  {...metric} locale={locale} windowSize={30}
+                  values={resourceHistory.map((sample) => sample.find((entry) => entry.id === metric.id)?.value ?? null)} />)}
+              </div>
+            </> : null}
+          </> : null}
+        </> : null}
+      </> : null}
+
+      {page === "settings" ? <>
+        {details ? <>
+          <AppManifestSettings key={`${details.installationId}:${details.version}`} app={details} />
+          <AppEnvironmentEditor key={`env:${details.installationId}:${details.version}`} app={details} />
+
+          <h3 id={`${sectionId}-permissions`} tabIndex={-1} className="section-title app-management__section-title">{t("settings.appPermissions")}</h3>
+          <div className="settings-group">
+            {grantFailed && !grantState
+              ? <div className="setting"><div className="copy"><p role="alert">{t("appPermissions.unavailable")}</p></div></div>
+              : !grantState
+                ? <div className="setting"><div className="copy"><LoadingStatus className="loading-status--inline" label={t("apps.loading")} /></div></div>
+                : grantState.requests.length === 0
+                  ? <div className="setting">
+                      <div className="copy"><strong>{t("settings.appNoPermissions")}</strong><p>{t("settings.appNoPermissionsHelp")}</p></div>
+                    </div>
+                  : grantState.requests.map((request) => {
+                      const now = Math.floor(Date.now() / 1000);
+                      const granted = grantState.grants.some((grant) =>
+                        grant.permission === request.permission && (grant.expiresAt === null || grant.expiresAt > now));
+                      const description = permissionDescription(t, request.permission);
+                      return <div className="setting setting--value app-management__permission" key={request.permission}>
+                        <div className="copy">
+                          <strong>{permissionLabel(t, request.permission)}{request.required ? <span className="app-setting__required">{t("appPermissions.required")}</span> : null}</strong>
+                          <p>{description}{request.reason ? ` · ${request.reason}` : ""} · <code>{request.permission}</code></p>
+                        </div>
+                        <div className="visual app-management__permission-actions">
+                          <span className={granted ? "app-management__granted" : "app-management__value"}>
+                            {granted ? t("settings.appGranted") : t("settings.appNotGranted")}
+                          </span>
+                          {granted
+                            ? <Button size="sm" variant="ghost" loading={grantBusy === request.permission} disabled={Boolean(grantBusy)} onClick={() => void revokePermission(request.permission)}>{t("settings.appRevokePermission")}</Button>
+                            : !isResourceScopedPermission(request.permission)
+                              ? <Button size="sm" variant="secondary" loading={grantBusy === request.permission} disabled={Boolean(grantBusy)} onClick={() => void allowPermission(request.permission)}>{t("settings.appAllowPermission")}</Button>
+                              : null}
+                        </div>
+                      </div>;
+                    })}
+          </div>
+          {grantFailed && grantState ? <p className="settings-footnote" role="alert">{t("settings.appPermissionFailed")}</p> : null}
+          <p className="settings-footnote">{t("settings.appPermissionsHelp")}</p>
+
+          {isContainer ? <>
+            <h3 className="section-title">{t("appNetwork.title")}</h3>
+            <p className="settings-section-help">{t("settings.appServerNetworkHelp")}</p>
+            <AppServerNetwork app={details} />
+            <AppMemory app={details} />
+          </> : null}
+
+          {policy.advancedSettings ? <>
+            <section aria-labelledby="app-settings-extended">
+              <h3 id="app-settings-extended" className="section-title">{t("appSettings.extendedTitle")}</h3>
+              <p className="settings-footnote">{t("appSettings.extendedEmpty")}</p>
+            </section>
+            {details.runtime === "container" ? <AppImageEnvironmentView app={details} /> : null}
+            <AppStorage app={details} />
+            <AppDataBrowser app={details} />
+          </> : null}
+
+          <h3 className="section-title">{t("settings.appDanger")}</h3>
+          <div className="settings-group">
+            {confirmUninstall
+              ? <div className="setting">
+                  <div className="copy"><strong>{t("settings.appUninstallConfirm")}</strong><p>{t("settings.appUninstallWarning")}</p></div>
+                  <div className="visual app-management__actions">
+                    <Button size="sm" disabled={uninstalling} onClick={() => setConfirmUninstall(false)}>{t("settings.appCancel")}</Button>
+                    <Button size="sm" variant="danger" disabled={uninstalling} onClick={() => void uninstall()}>{uninstalling ? t("settings.appUninstalling") : t("settings.appUninstall")}</Button>
+                  </div>
+                </div>
+              : <div className="setting">
+                  <div className="copy"><strong>{t("settings.appUninstall")}</strong><p>{t("settings.appUninstallHelp")}</p></div>
+                  <div className="visual"><Button size="sm" variant="danger" onClick={() => setConfirmUninstall(true)}>{t("settings.appUninstall")}</Button></div>
+                </div>}
+            {uninstallError ? <p className="settings-footnote" role="alert">{uninstallError}</p> : null}
+          </div>
+        </> : null}
+      </> : null}
+
+      {page === "logs" ? <>
+        {details
+          ? <AppLogsPanel app={app} details={details} inline />
+          : <p role="alert">{t("settings.appMissing")}</p>}
       </> : null}
     </section>
-
-    {logsOpen && details ? createPortal(
-      <div className="app-management-modal" role="dialog" aria-modal="true" aria-labelledby="app-logs-title" onClick={(event) => { if (event.target === event.currentTarget) setLogsOpen(false); }}>
-        <div className="app-management-modal__surface">
-          <header className="app-management-modal__head">
-            <div className="app-management-modal__title">
-              <p className="app-management-modal__eyebrow">{app.title}</p>
-              <h2 id="app-logs-title">{t("settings.appLogs")}</h2>
-            </div>
-            <RumahlButtonGroup<"simple" | "detailed">
-              label={t("settings.appLogsView")}
-              size="sm"
-              value={logsView}
-              onChange={setLogsView}
-              options={[
-                { value: "simple", label: t("settings.appLogsSimple") },
-                { value: "detailed", label: t("settings.appLogsDetailed") }
-              ]}
-            />
-            {logsOffset === 0 ? <span className="app-management__live"><i aria-hidden="true" />{t("settings.appLogsLive")}</span> : null}
-            <button type="button" className="app-management-modal__close" aria-label={t("settings.appClose")} onClick={() => setLogsOpen(false)}>×</button>
-          </header>
-          <div className="app-management-modal__body" role="log" aria-live="polite">
-            {logs === null
-              ? <p className="settings-footnote"><LoadingStatus className="loading-status--inline" label={t("settings.appLogsLoading")} /></p>
-              : logs.length === 0
-                ? <p className="settings-footnote">{logsError ? t("settings.appLogsUnavailable") : t("settings.appLogsEmpty")}</p>
-                : logs.map((event) => logsView === "simple"
-                  ? <div className="app-management__log" key={event.sequence}>
-                      <div>
-                        <strong>{event.action.replaceAll("-", " ")}</strong>
-                        <p>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(event.at * 1000))}</p>
-                      </div>
-                      <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{event.outcome}</span>
-                    </div>
-                  : <article className="app-management__log app-management__log--detailed" key={event.sequence}>
-                      <div className="app-management__log-head">
-                        <strong>{event.action.replaceAll("-", " ")}</strong>
-                        <span className={`app-management__outcome app-management__outcome--${event.outcome}`}>{event.outcome}</span>
-                      </div>
-                      <dl className="app-management__log-grid">
-                        <div><dt>{t("settings.appLogsTime")}</dt><dd>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(event.at * 1000))}</dd></div>
-                        <div><dt>{t("settings.appLogsActor")}</dt><dd>{event.actor || "—"}</dd></div>
-                        <div><dt>{t("settings.appLogsTarget")}</dt><dd>{event.target ?? "—"}</dd></div>
-                        <div><dt>{t("settings.appLogsSequence")}</dt><dd>{event.sequence}</dd></div>
-                      </dl>
-                    </article>)}
-          </div>
-          <footer className="app-management-modal__foot">
-            <div className="app-management-modal__pager">
-              <Button size="sm" disabled={logsOffset === 0} onClick={() => { setLogs(null); setLogsOffset(Math.max(0, logsOffset - 20)); }}>{t("settings.appLogsNewer")}</Button>
-              <span>{t("settings.appLogsPage", { page: Math.floor(logsOffset / 20) + 1 })}</span>
-              <Button size="sm" disabled={logsNext === null} onClick={() => { setLogs(null); setLogsOffset(logsNext!); }}>{t("settings.appLogsOlder")}</Button>
-            </div>
-            <div className="app-management-modal__actions">
-              <Button size="sm" onClick={() => setLogsRevision((value) => value + 1)}>{t("settings.appLogsRefresh")}</Button>
-              <Button size="sm" onClick={() => setLogsOpen(false)}>{t("settings.appClose")}</Button>
-            </div>
-          </footer>
-        </div>
-      </div>,
-      document.querySelector(".shell") ?? document.body
-    ) : null}
   </>;
 }
 
@@ -687,59 +988,6 @@ function formatUptime(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
-}
-
-function permissionLabel(capability: string): string {
-  const tail = capability.replace(/^com\.rumahl\.os\./, "").replace(/[._-]+/g, " ").trim();
-  return tail ? tail[0]!.toLocaleUpperCase() + tail.slice(1) : capability;
-}
-
-function AccessibilitySettings() {
-  const { t } = useI18n();
-  const { tuning, setAnimations, setWallpaperMotion } = useThemeTuning();
-  const perf = tuning.performanceMode === true;
-  return <section className="display-settings">
-    <SettingsHeading title={t("settings.accessibility")} help={t("settings.accessibilityHelp")} back="/settings" />
-    <h3 className="section-title">{t("theme.performance.title")}</h3>
-    <div className="settings-group">
-      <div className="setting">
-        <div className="copy"><strong>{t("theme.performance.animations")}</strong><p>{t("theme.performance.animationsHelp")}</p></div>
-        <div className="visual"><input type="checkbox" role="switch" aria-label={t("theme.performance.animations")} disabled={perf} checked={tuning.animations !== false} onChange={event => setAnimations(event.target.checked)} /></div>
-      </div>
-      <div className="setting">
-        <div className="copy"><strong>{t("theme.wallpaperMotion")}</strong><p>{t("theme.wallpaperMotionHelp")}</p></div>
-        <div className="visual"><input type="checkbox" role="switch" aria-label={t("theme.wallpaperMotion")} disabled={perf} checked={tuning.wallpaperMotion !== false} onChange={event => setWallpaperMotion(event.target.checked)} /></div>
-      </div>
-    </div>
-  </section>;
-}
-
-function SystemSettings() {
-  const rows = useSystemRows();
-  const { t } = useI18n();
-  return <section className="display-settings">
-    <SettingsHeading title={t("settings.system")} help={t("settings.systemHelp")} back="/settings" />
-    <SystemInfo />
-    <h3 className="section-title">{t("settings.system.sections")}</h3>
-    <div className="settings-group settings-nav">
-      {rows.map(row => <NavRow key={row.to} {...row} />)}
-    </div>
-  </section>;
-}
-
-function SystemVersion() {
-  const { t } = useI18n();
-  const { snapshot, live } = useShell();
-  const demo = Boolean(live?.demo);
-  return <section className="display-settings">
-    <SettingsHeading title={t("settings.system.version")} help={t("settings.system.versionHelp")} back="/settings/system" />
-    <h3 className="section-title">{t("settings.system.frontend")}</h3>
-    <div className="settings-group">
-      <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.frontendVersion")}</strong></div><div className="visual"><code>{versionLabel(demo)}</code></div></div>
-      <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.build")}</strong></div><div className="visual"><code>{buildLabel(snapshot.shellBuildId, demo)}</code></div></div>
-      <div className="setting setting--value"><div className="copy"><strong>{t("settings.system.revision")}</strong></div><div className="visual"><code>{snapshot.revision || t("settings.system.unavailable")}</code></div></div>
-    </div>
-  </section>;
 }
 
 function AboutSettings() {
@@ -811,11 +1059,20 @@ function Links() {
   </div>;
 }
 
-function NavRow({ to, href, icon, title, subtitle }: { to?: string; href?: string; icon?: ReactNode; title: string; subtitle?: string }) {
+function NavRow({ to, href, icon, title, subtitle, alert }: {
+  to?: string;
+  href?: string;
+  icon?: ReactNode;
+  title: string;
+  subtitle?: string;
+  alert?: "warning" | "error" | undefined;
+}) {
+  const { t } = useI18n();
   const external = href !== undefined;
   const body = <>
     {icon ? <span className="settings-nav__icon rumahl-group__link-icon" aria-hidden="true">{icon}</span> : null}
     <span className="settings-nav__text rumahl-group__link-text"><strong>{title}</strong>{subtitle ? <small>{subtitle}</small> : null}</span>
+    {alert ? <span className="settings-nav__alert" data-level={alert} role="img" aria-label={t("storage.low.indicator")} title={t("storage.low.indicator")}>!</span> : null}
     {external ? <ExternalLinkIcon className="settings-nav__ext" /> : <span className="settings-nav__chevron" aria-hidden="true">›</span>}
   </>;
   return external

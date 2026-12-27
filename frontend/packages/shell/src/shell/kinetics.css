@@ -824,6 +824,187 @@
   opacity: 0.75;
 }
 
+/* Motion off: show the complete card immediately in the stack flow. */
+.toast-entry.is-static {
+  width: max-content;
+  height: auto;
+  overflow: visible;
+  border-radius: 23px;
+}
+.toast-entry.is-static .toast-entry__card {
+  position: relative;
+  top: auto;
+  right: auto;
+}
+.toast-entry.is-static .toast__body,
+.toast-entry.is-static .toast__actions,
+body.animations-off .toast__body,
+body.animations-off .toast__actions {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  animation: none !important;
+}
+.toast-entry.is-static .toast::after,
+body.animations-off .toast::after {
+  display: none;
+}
+
+/* Repeated identical notifications fold into one card: folded copies peek
+   behind the front card, hover/focus unfolds them as a visible deck, and the
+   corner badge always states how many notifications are grouped. */
+.toast-stack {
+  --toast-stack-origin: top right;
+  gap: 14px;
+}
+.toast-stack[data-position^="top-left"],
+.toast-stack[data-position^="bottom-left"] {
+  --toast-stack-origin: top left;
+}
+.toast-stack[data-position$="center"] {
+  --toast-stack-origin: top center;
+}
+.toast-entry.is-stacked .toast-entry__card {
+  z-index: 2;
+}
+.toast-entry.is-expanded {
+  z-index: 20;
+}
+.toast-entry__dupe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  transform-origin: var(--toast-stack-origin, top right);
+  transform: var(--toast-dupe-closed, translateY(5px) scale(0.97));
+  opacity: 0.94;
+  transition:
+    transform 0.34s cubic-bezier(0.22, 0.8, 0.28, 1),
+    opacity 0.22s ease;
+}
+.toast-entry.is-leaving .toast-entry__dupe {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+.toast-entry__dupe .toast-entry__card {
+  width: 100%;
+  max-width: none;
+}
+.toast-entry__dupe .toast {
+  pointer-events: none;
+}
+/* Opened duplicate deck: every stacked copy is a real card, scrollable when
+   there are many, with the custom scrollbar only visible on hover. */
+.toast-entry__deck {
+  position: absolute;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.toast-entry.is-expanded .toast-entry__deck,
+.toast-entry:hover .toast-entry__deck {
+  scrollbar-color: var(--rumahl-scrollbar-thumb, color-mix(in srgb, currentColor 30%, transparent)) transparent;
+}
+.toast-entry__deck::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.toast-entry__deck::-webkit-scrollbar-track {
+  background: transparent;
+}
+.toast-entry__deck::-webkit-scrollbar-thumb {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+.toast-entry.is-expanded .toast-entry__deck::-webkit-scrollbar-thumb,
+.toast-entry:hover .toast-entry__deck::-webkit-scrollbar-thumb {
+  background: var(--rumahl-scrollbar-thumb, color-mix(in srgb, currentColor 30%, transparent));
+}
+.toast-entry.is-expanded .toast-entry__deck::-webkit-scrollbar-thumb:hover,
+.toast-entry:hover .toast-entry__deck::-webkit-scrollbar-thumb:hover {
+  background: var(--rumahl-scrollbar-thumb-hover, var(--rumahl-scrollbar-thumb));
+}
+.toast-entry__deck .toast-entry__card {
+  position: relative;
+  top: auto;
+  right: auto;
+  left: auto;
+  flex: none;
+  width: var(--toast-card-width, 100%);
+  max-width: none;
+  z-index: auto;
+}
+.toast-entry__deck .toast {
+  pointer-events: none;
+}
+/* When the active top notification expires, it leaves upward while the next
+   copy in the stack rises into its place. */
+@keyframes rumahl-toast-shed-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-12px) scale(0.97); }
+}
+@keyframes rumahl-toast-shed-up {
+  from { opacity: 0.82; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.toast-entry__ghost-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  pointer-events: none;
+  animation: rumahl-toast-shed-out 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.toast-entry__ghost-top .toast-entry__card {
+  position: absolute;
+  top: 0;
+  right: auto;
+  left: 0;
+  width: 100%;
+  max-width: none;
+  z-index: auto;
+}
+.toast-entry__ghost-top .toast {
+  pointer-events: none;
+}
+.toast-entry.is-shedding > .toast-entry__card {
+  animation: rumahl-toast-shed-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.toast-entry__badge {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 2px solid light-dark(#ffffff, #0c0c0d);
+  border-radius: 999px;
+  background: light-dark(#0f0f13, #fafafa);
+  color: light-dark(#ffffff, #0c0c0d);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.28);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: rumahl-toast-count-pop 0.38s var(--rumahl-spring) both;
+}
+
 /* App-authored notifications keep the app identity in the leading 44px slot. */
 .toast__app-icon {
   position: relative;
@@ -832,7 +1013,8 @@
   width: 30px;
   height: 30px;
 }
-.toast__app-icon img {
+.toast__app-icon img,
+.toast__app-icon > :is(.app-icon-glyph, .app-icon-stream) {
   display: block;
   width: 28px;
   height: 28px;
@@ -1071,7 +1253,8 @@
   background: color-mix(in srgb, var(--toast-fg) 5%, transparent);
   box-shadow: inset 0 0 0 1px var(--toast-ring);
 }
-.toast__app-icon img {
+.toast__app-icon img,
+.toast__app-icon > :is(.app-icon-glyph, .app-icon-stream) {
   width: 30px;
   height: 30px;
 }
@@ -1116,5 +1299,31 @@
   }
   .toast__media {
     height: 112px;
+  }
+}
+
+/* Phones: notifications must never cover the mobile navigation bar / back
+   button. Slide the stack below the top chrome, or above the bottom bar for
+   explicitly bottom-anchored notifications, and give actions full targets. */
+@media (max-width: 640px) {
+  .toast-stack {
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    right: 10px;
+    width: calc(100vw - 20px);
+  }
+  .toast-stack[data-position="top-left"] {
+    left: 10px;
+  }
+  .toast-stack[data-position^="bottom"] {
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  }
+  .toast__button,
+  .toast__close {
+    min-height: 44px;
+  }
+  .toast__close {
+    width: 44px !important;
+    height: 44px !important;
   }
 }

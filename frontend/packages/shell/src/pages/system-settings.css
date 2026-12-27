@@ -1,0 +1,802 @@
+/* Settings → System pages: overview, Hardware, Network, Storage and Client. */
+.system-settings {
+  container: system-settings / inline-size;
+}
+.system-panel > .settings-section-help {
+  margin: -4px 2px 14px;
+}
+
+/* Usage meters for resources, storage and partitions. */
+.system-usage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.system-usage__bar {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 8px;
+  min-width: 120px;
+  appearance: none;
+  -webkit-appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, #000 16%, transparent);
+  accent-color: var(--rumahl-ui-color-accent);
+}
+.system-usage__bar::-webkit-progress-bar {
+  background: transparent;
+}
+.system-usage__bar::-webkit-progress-value {
+  border-radius: inherit;
+  background: var(--rumahl-ui-color-accent);
+}
+.system-usage__bar::-moz-progress-bar {
+  border-radius: inherit;
+  background: var(--rumahl-ui-color-accent);
+}
+.system-usage[data-level="warning"] .system-usage__bar {
+  accent-color: var(--rumahl-ui-color-warning, #d5a347);
+}
+.system-usage[data-level="warning"] .system-usage__bar::-webkit-progress-value {
+  background: var(--rumahl-ui-color-warning, #d5a347);
+}
+.system-usage[data-level="warning"] .system-usage__bar::-moz-progress-bar {
+  background: var(--rumahl-ui-color-warning, #d5a347);
+}
+.system-usage[data-level="error"] .system-usage__bar {
+  accent-color: var(--rumahl-ui-color-danger, #e5484d);
+}
+.system-usage[data-level="error"] .system-usage__bar::-webkit-progress-value {
+  background: var(--rumahl-ui-color-danger, #e5484d);
+}
+.system-usage[data-level="error"] .system-usage__bar::-moz-progress-bar {
+  background: var(--rumahl-ui-color-danger, #e5484d);
+}
+.system-usage__value {
+  min-width: 44px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Attached server devices (disks and partitions). */
+.system-device-row {
+  align-items: flex-start;
+  gap: 18px;
+}
+.system-device-row .copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.system-device-row .copy p {
+  margin: 2px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.system-device-row .copy .system-usage {
+  max-width: 340px;
+  margin-top: 10px;
+}
+.system-device-row__facts {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 14px 20px;
+  color: var(--rumahl-ui-color-text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.system-device-row__facts span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.system-device-row__facts small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+/* Status pills for network interfaces and connectivity checks. */
+.system-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 11%, transparent);
+  border-radius: 999px;
+  color: var(--rumahl-ui-color-text-muted);
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.system-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rumahl-ui-color-text-muted);
+}
+.system-state[data-state="up"]::before {
+  background: var(--rumahl-ui-color-success, #2f9e68);
+}
+.system-state[data-state="down"]::before {
+  background: var(--rumahl-ui-color-danger, #e5484d);
+}
+
+.system-addresses {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1rem;
+}
+.system-addresses a {
+  color: var(--rumahl-ui-color-accent);
+  overflow-wrap: anywhere;
+}
+
+/* Network adapters. */
+.network-adapters {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+.network-adapter {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 11%, transparent);
+  border-radius: var(--group-radius, 15px);
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 66%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+}
+.network-adapter__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.network-adapter__title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.network-adapter__title strong {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.network-adapter__title span {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+.network-adapter__addresses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.network-adapter__addresses code {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.network-adapter__empty {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+.network-adapter__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px 18px;
+  margin: 0;
+}
+.network-adapter__facts div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.network-adapter__facts dt {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+.network-adapter__facts dd {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Storage breakdown and per-owner usage. */
+.shell .storage-category,
+.shell .storage-owner-row {
+  align-items: flex-start;
+  gap: 18px;
+}
+/* Once the row stacks in a narrow pane, flex-basis is a height; keep the copy
+   block content-sized so storage rows do not reserve empty vertical space. */
+@container settings (max-width: 520px) {
+  .shell .settings-content :is(.storage-category, .storage-owner-row, .system-device-row, .storage-limit-row) > .copy,
+  .shell .settings-content :is(.storage-category, .storage-owner-row, .system-device-row, .storage-limit-row) > .visual {
+    flex: 0 1 auto;
+  }
+}
+.storage-category .copy,
+.storage-owner-row .copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.storage-category .copy p,
+.storage-owner-row .copy p {
+  margin: 3px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.storage-owner-row .copy p code {
+  font-size: 11px;
+}
+.storage-owner-row .copy .system-usage {
+  max-width: 360px;
+  margin-top: 10px;
+}
+.storage-category__value {
+  display: grid;
+  flex: 0 1 300px;
+  gap: 6px;
+  justify-items: end;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.storage-category__value > span {
+  color: var(--rumahl-ui-color-text-muted);
+}
+.storage-facts {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  align-items: center;
+  gap: 12px 18px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.storage-facts > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.storage-facts small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+.storage-facts .btn {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+
+/* Real network configuration forms (systemd-networkd and iwd). */
+.network-config-list {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+.network-config-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 11%, transparent);
+  border-radius: var(--group-radius, 15px);
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 66%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  margin-bottom: 18px;
+}
+.network-config-card > .settings-section-help {
+  margin: 0;
+}
+.network-config-form {
+  display: grid;
+  gap: 14px;
+}
+.network-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.network-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--rumahl-ui-color-text-primary);
+  font-size: 12px;
+  font-weight: 620;
+}
+.network-field > span {
+  letter-spacing: -0.005em;
+}
+.network-field .rumahl-input {
+  width: 100%;
+  max-width: none;
+}
+.network-field small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1.45;
+}
+.network-field--wide {
+  grid-column: 1 / -1;
+}
+.network-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 620;
+}
+.network-config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.network-config-actions .settings-footnote {
+  margin: 0;
+}
+.network-config-status {
+  margin: 0 0 14px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.network-config-form .network-config-status {
+  margin: 0;
+}
+.network-config-status[data-tone="error"] {
+  color: var(--rumahl-ui-color-danger, #e5484d);
+}
+.network-config-status[data-tone="success"] {
+  color: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e68) 72%, var(--rumahl-ui-color-text-primary));
+}
+.network-saved-wifi .copy p {
+  margin: 2px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+.network-wifi-list {
+  margin-bottom: 14px;
+}
+
+
+.storage-limit-row {
+  align-items: flex-start;
+  gap: 16px;
+}
+.storage-limit-row .copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.storage-limit-row .copy p {
+  margin: 3px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.storage-limit-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.storage-limit-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--rumahl-ui-color-text-muted);
+}
+.storage-limit-input .rumahl-input {
+  width: 110px;
+  min-width: 0;
+}
+
+@container system-settings (max-width: 760px) {
+}
+
+@container system-settings (max-width: 620px) {
+  .system-settings .network-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .system-settings .network-saved-wifi {
+    flex-wrap: wrap;
+  }
+  .system-settings .network-config-actions,
+  .system-settings .storage-limit-control {
+    justify-content: flex-start;
+  }
+  .system-settings .system-device-row,
+  .system-settings .storage-category,
+  .system-settings .storage-owner-row {
+    flex-wrap: wrap;
+  }
+  .system-settings .system-device-row__facts,
+  .system-settings .storage-facts {
+    width: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    text-align: left;
+  }
+  .system-settings .storage-facts .btn {
+    justify-self: start;
+  }
+  .system-settings .storage-category__value {
+    width: 100%;
+    flex-basis: 100%;
+    justify-items: stretch;
+  }
+  .system-settings .system-device-row .copy .system-usage,
+  .system-settings .storage-owner-row .copy .system-usage {
+    max-width: none;
+  }
+  .system-settings .system-usage__bar {
+    min-width: 80px;
+  }
+}
+
+.settings-system-redesign {
+  container-type: inline-size;
+}
+
+.settings-device-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: center;
+  margin-bottom: 20px;
+  padding-block: 4px 12px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.settings-device-overview__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-device-overview__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--rumahl-ui-color-text-primary);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 15%, transparent);
+}
+
+.settings-device-overview__identity > div { min-width: 0; }
+.settings-device-overview__identity > div > span, .settings-device-overview dt { color: var(--rumahl-ui-color-text-muted); }
+.settings-device-overview__identity > div > span { display: block; font-size: .79em; margin-bottom: 2px; }
+.settings-device-overview__identity strong {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.settings-device-overview dl {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding-inline-start: 42px;
+}
+
+.settings-device-overview dt { font-size: .82em; }
+.settings-device-overview dd { margin: 4px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.settings-device-overview__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.settings-device-overview__feedback { font-size: .85em; }
+.settings-device-overview__feedback:empty { display: none; }
+.settings-device-overview > .settings-device-overview__actions { grid-column: 2; grid-row: 1; }
+
+.settings-system-redesign .settings-system-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-system-redesign .settings-system-shortcuts .settings-nav__row {
+  min-width: 0;
+  min-height: 54px;
+}
+
+.settings-system-shortcuts .settings-nav__text { overflow-wrap: anywhere; }
+
+.settings-storage-breakdown {
+  display: flex;
+  gap: 2px;
+  overflow: hidden;
+  height: 12px;
+  border-radius: 8px;
+  margin-block: 8px 12px;
+}
+
+.settings-storage-breakdown > span { flex-basis: 0; background: var(--storage-segment); }
+.settings-system-redesign [data-category="apps"] { --storage-segment: #377cce; }
+.settings-system-redesign [data-category="personal"] { --storage-segment: #278d78; }
+.settings-system-redesign [data-category="system"] { --storage-segment: #708098; }
+
+.settings-system-redesign .storage-category strong::before {
+  content: "";
+  display: inline-block;
+  width: .62em;
+  height: .62em;
+  margin-inline-end: .5em;
+  border-radius: 50%;
+  background: var(--storage-segment);
+}
+
+.settings-storage-search { max-width: 320px; margin-block: 8px 12px; }
+.settings-storage-search input { width: 100%; }
+
+@container (max-width: 420px) {
+  .settings-system-redesign .settings-system-shortcuts,
+  .settings-device-overview { grid-template-columns: minmax(0, 1fr); }
+  .settings-device-overview > .settings-device-overview__actions { grid-column: 1; grid-row: auto; }
+  .settings-device-overview dl { padding-inline-start: 0; }
+}
+
+
+.settings-mode-details {
+  border-block-start: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  margin-block: 12px;
+}
+
+.settings-mode-details > summary {
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 650;
+}
+
+.settings-mode-details__content { padding-bottom: 8px; }
+
+.storage-drive-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+
+.storage-drive-toolbar .section-title { margin: 0; }
+.storage-drive-list { display: grid; gap: 10px; }
+.storage-drive { padding: 0; }
+.storage-drive > h4, .storage-drive > p { padding: 10px 14px; }
+.storage-drive h4, .storage-drive p { margin: 0; }
+.storage-drive h4 { font-size: .98rem; }
+.storage-drive > header { padding: 10px 14px; }
+.storage-drive__identity { display: flex; align-items: center; gap: 10px; }
+.storage-drive__icon {
+  position: relative;
+  flex: none;
+  width: 23px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  color: var(--rumahl-ui-color-accent);
+}
+
+.storage-drive__icon::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 4px;
+  bottom: 3px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.storage-drive ul {
+  list-style: none;
+  padding: 0 14px 0 34px;
+  margin: 0;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 4%, transparent);
+}
+
+.storage-volume { position: relative; padding: 9px 0; }
+.storage-volume::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -16px;
+  top: 0;
+  height: 1.35em;
+  width: 10px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 29%, transparent);
+  border-block-end: 1px solid color-mix(in srgb, currentColor 29%, transparent);
+  border-end-start-radius: 4px;
+}
+
+.storage-volume + .storage-volume {
+  border-block-start: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.storage-volume__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.storage-drive > .storage-volume__line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.storage-volume__line > span, .storage-volume__line > strong { font-variant-numeric: tabular-nums; }
+.storage-volume__line > span, .storage-volume small, .storage-drive code, .storage-drive p {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: .85em;
+  overflow-wrap: anywhere;
+}
+
+.storage-volume small { display: block; }
+.storage-volume small:empty { display: none; }
+.storage-volume .system-usage { margin-top: 5px; }
+.storage-root-row .storage-root-row__usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.storage-root-row__usage > span {
+  display: grid;
+  gap: 2px;
+  min-width: 62px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-root-row__usage small { color: var(--rumahl-ui-color-text-muted); }
+
+.shell .settings-layout :is(.settings-system-redesign, .policy-settings) .settings-page-heading {
+  margin-bottom: 10px;
+}
+
+.shell .settings-layout :is(.settings-system-redesign, .policy-settings) .settings-page-heading p {
+  margin-bottom: 2px;
+}
+
+
+/* Storage pressure warnings: a quiet exclamation mark on Storage and a
+   direct notice on the affected volume instead of repeated interruptions. */
+.storage-alert-mark,
+.settings-nav__alert {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 6px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
+.storage-alert-mark[data-level="warning"],
+.settings-nav__alert[data-level="warning"] {
+  background: color-mix(in srgb, #d98a1c 20%, transparent);
+  color: #b36a0c;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #d98a1c 45%, transparent);
+}
+.storage-alert-mark[data-level="error"],
+.settings-nav__alert[data-level="error"] {
+  background: #d14b42;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #8f2d27 55%, transparent);
+}
+.settings-nav__alert { margin-inline-start: auto; margin-inline-end: 2px; }
+.storage-root-row[data-level="warning"],
+.storage-volume[data-level="warning"],
+.system-device-row[data-level="warning"] {
+  background: color-mix(in srgb, #d98a1c 6%, transparent);
+}
+.storage-root-row[data-level="error"],
+.storage-volume[data-level="error"],
+.system-device-row[data-level="error"] {
+  background: color-mix(in srgb, #d14b42 7%, transparent);
+}
+.storage-root-row__warning,
+.storage-volume__warning {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.4;
+}
+.storage-root-row__warning[data-level="warning"],
+.storage-volume__warning[data-level="warning"] { color: #a9630a; }
+.storage-root-row__warning[data-level="error"],
+.storage-volume__warning[data-level="error"] { color: #b53a2f; }
+
+/* Power controls in Settings → System. */
+.settings-system-power__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.settings-system-power__status {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--rumahl-ui-color-accent-ink, var(--rumahl-ui-color-accent));
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.45;
+}
+.settings-system-power .settings-footnote {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+.settings-system-power__error {
+  margin: 10px 0 0;
+  color: #b53a2f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.settings-power-overlay {
+  position: fixed; inset: 0; z-index: 2200;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 32px; text-align: center;
+  background: color-mix(in srgb, #05080b 86%, transparent);
+  backdrop-filter: blur(18px) saturate(1.1);
+  color: #f4f7f8;
+}
+.settings-power-overlay__spinner {
+  width: 34px; height: 34px; margin-bottom: 6px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,0.2); border-top-color: #fff;
+  animation: settings-power-spin 0.85s linear infinite;
+}
+@keyframes settings-power-spin { to { transform: rotate(360deg); } }
+.settings-power-overlay strong { font-size: clamp(18px, 2.2vw, 24px); font-weight: 650; letter-spacing: -0.02em; }
+.settings-power-overlay p { max-width: 420px; margin: 0; color: rgba(244,247,248,0.74); font-size: 14px; line-height: 1.5; }
+.settings-power-overlay small { color: rgba(244,247,248,0.5); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .settings-power-overlay__spinner { animation-duration: 2.4s; } }

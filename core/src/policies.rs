@@ -291,12 +291,20 @@ impl PolicyDefinition {
     }
 }
 
-/// The default personal-files budget: 128 MiB per account.
-pub const DEFAULT_PERSONAL_QUOTA_BYTES: u64 = 128 * 1024 * 1024;
-/// The default per-app data budget: 256 MiB per installed app.
-pub const DEFAULT_APP_STORAGE_QUOTA_BYTES: u64 = 256 * 1024 * 1024;
-/// The default per-file cap for shell uploads and writes: 16 MiB.
-pub const DEFAULT_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Sentinel meaning "no explicit storage limit". It is one pebibyte, well
+/// inside JavaScript's safe integer range so policy editors can round-trip it
+/// without precision loss.
+pub const UNLIMITED_QUOTA_BYTES: u64 = 1024 * 1024 * 1024 * 1024 * 1024;
+/// By default personal files are only bounded by real free disk space.
+pub const DEFAULT_PERSONAL_QUOTA_BYTES: u64 = UNLIMITED_QUOTA_BYTES;
+/// By default apps use the live dynamic budget derived from free disk space
+/// (with the OS reserve); the configured value is an optional minimum floor.
+pub const DEFAULT_APP_STORAGE_QUOTA_BYTES: u64 = UNLIMITED_QUOTA_BYTES;
+/// The default per-file cap for personal uploads and writes: unlimited.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = UNLIMITED_QUOTA_BYTES;
+/// Transport/storage safety ceiling for a single personal file (512 MiB).
+/// The policy layer can lower it per account, group or device.
+pub const MAX_PERSONAL_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// The default browser session lifetime: 12 hours.
 pub const DEFAULT_SESSION_SECONDS: u64 = 12 * 60 * 60;
 /// The default minimum password length (matches the account defaults).
@@ -405,16 +413,16 @@ pub fn policy_catalog() -> &'static [PolicyDefinition] {
             kind: PolicyKind::Number,
             default: PolicyDefault::Number(DEFAULT_PERSONAL_QUOTA_BYTES),
             minimum: 16 * 1024 * 1024,
-            maximum: 64 * 1024 * 1024 * 1024,
-            description: "Personal files budget per account, in bytes.",
+            maximum: UNLIMITED_QUOTA_BYTES,
+            description: "Personal files budget per account, in bytes (default: unlimited).",
         },
         PolicyDefinition {
             key: "rumahl.files.max_file_bytes",
             kind: PolicyKind::Number,
             default: PolicyDefault::Number(DEFAULT_MAX_FILE_BYTES),
             minimum: 1024 * 1024,
-            maximum: 256 * 1024 * 1024,
-            description: "Largest single file an account may store, in bytes.",
+            maximum: UNLIMITED_QUOTA_BYTES,
+            description: "Largest single file an account may store, in bytes (default: unlimited).",
         },
         PolicyDefinition {
             key: "rumahl.files.durable_grants",
@@ -430,8 +438,8 @@ pub fn policy_catalog() -> &'static [PolicyDefinition] {
             kind: PolicyKind::Number,
             default: PolicyDefault::Number(DEFAULT_APP_STORAGE_QUOTA_BYTES),
             minimum: 16 * 1024 * 1024,
-            maximum: 16 * 1024 * 1024 * 1024,
-            description: "Private data budget per installed app, in bytes (device-wide).",
+            maximum: UNLIMITED_QUOTA_BYTES,
+            description: "Minimum private data budget per installed app, in bytes (device-wide; default: unlimited). The effective budget grows dynamically with free disk space.",
         },
         PolicyDefinition {
             key: "rumahl.apps.allowed_publishers",
@@ -440,6 +448,22 @@ pub fn policy_catalog() -> &'static [PolicyDefinition] {
             minimum: 0,
             maximum: 64,
             description: "Trusted publishers whose packages may be installed, one id per line (for example com.rumahl). Empty: every publisher in the trust store.",
+        },
+        PolicyDefinition {
+            key: "rumahl.apps.native_enabled",
+            kind: PolicyKind::Boolean,
+            default: PolicyDefault::Boolean(false),
+            minimum: 0,
+            maximum: 0,
+            description: "Allow signed native apps to run in the bubblewrap sandbox. Off: every native package is refused. On: installation and launch additionally require the publisher allowlist.",
+        },
+        PolicyDefinition {
+            key: "rumahl.apps.native_publishers",
+            kind: PolicyKind::List,
+            default: PolicyDefault::List(&[]),
+            minimum: 0,
+            maximum: 64,
+            description: "Publishers allowed to ship native artifacts when native execution is enabled, one id per line. Empty: no native publisher.",
         },
     ]
 }

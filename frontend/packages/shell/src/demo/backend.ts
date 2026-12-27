@@ -4,6 +4,7 @@ import type { ExtensionContribution } from "@rumahl/contracts";
 import { parseShellSnapshot } from "@rumahl/contracts/parse";
 import { SHELL_EVENT_VERSION } from "@rumahl/contracts/events";
 import { SHELL_EVENTS_ENDPOINT, type EventSocket, type OpenEvents } from "../live-updates";
+import { SHELL_VERSION } from "../version";
 import { SHELL_SNAPSHOT_ENDPOINT, type ShellRequest } from "../snapshot-client";
 import { parseWorkspace } from "../preferences/Workspace";
 import { validProfile } from "../preferences/AccountProfile";
@@ -86,6 +87,12 @@ export class DemoBackend {
   private state: DemoState;
   private readonly sockets = new Set<DemoEventSocket>();
   private readonly widgetOrigin: string;
+  private webSettings = { redirectHttpToHttps: false };
+  private networkSettings = {
+    available: true,
+    wired: [{ interface: "eth0", mode: "auto" as "auto" | "static", address: null as string | null, prefix: null as number | null, gateway: null as string | null, dns: [] as string[] }],
+    wifi: [{ ssid: "Home Network", security: "psk" as "psk" | "open", hidden: false }]
+  };
 
   constructor(options: { widgetOrigin?: string } = {}) {
     this.widgetOrigin = origin(options.widgetOrigin ?? DEFAULT_WIDGET_ORIGIN);
@@ -103,15 +110,98 @@ export class DemoBackend {
     });
   }
 
+  private async storeFetch(requestUrl: URL): Promise<Response> {
+    const raw = requestUrl.searchParams.get("url") ?? "";
+    let target: URL;
+    try { target = new URL(raw); } catch { return json({ error: "invalid store URL" }, 400); }
+    if (target.protocol !== "https:" || target.hostname !== "store.rumahl.com" ||
+        target.pathname !== "/store.json" || target.username || target.password || target.hash) {
+      return json({ error: "store source is not available in the demo" }, 403);
+    }
+    try {
+      const response = await fetch(target, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (!response.ok) return json({ error: "store source unavailable" }, 503);
+      const body = await response.text();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      });
+    } catch {
+      return json({ error: "store source unavailable" }, 503);
+    }
+  }
+
+  private storeImage(requestUrl: URL): Response {
+    const raw = requestUrl.searchParams.get("url") ?? "";
+    let target: URL;
+    try { target = new URL(raw); } catch { return json({ error: "invalid image URL" }, 400); }
+    // Redirect rather than proxy: store.rumahl.com images are public but do not
+    // send CORS headers. The browser can still load them in an <img>.
+    if (target.protocol !== "https:" || target.hostname !== "store.rumahl.com" ||
+        target.pathname !== "/media" || target.username || target.password || target.hash) {
+      return json({ error: "image source is not available in the demo" }, 403);
+    }
+    return Response.redirect(target.href, 302);
+  }
+
   readonly request: ShellRequest = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString(), location.href);
     const method = init?.method ?? "GET";
     const path = url.pathname;
 
+    if (path === "/api/v1/shell/store/fetch" && method === "GET") return this.storeFetch(url);
+    if (path === "/api/v1/shell/store/image" && method === "GET") return this.storeImage(url);
     if (path === SHELL_SNAPSHOT_ENDPOINT && method === "GET") return json(this.snapshot);
     if (path === "/api/v1/shell/apps" && method === "GET") return json({ catalogVersion: 1, apps: demoApps });
     if (path === "/api/v1/shell/streams" && method === "GET") return json({ sessions: [] });
     if (path === "/api/v1/shell/report" && method === "POST") return noContent();
+    if (path === "/api/v1/shell/system-updates" && method === "GET") return json({
+      systemUpdateVersion: 1, disabled: "development", repository: "https://github.com/rumahl/rumahl",
+      installedVersion: "demo", channel: "stable", autoDownload: false, sequential: true, chainTarget: null, checking: false,
+      checkedAt: 0, error: null, installing: false, update: null, download: null,
+      system: { ok: false, activeSlot: null, nextSlot: null, bootOk: false, bootCount: 0, rollbackArmed: false, updatedVersion: null }
+    });
+    if (path.startsWith("/api/v1/shell/system-updates/") && method === "POST") return json({ error: "updates disabled in demo" }, 501);
+    if (path === "/api/v1/shell/system" && method === "GET") return json(this.systemInfo());
+    if (path === "/api/v1/shell/system/storage" && method === "GET") return json(demoStorageDetail());
+    if (path === "/api/v1/shell/system/network-settings" && method === "GET") return json(this.networkSettings);
+    if (path === "/api/v1/shell/system/web-settings" && method === "GET") return json({ available: true, redirectHttpToHttps: this.webSettings.redirectHttpToHttps });
+    if (path === "/api/v1/shell/system/web-settings" && method === "POST") {
+      const raw = init?.body;
+      const body = raw ? JSON.parse(String(raw)) as { redirectHttpToHttps?: unknown } : null;
+      this.webSettings.redirectHttpToHttps = body?.redirectHttpToHttps === true;
+      return json({ ok: true, redirectHttpToHttps: this.webSettings.redirectHttpToHttps });
+    }
+    if (path === "/api/v1/shell/system/network/wired" && method === "POST") return this.applyDemoWired(init);
+    if (path === "/api/v1/shell/system/network/wifi" && method === "POST") return this.applyDemoWifi(init);
+    if (path === "/api/v1/shell/system/network/wifi/forget" && method === "POST") return this.forgetDemoWifi(init);
+    if (path === "/api/v1/shell/system/network-test" && method === "POST") return json({
+      ok: true,
+      at: Math.floor(Date.now() / 1000),
+      checks: [
+        { id: "gateway", target: "192.168.1.1", ok: true },
+        { id: "dns-server", target: "1.1.1.1", ok: true },
+        { id: "resolver", target: "one.one.one.one", ok: true },
+        { id: "internet", target: "1.1.1.1:53", ok: true }
+      ]
+    });
+    if (path === "/api/v1/device/addresses" && method === "GET") return json({ addresses: [] });
+    if (path === "/api/v1/shell/sessions" && method === "GET") {
+      const now = Math.floor(Date.now() / 1000);
+      return json({ sessions: [{
+        sessionId: "00000000-0000-4000-8000-000000000001", userId: DEMO_OWNER_ID,
+        username: this.snapshot.user.username ?? (this.snapshot.user.displayName.toLowerCase() || "demo"),
+        displayName: this.snapshot.user.displayName, authenticatedAt: now - 3600,
+        lastSeenAt: now, expiresAt: now + 86400, revokedAt: null, active: true, current: true
+      }] });
+    }
+    if (path.startsWith("/api/v1/shell/sessions/") && method === "DELETE") return noContent();
     if (path === "/api/v1/shell/preferences") return this.preferences(init, method);
     if (path === "/api/v1/shell/profile") return this.profile(init, method);
     if (path === "/api/v1/shell/os-mode") return this.osMode(init, method);
@@ -121,9 +211,30 @@ export class DemoBackend {
     if (path === "/api/v1/files/content" && method === "PUT") return this.writeContent(url, init);
     if (path === "/api/v1/shell/fs" && method === "GET") return this.hostFiles(url);
     if (path === "/api/v1/shell/fs/resolve" && method === "GET") {
-      const parsed = parseRumahlPath(url.searchParams.get("path") ?? "");
+      const username = this.snapshot.user.username ?? (this.snapshot.user.displayName.toLowerCase() || "demo");
+      const parsed = parseRumahlPath(url.searchParams.get("path") ?? "", username);
       if (!parsed) return json({ error: "invalid" }, 400);
-      if (parsed.area !== "home" || parsed.internal) return json({ error: "denied" }, 403);
+      if (parsed.area === "root") {
+        return json({ fsVersion: 1, area: "root", uri: "/", path: "/",
+          relative: "", name: "Root", directory: true, writable: false, id: null, trail: null });
+      }
+      if (parsed.area === "users") {
+        return json({ fsVersion: 1, area: "users", uri: "/user/", path: "/user/",
+          relative: "", name: "user", directory: true, writable: false, id: null, trail: null });
+      }
+      if (parsed.area === "shared") {
+        return json({ fsVersion: 1, area: "shared", uri: parsed.canonical, path: parsed.canonical,
+          relative: parsed.relative, name: parsed.relative ? parsed.relative.split("/").at(-1) : "Shared", directory: true, writable: true, id: null, trail: null });
+      }
+      if (parsed.area === "desktop") {
+        return json({ fsVersion: 1, area: "desktop", uri: parsed.canonical, path: parsed.canonical,
+          relative: "", name: "Desktop", directory: true, writable: true, id: null, trail: null });
+      }
+      if (parsed.area !== "home") return json({ error: "denied" }, 403);
+      const home = `/user/${username}`;
+      if (parsed.canonical !== home && !parsed.canonical.startsWith(`${home}/`)) {
+        return json({ error: "denied" }, 403);
+      }
       const trail: { id: string; name: string; directory: boolean }[] = [];
       let current = { id: "root", name: "", directory: true };
       for (const name of parsed.relative.split("/").filter(Boolean)) {
@@ -228,6 +339,71 @@ export class DemoBackend {
     } catch {
       return {};
     }
+  }
+
+  private systemInfo() {
+    const value = demoSystemInfo();
+    const wired = this.networkSettings.wired.find((entry) => entry.interface === "eth0");
+    if (wired?.mode === "static" && wired.address && wired.prefix) {
+      const adapter = value.system.network.interfaces[0];
+      if (adapter) adapter.addresses = [`${wired.address}/${wired.prefix}`];
+      value.system.network.gateway = wired.gateway || null;
+      value.system.network.dns = [...wired.dns];
+    }
+    return value;
+  }
+
+  private applyDemoWired(init: RequestInit | undefined): Promise<Response> {
+    return this.body(init).then((input) => {
+      const iface = typeof input.interface === "string" ? input.interface : "";
+      const mode: "auto" | "static" | null = input.mode === "static" ? "static" : input.mode === "auto" ? "auto" : null;
+      if (!iface || !mode) return json({ error: "invalid-network-setting" }, 400);
+      if (mode === "static") {
+        const address = typeof input.address === "string" ? input.address.trim() : "";
+        const prefix = typeof input.prefix === "number" ? input.prefix : Number.NaN;
+        if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address) || !(prefix >= 1 && prefix <= 32)) return json({ error: "invalid-network-setting" }, 400);
+        const gateway = typeof input.gateway === "string" && input.gateway.trim() ? input.gateway.trim() : null;
+        if (gateway && !/^\d{1,3}(\.\d{1,3}){3}$/.test(gateway)) return json({ error: "invalid-network-setting" }, 400);
+        const dns = Array.isArray(input.dns) ? input.dns.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim()) : [];
+        const entry = { interface: iface, mode, address, prefix, gateway, dns };
+        const index = this.networkSettings.wired.findIndex((item) => item.interface === iface);
+        if (index >= 0) this.networkSettings.wired[index] = entry;
+        else this.networkSettings.wired.push(entry);
+      } else {
+        const entry = { interface: iface, mode, address: null, prefix: null, gateway: null, dns: [] };
+        const index = this.networkSettings.wired.findIndex((item) => item.interface === iface);
+        if (index >= 0) this.networkSettings.wired[index] = entry;
+        else this.networkSettings.wired.push(entry);
+      }
+      return json({ ok: true });
+    });
+  }
+
+  private applyDemoWifi(init: RequestInit | undefined): Promise<Response> {
+    return this.body(init).then((input) => {
+      const ssid = typeof input.ssid === "string" ? input.ssid : "";
+      const security = input.security === "psk" || input.security === "open" ? input.security : null;
+      if (!ssid || !security) return json({ error: "invalid-wifi-setting" }, 400);
+      if (security === "psk") {
+        const password = typeof input.password === "string" ? input.password : "";
+        if (password.length < 8 || password.length > 63) return json({ error: "invalid-wifi-setting" }, 400);
+      }
+      const hidden = input.hidden === true;
+      const index = this.networkSettings.wifi.findIndex((item) => item.ssid === ssid);
+      if (index >= 0) this.networkSettings.wifi[index] = { ssid, security, hidden };
+      else this.networkSettings.wifi.push({ ssid, security, hidden });
+      this.networkSettings.wifi.sort((left, right) => left.ssid.localeCompare(right.ssid));
+      return json({ ok: true });
+    });
+  }
+
+  private forgetDemoWifi(init: RequestInit | undefined): Promise<Response> {
+    return this.body(init).then((input) => {
+      const ssid = typeof input.ssid === "string" ? input.ssid : "";
+      if (!ssid) return json({ error: "invalid-wifi-setting" }, 400);
+      this.networkSettings.wifi = this.networkSettings.wifi.filter((entry) => entry.ssid !== ssid);
+      return json({ ok: true });
+    });
   }
 
   private async profile(init: RequestInit | undefined, method: string): Promise<Response> {
@@ -412,7 +588,7 @@ export class DemoBackend {
     } catch {
       return json({ error: "invalid" }, 400);
     }
-    if (bytes.byteLength > 16 * 1024 * 1024) return json({ error: "limit" }, 413);
+    if (bytes.byteLength > 512 * 1024 * 1024) return json({ error: "limit" }, 413);
     let text: string | null;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -441,8 +617,26 @@ export class DemoBackend {
   }
 
   private hostFiles(url: URL): Response {
-    const area = url.searchParams.get("area") === "system" ? "system" : "apps";
     const requested = url.searchParams.get("path") ?? "";
+    const areaParam = url.searchParams.get("area");
+    if (areaParam === "root") {
+      return json({ fsVersion: 1, area: "root", path: requested, entries: [
+        { name: "user", directory: true, size: 0, modified: 0 },
+        { name: "apps", directory: true, size: 0, modified: 0 },
+        { name: "system", directory: true, size: 0, modified: 0 }
+      ] });
+    }
+    if (areaParam === "users" || areaParam === "user") {
+      const username = this.snapshot.user.username ?? (this.snapshot.user.displayName.toLowerCase() || "demo");
+      return json({ fsVersion: 1, area: "users", path: requested, entries: [
+        { name: "shared", directory: true, size: 0, modified: 0 },
+        { name: username, directory: true, size: 0, modified: 0 }
+      ] });
+    }
+    if (areaParam === "shared") {
+      return json({ fsVersion: 1, area: "shared", path: requested, entries: [] });
+    }
+    const area = areaParam === "system" ? "system" : "apps";
     const entries = area === "apps"
       ? requested === "" ? demoApps.map((app) => ({ name: app.id.split(".").pop() ?? app.id, directory: true, size: 0, modified: 1_790_000_000 }))
         : [{ name: "manifest.json", directory: false, size: 128, modified: 1_790_000_000 }]
@@ -460,6 +654,86 @@ export class DemoBackend {
       : path.endsWith("rumahl.conf") ? "mode=advanced\nsync=local\n" : "Demo host file\n";
     return new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   }
+}
+
+function demoSystemInfo() {
+  const gib = 1024 ** 3;
+  const total = 64 * gib;
+  const used = 23.4 * gib;
+  return {
+    systemInfoVersion: 1,
+    at: Math.floor(Date.now() / 1000),
+    hardware: {
+      sensors: {
+        sensorsVersion: 1,
+        host: "rumahl-demo",
+        uptime: 3 * 86_400 + 4 * 3_600 + 12 * 60,
+        cores: 8,
+        level: "information",
+        at: Math.floor(Date.now() / 1000),
+        metrics: [
+          { id: "cpu", label: "CPU load", value: 18.5, unit: "%", level: "information" },
+          { id: "memory", label: "Memory", value: 36.6, unit: "%", level: "information" },
+          { id: "temperature", label: "Temperature", value: 44.2, unit: "°C", level: "information" }
+        ]
+      },
+      cpuModel: "rumahl Demo Processor (8 cores)",
+      memoryTotal: 16 * gib,
+      memoryUsed: 6.2 * gib,
+      disks: [
+        { name: "sda", kind: "disk", size: 512 * gib, mount: null, fstype: null, model: "Demo SSD 512 GB", percent: null, level: "information" },
+        { name: "sda1", parent: "sda", kind: "part", size: 510 * gib, mount: "/", fstype: "ext4", model: null, percent: 38.4, level: "information" }
+      ]
+    },
+    system: {
+      network: {
+        hostname: "rumahl-demo",
+        interfaces: [{
+          name: "eth0", state: "up", mac: "02:00:00:00:00:01", addresses: ["192.168.1.20/24", "fe80::200:ff:fe00:1/64"],
+          kind: "ethernet", mtu: 1500, speedMbps: 1000, rxBytes: 4_812_345_678, txBytes: 934_567_890
+        }],
+        gateway: "192.168.1.1" as string | null,
+        dns: ["1.1.1.1", "9.9.9.9"] as string[],
+        dnsSearch: ["home.arpa"],
+        level: "information"
+      },
+      storage: {
+        mount: "/",
+        total,
+        used,
+        available: total - used,
+        percent: 36.6,
+        level: "information"
+      },
+      os: {
+        version: SHELL_VERSION,
+        osRelease: { NAME: "rumahl OS", VERSION: SHELL_VERSION, VERSION_ID: SHELL_VERSION, PRETTY_NAME: `rumahl OS ${SHELL_VERSION}` },
+        build: "demo-build",
+        kernel: "6.12.0-rumahl-demo"
+      }
+    }
+  };
+}
+
+function demoStorageDetail() {
+  const gib = 1024 ** 3;
+  const total = 64 * gib;
+  const used = 23.4 * gib;
+  return {
+    storageInfoVersion: 1,
+    at: Math.floor(Date.now() / 1000),
+    root: { mount: "/", total, used, available: total - used, percent: 36.6, level: "information" },
+    disks: [
+      { name: "sda", kind: "disk", size: 512 * gib, mount: null, fstype: null, model: "Demo SSD 512 GB", percent: null, level: "information" },
+      { name: "sda1", parent: "sda", kind: "part", size: 510 * gib, mount: "/", fstype: "ext4", model: null, percent: 38.4, level: "information" }
+    ],
+    personal: { usedBytes: 1.25 * gib, quotaBytes: 4 * gib },
+    apps: [
+      { id: "com.example.notes", installationId: "00000000-0000-4000-8000-000000000101", title: "Notes", usedBytes: 182 * 1024 ** 2, quotaBytes: 256 * 1024 ** 2, system: null },
+      { id: "com.example.files", installationId: "00000000-0000-4000-8000-000000000102", title: "Files", usedBytes: 24 * 1024 ** 2, quotaBytes: 256 * 1024 ** 2, system: null }
+    ],
+    appQuotaBytes: 256 * 1024 ** 2
+  };
 }
 
 class DemoEventSocket implements EventSocket {

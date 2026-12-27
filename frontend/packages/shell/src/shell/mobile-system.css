@@ -404,6 +404,16 @@
  * Store
  * ----------------------------------------------------------------------- */
 
+/* Activity log uses its own compact mobile navigation bar. */
+.shell[data-mobile="true"] .shell-window__titlebar[data-custom]:has(.activity-topbar) {
+  display: none !important;
+}
+.shell[data-mobile="true"] .activity-page {
+  display: block;
+  height: auto;
+  overflow: visible;
+}
+
 /* The old portalled Store topbar is replaced by the iOS navigation bar. */
 .shell[data-mobile="true"] .shell-window__titlebar[data-custom]:has(.store-topbar) {
   display: none !important;
@@ -893,6 +903,287 @@
   color: var(--rumahl-ui-color-text-muted);
 }
 
+/* Phone activity layout: full-width controls, one-column filter form, touch
+   targets and event cards with the title above the metadata. */
+.shell[data-mobile="true"] .shell-window__content:has(> .activity-page) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel {
+  margin: 0 calc(var(--mobile-gutter) * -1);
+  padding: 8px var(--mobile-gutter) 10px;
+  overflow: visible;
+  border-bottom: 0;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel--picker {
+  padding-top: 2px;
+  padding-bottom: 8px;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel--picker .rumahl-select {
+  width: 100%;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel .rumahl-toggle-group {
+  display: flex;
+  flex-wrap: nowrap !important;
+  width: 100%;
+  overflow-x: visible !important;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel .rumahl-toggle-group > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel--search {
+  padding: 0 var(--mobile-gutter) 10px;
+}
+
+.shell[data-mobile="true"] .activity-page > .activity-channel--search .rumahl-input-group {
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 4px 0 12px;
+  border-bottom: 0;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__mobileSearch {
+  flex: none;
+  width: 100%;
+  margin: 0;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__mobileSearch .rumahl-input-group {
+  min-height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar > .rumahl-toggle-group {
+  display: flex;
+  flex-wrap: nowrap !important;
+  width: 100%;
+  overflow-x: visible !important;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar > .rumahl-toggle-group > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar > .event-monitor__tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar .event-monitor__tools .btn {
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+  justify-content: center;
+  padding-inline: 8px;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__toolbar .event-monitor__tools .btn:last-child {
+  grid-column: 1 / -1;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__filters {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px;
+  padding: 12px !important;
+  margin-bottom: 12px;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__filterActions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__filterActions .btn {
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+  justify-content: center;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table tbody tr {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table td.event-monitor__action {
+  order: -1;
+  display: block;
+  padding: 0 0 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 8%, transparent);
+  text-align: start;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table td.event-monitor__action::before {
+  display: none;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table td.event-monitor__action .activity-logs__message {
+  display: block;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: start;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__table td.event-monitor__action .event-monitor__summary {
+  max-width: none;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__source,
+.shell[data-mobile="true"] .activity-page .event-monitor__time,
+.shell[data-mobile="true"] .activity-page .event-monitor__target {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__detailsHead {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__detailsHead > div:first-child {
+  flex: 1 1 100%;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__detailsHead .event-diagnosis-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__detailsHead .event-diagnosis-buttons .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__pager {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 0 0;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__pager .event-monitor__count {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: center;
+}
+
+.shell[data-mobile="true"] .activity-page .event-monitor__pager .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs {
+  display: grid;
+  min-height: 0;
+  overflow: visible;
+  gap: 14px;
+  padding: 4px 0 20px;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs > .rumahl-group {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__table {
+  overflow: visible;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__table td:first-child {
+  white-space: normal;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__table .rumahl-table tbody {
+  display: grid;
+  gap: 8px;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__tools > .rumahl-select {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__tools .btn {
+  width: 100%;
+  min-height: var(--mobile-touch-target);
+  justify-content: center;
+  padding-inline: 8px;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.shell[data-mobile="true"] .activity-page .activity-logs__details pre {
+  max-height: 300px;
+  padding: 0 12px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.shell[data-mobile="true"] .event-diagnosis {
+  max-height: 70dvh;
+}
+
+@media (max-width: 380px) {
+  .shell[data-mobile="true"] .activity-manager-topbar__meta {
+    display: none;
+  }
+  .shell[data-mobile="true"] .activity-manager-topbar__brand strong {
+    font-size: 16px;
+  }
+}
+
 /* --------------------------------------------------------------------------
  * Settings and Files touch targets
  * ----------------------------------------------------------------------- */
@@ -905,12 +1196,94 @@
 }
 
 .shell[data-mobile="true"] .settings-content :is(
+  .btn,
   button,
   select,
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea
 ) {
   min-height: var(--mobile-touch-target);
+}
+
+/* Font scaling clamps toggle/segmented controls with !important. On phones the
+   shared touch-target floor must win so chips, segmented filters and app
+   navigation pills stay comfortably tappable. */
+.shell[data-mobile="true"] :is(.rumahl-toggle-group, .rumahl-button-group) > button,
+.shell[data-mobile="true"] .settings-content :is(.segmented, .settings-tabs) button {
+  min-height: var(--mobile-touch-target) !important;
+  padding: 9px 14px !important;
+  font-size: var(--mobile-label-size) !important;
+}
+
+/* Phone apps use one comfortable touch height for all action buttons and
+   toolbar icon buttons, including compact secondary buttons and .btn links. */
+.shell[data-mobile="true"] .shell-window :is(.btn, .rumahl-icon-button) {
+  min-height: var(--mobile-touch-target) !important;
+}
+
+.shell[data-mobile="true"] .shell-window .rumahl-icon-button {
+  width: var(--mobile-touch-target);
+  min-width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .store-app .store-category-chip {
+  min-height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .store-app :is(.store-sort button, .store-catalog-category-title) {
+  min-height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .store-app .store-carousel-dots button {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .store-app .store-carousel-dots button[aria-current] {
+  width: 58px;
+}
+
+.shell[data-mobile="true"] .store-app .store-carousel-arrows button {
+  width: var(--mobile-touch-target);
+  height: var(--mobile-touch-target);
+}
+
+.shell[data-mobile="true"] .store-app :is(
+  .store-app-metadata a,
+  .store-app-metadata .store-link-button,
+  .store-app-details a
+) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target);
+}
+
+/* Phone storefront sections must shrink with the viewport instead of letting
+   an implicit grid column grow to the widest child. */
+.shell[data-mobile="true"] .store-app :is(.store-web, .store-section, .store-catalog) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shell[data-mobile="true"] .store-app .store-app-list-card__body strong {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+}
+
+.shell[data-mobile="true"] .workspace-pager .rumahl-page-indicator__dot {
+  min-width: var(--mobile-touch-target);
+  min-height: var(--mobile-touch-target);
+}
+
+/* Long select values (e.g. the Appearance scope chooser) use the full row. */
+.shell[data-mobile="true"] .settings-content .setting > .visual > .rumahl-select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.shell[data-mobile="true"] .settings-content .setting > .visual > .rumahl-select .rumahl-select__trigger {
+  width: 100%;
 }
 
 .shell[data-mobile="true"] :is(input[type="checkbox"], input[type="radio"]) {
@@ -1106,7 +1479,7 @@
 .shell[data-mobile="true"] .app-switcher__rail-item .app-switcher__icon {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--app-icon-radius);
   background: transparent;
   opacity: 0.58;
   transition:
@@ -1119,7 +1492,7 @@
 .shell[data-mobile="true"] .app-switcher__rail-item.is-current .app-switcher__icon {
   width: 40px;
   height: 40px;
-  border-radius: 12px;
+  border-radius: var(--app-icon-radius);
   opacity: 1;
 }
 

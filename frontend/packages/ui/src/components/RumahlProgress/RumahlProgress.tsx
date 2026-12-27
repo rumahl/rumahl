@@ -4,17 +4,17 @@ import { colorStyle } from "../../tint";
 
 /** Shared loading and percentage bar; the empty track is always visible. */
 /** Determinate or indeterminate progress bar with a label. */
-export function RumahlProgress({ value, label, size, color, style }: { value?: number; label: string; size?: ControlSize; color?: string | undefined; style?: CSSProperties }) {
+export function RumahlProgress({ value, label, valueText, size, color, style }: { value?: number; label: string; valueText?: string; size?: ControlSize; color?: string | undefined; style?: CSSProperties }) {
   const percent = value === undefined || !Number.isFinite(value) ? undefined : Math.max(0, Math.min(100, value));
   return <div className="rumahl-progress" data-size={size} style={{ ...colorStyle(color), ...style }}>
     <span>{label}</span>
     <div className="rumahl-progress__track" role="progressbar" aria-label={label}
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={valueText}
       data-indeterminate={percent === undefined ? "true" : undefined}
       style={{ "--progress-value": `${percent ?? 35}%` } as CSSProperties}>
       <span className="rumahl-progress__fill" />
     </div>
-    {percent !== undefined ? <output>{Math.round(percent)}%</output> : null}
+    {percent !== undefined ? <output>{valueText ?? `${Math.round(percent)}%`}</output> : null}
   </div>;
 }
 

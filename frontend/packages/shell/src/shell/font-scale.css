@@ -52,8 +52,8 @@
   border-radius: calc(17px * var(--dock-unit));
 }
 .shell .dock-separator { height: calc(34px * var(--dock-unit)); }
-.shell .app-tile__icon { width: calc(62px * var(--rumahl-ui-typography-scale, 1)); height: calc(62px * var(--rumahl-ui-typography-scale, 1)); border-radius: calc(18px * var(--rumahl-ui-typography-scale, 1)); }
-.shell .desktop-icon__art { width: calc(54px * var(--rumahl-ui-typography-scale, 1)); height: calc(54px * var(--rumahl-ui-typography-scale, 1)); border-radius: calc(16px * var(--rumahl-ui-typography-scale, 1)); }
+.shell .app-tile__icon { width: calc(62px * var(--rumahl-ui-typography-scale, 1)); height: calc(62px * var(--rumahl-ui-typography-scale, 1)); border-radius: var(--app-icon-radius); }
+.shell .desktop-icon__art { width: calc(54px * var(--rumahl-ui-typography-scale, 1)); height: calc(54px * var(--rumahl-ui-typography-scale, 1)); border-radius: var(--app-icon-radius); }
 .shell .launcher-heading h1 { font-size: calc(clamp(25px, 4vw, 40px) * var(--rumahl-ui-typography-scale, 1)); }
 .shell .launcher-greeting { font-size: calc(clamp(24px, 3.2vw, 40px) * var(--rumahl-ui-typography-scale, 1)); }
 .shell .launcher-clock strong { font-size: calc(20px * var(--rumahl-ui-typography-scale, 1)); }
@@ -105,9 +105,6 @@
 .shell .settings-layout { --settings-nav-default: min(280px, calc(184px * var(--rumahl-ui-typography-scale, 1))); grid-template-columns: var(--settings-nav-width, var(--settings-nav-default)) minmax(0, 1fr); }
 .shell .settings-content { padding: 0 calc(30px * var(--rumahl-ui-typography-scale, 1)) calc(36px * var(--rumahl-ui-typography-scale, 1)); }
 .shell .settings-page-heading { padding-top: calc(28px * var(--rumahl-ui-typography-scale, 1)); }
-.shell .settings-content .settings-page-heading[data-stuck] { padding-block: calc(10px * var(--rumahl-ui-typography-scale, 1)); }
-.shell .settings-content .settings-page-heading[data-stuck] h1 { margin-block: 0; }
-.shell .settings-content .settings-page-heading[data-stuck] p { max-height: 0; margin-block: 0; opacity: 0; }
 .shell .settings-group { margin-bottom: calc(28px * var(--rumahl-ui-typography-scale, 1)); border-radius: var(--group-radius); }
 .shell .rumahl-toggle-group { flex-wrap: wrap !important; overflow-x: visible !important; }
 .shell .rumahl-toggle-group.appearance-choice__group {
@@ -263,7 +260,6 @@
 }
 .shell .files-topbar__path,
 .shell .files-topbar__path .files-crumbs button,
-.shell .files-topbar__brand strong,
 .shell .files-topbar__search input {
   font-size: calc(13px * var(--rumahl-ui-typography-scale, 1));
 }
@@ -272,5 +268,7 @@
    which pushes the dock below the viewport. The shell must always fit. */
 .shell.scene { height: 100dvh; min-height: 320px; }
 .shell .desktop-icon__art.is-file :is(.folder-artwork, .desktop-file-art) { width: calc(54px * var(--rumahl-ui-typography-scale, 1)); height: calc(54px * var(--rumahl-ui-typography-scale, 1)); }
-.shell .desktop-icon__art > :is(.app-icon-default, img.icon),
+.shell .desktop-icon__art > :is(.app-icon-default, .app-icon-vendor, img.icon),
 .shell .desktop-icon__art .app-icon-folder__art { width: 100% !important; height: 100% !important; }
+.shell .app-tile__icon > :is(.app-icon-default, .app-icon-vendor),
+.shell .dock-item .app-icon-vendor { width: 100% !important; height: 100% !important; }

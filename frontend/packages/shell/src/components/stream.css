@@ -1,0 +1,531 @@
+/* Native shell around a streamed engine canvas. The engine dashboard is not
+   rendered; this surface owns the stage, status and controls. */
+.stream-surface {
+  --stream-overlay-bottom: 84px;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-primary, #eef0ef);
+  background:
+    radial-gradient(ellipse at 50% 0%, #ffffff09, transparent 58%),
+    var(--control-base, var(--rumahl-ui-color-background, #070809));
+}
+
+.stream-surface--loading,
+.stream-surface--state {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+/* The first live frame can take a moment while Chrome and the engine start.
+   Cover the dark iframe with the same glass loading card as the OS. */
+.stream-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+
+.stream-surface.is-fullscreen {
+  --stream-overlay-bottom: 20px;
+  background: #050807;
+}
+
+.stream-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+/* Keep the last decoded guest picture as a frozen backdrop while the
+   connection is reconnecting or temporarily lost. */
+.stream-last-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #050807;
+  pointer-events: none;
+  user-select: none;
+}
+
+.stream-connection {
+  position: absolute;
+  left: 50%;
+  bottom: var(--stream-overlay-bottom, 84px);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100% - 24px));
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--control-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 14px;
+  background: var(--control-popup, var(--rumahl-ui-color-panel-background, #141617));
+  color: var(--rumahl-ui-color-text-primary, #eef0ef);
+  box-shadow:
+    var(--control-inset, inset 0 1px 0 #ffffff14),
+    0 14px 34px #0007;
+  backdrop-filter: blur(20px) saturate(1.2);
+  transform: translateX(-50%);
+}
+
+.stream-connection__icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--rumahl-ui-color-danger, #e5484d);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 14%, transparent);
+}
+
+.stream-connection__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stream-connection--status { pointer-events: none; }
+
+.stream-connection--status .stream-connection__icon {
+  color: var(--rumahl-ui-color-success, #3f9e68);
+  background: color-mix(in srgb, var(--rumahl-ui-color-success, #3f9e68) 14%, transparent);
+}
+
+.stream-connection--status.is-reconnecting .stream-connection__icon {
+  color: var(--rumahl-ui-color-warning, #d6a23c);
+  background: color-mix(in srgb, var(--rumahl-ui-color-warning, #d6a23c) 14%, transparent);
+}
+
+.stream-connection__spinner {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  animation: stream-connection-spin 0.9s linear infinite;
+}
+
+@keyframes stream-connection-spin {
+  to { transform: rotate(360deg); }
+}
+
+.stream-connection__copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.stream-connection__copy strong {
+  color: var(--rumahl-ui-color-text-primary, #eef0ef);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.stream-connection__copy span {
+  color: var(--rumahl-ui-color-text-muted, #9aa3a0);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.stream-connection .btn {
+  flex: none;
+}
+
+@media (max-width: 560px) {
+  .stream-connection {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+}
+
+/* On phones the app navigation bar owns the bottom edge of the window. */
+.shell[data-mobile="true"] .stream-connection {
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+/* Streaming-engine diagnostics (Ctrl+Alt+Shift+D, developer mode only). */
+.stream-debug {
+  --sd-text: var(--rumahl-ui-color-text-primary, #eef0ef);
+  --sd-muted: var(--rumahl-ui-color-text-muted, #9aa3a0);
+  --sd-border: var(--control-border, color-mix(in srgb, var(--sd-text) 13%, transparent));
+  --sd-fill: var(--control-fill, color-mix(in srgb, var(--sd-text) 6%, transparent));
+  --sd-accent: var(--rumahl-ui-color-accent, #3e8f68);
+  --sd-success: var(--rumahl-ui-color-success, #3f9e68);
+  --sd-warning: var(--rumahl-ui-color-warning, #d6a23c);
+  position: absolute;
+  right: 12px;
+  bottom: var(--stream-overlay-bottom, 84px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100% - var(--stream-overlay-bottom, 84px) - 12px);
+  overflow: hidden;
+  border: 1px solid var(--sd-border);
+  border-radius: 20px;
+  background: var(--control-popup, var(--rumahl-ui-color-panel-background, #141617));
+  color: var(--sd-text);
+  box-shadow:
+    var(--control-inset, inset 0 1px 0 #ffffff14),
+    0 24px 70px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(20px) saturate(1.2);
+  font: 12px/1.45 var(--rumahl-ui-typography-family, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+
+.stream-debug__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 10px;
+}
+
+.stream-debug__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sd-warning);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sd-warning) 14%, transparent);
+}
+
+.stream-debug__dot.is-live {
+  background: var(--sd-success);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--sd-success) 14%, transparent),
+    0 0 14px color-mix(in srgb, var(--sd-success) 45%, transparent);
+}
+
+.stream-debug__identity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stream-debug__identity strong {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.stream-debug__identity span {
+  overflow: hidden;
+  color: var(--sd-muted);
+  font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-debug__close {
+  border: 0;
+  background: transparent;
+  color: var(--sd-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stream-debug__close:hover { color: var(--sd-text); }
+
+.stream-debug__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid var(--sd-border);
+}
+
+.stream-debug__tab {
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sd-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.stream-debug__tab:hover { color: var(--sd-text); }
+.stream-debug__tab.is-active {
+  background: color-mix(in srgb, var(--sd-accent) 14%, transparent);
+  color: var(--sd-text);
+}
+
+.stream-debug__body {
+  overflow: auto;
+  padding: 12px 16px 4px;
+}
+
+.stream-debug__section { display: flex; flex-direction: column; gap: 12px; }
+
+.stream-debug__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stream-debug__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--sd-border);
+  border-radius: 12px;
+  background: var(--sd-fill);
+}
+
+.stream-debug__metric span {
+  color: var(--sd-muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stream-debug__metric strong {
+  overflow: hidden;
+  font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-debug__details {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.stream-debug__details dt { color: var(--sd-muted); }
+.stream-debug__details dd { margin: 0; overflow-wrap: anywhere; }
+
+.stream-debug__hint {
+  margin: 0;
+  color: var(--sd-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.stream-debug__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--sd-muted);
+  font-size: 11px;
+}
+
+.stream-debug__field > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.stream-debug__field b {
+  color: var(--sd-text);
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.stream-debug__field input[type="range"] {
+  width: 100%;
+  accent-color: var(--sd-accent);
+}
+
+.stream-debug__field select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--sd-border);
+  border-radius: 9px;
+  background: var(--sd-fill);
+  color: var(--sd-text);
+  font: inherit;
+}
+
+.stream-debug__field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.stream-debug__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.stream-debug__actions button,
+.stream-debug__footer button {
+  padding: 7px 12px;
+  border: 1px solid var(--sd-border);
+  border-radius: 9px;
+  background: var(--sd-fill);
+  color: var(--sd-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.stream-debug__actions button:hover,
+.stream-debug__footer button:hover {
+  background: color-mix(in srgb, var(--sd-text) 10%, transparent);
+}
+
+.stream-debug__actions button.is-primary {
+  border-color: color-mix(in srgb, var(--sd-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--sd-accent) 14%, transparent);
+  color: var(--sd-text);
+}
+
+.stream-debug__notice {
+  margin: 0;
+  color: var(--sd-text);
+  font-size: 11px;
+}
+
+.stream-debug__table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.stream-debug__table th,
+.stream-debug__table td {
+  padding: 5px 6px 5px 0;
+  border-bottom: 1px solid var(--sd-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.stream-debug__table th {
+  color: var(--sd-muted);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stream-debug__table td:nth-child(2) {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-debug__footer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--sd-border);
+}
+
+/* Use the same startup surface while the runtime creates the session and
+   while the stream waits for its first frame. */
+.stream-surface--loading {
+  --stream-launch-surface: var(--rumahl-ui-color-panel-background, var(--control-base, Canvas));
+  overflow: auto;
+  padding: clamp(14px, 4%, 32px);
+  background:
+    radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--rumahl-ui-color-accent, currentColor) 9%, transparent), transparent 68%),
+    var(--stream-launch-surface);
+}
+
+.stream-surface.stream-surface--state .route-failure {
+  width: min(390px, 100%);
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  color: inherit;
+}
+
+.stream-loading {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(100%, 360px);
+  padding: clamp(18px, 5%, 34px);
+  border: 1px solid var(--control-border);
+  border-radius: 22px;
+  background: var(--rumahl-ui-color-surface-strong, var(--control-popup, var(--stream-launch-surface)));
+  text-align: center;
+}
+
+.stream-loading__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 25%;
+  background: var(--app-icon-tint, var(--app-icon-tile, var(--control-fill)));
+  color: var(--rumahl-ui-color-text-muted);
+}
+
+.stream-loading__icon > img { width: 100%; height: 100%; object-fit: contain; }
+.stream-loading__icon > svg { width: 30px; height: 30px; }
+
+.stream-loading h2 {
+  margin: 0;
+  font-size: clamp(18px, 3vw, 24px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
+.stream-loading p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.stream-loading p.stream-loading__detail {
+  max-width: 34ch;
+  margin-top: 5px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 12px;
+}
+
+.stream-loading__bar {
+  position: relative;
+  width: min(144px, 70%);
+  height: 3px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.stream-loading__bar::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  border-radius: inherit;
+  background: var(--rumahl-ui-color-accent, currentColor);
+  animation: stream-loading-progress 1.4s ease-in-out infinite;
+  content: "";
+}
+
+@keyframes stream-loading-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(280%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-connection__spinner { animation: none; }
+  .stream-loading__bar::after { left: 32%; animation: none; }
+}
+
+@media (max-width: 640px) {
+  .stream-debug {
+    right: 8px;
+    bottom: calc(var(--stream-overlay-bottom, 84px) + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 16px);
+    max-height: calc(100% - var(--stream-overlay-bottom, 84px) - 16px);
+  }
+}

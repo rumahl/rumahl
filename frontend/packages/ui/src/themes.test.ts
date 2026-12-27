@@ -4,8 +4,8 @@ import { defaultTheme, normalizeThemeBase, rumahlTheme, themeFromPackage, themes
 import { defineTheme } from "./sdk";
 import { defaultTokens } from "./tokens";
 
-const packageFile = (name: string) => readFileSync(`../../../examples/themes/hallows/${name}`, "utf8");
-const classicFile = (name: string) => readFileSync(`../../../examples/themes/classic/${name}`, "utf8");
+const packageFile = (name: string) => readFileSync(`../../../tests/fixtures/themes/hallows/${name}`, "utf8");
+const classicFile = (name: string) => readFileSync(`../../../tests/fixtures/themes/classic/${name}`, "utf8");
 const classicTheme = themeFromPackage(JSON.parse(classicFile("theme.json")), classicFile("styles.css"));
 const hallowsTheme = themeFromPackage(
   JSON.parse(packageFile("theme.json")),
@@ -135,7 +135,7 @@ test("hallows is a dark-only candle-lit theme with its own stylesheet", () => {
   expect(hallowsTheme.tokens["effect.blood"]).toBe("1");
   expect(hallowsTheme.tokens["typography.display"]).toContain("Fraunces");
   // The flicker is theme-owned CSS, and it must obey the motion switch.
-  const css = readFileSync("../../../examples/themes/hallows/styles.css", "utf8");
+  const css = readFileSync("../../../tests/fixtures/themes/hallows/styles.css", "utf8");
   expect(css).toContain("hallows-stutter");
   expect(css).toContain("hallows-blackout");
   expect(css).toContain("hallows-red");

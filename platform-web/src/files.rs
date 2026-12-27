@@ -2,7 +2,7 @@
 use crate::{
     GatewayState,
     preferences::{error, user},
-    server::{secure_headers, valid_origin},
+    server::secure_headers,
 };
 use axum::{
     Router,
@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use rumahl_core::{FileError, UserId};
+use rumahl_core::{AuditAction, AuditActor, AuditOutcome, FileError, UserId};
 use std::{collections::HashMap, sync::Arc};
 pub(crate) fn routes() -> Router<Arc<GatewayState>> {
     Router::new()
@@ -21,7 +21,13 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
             get(list).post(create).put(relocate).delete(remove),
         )
         .route("/api/v1/files/content", get(download).put(write))
-        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .route(
+            "/api/v1/files/permissions",
+            axum::routing::put(set_permissions),
+        )
+        .layer(DefaultBodyLimit::max(
+            rumahl_core::MAX_PERSONAL_FILE_BYTES as usize,
+        ))
 }
 fn fail(e: FileError) -> Response {
     error(match e {
@@ -53,6 +59,9 @@ fn enforce_quota(
         .map_or(rumahl_core::DEFAULT_PERSONAL_QUOTA_BYTES, |engine| {
             engine.personal_file_quota(user)
         });
+    if quota >= rumahl_core::UNLIMITED_QUOTA_BYTES {
+        return Ok(());
+    }
     let used = repo.usage(user)?;
     let used = match replaced {
         Some(size) => used.saturating_sub(size),
@@ -77,10 +86,37 @@ fn enforce_file_size(
         .map_or(rumahl_core::DEFAULT_MAX_FILE_BYTES, |engine| {
             engine.max_file_bytes(user)
         });
-    if incoming as u64 > maximum {
+    if maximum < rumahl_core::UNLIMITED_QUOTA_BYTES && incoming as u64 > maximum {
         return Err(FileError::Limit);
     }
     Ok(())
+}
+
+fn audit_personal_file(state: &GatewayState, user: UserId, name: &str, outcome: AuditOutcome) {
+    let mut target = String::from("personal:");
+    for character in name.chars() {
+        if character.is_control() {
+            continue;
+        }
+        if target.len() + character.len_utf8() > 200 {
+            break;
+        }
+        target.push(character);
+    }
+    crate::server::record_audit(
+        state,
+        AuditActor::User(user),
+        AuditAction::HostFileChanged,
+        outcome,
+        Some(&target),
+    );
+}
+
+fn outcome_of<T, E>(result: &Result<Result<T, E>, tokio::task::JoinError>) -> AuditOutcome {
+    match result {
+        Ok(Ok(_)) => AuditOutcome::Success,
+        _ => AuditOutcome::Failure,
+    }
 }
 
 fn completed(r: Result<Result<(), FileError>, tokio::task::JoinError>) -> Response {
@@ -134,7 +170,11 @@ async fn list(
                             "name": f.name,
                             "directory": f.directory,
                             "size": f.size,
-                            "children": f.children
+                            "children": f.children,
+                            "modified": f.modified,
+                            "created": f.created,
+                            "accessed": f.accessed,
+                            "mode": f.mode
                         })
                     })
                     .collect::<Vec<_>>(),
@@ -181,16 +221,17 @@ async fn create(
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
     let policies = s.policies.clone();
-    completed(
-        tokio::task::spawn_blocking(move || {
-            if !directory {
-                enforce_file_size(&policies, u, b.len())?;
-                enforce_quota(&repo, &policies, u, b.len(), None)?;
-            }
-            repo.create(u, &p, &n, if directory { None } else { Some(b.to_vec()) })
-        })
-        .await,
-    )
+    let audit_name = n.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        if !directory {
+            enforce_file_size(&policies, u, b.len())?;
+            enforce_quota(&repo, &policies, u, b.len(), None)?;
+        }
+        repo.create(u, &p, &n, if directory { None } else { Some(b.to_vec()) })
+    })
+    .await;
+    audit_personal_file(&s, u, &audit_name, outcome_of(&result));
+    completed(result)
 }
 async fn relocate(
     State(s): State<Arc<GatewayState>>,
@@ -215,7 +256,10 @@ async fn relocate(
     let Some(repo) = s.files.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    completed(tokio::task::spawn_blocking(move || repo.relocate(u, &id, &p, &n)).await)
+    let audit_name = n.clone();
+    let result = tokio::task::spawn_blocking(move || repo.relocate(u, &id, &p, &n)).await;
+    audit_personal_file(&s, u, &audit_name, outcome_of(&result));
+    completed(result)
 }
 async fn remove(
     State(s): State<Arc<GatewayState>>,
@@ -235,15 +279,55 @@ async fn remove(
     let Some(repo) = s.files.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    completed(tokio::task::spawn_blocking(move || repo.delete(u, &id)).await)
+    let audit_name = repo
+        .entry(u, &id)
+        .map(|entry| entry.name)
+        .unwrap_or_else(|_| id.clone());
+    let result = tokio::task::spawn_blocking(move || repo.delete(u, &id)).await;
+    audit_personal_file(&s, u, &audit_name, outcome_of(&result));
+    completed(result)
 }
+async fn set_permissions(
+    State(s): State<Arc<GatewayState>>,
+    Query(q): Query<HashMap<String, String>>,
+    h: HeaderMap,
+) -> Response {
+    if !s.config.accepts_origin(&h) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let u = match user(&s, &h).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(id) = key(&q, "id") else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(mode) = q
+        .get("mode")
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|mode| *mode <= 0o777)
+    else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let Some(repo) = s.files.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let audit_name = repo
+        .entry(u, &id)
+        .map(|entry| entry.name)
+        .unwrap_or_else(|_| id.clone());
+    let result = tokio::task::spawn_blocking(move || repo.set_mode(u, &id, mode)).await;
+    audit_personal_file(&s, u, &audit_name, outcome_of(&result));
+    completed(result)
+}
+
 async fn write(
     State(s): State<Arc<GatewayState>>,
     Query(q): Query<HashMap<String, String>>,
     h: HeaderMap,
     b: Bytes,
 ) -> Response {
-    if !valid_origin(&h, &s.config.public_origin) {
+    if !s.config.accepts_origin(&h) {
         return error(StatusCode::FORBIDDEN);
     }
     let u = match user(&s, &h).await {
@@ -260,15 +344,19 @@ async fn write(
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
     let policies = s.policies.clone();
-    completed(
-        tokio::task::spawn_blocking(move || {
-            enforce_file_size(&policies, u, b.len())?;
-            let replaced = repo.entry(u, &id).map(|entry| entry.size).ok();
-            enforce_quota(&repo, &policies, u, b.len(), replaced)?;
-            repo.write(u, &id, b.to_vec())
-        })
-        .await,
-    )
+    let audit_name = repo
+        .entry(u, &id)
+        .map(|entry| entry.name)
+        .unwrap_or_else(|_| id.clone());
+    let result = tokio::task::spawn_blocking(move || {
+        enforce_file_size(&policies, u, b.len())?;
+        let replaced = repo.entry(u, &id).map(|entry| entry.size).ok();
+        enforce_quota(&repo, &policies, u, b.len(), replaced)?;
+        repo.write(u, &id, b.to_vec())
+    })
+    .await;
+    audit_personal_file(&s, u, &audit_name, outcome_of(&result));
+    completed(result)
 }
 async fn download(
     State(s): State<Arc<GatewayState>>,

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 /**
  * Quick actions an app contributes to the OS topbar while its window is
@@ -9,8 +9,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useSyncExter
 export interface TopbarQuickAction {
   id: string;
   label: string;
+  icon?: ReactNode;
+  /** Serializable identity of the icon for change detection (the node itself is not JSON). */
+  iconKey?: string;
   title?: string;
   disabled?: boolean;
+  menu?: { id: string; label: string };
+  selection?: { role: "menuitemcheckbox" | "menuitemradio"; checked: boolean };
   onSelect: () => void;
 }
 
@@ -57,18 +62,16 @@ export function useTopbarActions(windowId: string | null | undefined): readonly 
 }
 
 /**
- * Registers `actions` for the calling window while it stays mounted. Labels,
- * ids and disabled flags drive re-registration; `onSelect` closures are kept
- * current without re-registering on every render.
+ * Registers actions while their window stays mounted. Menu labels and state
+ * drive registration; callbacks are read from the latest render.
  */
 export function useRegisterTopbarActions(actions: readonly TopbarQuickAction[] | null): void {
   const windowId = useContext(TopbarWindowContext);
   const latest = useRef(actions);
   latest.current = actions;
-  const signature = actions
-    ? actions
-        .map((action) => `${action.id}\u0000${action.label}\u0000${action.disabled ?? false}`)
-        .join("\u0001")
+  const signature = actions?.length
+    ? JSON.stringify(actions.map(({ id, label, title, disabled, menu, selection, iconKey }) =>
+        ({ id, label, title, disabled, menu, selection, iconKey })))
     : "";
   const registered = useRef<readonly TopbarQuickAction[] | null>(null);
   const registeredSignature = useRef<string>("");

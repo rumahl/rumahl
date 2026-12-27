@@ -1,0 +1,14 @@
+[Unit]
+Description=Grow the persistent data partition when the disk was enlarged at runtime
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+ConditionPathExists=/usr/libexec/rumahl-grow-data
+ConditionVirtualization=!container
+RequiresMountsFor=/var
+After=var.mount multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rumahl-grow-data --online
+TimeoutStartSec=45s
+Nice=10
+

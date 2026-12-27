@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare rumahl data directories on /var
+DefaultDependencies=no
+After=var.mount
+Requires=var.mount
+Before=local-fs.target user.mount apps.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rumahl-data-dirs
+
+[Install]
+WantedBy=local-fs.target

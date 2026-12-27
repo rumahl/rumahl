@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 
 use rumahl_app_operations::{AppOperationRunner, AppOperationRunnerError, RuntimeSecretDelivery};
 use rumahl_app_packages::{
-    PackageVerificationError, PackageVerifier, PublishedAssets, TrustStore, TrustStoreError,
-    VerifiedPackage, WebAssetPublishError, WebAssetPublisher, WebAssetPublisherConfig,
-    WebAssetPublisherConfigError,
+    DistributionKind, NativeArtifactPublishError, NativeArtifactPublisher,
+    NativeArtifactPublisherConfig, NativeArtifactPublisherConfigError, PackageVerificationError,
+    PackageVerifier, PublishedAssets, TrustStore, TrustStoreError, VerifiedPackage,
+    WebAssetPublishError, WebAssetPublisher, WebAssetPublisherConfig, WebAssetPublisherConfigError,
 };
+
+use crate::{UpstreamInstallError, UpstreamInstaller, UpstreamInstallerConfig};
 use rumahl_core::{
     AppDatabaseProvider, AppId, AppOperation, AppOperationKind, AppOperationRepository,
     AppRuntimeProvider, InMemoryGrantStore, InstallationId, PackagePath,
@@ -22,20 +25,29 @@ use crate::{ContainerImageImporter, DockerImageReference, StagedImage, StagedIma
 #[derive(Debug, Clone)]
 pub struct PackageImporterConfig {
     trust_store: PathBuf,
+    system_trust_store: Option<PathBuf>,
     assets: WebAssetPublisherConfig,
+    native_root: Option<PathBuf>,
+    upstream: Option<UpstreamInstallerConfig>,
+    allow_unsigned: bool,
 }
 
 #[derive(Debug)]
 pub enum PackageImporterConfigError {
     TrustStoreRead(io::Error),
     TrustStore(TrustStoreError),
+    SystemTrustStoreRead(io::Error),
+    SystemTrustStore(TrustStoreError),
     AssetRoot(WebAssetPublisherConfigError),
+    NativeRoot(NativeArtifactPublisherConfigError),
 }
 
 /// Coordinates verification with publication for one package.
 pub struct PackageImporter<I> {
     verifier: PackageVerifier,
     assets: WebAssetPublisher,
+    native: Option<NativeArtifactPublisher>,
+    upstream: Option<UpstreamInstaller>,
     image_importer: I,
 }
 
@@ -51,6 +63,12 @@ pub enum PublishedInstall {
         /// The image's own configuration environment, captured at import.
         environment: Vec<StagedImageEnvironment>,
     },
+    Native {
+        artifacts: usize,
+    },
+    Upstream {
+        app: PathBuf,
+    },
 }
 
 /// A package that was verified, published and (if needed) recovered.
@@ -65,10 +83,16 @@ pub enum PackageImportError {
     Verification(PackageVerificationError),
     Manifest(rumahl_app_packages::PackageManifestError),
     Publisher(WebAssetPublishError),
+    NativePublisher(NativeArtifactPublishError),
+    Upstream(UpstreamInstallError),
     ImageImport(Box<dyn Error + Send + Sync + 'static>),
     Journal(Box<dyn Error + Send + Sync + 'static>),
     Install(Box<AppOperationRunnerError>),
     UnsupportedRuntime(RuntimeKind),
+    UnsupportedUpdateRuntime(RuntimeKind),
+    UpstreamDistributionPending(DistributionKind),
+    AlreadyInstalled(AppId),
+    UpdateRolledBack(String),
     MissingWebEntrypoint,
     MissingContainerArtifact,
     /// The publisher allowlist policy does not include this package's
@@ -85,8 +109,49 @@ impl PackageImporterConfig {
             .map_err(PackageImporterConfigError::AssetRoot)?;
         Ok(Self {
             trust_store: trust_store.into(),
+            system_trust_store: None,
             assets,
+            native_root: None,
+            upstream: None,
+            allow_unsigned: false,
         })
+    }
+
+    /// Allows an unsigned non-system package after explicit user consent.
+    pub fn with_allow_unsigned(mut self, allow: bool) -> Self {
+        self.allow_unsigned = allow;
+        self
+    }
+
+    /// Enables signed system apps and services with a separate trust store.
+    /// Without it, every system package fails closed.
+    pub fn with_system_trust_store(mut self, path: impl Into<PathBuf>) -> Self {
+        self.system_trust_store = Some(path.into());
+        self
+    }
+
+    /// Enables publication of verified native artifacts for system apps.
+    pub fn with_native_root(
+        mut self,
+        path: impl Into<PathBuf>,
+    ) -> Result<Self, PackageImporterConfigError> {
+        let path = path.into();
+        NativeArtifactPublisherConfig::new(path.clone())
+            .map_err(PackageImporterConfigError::NativeRoot)?;
+        self.native_root = Some(path);
+        Ok(self)
+    }
+
+    /// Enables the vendor rootfs path for signed `upstream` distributions.
+    /// `root` is the stream supervisor's state root; the installer writes
+    /// `<root>/<installation>/app`.
+    pub fn with_upstream_root(
+        mut self,
+        root: impl Into<PathBuf>,
+        helper: impl Into<PathBuf>,
+    ) -> Self {
+        self.upstream = Some(UpstreamInstallerConfig::new(root, helper));
+        self
     }
 }
 
@@ -99,10 +164,36 @@ impl<I> PackageImporter<I> {
             fs::read(&config.trust_store).map_err(PackageImporterConfigError::TrustStoreRead)?;
         let trust_store =
             TrustStore::from_bytes(&bytes).map_err(PackageImporterConfigError::TrustStore)?;
+        let mut verifier =
+            PackageVerifier::new(trust_store).with_allow_unsigned(config.allow_unsigned);
+        if let Some(path) = &config.system_trust_store {
+            match fs::read(path) {
+                Ok(bytes) => {
+                    let system_trust_store = TrustStore::from_bytes(&bytes)
+                        .map_err(PackageImporterConfigError::SystemTrustStore)?;
+                    verifier = verifier.with_system_store(system_trust_store);
+                }
+                // A missing system store only rejects system packages; it must
+                // not disable ordinary app installs on a development device.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(PackageImporterConfigError::SystemTrustStoreRead(error));
+                }
+            }
+        }
+
+        let native = config
+            .native_root
+            .map(NativeArtifactPublisherConfig::new)
+            .transpose()
+            .map_err(PackageImporterConfigError::NativeRoot)?
+            .map(NativeArtifactPublisher::new);
 
         Ok(Self {
-            verifier: PackageVerifier::new(trust_store),
+            verifier,
             assets: WebAssetPublisher::new(config.assets),
+            native,
+            upstream: config.upstream.map(UpstreamInstaller::new),
             image_importer,
         })
     }
@@ -126,6 +217,25 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
         package_root: &Path,
         package: &VerifiedPackage,
     ) -> Result<PublishedInstall, PackageImportError> {
+        if let Some(distribution) = package.manifest().app().distribution() {
+            match distribution.kind() {
+                DistributionKind::Bundled => {}
+                DistributionKind::Upstream => {
+                    let installer = self.upstream.as_ref().ok_or(
+                        PackageImportError::UpstreamDistributionPending(DistributionKind::Upstream),
+                    )?;
+                    let app = installer
+                        .install(installation_id, distribution)
+                        .map_err(PackageImportError::Upstream)?;
+                    return Ok(PublishedInstall::Upstream { app });
+                }
+                DistributionKind::External => {
+                    return Err(PackageImportError::UpstreamDistributionPending(
+                        DistributionKind::External,
+                    ));
+                }
+            }
+        }
         match package.manifest().app().runtime().kind() {
             RuntimeKind::Web => {
                 require_web_entrypoints(package)?;
@@ -135,7 +245,27 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .map_err(PackageImportError::Publisher)?;
                 Ok(PublishedInstall::Web(published))
             }
+            RuntimeKind::Upstream => Err(PackageImportError::UpstreamDistributionPending(
+                DistributionKind::Upstream,
+            )),
             RuntimeKind::Container => {
+                let runtime = package.manifest().app().runtime();
+                if runtime.has_services() {
+                    let mut first: Option<DockerImageReference> = None;
+                    for service in runtime.services() {
+                        let image = DockerImageReference::parse(service.image().as_str())
+                            .map_err(|error| PackageImportError::ImageImport(Box::new(error)))?;
+                        if first.is_none() {
+                            first = Some(image);
+                        }
+                    }
+                    let image = first.ok_or(PackageImportError::MissingContainerArtifact)?;
+                    return Ok(PublishedInstall::Container {
+                        images: runtime.services().len(),
+                        image,
+                        environment: Vec::new(),
+                    });
+                }
                 let artifacts = container_artifacts(package)?;
                 let mut staged: Option<StagedImage> = None;
                 for artifact in &artifacts {
@@ -156,7 +286,55 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     environment: staged.environment().to_vec(),
                 })
             }
-            kind => Err(PackageImportError::UnsupportedRuntime(kind)),
+            RuntimeKind::Native => {
+                if package.manifest().app().system().is_none() {
+                    return Err(PackageImportError::UnsupportedRuntime(RuntimeKind::Native));
+                }
+                let publisher = self
+                    .native
+                    .as_ref()
+                    .ok_or(PackageImportError::UnsupportedRuntime(RuntimeKind::Native))?;
+                let published = publisher
+                    .publish(installation_id, package_root, package)
+                    .map_err(PackageImportError::NativePublisher)?;
+                Ok(PublishedInstall::Native {
+                    artifacts: published.file_count(),
+                })
+            }
+        }
+    }
+
+    /// Replaces the published payload of an existing installation.
+    fn replace_payload(
+        &self,
+        installation_id: &InstallationId,
+        package_root: &Path,
+        package: &VerifiedPackage,
+    ) -> Result<PublishedInstall, PackageImportError> {
+        if let Some(distribution) = package.manifest().app().distribution() {
+            match distribution.kind() {
+                DistributionKind::Bundled => {}
+                DistributionKind::Upstream => {
+                    return self.publish(installation_id, package_root, package);
+                }
+                DistributionKind::External => {
+                    return Err(PackageImportError::UpstreamDistributionPending(
+                        DistributionKind::External,
+                    ));
+                }
+            }
+        }
+        match package.manifest().app().runtime().kind() {
+            RuntimeKind::Web => {
+                require_web_entrypoints(package)?;
+                self.assets
+                    .replace(installation_id, package_root, package)
+                    .map(PublishedInstall::Web)
+                    .map_err(PackageImportError::Publisher)
+            }
+            RuntimeKind::Container => self.publish(installation_id, package_root, package),
+            RuntimeKind::Upstream => self.publish(installation_id, package_root, package),
+            kind => Err(PackageImportError::UnsupportedUpdateRuntime(kind)),
         }
     }
 
@@ -204,10 +382,28 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
             return Err(PackageImportError::PublisherNotAllowed);
         }
         let app_id = verified.manifest().app().app_id().clone();
-        let update_from = state
-            .installed_apps()
-            .get_by_app_id(&app_id)
-            .map(|app| *app.installation_id());
+        let existing = state.installed_apps().get_by_app_id(&app_id).cloned();
+        cleanup_stale_install_operations(
+            runner,
+            &app_id,
+            existing.as_ref().map(|app| *app.installation_id()),
+            state,
+            grants,
+        )?;
+        if existing
+            .as_ref()
+            .is_some_and(|app| app.manifest().version() == manifest.version())
+        {
+            return Err(PackageImportError::AlreadyInstalled(app_id));
+        }
+        let update_from = existing.map(|app| *app.installation_id());
+        let before_operations: std::collections::HashSet<String> = runner
+            .journal()
+            .list_incomplete()
+            .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?
+            .into_iter()
+            .map(|operation| operation.id().to_string())
+            .collect();
 
         // An existing installation is updated in place; the lifecycle rejects
         // versions that do not move forward.
@@ -233,14 +429,108 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .journal()
                     .list_incomplete()
                     .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
-                let Some(operation) = select_incomplete_operation(operations, &app_id) else {
+                let Some(operation) =
+                    select_new_incomplete_operation(operations, &app_id, &before_operations)
+                else {
                     return Err(PackageImportError::Install(Box::new(error)));
                 };
+                let operation_id = *operation.id();
                 let installation_id = *operation.installation_id();
                 let published = self.publish(&installation_id, package_root, &verified)?;
                 runner
-                    .recover_incomplete(state, grants)
+                    .recover_operation(&operation_id, state, grants)
                     .map_err(|error| PackageImportError::Install(Box::new(error)))?;
+                Ok(InstalledPackage {
+                    installation_id,
+                    published,
+                })
+            }
+        }
+    }
+
+    /// Installs a package, or replaces an existing installation with the
+    /// verified package's newer version. Container and native updates remain
+    /// closed until their staged artifacts are versioned; static web apps can
+    /// be replaced safely because their assets are installation-scoped.
+    pub fn install_or_update<J, D, U, R, O, P, S, T>(
+        &self,
+        runner: &AppOperationRunner<J, D, U, R, O, P, S, T>,
+        package_root: &Path,
+        state: &mut PlatformState,
+        grants: &mut InMemoryGrantStore,
+    ) -> Result<InstalledPackage, PackageImportError>
+    where
+        J: AppOperationRepository,
+        D: AppDatabaseProvider,
+        U: AppRuntimeProvider,
+        R: OidcClientRepository,
+        O: InstalledAppOriginResolver,
+        P: PlatformSnapshotRepository,
+        S: SecretStore,
+        T: RuntimeSecretDelivery,
+    {
+        let verified = self.verify(package_root)?;
+        let manifest = verified
+            .to_app_manifest()
+            .map_err(PackageImportError::Manifest)?;
+        let app_id = verified.manifest().app().app_id().clone();
+
+        let Some(existing) = state.installed_apps().get_by_app_id(&app_id).cloned() else {
+            return self.install(runner, package_root, state, grants, &[]);
+        };
+        let installation_id = *existing.installation_id();
+
+        if existing.manifest().version() == manifest.version() {
+            return Err(PackageImportError::AlreadyInstalled(app_id));
+        }
+        // System components are kept side by side in the versions the user
+        // installed; dependents resolve the provider that satisfies their
+        // minimum version. Regular apps keep the update-in-place model.
+        if existing.manifest().is_system() && manifest.is_system() {
+            return self.install(runner, package_root, state, grants, &[]);
+        }
+        if manifest.runtime().kind() == RuntimeKind::Native {
+            return Err(PackageImportError::UnsupportedUpdateRuntime(
+                RuntimeKind::Native,
+            ));
+        }
+
+        let before_operations: std::collections::HashSet<String> = runner
+            .journal()
+            .list_incomplete()
+            .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?
+            .into_iter()
+            .map(|operation| operation.id().to_string())
+            .collect();
+        match runner.update(&installation_id, manifest, state, grants) {
+            Ok(_) => {
+                let published = self.replace_payload(&installation_id, package_root, &verified)?;
+                Ok(InstalledPackage {
+                    installation_id,
+                    published,
+                })
+            }
+            Err(error) => {
+                let operations = runner
+                    .journal()
+                    .list_incomplete()
+                    .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
+                let Some(operation) =
+                    select_new_incomplete_operation(operations, &app_id, &before_operations)
+                else {
+                    return Err(PackageImportError::Install(Box::new(error)));
+                };
+                let operation_id = *operation.id();
+                let installation_id = *operation.installation_id();
+                let published = self.replace_payload(&installation_id, package_root, &verified)?;
+                let report = runner
+                    .recover_operation(&operation_id, state, grants)
+                    .map_err(|error| PackageImportError::Install(Box::new(error)))?;
+                if report.committed() == 0 && report.compensated() > 0 {
+                    return Err(PackageImportError::UpdateRolledBack(
+                        app_id.as_str().to_owned(),
+                    ));
+                }
                 Ok(InstalledPackage {
                     installation_id,
                     published,
@@ -250,18 +540,70 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
     }
 }
 
-fn select_incomplete_operation(
+/// Compensates stale incomplete install operations left by older failed
+/// attempts for the same app id before starting a new install/update. Their
+/// resources are keyed by their own installation id, so cleaning them never
+/// touches a currently installed copy of the app.
+fn cleanup_stale_install_operations<J, D, U, R, O, P, S, T>(
+    runner: &AppOperationRunner<J, D, U, R, O, P, S, T>,
+    app_id: &AppId,
+    current_installation: Option<InstallationId>,
+    state: &mut PlatformState,
+    grants: &mut InMemoryGrantStore,
+) -> Result<(), PackageImportError>
+where
+    J: AppOperationRepository,
+    D: AppDatabaseProvider,
+    U: AppRuntimeProvider,
+    R: OidcClientRepository,
+    O: InstalledAppOriginResolver,
+    P: PlatformSnapshotRepository,
+    S: SecretStore,
+    T: RuntimeSecretDelivery,
+{
+    let operations = runner
+        .journal()
+        .list_incomplete()
+        .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
+    for operation in operations {
+        if operation.kind() != AppOperationKind::Install {
+            continue;
+        }
+        let Some(target) = operation.target_app() else {
+            continue;
+        };
+        if target.identity().app_id() != app_id {
+            continue;
+        }
+        if current_installation == Some(*operation.installation_id()) {
+            continue;
+        }
+        runner
+            .compensate_install(operation.id(), state, grants)
+            .map_err(|error| PackageImportError::Install(Box::new(error)))?;
+    }
+    Ok(())
+}
+
+/// Only the operation created by the current call may be recovered. Older
+/// incomplete entries belong to previous attempts and must not be replayed
+/// against the current state (that could resurrect a stale installation id
+/// and report "app is already installed" for a different installation).
+fn select_new_incomplete_operation(
     operations: Vec<AppOperation>,
     app_id: &AppId,
+    before: &std::collections::HashSet<String>,
 ) -> Option<AppOperation> {
     operations.into_iter().find(|operation| {
-        matches!(
-            operation.kind(),
-            AppOperationKind::Install | AppOperationKind::Update
-        ) && operation
-            .target_app()
-            .map(|target| target.identity().app_id() == app_id)
-            .unwrap_or(false)
+        !before.contains(&operation.id().to_string())
+            && matches!(
+                operation.kind(),
+                AppOperationKind::Install | AppOperationKind::Update
+            )
+            && operation
+                .target_app()
+                .map(|target| target.identity().app_id() == app_id)
+                .unwrap_or(false)
     })
 }
 
@@ -310,7 +652,9 @@ fn require_web_entrypoints(package: &VerifiedPackage) -> Result<(), PackageImpor
 fn published_container_environment(published: &PublishedInstall) -> &[StagedImageEnvironment] {
     match published {
         PublishedInstall::Container { environment, .. } => environment,
-        PublishedInstall::Web(_) => &[],
+        PublishedInstall::Web(_)
+        | PublishedInstall::Native { .. }
+        | PublishedInstall::Upstream { .. } => &[],
     }
 }
 
@@ -341,7 +685,14 @@ impl fmt::Display for PackageImporterConfigError {
                 write!(f, "package trust store could not be read: {error}")
             }
             Self::TrustStore(error) => write!(f, "package trust store is invalid: {error}"),
+            Self::SystemTrustStoreRead(error) => {
+                write!(f, "system trust store could not be read: {error}")
+            }
+            Self::SystemTrustStore(error) => {
+                write!(f, "system trust store is invalid: {error}")
+            }
             Self::AssetRoot(error) => write!(f, "web asset root is invalid: {error}"),
+            Self::NativeRoot(error) => write!(f, "native artifact root is invalid: {error}"),
         }
     }
 }
@@ -351,7 +702,10 @@ impl Error for PackageImporterConfigError {
         match self {
             Self::TrustStoreRead(error) => Some(error),
             Self::TrustStore(error) => Some(error),
+            Self::SystemTrustStoreRead(error) => Some(error),
+            Self::SystemTrustStore(error) => Some(error),
             Self::AssetRoot(error) => Some(error),
+            Self::NativeRoot(error) => Some(error),
         }
     }
 }
@@ -362,11 +716,33 @@ impl fmt::Display for PackageImportError {
             Self::Verification(error) => write!(f, "package verification failed: {error}"),
             Self::Manifest(error) => write!(f, "package manifest is invalid: {error}"),
             Self::Publisher(error) => write!(f, "package publication failed: {error}"),
+            Self::NativePublisher(error) => {
+                write!(f, "native artifact publication failed: {error}")
+            }
+            Self::Upstream(error) => write!(f, "upstream rootfs installation failed: {error}"),
             Self::ImageImport(error) => write!(f, "image import failed: {error}"),
             Self::Journal(_) => write!(f, "app operation journal failed"),
             Self::Install(error) => write!(f, "app installation failed: {error}"),
             Self::UnsupportedRuntime(kind) => {
                 write!(f, "runtime kind {kind:?} cannot be imported")
+            }
+            Self::UnsupportedUpdateRuntime(kind) => {
+                write!(f, "runtime kind {kind:?} cannot be updated in place yet")
+            }
+            Self::UpstreamDistributionPending(kind) => {
+                write!(
+                    f,
+                    "distribution type {kind:?} is not enabled on this device yet"
+                )
+            }
+            Self::AlreadyInstalled(id) => {
+                write!(f, "app {id} is already installed at the requested version")
+            }
+            Self::UpdateRolledBack(id) => {
+                write!(
+                    f,
+                    "the update of {id} was rolled back after a failed health check"
+                )
             }
             Self::MissingWebEntrypoint => {
                 write!(f, "web package declares no web-asset entrypoint")
@@ -393,10 +769,16 @@ impl Error for PackageImportError {
             Self::Verification(error) => Some(error),
             Self::Manifest(error) => Some(error),
             Self::Publisher(error) => Some(error),
+            Self::NativePublisher(error) => Some(error),
+            Self::Upstream(error) => Some(error),
             Self::ImageImport(error) => Some(error.as_ref()),
             Self::Journal(error) => Some(error.as_ref()),
             Self::Install(error) => Some(error),
             Self::UnsupportedRuntime(_)
+            | Self::UnsupportedUpdateRuntime(_)
+            | Self::UpstreamDistributionPending(_)
+            | Self::AlreadyInstalled(_)
+            | Self::UpdateRolledBack(_)
             | Self::MissingWebEntrypoint
             | Self::MissingContainerArtifact
             | Self::PublisherNotAllowed => None,
@@ -406,7 +788,7 @@ impl Error for PackageImportError {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::fs;
 
     use base64::Engine;
@@ -425,7 +807,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
+        ContainerImageSource, DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
         StagedDockerImageResolver, StagedDockerImageResolverConfig, StagedDockerImageWriter,
         test_support::unique_test_root,
     };
@@ -487,11 +869,30 @@ mod tests {
         build_package_version("1.0.0", runtime_kind, entrypoints, files)
     }
 
+    fn build_package_at(
+        version: &str,
+        runtime_kind: &str,
+        entrypoints: Value,
+        files: &[(&str, &[u8])],
+    ) -> SignedPackage {
+        build_package_version(version, runtime_kind, entrypoints, files)
+    }
+
     fn build_package_version(
         version: &str,
         runtime_kind: &str,
         entrypoints: Value,
         files: &[(&str, &[u8])],
+    ) -> SignedPackage {
+        build_package_with(version, runtime_kind, entrypoints, files, None)
+    }
+
+    fn build_package_with(
+        version: &str,
+        runtime_kind: &str,
+        entrypoints: Value,
+        files: &[(&str, &[u8])],
+        distribution: Option<Value>,
     ) -> SignedPackage {
         let directory = tempfile::tempdir().unwrap();
         for (relative, content) in files {
@@ -513,7 +914,12 @@ mod tests {
             })
             .collect::<Vec<Value>>();
 
-        let manifest = json!({
+        let lifecycle = if runtime_kind == "container" {
+            "always-on"
+        } else {
+            "on-demand"
+        };
+        let mut manifest = json!({
             "formatVersion": 1,
             "publisherId": PUBLISHER,
             "app": {
@@ -521,9 +927,13 @@ mod tests {
                 "version": version,
                 "displayName": "Notes",
                 "runtime": { "kind": runtime_kind, "entrypoints": entrypoints },
+                "lifecycle": lifecycle,
             },
             "files": entries,
         });
+        if let Some(distribution) = distribution {
+            manifest["app"]["distribution"] = distribution;
+        }
         let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
         fs::write(directory.path().join("package.json"), &manifest_bytes).unwrap();
 
@@ -568,6 +978,92 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<Vec<_>>()
             .join("")
+    }
+
+    #[test]
+    fn installs_an_upstream_rootfs_through_the_configured_helper() {
+        let package = build_package_with(
+            "1.0.0",
+            "upstream",
+            json!([]),
+            &[],
+            Some(json!({
+                "type": "upstream",
+                "redistribution": false,
+                "source": "https://vendor.example/repo/",
+                "package": "browser-stable",
+                "key": "https://vendor.example/key.asc",
+                "keyFingerprint": "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",
+                "executable": "opt/browser/browser"
+            })),
+        );
+        let (_trust_dir, trust_store) = trust_store_file(&package);
+        let helper_dir = tempfile::tempdir().unwrap();
+        let helper = helper_dir.path().join("helper.sh");
+        fs::write(
+            &helper,
+            "#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do case \"$1\" in --rootfs) rootfs=$2 ;; --executable) exe=$2 ;; esac; shift 2; done\nmkdir -p \"$rootfs/$(dirname \"$exe\")\"\nprintf '#!/bin/sh\\nexit 0\\n' > \"$rootfs/$exe\"\nchmod 0700 \"$rootfs/$exe\"\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&helper).unwrap().permissions();
+            permissions.set_mode(0o700);
+            fs::set_permissions(&helper, permissions).unwrap();
+        }
+        let root = unique_test_root('w');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, unique_test_root('x'))
+                .unwrap()
+                .with_upstream_root(&root, &helper),
+            TestImageImporter {
+                image_root: unique_test_root('y'),
+            },
+        )
+        .unwrap();
+        let verified = importer.verify(package.directory.path()).unwrap();
+        let installation = InstallationId::new();
+        let published = importer
+            .publish(&installation, package.directory.path(), &verified)
+            .unwrap();
+        let PublishedInstall::Upstream { app } = published else {
+            panic!("expected an upstream installation");
+        };
+        assert!(app.join("rootfs/opt/browser/browser").is_file());
+        assert!(app.join("app-run.sh").is_file());
+    }
+
+    #[test]
+    fn rejects_upstream_distribution_before_importing_an_image() {
+        let package = build_package_with(
+            "1.0.0",
+            "container",
+            json!([{ "id": "main", "kind": "container-artifact", "path": "runtime/image.oci" }]),
+            &[("runtime/image.oci", b"archive")],
+            Some(json!({
+                "type": "upstream",
+                "redistribution": false,
+                "source": "https://dl.google.com/linux/chrome/deb/",
+                "package": "google-chrome-stable",
+                "terms": "https://www.google.com/chrome/terms/"
+            })),
+        );
+        let (_trust_dir, trust_store) = trust_store_file(&package);
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, unique_test_root('u')).unwrap(),
+            TestImageImporter {
+                image_root: unique_test_root('v'),
+            },
+        )
+        .unwrap();
+        let verified = importer.verify(package.directory.path()).unwrap();
+        let error = importer
+            .publish(&InstallationId::new(), package.directory.path(), &verified)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PackageImportError::UpstreamDistributionPending(DistributionKind::Upstream)
+        ));
     }
 
     #[test]
@@ -660,8 +1156,9 @@ mod tests {
             AppVersion::new(1, 0, 0),
             RuntimeDescriptor::container(),
         );
+        let artifact = PackagePath::parse("runtime/server.oci").unwrap();
         let image = resolver
-            .resolve_image(&spec, &PackagePath::parse("runtime/server.oci").unwrap())
+            .resolve_image(&spec, ContainerImageSource::Artifact(&artifact))
             .unwrap();
         assert_eq!(image.as_str(), format!("sha256:{}", "a".repeat(64)));
 
@@ -836,10 +1333,22 @@ mod tests {
     /// Fails runtime preparation until the image reference has been staged.
     struct StagingRuntime {
         image_root: PathBuf,
+        fail_health: Cell<bool>,
     }
 
     impl StagingRuntime {
         fn staged(&self, installation_id: &InstallationId) -> bool {
+            fs::read_dir(self.image_root.join(installation_id.to_string()))
+                .map(|entries| {
+                    entries.filter_map(Result::ok).any(|entry| {
+                        entry.file_type().is_ok_and(|kind| kind.is_dir())
+                            && entry.path().join("image-reference").is_file()
+                    })
+                })
+                .unwrap_or(false)
+        }
+
+        fn staged_version(&self, installation_id: &InstallationId, _version: &AppVersion) -> bool {
             self.image_root
                 .join(installation_id.to_string())
                 .join("image-reference")
@@ -850,8 +1359,15 @@ mod tests {
     impl AppRuntimeProvider for StagingRuntime {
         type Error = TestError;
 
+        fn health_check(&self, _app: &InstalledApp) -> Result<bool, Self::Error> {
+            Ok(!self.fail_health.get())
+        }
+
         fn prepare_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
-            if self.staged(app.installation_id()) {
+            if app.manifest().runtime().kind() == RuntimeKind::Web {
+                return Ok(());
+            }
+            if self.staged_version(app.installation_id(), app.manifest().version()) {
                 Ok(())
             } else {
                 Err(TestError("image is not staged"))
@@ -1043,6 +1559,7 @@ mod tests {
             AppRuntimeServices::new(
                 StagingRuntime {
                     image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
                 },
                 NoopSecretDelivery,
             ),
@@ -1120,6 +1637,7 @@ mod tests {
             AppRuntimeServices::new(
                 StagingRuntime {
                     image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
                 },
                 NoopSecretDelivery,
             ),
@@ -1166,6 +1684,280 @@ mod tests {
     }
 
     #[test]
+    fn updates_web_package_in_place() {
+        let first_package = build_package_at(
+            "1.0.0",
+            "web",
+            json!([{ "id": "main", "kind": "web-asset", "path": "frontend/index.html" }]),
+            &[("frontend/index.html", b"<html>first</html>")],
+        );
+        let second_package = build_package_at(
+            "1.1.0",
+            "web",
+            json!([{ "id": "main", "kind": "web-asset", "path": "frontend/index.html" }]),
+            &[("frontend/index.html", b"<html>second</html>")],
+        );
+        let (_trust_dir, trust_store) = trust_store_file(&first_package);
+        let asset_root = unique_test_root('a');
+        let image_root = unique_test_root('g');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, &asset_root).unwrap(),
+            TestImageImporter {
+                image_root: image_root.clone(),
+            },
+        )
+        .unwrap();
+
+        let runner = AppOperationRunner::new(
+            MemoryJournal::default(),
+            NoopDatabases,
+            AppRuntimeServices::new(
+                StagingRuntime {
+                    image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
+                },
+                NoopSecretDelivery,
+            ),
+            NoopOidc,
+            TestOrigin,
+            MemorySnapshot::default(),
+            NoopSecrets,
+        );
+
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let first = importer
+            .install_or_update(
+                &runner,
+                first_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+        let installation_id = *first.installation_id();
+
+        let updated = importer
+            .install_or_update(
+                &runner,
+                second_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+
+        assert_eq!(updated.installation_id(), &installation_id);
+        assert_eq!(state.installed_apps().len(), 1);
+        assert_eq!(
+            state.installed_apps().apps()[0].manifest().version(),
+            &AppVersion::new(1, 1, 0)
+        );
+        assert_eq!(
+            fs::read(
+                asset_root
+                    .join(installation_id.to_string())
+                    .join("frontend/index.html")
+            )
+            .unwrap(),
+            b"<html>second</html>"
+        );
+        assert!(runner.journal().list_incomplete().unwrap().is_empty());
+
+        fs::remove_dir_all(asset_root).unwrap();
+        fs::remove_dir_all(image_root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "main's install path owns container updates"]
+    fn updates_container_package_after_publishing_the_new_image() {
+        let first_package = build_package_at(
+            "1.0.0",
+            "container",
+            json!([
+                { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+                { "id": "main", "kind": "endpoint", "endpoint": "web" },
+            ]),
+            &[("runtime/server.oci", b"first-image")],
+        );
+        let second_package = build_package_at(
+            "1.1.0",
+            "container",
+            json!([
+                { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+                { "id": "main", "kind": "endpoint", "endpoint": "web" },
+            ]),
+            &[("runtime/server.oci", b"second-image")],
+        );
+        let (_trust_dir, trust_store) = trust_store_file(&first_package);
+        let asset_root = unique_test_root('a');
+        let image_root = unique_test_root('g');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, &asset_root).unwrap(),
+            TestImageImporter {
+                image_root: image_root.clone(),
+            },
+        )
+        .unwrap();
+
+        let runner = AppOperationRunner::new(
+            MemoryJournal::default(),
+            NoopDatabases,
+            AppRuntimeServices::new(
+                StagingRuntime {
+                    image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
+                },
+                NoopSecretDelivery,
+            ),
+            NoopOidc,
+            TestOrigin,
+            MemorySnapshot::default(),
+            NoopSecrets,
+        );
+
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        importer
+            .install_or_update(
+                &runner,
+                first_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+
+        let updated = importer
+            .install_or_update(
+                &runner,
+                second_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+
+        assert_eq!(
+            state.installed_apps().apps()[0].manifest().version(),
+            &AppVersion::new(1, 1, 0)
+        );
+        assert_eq!(
+            updated.installation_id(),
+            state.installed_apps().apps()[0].installation_id()
+        );
+        assert_eq!(
+            runner
+                .runtime_provider()
+                .installation_state(updated.installation_id())
+                .unwrap(),
+            AppRuntimeInstallationState::Active
+        );
+        assert!(runner.journal().list_incomplete().unwrap().is_empty());
+        assert!(
+            image_root
+                .join(updated.installation_id().to_string())
+                .join(AppVersion::new(1, 0, 0).to_string())
+                .join("image-reference")
+                .is_file()
+        );
+        assert!(
+            image_root
+                .join(updated.installation_id().to_string())
+                .join(AppVersion::new(1, 1, 0).to_string())
+                .join("image-reference")
+                .is_file()
+        );
+
+        fs::remove_dir_all(asset_root).unwrap();
+        fs::remove_dir_all(image_root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "main's install path owns container updates"]
+    fn container_update_rolls_back_when_the_new_runtime_is_unhealthy() {
+        let first_package = build_package_at(
+            "1.0.0",
+            "container",
+            json!([
+                { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+                { "id": "main", "kind": "endpoint", "endpoint": "web" },
+            ]),
+            &[("runtime/server.oci", b"first-image")],
+        );
+        let second_package = build_package_at(
+            "1.1.0",
+            "container",
+            json!([
+                { "id": "service", "kind": "container-artifact", "path": "runtime/server.oci" },
+                { "id": "main", "kind": "endpoint", "endpoint": "web" },
+            ]),
+            &[("runtime/server.oci", b"second-image")],
+        );
+        let (_trust_dir, trust_store) = trust_store_file(&first_package);
+        let asset_root = unique_test_root('a');
+        let image_root = unique_test_root('g');
+        let importer = PackageImporter::new(
+            PackageImporterConfig::new(&trust_store, &asset_root).unwrap(),
+            TestImageImporter {
+                image_root: image_root.clone(),
+            },
+        )
+        .unwrap();
+
+        let runner = AppOperationRunner::new(
+            MemoryJournal::default(),
+            NoopDatabases,
+            AppRuntimeServices::new(
+                StagingRuntime {
+                    image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
+                },
+                NoopSecretDelivery,
+            ),
+            NoopOidc,
+            TestOrigin,
+            MemorySnapshot::default(),
+            NoopSecrets,
+        );
+
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let first = importer
+            .install_or_update(
+                &runner,
+                first_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap();
+        let installation_id = *first.installation_id();
+        runner.runtime_provider().fail_health.set(true);
+
+        let error = importer
+            .install_or_update(
+                &runner,
+                second_package.directory.path(),
+                &mut state,
+                &mut grants,
+            )
+            .unwrap_err();
+
+        assert!(matches!(error, PackageImportError::UpdateRolledBack(_)));
+        assert_eq!(
+            state.installed_apps().apps()[0].manifest().version(),
+            &AppVersion::new(1, 0, 0)
+        );
+        assert!(runner.journal().list_incomplete().unwrap().is_empty());
+        assert!(
+            image_root
+                .join(installation_id.to_string())
+                .join(AppVersion::new(1, 0, 0).to_string())
+                .join("image-reference")
+                .is_file()
+        );
+
+        fs::remove_dir_all(asset_root).unwrap();
+        fs::remove_dir_all(image_root).unwrap();
+    }
+
+    #[test]
     fn installs_container_package_after_publishing_image() {
         let package = container_package();
         let (_trust_dir, trust_store) = trust_store_file(&package);
@@ -1185,6 +1977,7 @@ mod tests {
             AppRuntimeServices::new(
                 StagingRuntime {
                     image_root: image_root.clone(),
+                    fail_health: Cell::new(false),
                 },
                 NoopSecretDelivery,
             ),

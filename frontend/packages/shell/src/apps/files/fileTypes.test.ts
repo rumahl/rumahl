@@ -4,6 +4,7 @@ import {
   clearFileAssociation,
   extensionOf,
   fileAssociation,
+  handlerById,
   resetFileAssociations,
   setFileAssociation
 } from "./fileTypes";
@@ -53,6 +54,13 @@ test("resolves personal and host files as data on the registered app route", () 
   expect(personal).toEqual({ program: "text", path: "/app/editor?name=Einkauf+%26+Ideen+%231.TXT&id=doc-1" });
   const host = resolveFileOpen({ name, area: "system", path: "config/" + name });
   expect(host).toEqual({ program: "text", path: "/app/editor?name=Einkauf+%26+Ideen+%231.TXT&source=host&area=system&path=config%2FEinkauf+%26+Ideen+%231.TXT" });
+});
+
+test("opens with an explicitly chosen program even without a registered association", () => {
+  const selected = handlerById("text")!;
+  expect(resolveFileOpen({ name: "mystery.xyz", id: "doc-2" }, [], selected)).toEqual({
+    program: "text", path: "/app/editor?name=mystery.xyz&id=doc-2"
+  });
 });
 
 test("respects overrides, unavailable programs and disabled apps without fallback downloads", () => {

@@ -33,9 +33,13 @@ pub enum AuditAction {
     AppLaunchFailed,
     AppRuntimeStarted,
     AppRuntimeStopped,
+    AppOperationStarted,
     AppInstalled,
     AppUninstalled,
     AppImported,
+    /// A native package was described while the default-deny trust policy
+    /// rejected it, or the package itself cannot run on this host.
+    NativeExecutionDenied,
     // Capability use by sandboxed programs.
     CapabilityInvoked,
     CapabilityDenied,
@@ -47,6 +51,7 @@ pub enum AuditAction {
     HostFileChanged,
     // Health, crashes and self-healing.
     AppCrashed,
+    AppBackgroundError,
     AppUnresponsive,
     ServiceStarted,
     ServiceStopped,
@@ -73,9 +78,11 @@ impl AuditAction {
             Self::AppLaunchFailed => "app-launch-failed",
             Self::AppRuntimeStarted => "app-runtime-started",
             Self::AppRuntimeStopped => "app-runtime-stopped",
+            Self::AppOperationStarted => "app-operation-started",
             Self::AppInstalled => "app-installed",
             Self::AppUninstalled => "app-uninstalled",
             Self::AppImported => "app-imported",
+            Self::NativeExecutionDenied => "native-execution-denied",
             Self::CapabilityInvoked => "capability-invoked",
             Self::CapabilityDenied => "capability-denied",
             Self::GrantIssued => "grant-issued",
@@ -83,6 +90,7 @@ impl AuditAction {
             Self::AppFileAccess => "app-file-access",
             Self::HostFileChanged => "host-file-changed",
             Self::AppCrashed => "app-crashed",
+            Self::AppBackgroundError => "app-background-error",
             Self::AppUnresponsive => "app-unresponsive",
             Self::ServiceStarted => "service-started",
             Self::ServiceStopped => "service-stopped",
@@ -108,9 +116,11 @@ impl AuditAction {
             "app-launch-failed" => Self::AppLaunchFailed,
             "app-runtime-started" => Self::AppRuntimeStarted,
             "app-runtime-stopped" => Self::AppRuntimeStopped,
+            "app-operation-started" => Self::AppOperationStarted,
             "app-installed" => Self::AppInstalled,
             "app-uninstalled" => Self::AppUninstalled,
             "app-imported" => Self::AppImported,
+            "native-execution-denied" => Self::NativeExecutionDenied,
             "capability-invoked" => Self::CapabilityInvoked,
             "capability-denied" => Self::CapabilityDenied,
             "grant-issued" => Self::GrantIssued,
@@ -118,6 +128,7 @@ impl AuditAction {
             "app-file-access" => Self::AppFileAccess,
             "host-file-changed" => Self::HostFileChanged,
             "app-crashed" => Self::AppCrashed,
+            "app-background-error" => Self::AppBackgroundError,
             "app-unresponsive" => Self::AppUnresponsive,
             "service-started" => Self::ServiceStarted,
             "service-stopped" => Self::ServiceStopped,
@@ -278,6 +289,10 @@ pub struct AuditQuery {
     /// Bounded by the adapter; newest first.
     pub limit: usize,
     pub offset: usize,
+    /// Hide routine HTTP API activity. The gateway records every mutation as
+    /// `activity` ("POST /api/..."), which otherwise buries real user events
+    /// and failures in the activity log.
+    pub skip_api_activity: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,9 +354,11 @@ mod tests {
             AuditAction::AppLaunchFailed,
             AuditAction::AppRuntimeStarted,
             AuditAction::AppRuntimeStopped,
+            AuditAction::AppOperationStarted,
             AuditAction::AppInstalled,
             AuditAction::AppUninstalled,
             AuditAction::AppImported,
+            AuditAction::NativeExecutionDenied,
             AuditAction::CapabilityInvoked,
             AuditAction::CapabilityDenied,
             AuditAction::GrantIssued,

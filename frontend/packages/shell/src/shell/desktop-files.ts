@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ShellRequest } from "../snapshot-client";
 
 /**
- * The OS desktop is backed by a real personal-store folder (`~/Desktop`). Files
+ * The OS desktop is backed by the real `/user/<username>/Desktop` folder. Files
  * placed on the desktop live in `/api/v1/files`, so the Files app and the shell
  * desktop always show the same contents.
  */
@@ -87,7 +87,10 @@ export function useDesktopFiles(request: ShellRequest | null | undefined) {
   const upload = useCallback(async (file: File): Promise<boolean> => {
     if (!request || !folderId) return false;
     const response = await call(request, `/api/v1/files?parent=${folderId}&name=${encodeURIComponent(file.name)}&directory=false`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-    if (response.ok) refresh();
+    if (response.ok) {
+      window.dispatchEvent(new Event(PERSONAL_FILES_CHANGED));
+      refresh();
+    }
     return response.ok;
   }, [request, folderId, refresh]);
   const remove = useCallback(async (id: string): Promise<void> => {
@@ -95,6 +98,17 @@ export function useDesktopFiles(request: ShellRequest | null | undefined) {
     await call(request, `/api/v1/files?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     refresh();
   }, [request, refresh]);
+  const create = useCallback(async (name: string, directory: boolean): Promise<boolean> => {
+    if (!request || !folderId) return false;
+    const response = await call(request, `/api/v1/files?parent=${folderId}&name=${encodeURIComponent(name)}&directory=${directory}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" }
+    });
+    if (response.ok) refresh();
+    return response.ok;
+  }, [request, folderId, refresh]);
+  const createFolder = useCallback((name: string) => create(name, true), [create]);
+  const createFile = useCallback((name: string) => create(name, false), [create]);
 
-  return { folderId, files, upload, remove, refresh };
+  return { folderId, files, upload, createFolder, createFile, remove, refresh };
 }

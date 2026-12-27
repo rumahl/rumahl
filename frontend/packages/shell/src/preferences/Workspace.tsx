@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import type { ShellLiveSource } from "../live-updates";
 import { browserProfile } from "./storage";
 import type { PreferenceScope } from "./client";
@@ -14,6 +14,7 @@ export interface FullscreenChrome {
   hideDock: boolean;
   /** When the dock is not hidden, keep window bottoms above it. */
   dockClearance: boolean;
+  streamWindowButton: "menu" | "maximize" | "fullscreen";
 }
 /** Device appearance customization: palette seed, light/dark mode, token overrides. */
 export type GlassEngine = "css" | "canvas";
@@ -43,7 +44,7 @@ export interface AppearanceSettings {
 export interface Workspace { version: 1; windows: SavedWindow[]; folders: AppFolder[]; desktop: DesktopArrangement; launcherView: LauncherViewId | null; appearance: AppearanceSettings; fullscreenChrome: FullscreenChrome }
 interface Record { ownerId: string; revision: number; user: Workspace | null; device: Workspace | null }
 export const emptyAppearance: AppearanceSettings = { seed: null, mode: null, tokens: {} };
-export const defaultFullscreenChrome: FullscreenChrome = { hideTopbar: true, hideDock: true, dockClearance: false };
+export const defaultFullscreenChrome: FullscreenChrome = { hideTopbar: true, hideDock: true, dockClearance: false, streamWindowButton: "menu" };
 export const emptyWorkspace: Workspace = { version: 1, windows: [], folders: [], desktop: { order: [], hidden: [], widgets: true }, launcherView: null, appearance: emptyAppearance, fullscreenChrome: defaultFullscreenChrome };
 export function parseWorkspace(value: unknown): Workspace {
   const w = value as Workspace | null;
@@ -70,7 +71,8 @@ export function parseWorkspace(value: unknown): Workspace {
   const fullscreenChrome: FullscreenChrome = {
     hideTopbar: chrome.hideTopbar !== false,
     hideDock: chrome.hideDock !== false,
-    dockClearance: chrome.dockClearance === true
+    dockClearance: chrome.dockClearance === true,
+    streamWindowButton: chrome.streamWindowButton === "maximize" || chrome.streamWindowButton === "fullscreen" ? chrome.streamWindowButton : "menu"
   };
   return { ...w, desktop, launcherView, appearance, fullscreenChrome };
 }
@@ -151,10 +153,26 @@ export function WorkspaceProvider({ live, initial, children }: PropsWithChildren
       } catch(e) {if(!controller.signal.aborted){setError(e instanceof Error&&e.message==="conflict"?"conflict":"unavailable");if(live)try{apply(await request());}catch{/* keep last confirmed workspace */}}return false;
       } finally {writing=false;if(!controller.signal.aborted)setBusy(false);}
     };
-    const timer=live?setInterval(()=>void refresh(),5000):undefined;
-    const focus=()=>{if(live)void refresh();};window.addEventListener("focus",focus);
-    return()=>{controller.abort();clearInterval(timer);window.removeEventListener("focus",focus);writer.current=async()=>false;};
+    const focus=()=>{if(live)void refresh();};
+    window.addEventListener("focus",focus);
+    window.addEventListener("rumahl:state-changed",focus);
+    window.addEventListener("rumahl:live-connected",focus);
+    return()=>{controller.abort();window.removeEventListener("focus",focus);window.removeEventListener("rumahl:state-changed",focus);window.removeEventListener("rumahl:live-connected",focus);writer.current=async()=>false;};
   },[live]);
-  return <Context value={{record,effective:record?.device??record?.user??emptyWorkspace,userWorkspace:record?.user??null,ready:record!==null,busy,error,save:(scope,value)=>writer.current(scope,value),restore,requestRestore:()=>setRestore(v=>v+1)}}>{children}</Context>;
+  const effective = useMemo(() => {
+    const arrangement = record?.device ?? record?.user ?? emptyWorkspace;
+    // Window preferences belong to the account, even with a device layout.
+    // App folders saved in the account workspace remain visible on a device
+    // that has not created its own folders yet.
+    return record?.device && record.user
+      ? {
+          ...arrangement,
+          folders: arrangement.folders.length > 0 ? arrangement.folders : record.user.folders,
+          fullscreenChrome: record.user.fullscreenChrome
+        }
+      : arrangement;
+  }, [record]);
+  return <Context value={{record,effective,userWorkspace:record?.user??null,ready:record!==null,busy,error,save:(scope,value)=>writer.current(scope,value),restore,requestRestore:()=>setRestore(v=>v+1)}}>{children}</Context>;
 }
 export function useWorkspace(){const value=useContext(Context);if(!value)throw Error("Workspace provider missing");return value;}
+export function useOptionalWorkspace(){return useContext(Context);}

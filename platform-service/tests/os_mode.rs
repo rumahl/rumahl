@@ -37,6 +37,7 @@ async fn raising_the_mode_requires_reauthentication() {
 
     let login_slots = Arc::new(tokio::sync::Semaphore::new(2));
     let app = router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new("https://rumahl.test", root.join("ssr.sock")).unwrap(),
@@ -47,7 +48,11 @@ async fn raising_the_mode_requires_reauthentication() {
         audit: None,
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,

@@ -18,14 +18,20 @@
 
 mod digest;
 mod manifest;
+mod native;
 mod publish;
 mod sign;
 mod signature;
 mod verifier;
 
 pub use manifest::{
-    MANIFEST_FILE, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES,
-    PackageAppManifest, PackageFile, PackageManifest, PackageManifestError,
+    AppDistribution, DistributionKind, MANIFEST_FILE, MAX_FILE_BYTES, MAX_FILES,
+    MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, PackageAppManifest, PackageFile, PackageManifest,
+    PackageManifestError,
+};
+pub use native::{
+    NativeArtifactPublishError, NativeArtifactPublisher, NativeArtifactPublisherConfig,
+    NativeArtifactPublisherConfigError, PublishedNativeArtifacts,
 };
 pub use publish::{
     PublishedAssets, WebAssetPublishError, WebAssetPublisher, WebAssetPublisherConfig,
@@ -36,6 +42,6 @@ pub use sign::{
 };
 pub use signature::{
     MAX_SIGNATURE_BYTES, MAX_TRUST_STORE_BYTES, SIGNATURE_FILE, SignatureEnvelope,
-    SignatureEnvelopeError, TrustStore, TrustStoreError, TrustedKey,
+    SignatureEnvelopeError, SignatureVerificationError, TrustStore, TrustStoreError, TrustedKey,
 };
 pub use verifier::{PackageVerificationError, PackageVerifier, VerifiedFile, VerifiedPackage};

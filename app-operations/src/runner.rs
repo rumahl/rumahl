@@ -6,7 +6,7 @@ use rumahl_core::{
     AppOperationError, AppOperationId, AppOperationKind, AppOperationPhase, AppOperationRepository,
     AppOperationResource, AppOperationResourceState, AppRuntimeProvider, Identity,
     InMemoryGrantStore, InstallationId, InstalledApp, PlatformSnapshot, PlatformSnapshotRepository,
-    PlatformState, SecretStore, UnixTimestamp, UnixTimestampError,
+    PlatformState, RuntimeProgressReporter, SecretStore, UnixTimestamp, UnixTimestampError,
 };
 use rumahl_oidc_provider::{
     InstalledAppOriginResolver, OidcClientProvisioningError, OidcClientRegistrar,
@@ -80,6 +80,16 @@ pub enum AppOperationRunnerError {
     RecoveredTargetMismatch(AppOperationId),
 }
 
+/// Observer invoked before each resource step of an app operation, so the
+/// platform can expose the real stage instead of guessing from timers.
+pub type AppOperationObserver = std::sync::Arc<dyn Fn(AppOperationResource) + Send + Sync>;
+
+/// Progress callback invoked while one resource step is executing. The
+/// percentage is local to that resource (0..100) and the detail is a bounded
+/// status string from the runtime provider.
+pub type AppOperationProgressObserver =
+    std::sync::Arc<dyn Fn(AppOperationResource, u8, &str) + Send + Sync>;
+
 /// Executes and resumes durable app install and uninstall plans.
 ///
 /// Every participant call is bracketed by journal transitions. A participant
@@ -96,6 +106,8 @@ pub struct AppOperationRunner<J, D, U, R, O, P, S, T> {
     secret_store: S,
     runtime_secrets: T,
     lifecycle: AppLifecycle,
+    observer: Option<AppOperationObserver>,
+    progress_observer: Option<AppOperationProgressObserver>,
 }
 
 impl<J, D, U, R, O, P, S, T> AppOperationRunner<J, D, U, R, O, P, S, T>
@@ -127,7 +139,22 @@ where
             secret_store,
             runtime_secrets: runtime_services.secrets,
             lifecycle: AppLifecycle::new(),
+            observer: None,
+            progress_observer: None,
         }
+    }
+
+    /// Reports each resource step to an observer. The callback is advisory
+    /// and must never affect operation correctness.
+    pub fn with_observer(mut self, observer: AppOperationObserver) -> Self {
+        self.observer = Some(observer);
+        self
+    }
+
+    /// Reports live progress while one resource step is executing.
+    pub fn with_progress_observer(mut self, observer: AppOperationProgressObserver) -> Self {
+        self.progress_observer = Some(observer);
+        self
     }
 
     pub fn install(
@@ -259,7 +286,7 @@ where
         grant_store: &mut InMemoryGrantStore,
     ) -> Result<AppOperationRecoveryReport, AppOperationRunnerError> {
         let operations = self
-            .journal
+            .journal()
             .list_incomplete()
             .map_err(|error| AppOperationRunnerError::Journal(Box::new(error)))?;
         let resumed = operations.len();
@@ -267,40 +294,13 @@ where
         let mut compensated = 0;
 
         for operation in operations {
-            match (operation.kind(), operation.phase()) {
-                (AppOperationKind::Install, AppOperationPhase::Applying) => {
-                    let staged = self.stage_install_target(&operation, state)?;
-                    self.apply_install(operation, staged, state, grant_store)?;
-                    committed += 1;
-                }
-                (AppOperationKind::Install, AppOperationPhase::Compensating) => {
-                    self.compensate_install_operation(operation, state, grant_store)?;
-                    compensated += 1;
-                }
-                (AppOperationKind::Uninstall, AppOperationPhase::Applying) => {
-                    let (staged_state, staged_grants) =
-                        self.stage_without_target(&operation, state, grant_store)?;
-                    self.apply_uninstall(
-                        operation,
-                        staged_state,
-                        staged_grants,
-                        state,
-                        grant_store,
-                    )?;
-                    committed += 1;
-                }
-                (AppOperationKind::Update, AppOperationPhase::Applying) => {
-                    let staged = self.stage_update_target(&operation, state)?;
-                    self.apply_update(operation, staged, state, grant_store)?;
-                    committed += 1;
-                }
-                (AppOperationKind::Update, AppOperationPhase::Compensating) => {
-                    self.compensate_install_operation(operation, state, grant_store)?;
-                    compensated += 1;
-                }
-                (_, phase) => {
-                    return Err(AppOperationRunnerError::UnsupportedOperationPhase(phase));
-                }
+            let (was_committed, was_compensated) =
+                self.recover_operation_record(operation, state, grant_store)?;
+            if was_committed {
+                committed += 1;
+            }
+            if was_compensated {
+                compensated += 1;
             }
         }
 
@@ -309,6 +309,100 @@ where
             committed,
             compensated,
         })
+    }
+
+    /// Resumes one specific incomplete operation. Package imports use this so
+    /// a stale journal entry from an older unrelated attempt can never block a
+    /// new install or be replayed against a different installation.
+    pub fn recover_operation(
+        &self,
+        operation_id: &AppOperationId,
+        state: &mut PlatformState,
+        grant_store: &mut InMemoryGrantStore,
+    ) -> Result<AppOperationRecoveryReport, AppOperationRunnerError> {
+        let operation = self
+            .journal
+            .find(operation_id)
+            .map_err(|error| AppOperationRunnerError::Journal(Box::new(error)))?
+            .ok_or(AppOperationRunnerError::OperationNotFound(*operation_id))?;
+        if operation.is_terminal() {
+            return Ok(AppOperationRecoveryReport {
+                resumed: 0,
+                committed: 0,
+                compensated: 0,
+            });
+        }
+        let (committed, compensated) =
+            self.recover_operation_record(operation, state, grant_store)?;
+        Ok(AppOperationRecoveryReport {
+            resumed: 1,
+            committed: usize::from(committed),
+            compensated: usize::from(compensated),
+        })
+    }
+
+    fn recover_operation_record(
+        &self,
+        operation: AppOperation,
+        state: &mut PlatformState,
+        grant_store: &mut InMemoryGrantStore,
+    ) -> Result<(bool, bool), AppOperationRunnerError> {
+        match (operation.kind(), operation.phase()) {
+            (AppOperationKind::Install, AppOperationPhase::Applying) => {
+                // A stale install whose app id is now owned by a different
+                // installation can never commit (one install per app id).
+                // Compensate only its own installation-scoped resources and
+                // leave the current installation untouched.
+                let superseded = operation.target_app().is_some_and(|target| {
+                    state
+                        .installed_apps()
+                        .get_by_app_id(target.identity().app_id())
+                        .is_some_and(|existing| {
+                            existing.installation_id() != target.installation_id()
+                        })
+                });
+                if superseded {
+                    self.compensate_install(operation.id(), state, grant_store)?;
+                    return Ok((false, true));
+                }
+                match self.stage_install_target(&operation, state) {
+                    Ok(staged) => {
+                        self.apply_install(operation, staged, state, grant_store)?;
+                        Ok((true, false))
+                    }
+                    Err(AppOperationRunnerError::AppLifecycle(
+                        AppLifecycleError::InstalledAppConflict(_),
+                    )) => {
+                        // Same conflict can surface when the target app id was
+                        // installed concurrently after staging; compensate the
+                        // stale operation instead of blocking future installs.
+                        self.compensate_install(operation.id(), state, grant_store)?;
+                        Ok((false, true))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            (AppOperationKind::Install, AppOperationPhase::Compensating) => {
+                self.compensate_install_operation(operation, state, grant_store)?;
+                Ok((false, true))
+            }
+            (AppOperationKind::Uninstall, AppOperationPhase::Applying) => {
+                let (staged_state, staged_grants) =
+                    self.stage_without_target(&operation, state, grant_store)?;
+                self.apply_uninstall(operation, staged_state, staged_grants, state, grant_store)?;
+                Ok((true, false))
+            }
+            (AppOperationKind::Update, AppOperationPhase::Applying) => {
+                let staged = self.stage_update_target(&operation, state)?;
+                self.apply_update(operation, staged, state, grant_store)?;
+                Ok((true, false))
+            }
+            (AppOperationKind::Update, AppOperationPhase::Compensating) => {
+                self.compensate_install_operation(operation, state, grant_store)?;
+                Ok((false, true))
+            }
+            (_, phase) => Err(AppOperationRunnerError::UnsupportedOperationPhase(phase)),
+        }
     }
 
     fn stage_install_target(
@@ -614,16 +708,29 @@ where
                     .installed_apps()
                     .get_by_app_id(app.identity().app_id())
                     .is_some()
+                    && operation.kind() != AppOperationKind::Install
                 {
                     return Err(AppOperationRunnerError::RecoveredTargetMismatch(
                         *operation.id(),
                     ));
                 }
+                // For a stale install superseded by another installation of
+                // the same app id this removes only the stale installation's
+                // grants; the current installation stays indexed and intact.
                 staged_grants.remove_for_subject(&Identity::App(app.identity().clone()));
             }
         }
 
         Ok((staged_state, staged_grants))
+    }
+
+    fn resource_progress(&self, resource: AppOperationResource) -> RuntimeProgressReporter {
+        let observer = self.progress_observer.clone();
+        std::sync::Arc::new(move |percent, detail| {
+            if let Some(observer) = &observer {
+                observer(resource, percent, detail);
+            }
+        })
     }
 
     fn apply_resource(
@@ -634,6 +741,9 @@ where
         staged: &PlatformState,
         grant_store: &InMemoryGrantStore,
     ) -> Result<(), AppOperationRunnerError> {
+        if let Some(observer) = &self.observer {
+            observer(resource);
+        }
         match resource {
             AppOperationResource::AppDatabases => {
                 let bindings = staged
@@ -667,8 +777,9 @@ where
                             AppOperationRunnerError::RuntimeProvider(Box::new(error))
                         })?;
                 }
+                let progress = self.resource_progress(resource);
                 self.runtime_provider
-                    .prepare_installation(app)
+                    .prepare_installation_with_progress(app, &progress)
                     .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))
             }
             AppOperationResource::OidcClient => {
@@ -705,8 +816,9 @@ where
                 if app.manifest().runtime().kind() == rumahl_core::RuntimeKind::Web {
                     return Ok(());
                 }
+                let progress = self.resource_progress(resource);
                 self.runtime_provider
-                    .activate_installation(app)
+                    .activate_installation_with_progress(app, &progress)
                     .map_err(|error| AppOperationRunnerError::RuntimeProvider(Box::new(error)))
             }
             AppOperationResource::PlatformSnapshot => self
@@ -1538,6 +1650,46 @@ mod tests {
             runtime,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_stale_install_superseded_by_another_installation_is_compensated() {
+        let runner = runner();
+        let mut state = PlatformState::new();
+        let mut grants = InMemoryGrantStore::new();
+        let stale =
+            InstalledApp::create(container_manifest(), &AppManifestValidator::new()).unwrap();
+        let stale_operation = AppOperation::for_app(
+            &stale,
+            AppOperationKind::Install,
+            UnixTimestamp::from_seconds(1),
+        )
+        .unwrap();
+        runner.journal().create(&stale_operation).unwrap();
+
+        // A later successful install of the same app id owns the registry now.
+        let installed = runner
+            .install(container_manifest(), &mut state, &grants)
+            .unwrap();
+        assert_eq!(state.installed_apps().len(), 1);
+        assert_ne!(installed.app().installation_id(), stale.installation_id());
+
+        let report = runner.recover_incomplete(&mut state, &mut grants).unwrap();
+        assert_eq!(report.compensated(), 1);
+        assert_eq!(state.installed_apps().len(), 1);
+        assert_eq!(
+            state.installed_apps().apps()[0].installation_id(),
+            installed.app().installation_id()
+        );
+        assert_eq!(
+            runner
+                .journal()
+                .find(stale_operation.id())
+                .unwrap()
+                .unwrap()
+                .phase(),
+            AppOperationPhase::Compensated
+        );
     }
 
     #[test]

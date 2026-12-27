@@ -45,7 +45,10 @@ pub enum PackageVerificationError {
     DocumentTooLarge(&'static str),
     Manifest(PackageManifestError),
     Signature(SignatureEnvelopeError),
+    SystemTrustStoreMissing,
     UnknownSigningKey,
+    RevokedPublisher,
+    RevokedSigningKey,
     InvalidSignature,
     Walk {
         path: String,
@@ -69,9 +72,12 @@ pub enum PackageVerificationError {
     FileDigestMismatch(String),
 }
 
-/// Verifies packages against a fixed trust store.
+/// Verifies packages against a fixed trust store. System packages use a
+/// separate store so an ordinary app key can never sign a system app.
 pub struct PackageVerifier {
     trust_store: TrustStore,
+    system_trust_store: Option<TrustStore>,
+    allow_unsigned: bool,
 }
 
 pub(crate) struct FoundFile {
@@ -82,7 +88,27 @@ pub(crate) struct FoundFile {
 
 impl PackageVerifier {
     pub fn new(trust_store: TrustStore) -> Self {
-        Self { trust_store }
+        Self {
+            trust_store,
+            system_trust_store: None,
+            allow_unsigned: false,
+        }
+    }
+
+    /// Adds the separate trust store required by packages that declare a
+    /// system app or system service kind.
+    pub fn with_system_store(mut self, trust_store: TrustStore) -> Self {
+        self.system_trust_store = Some(trust_store);
+        self
+    }
+
+    /// Allows a non-system package without `package.sig.json` after the user
+    /// explicitly accepted installing an unverified custom app. A present but
+    /// invalid signature is still rejected, and payload hashes are always
+    /// checked against the manifest.
+    pub fn with_allow_unsigned(mut self, allow: bool) -> Self {
+        self.allow_unsigned = allow;
+        self
     }
 
     /// Verifies authenticity, completeness and integrity of a package root.
@@ -106,30 +132,58 @@ impl PackageVerifier {
         let manifest = PackageManifest::from_bytes(&manifest_bytes)
             .map_err(PackageVerificationError::Manifest)?;
 
-        let signature_bytes = read_document(
-            &root.join(SIGNATURE_FILE),
-            SIGNATURE_FILE,
-            MAX_SIGNATURE_BYTES,
-        )?;
-        let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
-            .map_err(PackageVerificationError::Signature)?;
+        let signature_path = root.join(SIGNATURE_FILE);
+        let signing_key_id = match fs::symlink_metadata(&signature_path) {
+            Ok(_) => {
+                let signature_bytes =
+                    read_document(&signature_path, SIGNATURE_FILE, MAX_SIGNATURE_BYTES)?;
+                let envelope = SignatureEnvelope::from_bytes(&signature_bytes)
+                    .map_err(PackageVerificationError::Signature)?;
 
-        let verifying_key = self
-            .trust_store
-            .verifying_key(manifest.publisher_id(), envelope.key_id())
-            .ok_or(PackageVerificationError::UnknownSigningKey)?;
-        verifying_key
-            .verify(
-                &manifest_bytes,
-                &Signature::from_bytes(envelope.signature()),
-            )
-            .map_err(|_| PackageVerificationError::InvalidSignature)?;
+                let trust_store = if manifest.app().system().is_some() {
+                    self.system_trust_store
+                        .as_ref()
+                        .ok_or(PackageVerificationError::SystemTrustStoreMissing)?
+                } else {
+                    &self.trust_store
+                };
+                if trust_store.is_publisher_revoked(manifest.publisher_id()) {
+                    return Err(PackageVerificationError::RevokedPublisher);
+                }
+                if trust_store.is_key_revoked(envelope.key_id()) {
+                    return Err(PackageVerificationError::RevokedSigningKey);
+                }
+                let verifying_key = trust_store
+                    .verifying_key(manifest.publisher_id(), envelope.key_id())
+                    .ok_or(PackageVerificationError::UnknownSigningKey)?;
+                verifying_key
+                    .verify(
+                        &manifest_bytes,
+                        &Signature::from_bytes(envelope.signature()),
+                    )
+                    .map_err(|_| PackageVerificationError::InvalidSignature)?;
+                envelope.key_id().to_owned()
+            }
+            Err(source)
+                if source.kind() == std::io::ErrorKind::NotFound
+                    && self.allow_unsigned
+                    && manifest.app().system().is_none() =>
+            {
+                String::new()
+            }
+            Err(source) => {
+                return Err(PackageVerificationError::DocumentRead {
+                    file: SIGNATURE_FILE,
+                    source,
+                });
+            }
+        };
 
         let files = self.verify_payload(root, &manifest)?;
 
         Ok(VerifiedPackage {
             manifest,
-            signing_key_id: envelope.key_id().to_owned(),
+            signing_key_id,
             files,
         })
     }
@@ -328,9 +382,14 @@ impl fmt::Display for PackageVerificationError {
             Self::DocumentTooLarge(file) => write!(f, "package {file} exceeds the size limit"),
             Self::Manifest(error) => write!(f, "package manifest is invalid: {error}"),
             Self::Signature(error) => write!(f, "package signature is invalid: {error}"),
+            Self::SystemTrustStoreMissing => {
+                write!(f, "system package requires a configured system trust store")
+            }
             Self::UnknownSigningKey => {
                 write!(f, "package is signed by an unknown or untrusted key")
             }
+            Self::RevokedPublisher => write!(f, "package publisher is revoked"),
+            Self::RevokedSigningKey => write!(f, "package signing key is revoked"),
             Self::InvalidSignature => write!(f, "package signature does not verify"),
             Self::Walk { path, source } => {
                 write!(f, "package path '{path}' could not be read: {source}")
@@ -385,7 +444,10 @@ impl Error for PackageVerificationError {
             | Self::DocumentSymlink(_)
             | Self::DocumentNotRegular(_)
             | Self::DocumentTooLarge(_)
+            | Self::SystemTrustStoreMissing
             | Self::UnknownSigningKey
+            | Self::RevokedPublisher
+            | Self::RevokedSigningKey
             | Self::InvalidSignature
             | Self::NonUtf8Name
             | Self::TooManyFiles

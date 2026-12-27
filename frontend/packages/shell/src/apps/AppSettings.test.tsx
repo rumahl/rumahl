@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("./AppCatalog", () => ({
+  useStoreAppIcons: () => ({}),
+  storeAppIconSrc: () => undefined,
   useAppCatalog: () => ({
     status: "ready",
     apps: [{ id: "com.rumahl.notes", installationId: "01990000-0000-7000-8000-000000000001", title: "Notes", version: "1.0.0", launchable: true, runtime: state.runtime }],
@@ -41,14 +43,29 @@ vi.mock("./client", () => ({
     entries: [],
   }),
   fetchAppGrantState: vi.fn(async () => ({ ...state.grants, id: "com.rumahl.notes", installationId: "01990000-0000-7000-8000-000000000001" })),
-  fetchAppStorage: vi.fn(async () => ({ usedBytes: 2 * 1024 * 1024, quotaBytes: 256 * 1024 * 1024 })),
+  fetchAppStorage: vi.fn(async () => ({ usedBytes: 2 * 1024 * 1024, quotaBytes: 256 * 1024 * 1024 * 1024, dynamic: true })),
+  fetchAppMemory: vi.fn(async () => ({
+    memoryVersion: 1,
+    id: "com.rumahl.notes",
+    installationId: "01990000-0000-7000-8000-000000000001",
+    limitBytes: 3 * 512 * 1024 * 1024,
+    configuredBytes: null,
+    automaticBytes: 3 * 512 * 1024 * 1024,
+    minimumBytes: 64 * 1024 * 1024,
+    maximumBytes: 3 * 512 * 1024 * 1024,
+    totalMemoryBytes: 2 * 1024 * 1024 * 1024,
+    reservedBytes: 512 * 1024 * 1024,
+    usedBytes: 128 * 1024 * 1024,
+    state: "running",
+  })),
+  updateAppMemory: vi.fn(),
   revokeAppGrant: vi.fn(async (_request: unknown, _app: unknown, grantId: string) => { state.revoked.push(grantId); }),
   fetchNetworkOrigins: vi.fn(async () => [
     { origin: "http://homeassistant.local:8123", validity: "durable", expiresAt: null, allowPrivate: true }
   ]),
   revokeNetworkOrigin: vi.fn(async () => undefined),
 }));
-vi.mock("../shell/ShellContext", () => ({ useShell: () => ({ live: { request: () => {} } }) }));
+vi.mock("../shell/ShellContext", () => ({ useShell: () => ({ live: { request: () => {} }, snapshot: { user: { role: "owner" } } }) }));
 vi.mock("../preferences/OsMode", () => ({
   useOsModePolicy: () => ({ advancedSettings: state.advanced, browseSystemFiles: state.advanced, terminal: false, ssh: false, webConsole: false }),
 }));
@@ -94,7 +111,8 @@ test("shows the extended configuration and app data sections once in advanced mo
   state.advanced = true;
   renderPage();
   expect(await screen.findByText("appSettings.extendedTitle")).toBeInTheDocument();
-  expect(await screen.findByText("notes.db · 12")).toBeInTheDocument();
+  expect(await screen.findByText("notes.db")).toBeInTheDocument();
+  expect(screen.getByText("12 B")).toBeInTheDocument();
   // Web apps have no container image section to render.
   expect(screen.queryByText("appSettings.imageTitle")).toBeNull();
 });
@@ -104,8 +122,9 @@ test("advanced mode reports measured app storage against the quota", async () =>
   renderPage();
   expect(await screen.findByText("appSettings.storageTitle")).toBeInTheDocument();
   expect(await screen.findByText("appSettings.storageUsage")).toBeInTheDocument();
+  expect(await screen.findByText("appSettings.storageDynamic")).toBeInTheDocument();
   const progress = screen.getByRole("progressbar", { name: "appSettings.storageTitle" });
-  expect(progress).toHaveAttribute("max", String(256 * 1024 * 1024));
+  expect(progress).toHaveAttribute("max", String(256 * 1024 * 1024 * 1024));
   expect(progress).toHaveAttribute("value", String(2 * 1024 * 1024));
 });
 

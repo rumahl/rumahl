@@ -32,8 +32,8 @@ test("hydrates the server markup with the same snapshot and interactive controls
     root = hydrateShell(snapshot!);
   });
 
-  expect(document.getElementById("root")?.innerHTML).toContain("A place for everything.");
-  expect(initialMarkup).toContain("A place for everything.");
+  expect(document.getElementById("root")?.innerHTML).toContain("Desktop shortcuts");
+  expect(initialMarkup).toContain("Desktop shortcuts");
   // Server and browser renderers share one module instance only inside this test process.
   expect(
     errors.mock.calls

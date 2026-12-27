@@ -1,0 +1,303 @@
+/* Window card shared by the dock, launcher and Start menu. A running app
+   reveals its windows on hover, right click or a touch long press. */
+.window-menu {
+  position: fixed;
+  z-index: 90;
+  width: min(380px, calc(100vw - 16px));
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(70vh, 460px);
+  overflow: auto;
+  padding: 8px;
+  border-radius: 16px;
+  color: var(--rumahl-ui-color-text-primary, #eef3ef);
+  background: var(--rumahl-ui-color-panel-background, #1b1e1d);
+  border: 1px solid var(--rumahl-ui-color-outline, #ffffff24);
+  box-shadow: 0 22px 60px #0007;
+  overscroll-behavior: contain;
+}
+
+.window-menu__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 6px 8px;
+}
+
+.window-menu__head strong {
+  overflow: hidden;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-menu__head span {
+  flex: none;
+  color: var(--rumahl-ui-color-text-muted, #9fb0a8);
+  font-size: 11px;
+}
+
+.window-menu__list {
+  display: grid;
+  gap: 4px;
+}
+
+.window-menu__row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-radius: 11px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.window-menu__row:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.window-menu__main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+}
+
+.window-menu__main:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent, #3e8f68);
+  outline-offset: -2px;
+}
+
+.window-menu__thumb {
+  flex: none;
+  width: 96px;
+  height: 62px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #0004;
+}
+
+.window-menu__thumb .app-switcher__preview {
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.window-menu__meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.window-menu__meta strong {
+  overflow: hidden;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-menu__meta small {
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-muted, #9fb0a8);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-menu__close {
+  display: grid;
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  margin-inline-end: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+  opacity: 0.72;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.window-menu__close:hover,
+.window-menu__close:focus-visible {
+  color: #fff;
+  background: #d9534f;
+  opacity: 1;
+  outline: none;
+}
+
+.window-menu__close svg {
+  width: 13px;
+  height: 13px;
+}
+
+.window-menu__foot {
+  display: flex;
+  padding: 6px 0 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--rumahl-ui-color-border, var(--line));
+}
+
+.shell .window-menu .window-menu__close-all {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  box-shadow: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  --control-tint: transparent;
+}
+
+.shell .window-menu .window-menu__close-all svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shell .window-menu .window-menu__close-all:is(:hover, :focus-visible):not(:disabled) {
+  color: #fff;
+  background: #d9534f;
+  border-color: transparent;
+  outline: none;
+}
+
+.shell .window-menu .window-menu__close-all:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.window-menu--single > .window-menu__list .window-menu__main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.window-menu--single > .window-menu__list .window-menu__thumb {
+  width: 100%;
+  height: 148px;
+  border-radius: 9px;
+}
+
+.window-menu--single > .window-menu__list .window-menu__meta {
+  padding: 0 3px 2px;
+}
+
+/* A streamed window with several guest toplevels uses the compact row so the
+   list stays readable; the guest rows are compact too. */
+.window-menu--has-guests > .window-menu__list .window-menu__main {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.window-menu--has-guests > .window-menu__list .window-menu__thumb {
+  width: 64px;
+  height: 44px;
+  border-radius: 6px;
+}
+
+.window-menu--has-guests > .window-menu__list .window-menu__meta {
+  padding: 0;
+}
+
+.window-menu--hover {
+  animation: window-menu-in 140ms cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+
+@keyframes window-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.985);
+  }
+}
+
+@media (pointer: coarse) {
+  .window-menu__main {
+    min-height: 56px;
+  }
+
+  .window-menu__close {
+    width: 44px;
+  }
+
+  .window-menu__foot button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 560px) {
+  .window-menu {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: 58vh;
+  }
+
+  .window-menu--single .window-menu__thumb {
+    height: 120px;
+  }
+}
+
+/* Touch long press is the dock's context menu, not the browser's. */
+.os-dock .dock-item,
+.taskbar__button,
+.app-tile {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Guest toplevels inside one streamed app. */
+.window-menu__guests {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.window-menu__subhead {
+  margin: 4px 6px 2px;
+  color: var(--rumahl-ui-color-text-muted, #9fb0a8);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.window-menu__main--guest {
+  min-height: 44px;
+}
+
+.window-menu__thumb--icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  color: #dff6ea;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 22%, transparent);
+}
+
+.window-menu__thumb--icon svg {
+  width: 16px;
+  height: 16px;
+}

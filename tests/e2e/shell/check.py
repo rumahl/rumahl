@@ -92,6 +92,7 @@ def run():
         # Adapt only deployment paths, hostname and loopback port in the shipped config.
         site = (REPO / "platform-buildroot/nginx/rumahl.conf").read_text()
         replacements = {
+            "listen 80;\n": "",
             "listen 443 ssl;": f"listen 127.0.0.1:{port} ssl;",
             "rumahl.home.arpa": "localhost",
             r"rumahl\.home\.arpa": "localhost",
@@ -100,10 +101,12 @@ def run():
             "/etc/rumahl/tls/key.pem": str(key),
             "/usr/share/rumahl/frontend/packages/shell/dist": str(staged / "usr/share/rumahl/frontend/packages/shell/dist"),
             "/etc/nginx/rumahl-proxy.inc": str(root / "proxy.inc"),
+            "/run/nginx/rumahl-http-redirect.inc": str(root / "rumahl-http-redirect.inc"),
         }
         for old, new in replacements.items():
             site = site.replace(old, new)
         (root / "proxy.inc").write_text((REPO / "platform-buildroot/nginx/rumahl-proxy.inc").read_text())
+        (root / "rumahl-http-redirect.inc").write_text("# HTTP stays available on port 80.\n")
         # The image generates this map at boot (rumahl-hosts.sh) and includes it
         # before rumahl.conf; mirror that so the shipped config validates.
         (root / "rumahl-hosts.inc").write_text(
@@ -151,7 +154,12 @@ http {{
                 headers["Origin"] = request_origin
             connection.request(method, path, body, headers)
             response = connection.getresponse()
-            result = response.status, {key.lower(): value for key, value in response.getheaders()}, response.read()
+            raw_headers = response.getheaders()
+            response_headers = {key.lower(): value for key, value in raw_headers}
+            set_cookies = [value for key, value in raw_headers if key.lower() == "set-cookie"]
+            if set_cookies:
+                response_headers["set-cookie"] = set_cookies
+            result = response.status, response_headers, response.read()
             connection.close()
             return result
 
@@ -167,7 +175,11 @@ http {{
             for name in passwords:
                 status, headers, _ = request("/login", "POST", {"username": name, "password": passwords[name]}, request_origin=origin)
                 assert status == 303
-                cookie = headers["set-cookie"]
+                set_cookies = headers["set-cookie"]
+                cookie = next(
+                    value for value in set_cookies
+                    if not value.startswith(("rumahl_session=;", "__Host-rumahl_session=;"))
+                )
                 assert all(flag in cookie for flag in ["Secure", "HttpOnly", "SameSite=Lax", "Path=/"])
                 cookies[name] = cookie.split(";", 1)[0]
                 status, headers, body = request("/", cookie=cookies[name])
@@ -223,16 +235,16 @@ http {{
             assert request(content_path, cookie=cookies["alice"])[1]["content-disposition"].startswith("attachment;")
             # The Files address bar resolves a canonical rumahl path; a host
             # path or traversal never becomes a file access.
-            resolved_path = "/api/v1/shell/fs/resolve?path=rumahl%3A%2F%2Fhome%2Fsample.txt&device=00000000-0000-4000-8000-000000000001"
+            resolved_path = "/api/v1/shell/fs/resolve?path=%2Fuser%2Falice%2Fsample.txt&device=00000000-0000-4000-8000-000000000001"
             resolved = json.loads(request(resolved_path, cookie=cookies["alice"])[2])
-            assert resolved["path"] == "/home/alice/sample.txt"
-            assert resolved["uri"] == "rumahl://home/sample.txt"
+            assert resolved["path"] == "/user/alice/sample.txt"
+            assert resolved["uri"] == "/user/alice/sample.txt"
             assert resolved["directory"] is False and resolved["writable"] is True
             assert resolved["id"] == sample["id"]
             assert resolved["trail"][0]["id"] == sample["id"]
             # Another account's home is never resolvable from a session.
-            assert request("/api/v1/shell/fs/resolve?path=%2Fhome%2Fbob%2Fsample.txt&device=00000000-0000-4000-8000-000000000001", cookie=cookies["alice"])[0] == 403
-            assert request("/api/v1/shell/fs/resolve?path=rumahl%3A%2F%2Fhome%2F..%2F..%2Fetc&device=00000000-0000-4000-8000-000000000001", cookie=cookies["alice"])[0] == 400
+            assert request("/api/v1/shell/fs/resolve?path=%2Fuser%2Fbob%2Fsample.txt&device=00000000-0000-4000-8000-000000000001", cookie=cookies["alice"])[0] == 403
+            assert request("/api/v1/shell/fs/resolve?path=%2Fuser%2Falice%2F..%2F..%2Fetc&device=00000000-0000-4000-8000-000000000001", cookie=cookies["alice"])[0] == 400
             assert request("/api/v1/shell/fs/resolve?path=%2Fetc%2Fpasswd&device=00000000-0000-4000-8000-000000000001", cookie=cookies["alice"])[0] == 400
             print("PASS: production document upload limits, download and owner isolation", flush=True)
             preferences_path = "/api/v1/shell/preferences?device=00000000-0000-4000-8000-000000000001"

@@ -1,0 +1,328 @@
+.activity-manager__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 10px; }
+.activity-manager__metric {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  overflow: clip;
+  border: var(--group-border);
+  border-radius: var(--group-radius);
+  background: var(--group-background);
+  box-shadow: var(--group-shadow);
+}
+.activity-manager__metricTop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 11px 12px 0; }
+.activity-manager__metricTop span { color: var(--rumahl-ui-color-text-muted); font-size: 12px; font-weight: 600; }
+.activity-manager__metricTop strong { font-size: 20px; font-weight: 680; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.activity-manager__metricBody {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px;
+}
+
+/* Liquid colours per metric. */
+.activity-manager__metric[data-metric="cpu"],
+.activity-manager__usageCard[data-metric="cpu"],
+.activity-manager__performance-preview[data-metric="cpu"] { --tank-liquid: #50d7bb; }
+.activity-manager__metric[data-metric="memory"],
+.activity-manager__usageCard[data-metric="memory"],
+.activity-manager__performance-preview[data-metric="memory"] { --tank-liquid: #6dbbfa; }
+.activity-manager__metric[data-metric="network"],
+.activity-manager__usageCard[data-metric="network"],
+.activity-manager__performance-preview[data-metric="network"] { --tank-liquid: #73d38f; }
+.activity-manager__metric[data-metric="disk"],
+.activity-manager__usageCard[data-metric="disk"],
+.activity-manager__performance-preview[data-metric="disk"] { --tank-liquid: #b3a1f5; }
+.activity-manager__metric[data-metric="temperature"],
+.activity-manager__usageCard[data-metric="temperature"],
+.activity-manager__performance-preview[data-metric="temperature"] { --tank-liquid: #ffc078; }
+.activity-manager__metric.is-warning,
+.activity-manager__usageCard.is-warning,
+.activity-manager__performance-preview[data-level="warning"] { --tank-liquid: #ffc078; }
+.activity-manager__metric.is-error,
+.activity-manager__usageCard.is-error,
+.activity-manager__performance-preview[data-level="error"] { --tank-liquid: #ff847c; }
+
+.activity-manager__chart { height: 66px; color: var(--tank-liquid, var(--rumahl-ui-color-accent)); }
+.activity-manager__metric.is-compact .activity-manager__chart { height: 58px; }
+
+/* Glass pane with a cut-out opening: the liquid sits behind it in its own
+   dark container, and only coloured light shimmers around the cut edge. */
+.activity-manager__chart,
+.activity-manager__usagePlot,
+.activity-manager__performance-preview {
+  --chart-frame: 4px;
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  padding: var(--chart-frame);
+  overflow: visible;
+  border: 1px solid var(--control-border, var(--rumahl-ui-color-outline));
+  border-radius: calc(var(--group-radius, 15px) - 1px);
+  background: var(--control-recess), var(--control-fill);
+  box-shadow: var(--control-inset);
+  color: var(--tank-liquid, var(--rumahl-ui-color-accent));
+  backdrop-filter: var(--control-filter, blur(12px));
+  -webkit-backdrop-filter: var(--control-filter, blur(12px));
+  transition: border-color 150ms ease;
+}
+.activity-manager__chart:hover,
+.activity-manager__usagePlot:hover,
+.activity-manager__performance-preview:hover {
+  border-color: var(--control-border-hover, var(--control-border));
+}
+.activity-manager__chart::after,
+.activity-manager__usagePlot::after,
+.activity-manager__performance-preview::after {
+  content: "";
+  position: absolute;
+  inset: var(--chart-frame);
+  z-index: 4;
+  pointer-events: none;
+  border-radius: calc(var(--group-radius, 15px) - 5px);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, currentColor 16%, transparent),
+    0 0 15px color-mix(in srgb, currentColor 18%, transparent),
+    0 0 32px color-mix(in srgb, currentColor 7%, transparent);
+  animation: activity-tank-shimmer 8.6s ease-in-out infinite;
+}
+@keyframes activity-tank-shimmer {
+  0%, 100% { opacity: .38; }
+  38% { opacity: .7; }
+  62% { opacity: .52; }
+}
+.activity-manager__performance-preview {
+  --chart-frame: 3px;
+  flex: 0 0 45px;
+  height: 33px;
+  border-radius: 9px;
+  color: var(--tank-liquid, var(--rumahl-ui-color-accent));
+}
+
+/* The cut-out itself: a deep dark container behind the glass pane. */
+.activity-manager__plot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: calc(var(--group-radius, 15px) - 5px);
+  background:
+    radial-gradient(ellipse at 50% -20%, color-mix(in srgb, currentColor 16%, transparent), transparent 58%),
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--control-base, var(--rumahl-ui-color-panel-background, #151a21)) 14%, #000) 0%,
+      color-mix(in srgb, var(--control-base, var(--rumahl-ui-color-panel-background, #151a21)) 24%, #000) 52%,
+      color-mix(in srgb, var(--control-base, var(--rumahl-ui-color-panel-background, #151a21)) 10%, #000) 100%);
+  box-shadow:
+    inset 0 2px 4px #000000b8,
+    inset 0 14px 30px -10px #0000009e,
+    inset 3px 0 7px -3px #0000006b,
+    inset -3px 0 7px -3px #0000006b,
+    inset 0 -3px 8px -2px #00000073,
+    inset 0 0 0 1px #ffffff0d;
+}
+.activity-manager__performance-preview .activity-manager__plot { border-radius: 6px; }
+
+/* Light mode: every surface stays bright and clean. */
+.shell[data-scheme="light"] .activity-manager__plot {
+  background:
+    radial-gradient(ellipse at 50% -20%, color-mix(in srgb, currentColor 10%, transparent), transparent 58%),
+    var(--control-recess),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--control-base, var(--rumahl-ui-color-panel-background, #f5f6f8)) 97%, #fff) 0%,
+      color-mix(in srgb, var(--control-base, var(--rumahl-ui-color-panel-background, #f5f6f8)) 90%, #c9d5e2) 100%);
+  box-shadow:
+    inset 0 2px 4px color-mix(in srgb, #334563 14%, transparent),
+    inset 0 12px 24px -12px color-mix(in srgb, #334563 18%, transparent),
+    inset 0 -2px 6px -2px color-mix(in srgb, #334563 12%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, #334563 10%, transparent);
+}
+.shell[data-scheme="light"] .activity-manager__chartSurfaceShadow {
+  stroke: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 46%, transparent);
+  stroke-opacity: .26;
+}
+.shell[data-scheme="light"] .activity-manager__chartLine {
+  stroke: color-mix(in srgb, currentColor 74%, #fff);
+  filter: drop-shadow(0 1px 1px color-mix(in srgb, currentColor 35%, transparent));
+}
+.shell[data-scheme="light"] .activity-manager__chartMeniscus {
+  stroke: #ffffffd9;
+  stroke-opacity: .78;
+}
+.shell[data-scheme="light"] .activity-manager__liquid-gradient stop:nth-child(1) { stop-color: color-mix(in srgb, currentColor 82%, #17313e); stop-opacity: .72; }
+.shell[data-scheme="light"] .activity-manager__liquid-gradient stop:nth-child(2) { stop-color: color-mix(in srgb, currentColor 72%, #35566b); stop-opacity: .62; }
+.shell[data-scheme="light"] .activity-manager__liquid-gradient stop:nth-child(3) { stop-color: color-mix(in srgb, currentColor 52%, #7394a9); stop-opacity: .48; }
+.shell[data-scheme="light"] .activity-manager__liquid-gradient stop:nth-child(4) { stop-color: color-mix(in srgb, currentColor 36%, #a8c0d0); stop-opacity: .34; }
+.shell[data-scheme="light"] .activity-manager__chartSurfaceGloss { stroke-opacity: .28; }
+.shell[data-scheme="light"] .activity-manager__chartLiquidHalo { opacity: .22; }
+.shell[data-scheme="light"] .activity-manager__chartLiquidGlow { opacity: .2; }
+
+/* Glass and pure-transparency modes both stay see-through like the rest of RUI. */
+.shell[data-material="translucent"] .activity-manager__plot {
+  background: transparent;
+  box-shadow: var(--control-inset);
+}
+
+.activity-manager__chartSvg { position: relative; z-index: 1; display: block; width: 100%; height: 100%; overflow: hidden; border-radius: 0; background: transparent; touch-action: none; cursor: crosshair; }
+.activity-manager__chartGrid { stroke: var(--rumahl-ui-color-text-primary); stroke-opacity: .12; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.activity-manager__liquid-gradient stop:nth-child(1) { stop-color: color-mix(in srgb, currentColor 76%, white); stop-opacity: .86; }
+.activity-manager__liquid-gradient stop:nth-child(2) { stop-color: color-mix(in srgb, currentColor 70%, #162536); stop-opacity: .76; }
+.activity-manager__liquid-gradient stop:nth-child(3) { stop-color: color-mix(in srgb, currentColor 46%, #101c2a); stop-opacity: .62; }
+.activity-manager__liquid-gradient stop:nth-child(4) { stop-color: color-mix(in srgb, currentColor 22%, #0c1520); stop-opacity: .5; }
+
+.activity-manager__chartLiquidHalo { opacity: .32; filter: blur(16px); animation: activity-liquid-halo 9.2s ease-in-out infinite; }
+.activity-manager__chartLiquidGlow { opacity: .3; filter: blur(9px); animation: activity-liquid-pulse 7.8s ease-in-out infinite; }
+@keyframes activity-liquid-halo {
+  0%, 100% { opacity: .24; }
+  38% { opacity: .42; }
+  68% { opacity: .3; }
+}
+@keyframes activity-liquid-pulse {
+  0%, 100% { opacity: .24; }
+  44% { opacity: .4; }
+  72% { opacity: .3; }
+}
+.activity-manager__chartLiquidBase { fill-opacity: .26; }
+.activity-manager__chartArea { fill-opacity: 1; }
+.activity-manager__chartSheen { pointer-events: none; opacity: .7; }
+.activity-manager__chartCaustic {
+  fill: color-mix(in srgb, #fff 58%, currentColor);
+  opacity: .13;
+  filter: blur(9px);
+  animation: activity-liquid-caustic 12.5s ease-in-out infinite;
+}
+.activity-manager__chartCaustic.is-1 { animation-delay: -2.4s; animation-duration: 11.8s; }
+.activity-manager__chartCaustic.is-2 { animation-delay: -7.1s; animation-duration: 14.6s; }
+.activity-manager__chartCaustic.is-3 { animation-delay: -4.6s; animation-duration: 16.2s; }
+@keyframes activity-liquid-caustic {
+  0%, 100% { transform: translate3d(-10px, 0, 0); opacity: .08; }
+  50% { transform: translate3d(12px, 2px, 0); opacity: .17; }
+}
+.activity-manager__chartBubble {
+  fill: color-mix(in srgb, #fff 28%, currentColor);
+  stroke: color-mix(in srgb, #fff 78%, currentColor);
+  stroke-width: .55;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+  animation: activity-liquid-bubble 5.6s ease-in infinite;
+}
+.activity-manager__chartBubble.is-1 { animation-delay: -0.8s; animation-duration: 6.7s; }
+.activity-manager__chartBubble.is-2 { animation-delay: -3.9s; animation-duration: 9.1s; }
+.activity-manager__chartBubble.is-3 { animation-delay: -5.2s; animation-duration: 7.6s; }
+.activity-manager__chartBubble.is-4 { animation-delay: -2.4s; animation-duration: 10.4s; }
+.activity-manager__chartBubble.is-5 { animation-delay: -6.1s; animation-duration: 8.3s; }
+.activity-manager__chartBubble.is-6 { animation-delay: -1.6s; animation-duration: 11.3s; }
+.activity-manager__chartBubble.is-7 { animation-delay: -7.4s; animation-duration: 9.7s; }
+@keyframes activity-liquid-bubble {
+  0% { transform: translateY(0); opacity: 0; }
+  16% { opacity: .5; }
+  72% { opacity: .26; }
+  100% { transform: translateY(-112px); opacity: 0; }
+}
+.activity-manager__chartLiquidDepth { pointer-events: none; }
+.activity-manager__chartSurfaceGloss { fill: none; stroke: #fff; stroke-opacity: .15; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; transform: translateY(3px); filter: blur(2.5px); }
+.activity-manager__chartSurfaceShadow { fill: none; stroke: #000; stroke-opacity: .4; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; transform: translateY(4px); filter: blur(2.5px); }
+.activity-manager__chartLineGlow { fill: none; stroke: currentColor; stroke-opacity: .34; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; filter: blur(5px); transform: translateY(.5px); }
+.activity-manager__chartRipple { fill: none; stroke: currentColor; stroke-opacity: .22; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; transform: translateY(3.5px); }
+.activity-manager__chartLine { fill: none; stroke: color-mix(in srgb, currentColor 54%, #fff); stroke-opacity: .88; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 2px color-mix(in srgb, currentColor 55%, transparent)); }
+.activity-manager__chartMeniscus { fill: none; stroke: color-mix(in srgb, #fff 82%, currentColor); stroke-opacity: .56; stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; transform: translateY(1px); }
+.activity-manager__chartHover line { stroke: color-mix(in srgb, #fff 66%, currentColor); stroke-opacity: .55; stroke-width: 1; stroke-dasharray: 3 3; }
+.activity-manager__chartHover circle, .activity-manager__chartHover ellipse { fill: currentColor; stroke: #ffffffb3; stroke-width: 1; filter: drop-shadow(0 0 6px currentColor); }
+.activity-manager__chartHover .activity-manager__chartHoverCore { fill: #fff; stroke: none; filter: none; }
+.activity-manager__chartTooltip {
+  position: absolute;
+  z-index: 10;
+  top: 7px;
+  left: clamp(48px, var(--chart-hover-x, 50%), calc(100% - 48px));
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--control-border-hover, var(--control-border));
+  border-radius: 999px;
+  background: var(--control-popup, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #171c24) 88%, transparent));
+  color: var(--rumahl-ui-color-text-primary);
+  box-shadow: var(--control-popup-shadow, 0 6px 18px #00000059);
+  backdrop-filter: blur(12px) saturate(1.25);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.activity-manager__chartTooltip span { color: var(--rumahl-ui-color-text-muted); font-weight: 600; }
+.activity-manager__chartTooltip strong { color: currentColor; font-weight: 720; font-variant-numeric: tabular-nums; }
+.activity-manager__chartEmpty { display: grid; place-items: center; height: 100%; color: var(--rumahl-ui-color-text-muted); }
+.activity-manager__chartAxis {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.activity-manager__chartAxis--vertical {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  min-width: max-content;
+  padding-block: 3px;
+  line-height: 1;
+  user-select: none;
+}
+.activity-manager__metric.is-warning .activity-manager__metricTop strong,
+.activity-manager__usageCard.is-warning .activity-manager__usageHead strong { color: #b57b10; }
+.activity-manager__metric.is-error .activity-manager__metricTop strong,
+.activity-manager__usageCard.is-error .activity-manager__usageHead strong { color: #c23f3f; }
+.activity-manager__metricHint { color: var(--rumahl-ui-color-text-muted); font-size: 11px; }
+.activity-manager__metric--uptime { align-content: space-between; }
+.activity-manager__metric--uptime .activity-manager__metricHint { padding: 0 12px 11px; }
+
+.activity-manager__usageCard {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--tank-liquid, var(--rumahl-ui-color-accent));
+}
+.activity-manager__usageHead { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0; color: var(--rumahl-ui-color-text-primary); }
+.activity-manager__usageHead > div:first-child { display: grid; gap: 2px; }
+.activity-manager__usageHead span { color: var(--rumahl-ui-color-text-muted); font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.activity-manager__usageHead strong { font-size: 25px; font-weight: 680; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.activity-manager__usageHead small { color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; }
+.activity-manager__usageStats { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; text-align: right; }
+.activity-manager__usageStats b { color: var(--rumahl-ui-color-text-primary); font-weight: 620; font-variant-numeric: tabular-nums; }
+.activity-manager__usageChart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.activity-manager__usagePlot { height: clamp(180px, 33cqi, 350px); color: inherit; }
+.activity-manager__usagePlot .activity-manager__chartTooltip { top: 12px; padding: 5px 10px; font-size: 11.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-manager__chart::after,
+  .activity-manager__usagePlot::after,
+  .activity-manager__performance-preview::after { animation: none; opacity: .7; }
+  .activity-manager__chartLiquidHalo,
+  .activity-manager__chartLiquidGlow,
+  .activity-manager__chartCaustic,
+  .activity-manager__chartBubble { animation: none; }
+  .activity-manager__chartBubble { opacity: .35; }
+}
+.shell[data-animations="off"] .activity-manager__chart::after,
+.shell[data-animations="off"] .activity-manager__usagePlot::after,
+.shell[data-animations="off"] .activity-manager__performance-preview::after { animation: none; opacity: .7; }
+.shell[data-animations="off"] .activity-manager__chartLiquidHalo,
+.shell[data-animations="off"] .activity-manager__chartLiquidGlow,
+.shell[data-animations="off"] .activity-manager__chartCaustic,
+.shell[data-animations="off"] .activity-manager__chartBubble { animation: none; }

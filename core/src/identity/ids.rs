@@ -28,7 +28,7 @@ pub enum AppIdError {
 impl AppId {
     pub const MAX_LENGTH: usize = 255;
     pub const MAX_SEGMENT_LENGTH: usize = 63;
-    pub const MIN_SEGMENTS: usize = 3;
+    pub const MIN_SEGMENTS: usize = 2;
 
     /// Parse and validate an app identifier.
     pub fn parse(value: impl Into<String>) -> Result<Self, AppIdError> {
@@ -163,6 +163,12 @@ mod tests {
     }
 
     #[test]
+    fn accepts_two_segment_store_app_ids() {
+        assert_eq!(AppId::parse("app.immich").unwrap().as_str(), "app.immich");
+        assert!(AppId::parse("app.immich").is_ok());
+    }
+
+    #[test]
     fn accepts_digits_after_first_character() {
         assert!(AppId::parse("com.rumahl.notes2").is_ok());
     }
@@ -180,7 +186,7 @@ mod tests {
     #[test]
     fn rejects_too_few_segments() {
         assert_eq!(
-            AppId::parse("rumahl.notes").unwrap_err(),
+            AppId::parse("notes").unwrap_err(),
             AppIdError::TooFewSegments
         );
     }

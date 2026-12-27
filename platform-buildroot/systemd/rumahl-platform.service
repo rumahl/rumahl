@@ -2,7 +2,7 @@
 Description=rumahl local platform and browser gateway
 Wants=rumahl-shell.service
 After=local-fs.target rumahl-hosts.service rumahl-host-config.service rumahl-shell.service
-RequiresMountsFor=/var/lib/rumahl
+RequiresMountsFor=/var/lib/rumahl /user /apps
 StartLimitIntervalSec=60
 StartLimitBurst=10
 
@@ -10,11 +10,11 @@ StartLimitBurst=10
 Type=simple
 User=rumahl-platform
 Group=rumahl-web
-SupplementaryGroups=rumahl-ssr rumahl-runtime-control
+SupplementaryGroups=rumahl-ssr rumahl-runtime-control rumahl-apps systemd-journal
 StateDirectory=rumahl
 StateDirectoryMode=0700
-RuntimeDirectory=rumahl-platform
-RuntimeDirectoryMode=0751
+RuntimeDirectory=rumahl-platform rumahl-cli
+RuntimeDirectoryMode=0750
 EnvironmentFile=/etc/rumahl/platform.env
 ExecStart=/usr/bin/rumahl-platform-service serve
 MemoryDenyWriteExecute=yes
@@ -27,18 +27,23 @@ CapabilityBoundingSet=
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-# The platform provisions account homes and app data on the data disk, so /home
+# The platform provisions account homes and app data on the data disk, so /user
 # stays writable; installed apps still get a private directory under /apps.
 ProtectHome=no
-ReadWritePaths=/home /apps
+ReadWritePaths=/user /apps
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=yes
 LockPersonality=yes
 TasksMax=64
-MemoryMax=256M
+MemoryMax=512M
+# Keep core OS services out of OOM reach and reclaim priority while app
+# containers run under their own memory budgets.
+OOMScoreAdjust=-900
+MemoryMin=64M
+MemoryLow=128M
 
 [Install]
 WantedBy=multi-user.target

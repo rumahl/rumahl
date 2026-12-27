@@ -74,7 +74,7 @@ pub enum ChannelFrame {
         /// Personal-file id; exactly one of `key` and `path` is set.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
-        /// Internal path (`/home/<user>/...` or `rumahl://home/...`). The OS
+        /// Internal path (`/user/<user>/...` or `rumahl://home/...`). The OS
         /// resolves it with the invocation's identity, then authorizes the
         /// resolved id exactly like a key request.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -442,8 +442,12 @@ fn handle_file_request<W: Write + Send>(
         (Some(key), None) => key,
         (None, Some(path)) => match files.resolve(identity, installation, &path) {
             Ok(key) => key,
-            Err(AppAccessError::Denied) => return deny("denied"),
+            Err(AppAccessError::Denied | AppAccessError::ConsentRequired) => {
+                return deny("denied");
+            }
             Err(AppAccessError::Unavailable) => return deny("unavailable"),
+            Err(AppAccessError::SystemComponentRequired { .. }) => return deny("unavailable"),
+            Err(AppAccessError::Action { .. }) => return deny("unavailable"),
         },
         _ => return deny("invalid"),
     };
@@ -496,8 +500,10 @@ fn handle_file_request<W: Write + Send>(
             AppFileDeny::OutsideScope => "outside-scope",
             AppFileDeny::QuotaExceeded => "quota",
         }),
-        Err(AppAccessError::Denied) => deny("denied"),
+        Err(AppAccessError::Denied | AppAccessError::ConsentRequired) => deny("denied"),
         Err(AppAccessError::Unavailable) => deny("unavailable"),
+        Err(AppAccessError::SystemComponentRequired { .. }) => deny("unavailable"),
+        Err(AppAccessError::Action { .. }) => deny("unavailable"),
     }
 }
 
@@ -789,7 +795,7 @@ mod tests {
                 path: &str,
             ) -> Result<String, AppAccessError> {
                 self.paths.lock().unwrap().push(path.to_owned());
-                if path == "/home/alice/Documents/notes.txt" {
+                if path == "/user/alice/Documents/notes.txt" {
                     Ok("path-resolved".into())
                 } else {
                     Err(AppAccessError::Denied)
@@ -956,7 +962,7 @@ mod tests {
                         invocation: invocation.clone(),
                         action: "read".into(),
                         key: None,
-                        path: Some("/home/alice/Documents/notes.txt".into()),
+                        path: Some("/user/alice/Documents/notes.txt".into()),
                         content_base64: None,
                     }
                     .encode()
@@ -980,7 +986,7 @@ mod tests {
         );
         assert_eq!(
             files.paths.lock().unwrap().as_slice(),
-            ["/home/alice/Documents/notes.txt"]
+            ["/user/alice/Documents/notes.txt"]
         );
 
         // A path outside the caller's home is denied before the executor runs.
@@ -993,7 +999,7 @@ mod tests {
                         invocation: invocation.clone(),
                         action: "read".into(),
                         key: None,
-                        path: Some("/home/bob/Documents/notes.txt".into()),
+                        path: Some("/user/bob/Documents/notes.txt".into()),
                         content_base64: None,
                     }
                     .encode()

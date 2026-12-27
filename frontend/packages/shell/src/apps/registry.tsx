@@ -4,6 +4,9 @@ import { EditorApp } from "./editor/EditorApp";
 import { FilesApp } from "./files/FilesApp";
 import { PetsApp } from "./pets/PetsApp";
 import { StoreApp } from "./StoreApp";
+import { ActivityManagerApp } from "./activity-manager/ActivityManagerApp";
+
+import { TerminalApp } from "./terminal/TerminalApp";
 
 export interface FirstPartyApp {
   id: string;
@@ -21,8 +24,10 @@ export interface FirstPartyApp {
 // Trusted first-party modules only. Installed app manifests never import React
 // here. They need a Rust-authorized descriptor and an isolated app host.
 export const firstPartyApps: readonly FirstPartyApp[] = [
+  { id: "terminal", title: "terminal.title", customTopbar: true, preferredSize: { width: 940, height: 610 }, routes: [{ index: true, Component: TerminalApp }] },
   { id: "files", title: "files.title", customTopbar: true, customTopbarFullscreen: true, routes: [{ index: true, Component: FilesApp }] },
   { id: "editor", title: "editor.title", customTopbar: true, preferredSize: { width: 900, height: 620 }, routes: [{ index: true, Component: EditorApp }] },
+  { id: "tasks", title: "tasks.title", customTopbar: true, preferredSize: { width: 1060, height: 760 }, routes: [{ index: true, Component: ActivityManagerApp }] },
   { id: "pets", title: "pets.title", preferredSize: { width: 1040, height: 740 }, routes: [{ index: true, Component: PetsApp }] },
   { id: "store", title: "store.title", customTopbar: true, customTopbarFullscreen: false, preferredSize: { width: 1200, height: 760 }, settingsPath: "/settings/store", routes: [{ index: true, Component: StoreApp }] }
 ];

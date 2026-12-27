@@ -109,6 +109,8 @@ function ShellDocument({
         <meta name="apple-mobile-web-app-title" content="rumahl" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <link rel="manifest" href="/manifest.webmanifest" />
+        <meta name="application-name" content="rumahl OS" />
+        <meta name="msapplication-TileColor" content="#050505" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512" />
         <link rel="shortcut icon" href="/icon.svg" type="image/svg+xml" />

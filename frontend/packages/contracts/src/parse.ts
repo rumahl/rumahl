@@ -5,6 +5,7 @@ const OPAQUE_ID = /^[A-Za-z0-9._-]+$/;
 const LOCALE = /^[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Za-z0-9]{4,8}))*$/;
 const STYLESHEET = /^\/shell\/themes\/sha256-[0-9a-f]{64}\.css$/;
 const SIMPLE_ID = /^[a-z][a-z0-9-]*$/;
+const USERNAME = /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/;
 
 export function parseShellSnapshot(value: unknown): ShellSnapshotV1 {
   let serialized: string;
@@ -47,8 +48,9 @@ export function parseShellSnapshot(value: unknown): ShellSnapshotV1 {
 }
 
 function validUser(value: unknown): boolean {
-  return hasKeysWithOptional(value, ["displayName", "locale"], ["role"]) &&
+  return hasKeysWithOptional(value, ["displayName", "locale"], ["role", "username"]) &&
     validTitle(value.displayName, 128) &&
+    (value.username === undefined || (typeof value.username === "string" && USERNAME.test(value.username))) &&
     typeof value.locale === "string" && LOCALE.test(value.locale) &&
     (value.role === undefined || value.role === "user" || value.role === "manager" ||
       value.role === "administrator" || value.role === "owner");

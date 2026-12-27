@@ -1,0 +1,266 @@
+/* Wallpaper picker: a desktop preview window above bundled and custom images. */
+.shell .wallpaper-settings .wallpaper-preview {
+  position: relative;
+  width: min(100%, 560px);
+  margin: 0 auto 26px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 14%, transparent);
+  border-radius: calc(var(--rumahl-ui-shape-radius-window, 16px) + 8px);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 88%, transparent), color-mix(in srgb, var(--rumahl-ui-color-panel-background) 92%, transparent));
+  box-shadow: 0 26px 60px -30px rgb(0 0 0 / 0.65), inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-preview__screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--rumahl-ui-shape-radius-window, 12px);
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent);
+  background-color: var(--rumahl-ui-color-canvas-background, #172026);
+  background-image: var(--wallpaper-preview, none);
+  background-position: center;
+  background-size: cover;
+  box-shadow: inset 0 0 0 1px #0003;
+}
+.shell .wallpaper-settings .wallpaper-preview__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.shell .wallpaper-settings .wallpaper-preview__topbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0b1115 52%, transparent);
+  transform: translateX(-50%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.shell .wallpaper-settings .wallpaper-preview__topbar i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff8a;
+}
+.shell .wallpaper-settings .wallpaper-preview__topbar i:first-child { background: var(--rumahl-ui-color-accent, #4f8f78); }
+.shell .wallpaper-settings .wallpaper-preview__icons {
+  position: absolute;
+  left: 22px;
+  top: 20%;
+  display: grid;
+  gap: 12px;
+}
+.shell .wallpaper-settings .wallpaper-preview__icons span {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #fff 72%, transparent);
+  box-shadow: 0 4px 10px #0004, inset 0 1px 0 #fff8;
+}
+.shell .wallpaper-settings .wallpaper-preview__window {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 46%;
+  min-width: 180px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, #fff 38%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #1c2529) 55%, transparent);
+  box-shadow: 0 18px 40px -14px #0009;
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+.shell .wallpaper-settings .wallpaper-preview__window-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 11px;
+  border-bottom: 1px solid color-mix(in srgb, #fff 16%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #263137) 58%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-preview__window-bar i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff75;
+}
+.shell .wallpaper-settings .wallpaper-preview__window-body {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+}
+.shell .wallpaper-settings .wallpaper-preview__window-body strong {
+  display: block;
+  width: 46%;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--rumahl-ui-color-accent, #4f8f78);
+}
+.shell .wallpaper-settings .wallpaper-preview__window-body span {
+  display: block;
+  width: 92%;
+  height: 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, #fff 28%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-preview__window-body span:nth-child(3) { width: 72%; }
+.shell .wallpaper-settings .wallpaper-preview__window-body span:last-child { width: 54%; }
+.shell .wallpaper-settings .wallpaper-preview__dock {
+  position: absolute;
+  left: 50%;
+  bottom: 11px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px;
+  border: 1px solid #ffffff30;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0b1115 46%, transparent);
+  transform: translateX(-50%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.shell .wallpaper-settings .wallpaper-preview__dock i {
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  background: color-mix(in srgb, #fff 64%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-preview__dock i:first-child { background: var(--rumahl-ui-color-accent, #4f8f78); }
+
+.shell .wallpaper-settings .wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr));
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.shell .wallpaper-settings .wallpaper-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 7px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 11%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 48%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.shell .wallpaper-settings .wallpaper-tile:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 68%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-tile:active { transform: translateY(0) scale(0.985); }
+.shell .wallpaper-settings .wallpaper-tile:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: 2px;
+}
+.shell .wallpaper-settings .wallpaper-tile[data-selected] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 72%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent), 0 12px 26px -18px #000a;
+}
+.shell .wallpaper-settings .wallpaper-tile__thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  background-color: var(--rumahl-ui-color-canvas-background, #172026);
+  background-image: var(--wallpaper-preview, none);
+  background-position: center;
+  background-size: cover;
+  box-shadow: inset 0 0 0 1px #0004;
+}
+.shell .wallpaper-settings .wallpaper-tile__thumb--video { position: relative; }
+.shell .wallpaper-settings .wallpaper-tile__thumb--video::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  border-top: 7px solid transparent;
+  border-bottom: 7px solid transparent;
+  border-left: 11px solid #fff;
+  filter: drop-shadow(0 2px 6px #000a);
+  transform: translate(-40%, -50%);
+}
+.shell .wallpaper-settings .wallpaper-tile__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 3px 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.shell .wallpaper-settings .wallpaper-tile__label > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell .wallpaper-settings .wallpaper-tile__check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-on-accent);
+}
+.shell .wallpaper-settings .wallpaper-tile__check svg { width: 11px; height: 11px; }
+.shell .wallpaper-settings .wallpaper-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 11px;
+}
+.shell .wallpaper-settings .wallpaper-section-head .section-title { margin-bottom: 4px; }
+.shell .wallpaper-settings .wallpaper-section-head .settings-section-help { margin: 0; }
+.shell .wallpaper-settings .wallpaper-grid--custom { align-items: start; }
+.shell .wallpaper-settings .wallpaper-custom-item {
+  display: grid;
+  gap: 4px;
+}
+.shell .wallpaper-settings .wallpaper-tile__thumb--image,
+.shell .wallpaper-settings .wallpaper-tile__thumb--video { position: relative; }
+.shell .wallpaper-settings .wallpaper-custom-remove {
+  justify-self: start;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rumahl-ui-color-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.shell .wallpaper-settings .wallpaper-custom-remove:hover:not(:disabled) {
+  color: var(--rumahl-ui-color-danger, #e5484d);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 9%, transparent);
+}
+.shell .wallpaper-settings .wallpaper-custom-remove:disabled { opacity: .5; cursor: default; }
+.shell .wallpaper-settings .wallpaper-error { margin-top: 6px; color: var(--rumahl-ui-color-danger, #e5484d) !important; }
+@container settings-pane (max-width: 620px) {
+  .shell .wallpaper-settings .wallpaper-preview { margin-bottom: 22px; }
+  .shell .wallpaper-settings .wallpaper-section-head { align-items: stretch; flex-direction: column; }
+  .shell .wallpaper-settings .wallpaper-preview__icons { left: 12px; top: 18%; gap: 8px; }
+  .shell .wallpaper-settings .wallpaper-preview__icons span { width: 16px; height: 16px; border-radius: 5px; }
+  .shell .wallpaper-settings .wallpaper-preview__window { top: 54%; width: 58%; min-width: 0; }
+  .shell .wallpaper-settings .wallpaper-preview__window-body { padding: 10px; gap: 4px; }
+}

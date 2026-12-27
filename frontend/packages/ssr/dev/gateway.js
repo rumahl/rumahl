@@ -43,17 +43,17 @@ function wantsHtml(request) {
   return accept.includes("text/html") || accept === "" || accept.includes("*/*");
 }
 
-export async function startGateway({ repo, runtime, state, cert, key, port, buildId, polling }) {
+export async function startGateway({ repo, runtime, state, cert, key, port, host = "127.0.0.1", origin: configuredOrigin, buildId, polling }) {
   const platformSocket = join(runtime, "gateway.sock");
   // The shared, self-contained offline/recovery status screen (black, white "r",
   // spinner first, then tips). Serving the same file keeps dev and production in
   // step; the inline fallback only covers a missing checkout.
   const offlineHtml = await readFile(join(repo, "platform-web/src/offline/index.html"), "utf8").catch(() => recoveryFallback());
   let vite;
-  let origin;
-  const edge = createHttpsServer({ cert: await readFile(cert), key: await readFile(key) }, (request, response) => {
+  let origin = configuredOrigin;
+  const edge = createHttpsServer({ cert: await readFile(cert), key: await readFile(key) }, async (request, response) => {
     const shellHost = new URL(origin).host;
-    const appHost = new RegExp(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.apps\\.localhost:${new URL(origin).port}$`).test(request.headers.host ?? "");
+    const appHost = new RegExp(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.apps\\.localhost:${edge.address().port}$`).test(request.headers.host ?? "");
     if (request.headers.host !== shellHost && !appHost) {
       response.writeHead(421).end();
       return;
@@ -95,7 +95,12 @@ export async function startGateway({ repo, runtime, state, cert, key, port, buil
       incoming.pipe(response);
       incoming.on("error", () => response.destroy());
     });
-    upstream.setTimeout(15_000, () => upstream.destroy());
+    // A first launch of an upstream/container app may prepare a rootfs or
+    // start an engine container for longer than a normal page fetch. Cutting
+    // that request off surfaced as "Platform restarting" and left the app
+    // half-started, so launches and stream grants get the startup budget.
+    const longRunning = /\/api\/v1\/shell\/(apps\/[^/]+\/launch|streams\/[^/]+\/grant)(?:[/?]|$)/.test(request.url ?? "");
+    upstream.setTimeout(longRunning ? 300_000 : 15_000, () => upstream.destroy());
     upstream.on("error", () => {
       if (response.headersSent) {
         response.destroy();
@@ -118,8 +123,11 @@ export async function startGateway({ repo, runtime, state, cert, key, port, buil
     request.on("error", () => upstream.destroy());
     request.pipe(upstream);
   });
-  edge.requestTimeout = 15_000;
-  edge.headersTimeout = 10_000;
+  // A streamed app's first grant waits for the engine container to open its
+  // socket (up to the supervisor's startup bound), so the dev edge must not
+  // cut that request off like a normal page fetch.
+  edge.requestTimeout = 300_000;
+  edge.headersTimeout = 60_000;
 
   // Install the origin gate before Vite installs its own upgrade listener.
   edge.on("upgrade", (request, socket, head) => {
@@ -132,7 +140,10 @@ export async function startGateway({ repo, runtime, state, cert, key, port, buil
       delete request.headers.authorization;
       return; // Vite handles this upgrade with its own per-server token.
     }
-    if (request.url !== "/api/v1/shell/events") {
+    const streamSocket = /^\/api\/v1\/shell\/streams\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/api\/(?:websockets|webrtc\/signaling)\/?$/
+      .test(request.url.split("?")[0]);
+    const terminalSocket = request.url.split("?")[0] === "/api/v1/shell/terminal/session";
+    if (request.url !== "/api/v1/shell/events" && !streamSocket && !terminalSocket) {
       socket.destroy();
       return;
     }
@@ -155,9 +166,11 @@ export async function startGateway({ repo, runtime, state, cert, key, port, buil
     // Bind first so port 0 can choose a free port, but serve only after setup.
     await new Promise((resolve, reject) => {
       edge.once("error", reject);
-      edge.listen(port, "127.0.0.1", resolve);
+      edge.listen(port, host, resolve);
     });
-    origin = `https://localhost:${edge.address().port}`;
+    const loopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+    origin ??= `https://${loopback ? "localhost" : host}:${edge.address().port}`;
+    const publicUrl = new URL(origin);
     vite = await createViteServer({
       root: join(repo, "frontend/packages/shell"),
       configFile: join(repo, "frontend/packages/shell/vite.config.ts"),
@@ -170,8 +183,8 @@ export async function startGateway({ repo, runtime, state, cert, key, port, buil
       server: {
         middlewareMode: true,
         cors: false,
-        allowedHosts: ["localhost"],
-        hmr: { server: edge, protocol: "wss", host: "localhost", clientPort: edge.address().port, path: "/__dev/hmr" },
+        allowedHosts: [publicUrl.hostname, "localhost"],
+        hmr: { server: edge, protocol: "wss", host: publicUrl.hostname, clientPort: Number(publicUrl.port || 443), path: "/__dev/hmr" },
         // `frontend/node_modules` is a symlink in disposable dev copies, so its
         // real path (where fonts and other deps actually live) must be allowed too.
         fs: { strict: true, allow: [join(repo, "frontend"), realpathSync(join(repo, "frontend", "node_modules"))], deny: [".env", ".env.*", "*.{crt,pem,key}", "**/.git/**", "**/.rumahl-dev/**", `${state}/**`] },

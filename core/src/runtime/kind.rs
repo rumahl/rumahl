@@ -3,6 +3,9 @@ pub enum RuntimeKind {
     Web,
     Container,
     Native,
+    /// A vendor package fetched at install time and run from a per-installation
+    /// rootfs. The signed manifest declares no package artifact for it.
+    Upstream,
 }
 
 #[cfg(test)]

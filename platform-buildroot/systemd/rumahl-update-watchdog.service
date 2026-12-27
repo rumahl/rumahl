@@ -1,0 +1,11 @@
+[Unit]
+Description=Check health of a pending rumahl OS A/B update
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=rumahl-update-boot.service var.mount
+ConditionPathExists=/usr/lib/rumahl/system-update
+ConditionPathExists=/dev/disk/by-partlabel/root_a
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/rumahl/system-update watchdog
+TimeoutStartSec=120s

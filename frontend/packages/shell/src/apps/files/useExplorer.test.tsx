@@ -4,6 +4,7 @@ import type * as desktopFiles from "../../shell/desktop-files";
 
 const state = vi.hoisted(() => ({
   ensureDesktopFolder: vi.fn(async () => "desktop-folder"),
+  fetchHostList: vi.fn(async (): Promise<{ name: string; directory: boolean; size: number; modified: number }[]> => []),
   request: vi.fn()
 }));
 
@@ -13,16 +14,20 @@ vi.mock("../../shell/desktop-files", async importOriginal => ({
 }));
 const fs = vi.hoisted(() => ({
   createHostEntry: vi.fn(async () => {}),
+  moveHostEntry: vi.fn(async () => {}),
   removeHostEntry: vi.fn(async () => {}),
   renameHostEntry: vi.fn(async () => {}),
+  setHostPermissions: vi.fn(async () => {}),
   writeHostFile: vi.fn(async () => {})
 }));
 vi.mock("../fsClient", () => ({
-  fetchHostList: vi.fn(async () => []),
+  fetchHostList: state.fetchHostList,
   hostContentUrl: () => "/content",
   createHostEntry: fs.createHostEntry,
+  moveHostEntry: fs.moveHostEntry,
   removeHostEntry: fs.removeHostEntry,
   renameHostEntry: fs.renameHostEntry,
+  setHostPermissions: fs.setHostPermissions,
   writeHostFile: fs.writeHostFile
 }));
 
@@ -34,8 +39,11 @@ const file = (id: string, name: string) => ({ id, name, directory: false, size: 
 
 beforeEach(() => {
   state.ensureDesktopFolder.mockClear();
+  state.fetchHostList.mockReset();
+  state.fetchHostList.mockResolvedValue([]);
   state.request.mockReset();
   fs.createHostEntry.mockClear();
+  fs.moveHostEntry.mockClear();
   fs.removeHostEntry.mockClear();
   fs.renameHostEntry.mockClear();
   fs.writeHostFile.mockClear();
@@ -81,11 +89,12 @@ test("desktop shows app folders and writes real files into the desktop folder", 
     id: "files", title: "Files", path: "/app/files", launchable: true, system: true, kind: "app" as const
   }];
   const folders = [{ id: "tools", name: "Tools", apps: ["files"] }];
+  const desktopSources = { apps, folders };
   const { result } = renderHook(() => useExplorer(
     state.request as unknown as ShellRequest,
     "device",
     false,
-    { desktop: { apps, folders }, desktopKey: "desktop-test" }
+    { desktop: desktopSources }
   ));
   act(() => result.current.navigate(freshDesktop()));
   await waitFor(() => expect(result.current.isWritable).toBe(true));
@@ -212,11 +221,10 @@ test("the home area is writable while apps and system stay read-only", async () 
 
   act(() => result.current.navigate(freshHost("home")));
   await waitFor(() => expect(result.current.isWritable).toBe(true));
-  // Cross-folder moves are a personal-store feature, not a host-home one.
-  expect(result.current.canMove).toBe(false);
+  expect(result.current.canMove).toBe(true);
   await act(async () => { await result.current.createFolder("Projects"); });
   expect(fs.createHostEntry).toHaveBeenCalledWith(
-    expect.anything(), "", "Projects", true, "device", expect.anything()
+    expect.anything(), "", "Projects", true, "device", expect.anything(), "home"
   );
 
   act(() => result.current.navigate(freshHost("apps")));
@@ -235,9 +243,104 @@ test("home uploads create the file before writing its content", async () => {
   await act(async () => { await result.current.upload(file); });
 
   expect(fs.createHostEntry).toHaveBeenCalledWith(
-    expect.anything(), "", "note.txt", false, "device", expect.anything()
+    expect.anything(), "", "note.txt", false, "device", expect.anything(), "home"
   );
   expect(fs.writeHostFile).toHaveBeenCalledWith(
-    expect.anything(), "note.txt", file, "device", expect.anything()
+    expect.anything(), "note.txt", file, "device", expect.anything(), "home"
   );
+});
+
+
+test("host home folders move entries through the host move API", async () => {
+  state.request.mockImplementation(async () => ({ ok: true, json: async () => [] }));
+  const { result } = renderHook(() => useExplorer(state.request as unknown as ShellRequest, "device", true));
+  act(() => result.current.navigate({ ...freshHost("home"), segments: ["Documents"] }));
+  await waitFor(() => expect(result.current.isWritable).toBe(true));
+  await act(async () => {
+    await result.current.relocate("Documents/notes.txt", "notes.txt", "Documents/Archive");
+  });
+  expect(fs.moveHostEntry).toHaveBeenCalledWith(
+    expect.anything(), "home", "Documents/notes.txt", "Documents/Archive", "notes.txt", "device", expect.anything()
+  );
+});
+
+test("keeps existing entry positions across background collection changes and host rename", async () => {
+  let renamed = false;
+  const hostEntries = () => renamed
+    ? [
+        { name: "a.txt", directory: false, size: 1, modified: 0 },
+        { name: "c.txt", directory: false, size: 1, modified: 0 },
+        { name: "z.txt", directory: false, size: 1, modified: 0 },
+      ]
+    : [
+        { name: "a.txt", directory: false, size: 1, modified: 0 },
+        { name: "b.txt", directory: false, size: 1, modified: 0 },
+        { name: "c.txt", directory: false, size: 1, modified: 0 },
+      ];
+  state.fetchHostList.mockImplementation(async () => hostEntries());
+  fs.renameHostEntry.mockImplementation(async () => { renamed = true; });
+  state.request.mockImplementation(async () => ({ ok: true, json: async () => [] }));
+  const { result } = renderHook(() => useExplorer(state.request as unknown as ShellRequest, "device", true));
+  act(() => result.current.navigate({ ...freshHost("home"), segments: ["Documents"] }));
+  await waitFor(() => expect(result.current.entries.map((entry) => entry.name)).toEqual(["a.txt", "b.txt", "c.txt"]));
+
+  await act(async () => { await result.current.rename("Documents/b.txt", "z.txt"); });
+  await waitFor(() => expect(result.current.entries.map((entry) => entry.name)).toEqual(["a.txt", "z.txt", "c.txt"]));
+
+});
+
+
+test("launches runtime sub-app shortcuts from the host apps view", async () => {
+  state.request.mockImplementation(async () => ({ ok: true, json: async () => [] }));
+  const openApp = vi.fn();
+  const subappId = "c3c0d812442e40dc9a6fd6b0928b51f4";
+  const apps = [
+    {
+      id: "com.google.chrome", title: "Google Chrome", path: "/app/com.google.chrome",
+      launchable: true, system: false, kind: "app" as const
+    },
+    {
+      id: `com.google.chrome.subapp.${subappId}`, title: "VS Code PWA",
+      path: `/app/com.google.chrome?subapp=${subappId}`,
+      launchable: true, system: false, kind: "app" as const,
+      subapp: { parent: "com.google.chrome", id: subappId }
+    }
+  ];
+  const desktop = { apps, folders: [] };
+  const { result } = renderHook(() => useExplorer(
+    state.request as unknown as ShellRequest, "device", true,
+    { desktop, openApp }
+  ));
+  act(() => result.current.navigate(freshHost("apps")));
+  await waitFor(() => expect(result.current.entries.some((entry) => entry.name === "VS Code PWA")).toBe(true));
+  const shortcut = result.current.entries.find((entry) => entry.name === "VS Code PWA")!;
+  expect(shortcut.appPath).toBe(`/app/com.google.chrome?subapp=${subappId}`);
+  act(() => result.current.open(shortcut));
+  expect(openApp).toHaveBeenCalledWith(`/app/com.google.chrome?subapp=${subappId}`);
+});
+
+test("shows installed app icons for folders under /apps", async () => {
+  state.request.mockResolvedValue({ ok: true, json: async () => [] });
+  state.fetchHostList.mockResolvedValue([
+    { name: "io.home-assistant.app", directory: true, size: 0, modified: 1 },
+    { name: "unknown.app", directory: true, size: 0, modified: 1 }
+  ]);
+  const apps = [{
+    id: "io.home-assistant.app", title: "Home Assistant", path: "/app/io.home-assistant.app",
+    launchable: true, system: false, kind: "app" as const
+  }];
+  const { result } = renderHook(() => useExplorer(
+    state.request as unknown as ShellRequest,
+    "device",
+    true,
+    { desktop: { apps, folders: [] } }
+  ));
+  act(() => result.current.navigate(freshHost("apps")));
+  await waitFor(() => expect(result.current.entries).toHaveLength(2));
+  const appFolder = result.current.entries.find((entry) => entry.name === "io.home-assistant.app")!;
+  expect(appFolder.app).toBe(true);
+  expect(appFolder.label).toBe("Home Assistant");
+  expect(appFolder.icon).toBeTruthy();
+  const plain = result.current.entries.find((entry) => entry.name === "unknown.app")!;
+  expect(plain.icon).toBeUndefined();
 });

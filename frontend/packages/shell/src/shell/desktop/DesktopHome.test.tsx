@@ -1,15 +1,21 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type * as DesktopFiles from "../desktop-files";
 import { App } from "../../App";
 import { demoSnapshot } from "../../demo/snapshot";
 
+const desktopActions = vi.hoisted(() => ({
+  createFolder: vi.fn(async (_name: string) => { void _name; return true; }),
+  createFile: vi.fn(async (_name: string) => { void _name; return true; }),
+  upload: vi.fn(async (_file: File) => { void _file; return true; }),
+}));
+
 vi.mock("../desktop-files", async importOriginal => ({
   ...await importOriginal<typeof DesktopFiles>(),
-  useDesktopFiles: () => ({ files: [
+  useDesktopFiles: () => ({ folderId: "desktop", files: [
     { id: "test", name: "Meeting.txt", directory: false, size: 10, children: 0 },
     { id: "other", name: "Unknown.xyz", directory: false, size: 10, children: 0 }
-  ] })
+  ], createFolder: desktopActions.createFolder, createFile: desktopActions.createFile, upload: desktopActions.upload, remove: vi.fn(), refresh: vi.fn() })
 }));
 
 describe("desktop shell", () => {
@@ -39,7 +45,7 @@ describe("desktop shell", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
     }
     const dock = await screen.findByRole("button", { name: "Text Editor" });
-    expect(dock.querySelector('[data-glyph="editor"] svg')).toBeInTheDocument();
+    expect(dock.querySelector('img.app-icon-editor')).toBeInTheDocument();
   });
 
   test("an unknown desktop file reports a missing app without downloading it", async () => {
@@ -55,7 +61,9 @@ describe("desktop shell", () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     const shortcuts = screen.getByRole("group", { name: "Desktop shortcuts" });
     for (const id of ["editor", "store", "settings"]) {
-      expect(shortcuts.querySelector(`[data-app-id="${id}"] [data-glyph="${id}"] svg`)).toBeInTheDocument();
+      const image = shortcuts.querySelector<HTMLImageElement>(`[data-app-id="${id}"] img.app-icon-${id}`);
+      expect(image).toBeInTheDocument();
+      expect(image?.getAttribute("src")).toContain(`${id}-icon.svg`);
     }
   });
 
@@ -72,7 +80,7 @@ describe("desktop shell", () => {
     fireEvent.contextMenu(screen.getByRole("link", { name: "Store" }));
     const menu = screen.getByRole("menu", { name: "Desktop menu" });
     fireEvent.click(within(menu).getByRole("menuitem", { name: "App settings" }));
-    expect(await screen.findByRole("heading", { name: "Store sources" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Store" })).toBeInTheDocument();
   });
 
   test("removes a shortcut from the desktop and keeps it recoverable", () => {
@@ -111,5 +119,84 @@ describe("desktop shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Tools" }));
     const dialog = await screen.findByRole("dialog", { name: "Tools" });
     expect(within(dialog).getByRole("link", { name: "Files" })).toBeInTheDocument();
+  });
+
+  test("drags an app out of an opened folder back onto the desktop", async () => {
+    localStorage.setItem("rumahl.demo.workspace", JSON.stringify({ version: 1, windows: [], folders: [{ id: "work", name: "Work", apps: ["files"] }] }));
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Work" }));
+    const dialog = await screen.findByRole("dialog", { name: "Work" });
+    const tile = within(dialog).getByRole("link", { name: "Files" });
+    const wrapper = tile.closest(".app-grid > div")!;
+    fireEvent.pointerDown(wrapper, { button: 0, pointerId: 1, pointerType: "mouse", clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(wrapper, { pointerId: 1, pointerType: "mouse", clientX: 160, clientY: 160 });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Work" })).toBeNull());
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "mouse", clientX: 160, clientY: 160 });
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].apps).toEqual([]));
+    expect(screen.queryByRole("dialog", { name: "Work" })).toBeNull();
+    expect(await screen.findByRole("link", { name: "Files" })).toBeInTheDocument();
+  });
+
+  test("creates file-system folders and files from the desktop context menu", async () => {
+    desktopActions.createFolder.mockClear();
+    desktopActions.createFile.mockClear();
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const shortcuts = document.querySelector(".desktop-shortcuts")!;
+    fireEvent.contextMenu(shortcuts);
+    fireEvent.click(screen.getByRole("menuitem", { name: "New folder" }));
+    await waitFor(() => expect(desktopActions.createFolder).toHaveBeenCalledWith("New folder"));
+    fireEvent.contextMenu(shortcuts);
+    fireEvent.click(screen.getByRole("menuitem", { name: "New file" }));
+    await waitFor(() => expect(desktopActions.createFile).toHaveBeenCalledWith("New file.txt"));
+  });
+
+  test("creates, renames and removes app folders on the desktop", async () => {
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    fireEvent.contextMenu(document.querySelector(".desktop-shortcuts")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "New app folder" }));
+    const rename = await screen.findByDisplayValue("New folder");
+    fireEvent.change(rename, { target: { value: "Projects" } });
+    fireEvent.blur(rename);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].name).toBe("Projects"));
+    const folder = await screen.findByRole("button", { name: "Projects" });
+    fireEvent.contextMenu(folder);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove folder" }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders).toEqual([]));
+  });
+
+  test("moves an app into a folder from the desktop context menu", async () => {
+    localStorage.setItem("rumahl.demo.workspace", JSON.stringify({ version: 1, windows: [], folders: [{ id: "work", name: "Work", apps: [] }] }));
+    render(<App snapshot={demoSnapshot} initialLocation="/" />);
+    const files = await screen.findByRole("link", { name: "Files" });
+    fireEvent.contextMenu(files);
+    expect(screen.getByText("Move to app folder")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Work" }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].apps).toContain("files"));
+    expect(screen.queryByRole("link", { name: "Files" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Work" })).toBeInTheDocument();
+  });
+
+  test("shows the app status dot on desktop icons when enabled", () => {
+    localStorage.setItem("rumahl.app.statusIndicators", "true");
+    try {
+      render(<App snapshot={{ ...demoSnapshot, apps: [{
+        id: "com.example.server", title: "Server", launchable: true, runtime: "container",
+        installationId: "01990000-0000-7000-8000-000000000201"
+      }] } as unknown as typeof demoSnapshot} initialLocation="/" />);
+      const link = screen.getByRole("link", { name: "Server" });
+      expect(link.querySelector(".desktop-icon__status")).toBeInTheDocument();
+    } finally { localStorage.removeItem("rumahl.app.statusIndicators"); }
+  });
+
+  test("starts a server app from its desktop context menu without opening it", async () => {
+    render(<App snapshot={{ ...demoSnapshot, apps: [{
+      id: "io.home-assistant.app", title: "Home Assistant", launchable: true, runtime: "container",
+      installationId: "01990000-0000-7000-8000-000000000202"
+    }] } as unknown as typeof demoSnapshot} initialLocation="/" />);
+    const app = await screen.findByRole("link", { name: "Home Assistant" });
+    fireEvent.contextMenu(app);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start" }));
+    expect(screen.queryByRole("region", { name: "Home Assistant" })).toBeNull();
+    expect(window.location.pathname).toBe("/");
   });
 });

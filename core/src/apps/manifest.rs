@@ -3,13 +3,13 @@ use std::fmt;
 
 use crate::{
     AppDatabaseDeclaration, AppId, CapabilityId, EventName, PermissionRequest, PublisherId,
-    RuntimeDescriptor,
+    RuntimeDescriptor, RuntimeDescriptorError, ServiceProvider,
 };
 
 use super::settings::{self, AppSettingDeclaration};
 use super::{
     AppVersion, ConnectorDeclaration, ContributionDeclaration, OidcClientDeclaration,
-    StreamPresentation, SurfaceDeclaration,
+    StreamPresentation, SurfaceDeclaration, SystemAppKind,
 };
 
 /// When an app's runtime runs. Orthogonal to `RuntimeKind`.
@@ -57,6 +57,8 @@ pub struct AppManifest {
     connectors: Vec<ConnectorDeclaration>,
     oidc_client: Option<OidcClientDeclaration>,
     stream_presentation: Option<StreamPresentation>,
+    system: Option<SystemAppKind>,
+    service_provider: Option<ServiceProvider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +78,9 @@ pub enum AppManifestError {
     DuplicateConnector,
     DuplicateOidcClientDeclaration,
     DuplicateStreamPresentation,
+    DuplicateSystemKind,
+    DuplicateServiceProvider,
+    InvalidRuntime(RuntimeDescriptorError),
 }
 
 impl AppManifest {
@@ -102,6 +107,10 @@ impl AppManifest {
             return Err(AppManifestError::DisplayNameTooLong);
         }
 
+        runtime
+            .validate_services()
+            .map_err(AppManifestError::InvalidRuntime)?;
+
         Ok(Self {
             app_id,
             publisher_id,
@@ -119,6 +128,8 @@ impl AppManifest {
             connectors: Vec::new(),
             oidc_client: None,
             stream_presentation: None,
+            system: None,
+            service_provider: None,
         })
     }
 
@@ -354,12 +365,50 @@ impl AppManifest {
         self.stream_presentation.as_ref()
     }
 
+    pub fn declare_system_kind(&mut self, kind: SystemAppKind) -> Result<(), AppManifestError> {
+        if self.system.is_some() {
+            return Err(AppManifestError::DuplicateSystemKind);
+        }
+        self.system = Some(kind);
+        Ok(())
+    }
+
+    pub fn system_kind(&self) -> Option<SystemAppKind> {
+        self.system
+    }
+
+    pub fn is_system(&self) -> bool {
+        self.system.is_some()
+    }
+
+    pub fn declare_service_provider(
+        &mut self,
+        provider: ServiceProvider,
+    ) -> Result<(), AppManifestError> {
+        if self.service_provider.is_some() {
+            return Err(AppManifestError::DuplicateServiceProvider);
+        }
+        self.service_provider = Some(provider);
+        Ok(())
+    }
+
+    pub fn service_provider(&self) -> Option<&ServiceProvider> {
+        self.service_provider.as_ref()
+    }
+
     /// System component requirements are resolved by the installer, not by an
     /// app at runtime. Multiple engine implementations may provide the same API.
     pub fn required_system_capabilities(&self) -> impl Iterator<Item = CapabilityId> + '_ {
         self.stream_presentation
             .iter()
             .map(StreamPresentation::required_engine_capability)
+    }
+
+    /// The minimum engine version a streamed app accepts, if it declares one.
+    pub fn required_engine_min_version(&self) -> Option<&AppVersion> {
+        self.stream_presentation
+            .as_ref()
+            .and_then(StreamPresentation::min_engine_version)
     }
 }
 
@@ -444,6 +493,18 @@ impl fmt::Display for AppManifestError {
                     f,
                     "app manifest cannot declare more than one stream presentation"
                 )
+            }
+            Self::DuplicateSystemKind => {
+                write!(f, "app manifest cannot declare more than one system kind")
+            }
+            Self::DuplicateServiceProvider => {
+                write!(
+                    f,
+                    "app manifest cannot declare more than one service provider"
+                )
+            }
+            Self::InvalidRuntime(error) => {
+                write!(f, "app runtime descriptor is invalid: {error}")
             }
         }
     }

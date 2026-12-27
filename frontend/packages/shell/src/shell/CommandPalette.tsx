@@ -110,17 +110,25 @@ export function CommandPalette() {
     if (!shell) return;
     const sync = () => {
       const css = getComputedStyle(shell);
-      const groundRadius = shell.dataset.themeBase === "ground" ? css.getPropertyValue("--ground-radius").trim() || "0px" : "";
+      const value = (name: string) => css.getPropertyValue(name).trim();
+      const groundRadius = shell.dataset.themeBase === "ground" ? value("--ground-radius") || "0px" : "";
       setMaterial({ mode: shell.dataset.material ?? "solid", style: {
-        "--search-filter": css.getPropertyValue("--surface-filter").trim() || "blur(18px)",
-        "--search-base": css.getPropertyValue("--rumahl-ui-color-panel-background").trim(),
-        "--search-accent": css.getPropertyValue("--rumahl-ui-color-accent-ink").trim() || css.getPropertyValue("--rumahl-ui-color-accent").trim(),
-        "--search-ink": css.getPropertyValue("--rumahl-ui-color-text-primary").trim(),
-        "--search-muted": css.getPropertyValue("--rumahl-ui-color-text-muted").trim(),
+        "--search-filter": value("--surface-filter") || "blur(18px)",
+        "--search-base": value("--rumahl-ui-color-window-background-solid")
+          || value("--rumahl-ui-color-surface-strong")
+          || value("--rumahl-ui-color-panel-background"),
+        "--search-accent": value("--rumahl-ui-color-accent")
+          || value("--rumahl-ui-color-accent-ink"),
+        "--search-ink": value("--rumahl-ui-color-text-primary"),
+        "--search-muted": value("--rumahl-ui-color-text-muted"),
+        "--search-field": value("--control-fill"),
+        "--search-field-hover": value("--control-hover"),
+        "--search-border": value("--control-border"),
+        "--search-border-hover": value("--control-border-hover"),
         ...Object.fromEntries(["radius", "item-radius", "icon-radius", "close-radius"].map(role => {
           const name = `--command-palette-${role}`;
-          return [name, css.getPropertyValue(name).trim() || groundRadius];
-        }).filter(([, value]) => value))
+          return [name, value(name) || groundRadius];
+        }).filter(([, entry]) => entry))
       } as CSSProperties });
     };
     sync();
@@ -135,8 +143,8 @@ export function CommandPalette() {
   const normalized = ({ dunkel: "dark", hell: "light", min: "minimize-all", minimize: "minimize-all" } as Record<string, string>)[alias] ?? alias;
   const pages = [
     { path: "/settings/display", title: t("settings.personalization") },
-    { path: "/settings/workspace", title: t("workspace.title") },
     { path: "/settings/accessibility", title: t("settings.accessibility") },
+    { path: "/settings/updates", title: t("settings.updates") },
     { path: "/settings/system", title: t("settings.system") }
   ];
   const entries = [
@@ -154,7 +162,7 @@ export function CommandPalette() {
   if (raw && (target.startsWith("/") && !target.startsWith("//")) && target !== "/_design" && !matches.some(item => item.subtitle === target)) {
     matches.unshift({ id: "typed", kind: "page", title: t("command.openTarget"), subtitle: target, keywords: "", run: () => open(target), disabled: false });
   }
-  if (policy.browseSystemFiles && (term === "design.rl" || raw === DESIGN_URI)) matches.unshift({ id: "design.rl", kind: "command", title: t("command.design"), subtitle: "design.rl", keywords: "", run: () => { open(DESIGN_URI); }, disabled: false });
+  if (policy.browseSystemFiles && (term === "design.rux" || raw === DESIGN_URI)) matches.unshift({ id: "design.rux", kind: "command", title: t("command.design"), subtitle: "design.rux", keywords: "", run: () => { open(DESIGN_URI); }, disabled: false });
   // Keep the best matching category first, with the same visual and keyboard order.
   const visible = filter === "all" ? matches : resolveSearchMemory(memory[filter], matches);
   const kinds = term ? [...new Set(visible.map(item => item.kind))]
@@ -178,7 +186,7 @@ export function CommandPalette() {
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const preview = items[selected];
   const icon = (kind: string) => kind === "app" ? <GridIcon /> : kind === "page" ? <SettingsIcon /> : <TerminalIcon />;
-  const canFavorite = preview && !preview.disabled && preview.id !== "typed" && preview.id !== "design.rl" && memoryKey && saved.key === memoryKey;
+  const canFavorite = preview && !preview.disabled && preview.id !== "typed" && preview.id !== "design.rux" && memoryKey && saved.key === memoryKey;
   const isFavorite = preview ? memory.favorites.includes(preview.id) : false;
 
   return createPortal(

@@ -5,6 +5,7 @@ import { useShell } from "../shell/ShellContext";
 import { useDeviceViewport } from "../shell/device";
 import { openMobileTour } from "../shell/MobileTutorial";
 import { useThemeTuning } from "../preferences/theme-tuning";
+import { RumahlSwitchInput } from "@rumahl/ui/components";
 
 /** Phone-only settings. The desktop option stays tucked inside Advanced. */
 export function MobileSettings() {
@@ -24,7 +25,7 @@ export function MobileSettings() {
       <label className="setting setting--toggle">
         <span className="copy"><strong>{t("mobile.navGlass")}</strong><p>{t("mobile.navGlassHelp")}</p></span>
         <span className="visual">
-          <input type="checkbox" role="switch" aria-label={t("mobile.navGlass")} checked={tuning.mobileNavSvgGlass === true}
+          <RumahlSwitchInput aria-label={t("mobile.navGlass")} checked={tuning.mobileNavSvgGlass === true}
             onChange={(event) => setMobileNavSvgGlass(event.target.checked)} />
         </span>
       </label>

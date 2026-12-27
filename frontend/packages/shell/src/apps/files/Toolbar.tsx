@@ -1,6 +1,6 @@
 import { useI18n } from "../../i18n";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, FilePlusIcon, MoveIcon, PlusIcon, UploadIcon } from "./icons";
-import { SearchField } from "./SearchField";
+import { TopbarSearch } from "./TopbarSearch";
 import { ViewSwitch } from "./ViewSwitch";
 
 export interface ToolbarProps {
@@ -21,16 +21,18 @@ export interface ToolbarProps {
   onNewFile: () => void;
   onUpload: () => void;
   onPaste: () => void;
+  /** Hide navigation buttons when the titlebar already carries them. */
+  showNav?: boolean;
 }
 
 export function Toolbar(props: ToolbarProps) {
   const { t } = useI18n();
   return <div className="files-toolbar" role="toolbar" aria-label={t("files.actions")}>
-    <div className="files-toolbar__group files-toolbar__group--nav">
+    {props.showNav === false ? null : <div className="files-toolbar__group files-toolbar__group--nav">
       <button className="btn files-icon-btn" type="button" disabled={!props.canBack} onClick={props.onBack} aria-label={t("files.back")} title={t("files.back")}><ArrowLeftIcon /></button>
       <button className="btn files-icon-btn" type="button" disabled={!props.canForward} onClick={props.onForward} aria-label={t("files.forward")} title={t("files.forward")}><ArrowRightIcon /></button>
       <button className="btn files-icon-btn" type="button" disabled={!props.canUp} onClick={props.onUp} aria-label={t("files.up")} title={t("files.up")}><ArrowUpIcon /></button>
-    </div>
+    </div>}
     {props.writable
       ? <div className="files-toolbar__group files-toolbar__group--actions">
           <button className="btn files-icon-btn files-action-btn" type="button" disabled={props.busy} onClick={props.onNewFolder} aria-label={t("files.newFolder")} title={t("files.newFolder")}><PlusIcon /><span className="files-action-label">{t("files.newFolder")}</span></button>
@@ -43,7 +45,7 @@ export function Toolbar(props: ToolbarProps) {
         </div>
       : <span className="files-readonly">{t("files.readOnly")}</span>}
     <span className="files-toolbar__spacer" />
-    <SearchField className="files-search" value={props.search} onChange={props.onSearch} />
+    <TopbarSearch value={props.search} onChange={props.onSearch} />
     <ViewSwitch view={props.view} onView={props.onView} />
   </div>;
 }

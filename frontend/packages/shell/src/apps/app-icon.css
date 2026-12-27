@@ -1,0 +1,151 @@
+/* Single global app-icon shape. Every icon surface resolves its radius from
+   this token; app-specific CSS must not introduce its own corner radius. */
+:root {
+  --app-icon-radius: 25.198%;
+}
+
+.shell {
+  --app-icon-tile: #e4e4e4;
+  --app-icon-tile-ink: #262626;
+  --app-icon-tile-detail: #adadad;
+  --app-icon-tone-lightness: 32%;
+}
+
+:root .shell :is(
+  img.app-icon-image,
+  .app-icon-glyph,
+  .app-icon-stream,
+  .app-tile__icon,
+  .desktop-icon__art:not(.is-file),
+  .launcher-row__art,
+  .launcher-card__art,
+  .dock-item:not(.dock-start),
+  .folder-preview > span,
+  .folder-preview > .folder-preview__incoming,
+  .folder-drop-ghost--app .folder-drop-ghost__art,
+  .files-tile__app,
+  .files-row__app,
+  .settings-nav__app,
+  .app-management__icon,
+  .app-switcher__icon,
+  .notification-center__icon,
+  .updates-app-icon,
+  .toast__app-icon,
+  .activity-manager__icon,
+  .menubar__app-icon,
+  .store-art,
+  .store-cover__icon,
+  .store-banner__icon,
+  .store-requirement-card__logo,
+  .store-service-card__logo
+) {
+  border-radius: var(--app-icon-radius) !important;
+}
+
+/* App icons are complete artwork: never wrap them in a hairline border or an
+   inset white highlight. Those read as a thin white rim around real bitmap
+   icons (Dock, Launcher, Start, Desktop and Files). Keep only a soft outer
+   elevation so icons stay legible on busy wallpapers. */
+:root .shell :is(
+  .dock-item:not(.dock-start),
+  .app-tile__icon:not(.folder-preview),
+  .desktop-icon__art:not(.is-file):not(.folder-preview)
+) {
+  border: 0 !important;
+  box-shadow: 0 5px 14px rgb(0 0 0 / 0.22) !important;
+}
+
+:root .shell :is(
+  .launcher-row__art,
+  .launcher-card__art,
+  .files-tile__app,
+  .files-row__app,
+  .settings-nav__app,
+  .app-management__icon
+) {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Non-icon cover artwork keeps its frame shape. */
+:root .shell :is(.store-product-hero__bg, .store-product-hero__art, .store-preview-frame) .store-art--large {
+  border-radius: var(--group-radius, 15px) !important;
+}
+:root .shell .store-product-hero__bg .store-art {
+  border-radius: 0 !important;
+}
+
+.shell[data-scheme="dark"] {
+  --app-icon-tile: #393939;
+  --app-icon-tile-ink: #ededed;
+  --app-icon-tile-detail: #595959;
+  --app-icon-tone-lightness: 76%;
+}
+
+:is([data-app-icon], [data-app-accent])[data-hue] {
+  --app-icon-tone: hsl(var(--app-hue) 66% var(--app-icon-tone-lightness));
+}
+
+[data-app-icon],
+.store-app-list-card {
+  --app-icon-tint: color-mix(
+    in srgb,
+    var(--app-icon-tone, var(--app-icon-fallback-tone)) 11%,
+    var(--store-surface, var(--rumahl-ui-color-surface-strong, var(--rumahl-ui-color-panel-background)))
+  );
+}
+
+.store-app-list-card { --app-icon-fallback-tone: var(--tone); }
+
+img.app-icon-image[data-fit="contain"]:where(:not(.app-icon-folder__art, .app-icon-pets, .app-icon-terminal, .app-icon-settings, .app-icon-editor, .app-icon-store, .app-icon-activity, .app-icon-activitys)) {
+  box-sizing: border-box;
+  object-fit: contain;
+  padding: 18%;
+}
+
+:is(.desktop-icon__art, .dock-item, .app-tile__icon, .files-tile__app, .files-row__app, .launcher-row__art, .launcher-card__art) img.app-icon-image {
+  width: 100%;
+  height: 100%;
+}
+
+:is(.settings-nav__app, .app-management__icon) img.app-icon-image {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  object-fit: contain;
+}
+
+.store-art,
+.store-requirement-card__logo,
+.store-service-card__logo,
+.settings-nav__app,
+.app-management__icon,
+.app-icon-glyph.app-icon-initial {
+  background: var(--app-icon-tint, var(--app-icon-tile));
+  color: var(--app-icon-tile-ink);
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* App rows use their own tinted artwork tile; drop the outer accent-colour
+   frame from the generic settings-nav icon wrapper. */
+.settings-nav__icon:has(> .settings-nav__app) {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:is(.settings-nav__app, .app-management__icon) > :is(.app-icon-glyph, .app-icon-stream) {
+  --glyph-dark: var(--app-icon-tile-detail);
+  --document-icon-foreground: var(--app-icon-tile-ink);
+  background: transparent;
+  color: inherit;
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* Real app artwork inside navigation links, buttons and taskbar entries. */
+.rumahl-sidenav__icon > .app-icon-image { width: 100%; height: 100%; object-fit: cover; }
+.btn > .app-icon-image,
+.btn > .app-icon-glyph { width: 15px; height: 15px; flex: none; object-fit: cover; border-radius: 4px; }
+.taskbar__button > .app-icon-image { width: 18px; height: 18px; flex: none; object-fit: cover; }

@@ -93,6 +93,7 @@ fn gateway(root: &std::path::Path) -> axum::Router {
         .unwrap()
         .with_storage_quota(1024 * 1024);
     router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new(ORIGIN, root.join("ssr.sock")).unwrap(),
@@ -103,6 +104,9 @@ fn gateway(root: &std::path::Path) -> axum::Router {
         audit: None,
         state_dir: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: Some(Arc::new(
@@ -124,6 +128,7 @@ fn gateway(root: &std::path::Path) -> axum::Router {
         )),
         policies: None,
         platform_config: None,
+        device_setup: None,
     })
 }
 

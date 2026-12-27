@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><defs>
+  <filter id="m-shadow" x="-15%" y="-15%" width="130%" height="136%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#000" flood-opacity="0.2"/></filter>
+  <linearGradient id="m-bg" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#e3e7eb"/><stop offset="0.52" stop-color="#ccd1d8"/><stop offset="1" stop-color="#b1b8c1"/></linearGradient>
+  <linearGradient id="m-sheen" x1="0" y1="0" x2="0.75" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.34"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.06"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="m-rim" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.7"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.12"/><stop offset="0.65" stop-color="#000" stop-opacity="0.02"/><stop offset="1" stop-color="#000" stop-opacity="0.15"/></linearGradient>
+  <linearGradient id="m-recess" gradientUnits="userSpaceOnUse" x1="48" y1="35" x2="152" y2="165"><stop offset="0" stop-color="#414d5c"/><stop offset="1" stop-color="#737f8e"/></linearGradient>
+  <filter id="m-inset" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+    <feOffset in="SourceAlpha" dx="1.6" dy="2.2" result="oD"/><feGaussianBlur in="oD" stdDeviation="1.3" result="bD"/><feComposite in="SourceAlpha" in2="bD" operator="out" result="iD"/>
+    <feFlood flood-color="#15181d" flood-opacity="0.32" result="cD"/><feComposite in="cD" in2="iD" operator="in" result="sD"/>
+    <feOffset in="SourceAlpha" dx="-1.4" dy="-1.7" result="oL"/><feGaussianBlur in="oL" stdDeviation="1" result="bL"/><feComposite in="SourceAlpha" in2="bL" operator="out" result="iL"/>
+    <feFlood flood-color="#ffffff" flood-opacity="0.16" result="cL"/><feComposite in="cL" in2="iL" operator="in" result="sL"/>
+    <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="sD"/><feMergeNode in="sL"/></feMerge>
+  </filter>
+  
+    <linearGradient id="metal-brush-light" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".62"/>
+      <stop offset=".25" stop-color="#ffffff" stop-opacity=".08"/>
+      <stop offset=".6" stop-color="#5b6d84" stop-opacity=".09"/>
+      <stop offset=".82" stop-color="#f4f8ff" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#5d6e84" stop-opacity=".24"/>
+    </linearGradient>
+    <pattern id="metal-brush" width="9" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 .5H9 M0 2.5H9" stroke="#fff" stroke-opacity=".18" stroke-width=".55"/>
+      <path d="M0 1.5H9" stroke="#536379" stroke-opacity=".12" stroke-width=".55"/>
+    </pattern>
+    <clipPath id="metal-face"><rect width="200" height="200" rx="50.4"/></clipPath>
+  </defs>
+  <rect x="0" y="0" width="200" height="200" rx="50.4" fill="url(#m-bg)"/>
+  <rect x="0" y="0" width="200" height="200" rx="50.4" fill="url(#m-sheen)"/>
+  <rect x="0" y="0" width="200" height="200" rx="50.4" fill="url(#metal-brush-light)"/>
+  <rect width="200" height="200" fill="url(#metal-brush)" clip-path="url(#metal-face)"/>
+  <rect x="5" y="5" width="190" height="190" rx="46" fill="none" stroke="#fff" stroke-opacity=".32"/>
+  <rect x="0.75" y="0.75" width="198.5" height="198.5" rx="49.65" fill="none" stroke="url(#m-rim)" stroke-width="1.5"/>
+  <g transform="translate(0 2)" filter="url(#m-inset)" fill="none" stroke="url(#m-recess)" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 85.35 55.45 L 85.97 41.72 L 114.03 41.72 L 114.65 55.45 A 45 45 0 0 1 129.52 64.04 L 141.72 57.71 L 155.75 82.01 L 144.17 89.41 A 45 45 0 0 1 144.17 106.59 L 155.75 113.99 L 141.72 138.29 L 129.52 131.96 A 45 45 0 0 1 114.65 140.55 L 114.03 154.28 L 85.97 154.28 L 85.35 140.55 A 45 45 0 0 1 70.48 131.96 L 58.28 138.29 L 44.25 113.99 L 55.83 106.59 A 45 45 0 0 1 55.83 89.41 L 44.25 82.01 L 58.28 57.71 L 70.48 64.04 A 45 45 0 0 1 85.35 55.45 Z" stroke-width="12"/><circle cx="100" cy="98" r="23" stroke-width="10.5"/>
+  </g></svg>

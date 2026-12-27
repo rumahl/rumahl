@@ -110,6 +110,18 @@ pub trait PolicyEngine: Send + Sync {
     fn allowed_publishers(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// `rumahl.apps.native_enabled` (device-wide): the admin opt-in for a
+    /// future sandboxed native runtime. Default deny.
+    fn native_enabled(&self) -> bool {
+        false
+    }
+
+    /// `rumahl.apps.native_publishers` (device-wide): publishers allowed to
+    /// ship native artifacts. Empty means none.
+    fn native_publishers(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 impl<T: PolicyEngine + ?Sized> PolicyEngine for Arc<T> {
@@ -148,5 +160,11 @@ impl<T: PolicyEngine + ?Sized> PolicyEngine for Arc<T> {
     }
     fn allowed_publishers(&self) -> Vec<String> {
         (**self).allowed_publishers()
+    }
+    fn native_enabled(&self) -> bool {
+        (**self).native_enabled()
+    }
+    fn native_publishers(&self) -> Vec<String> {
+        (**self).native_publishers()
     }
 }

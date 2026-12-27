@@ -1,7 +1,10 @@
+import { hasOsFileDrag, readOsDrag, writeOsDrag, type OsDragItem } from "../../shell/os-drag";
 import { useRef, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useI18n } from "../../i18n";
+import { useFriendlyFolderNames } from "../../preferences/friendly-folder-names";
+import { folderDisplayName } from "./folderNames";
 import { extensionOf } from "./fileTypes";
-import { FileArtwork, FolderArtwork, MoreIcon } from "./icons";
+import { FileArtwork, FolderArtwork, LinkIcon, MoreIcon } from "./icons";
 import type { Item } from "./types";
 import type { SelectionEvent } from "./useSelection";
 
@@ -41,7 +44,7 @@ export interface ViewProps {
   onDragStart?: (item: Item) => void;
   onDragEnd?: () => void;
   onDragOver?: (key: string | null) => void;
-  onDropOn?: (folder: Item) => void;
+  onDropOn?: (folder: Item, dragged?: Extract<OsDragItem, { kind: "file" }>) => void;
 }
 
 function RenameInput({ item, onCommit, onCancel }: { item: Item; onCommit: (item: Item, name: string) => void; onCancel: () => void }) {
@@ -55,6 +58,7 @@ function RenameInput({ item, onCommit, onCancel }: { item: Item; onCommit: (item
 
 function itemType(item: Item, t: ReturnType<typeof useI18n>["t"]): string {
   if (item.app || item.appPath) return t("files.app");
+  if (item.link) return t("files.link");
   if (item.directory) return t("files.folder");
   const extension = extensionOf(item.name);
   return extension ? extension.toLocaleUpperCase() : t("files.file");
@@ -62,8 +66,27 @@ function itemType(item: Item, t: ReturnType<typeof useI18n>["t"]): string {
 
 function itemSubtitle(item: Item, t: ReturnType<typeof useI18n>["t"]): string {
   if (item.app || item.appPath) return t("files.app");
+  if (item.link) return t("files.link");
   if (item.directory) return item.children == null ? t("files.folder") : item.children === 1 ? t("files.oneItem") : t("files.items", { count: item.children });
   return `${itemType(item, t)} · ${formatSize(item.size)}`;
+}
+
+function itemKind(item: Item): "app" | "link" | "folder" | "file" {
+  if (item.app || item.appPath) return "app";
+  if (item.link) return "link";
+  return item.directory ? "folder" : "file";
+}
+
+function ItemArtwork({ item, appClassName }: { item: Item; appClassName: string }) {
+  if (item.icon) return <span className={appClassName}>{item.icon}</span>;
+  const artwork = item.directory
+    ? <FolderArtwork className="files-folder-art" count={item.children} />
+    : <FileArtwork className="files-icon-file" name={item.name} />;
+  if (!item.link) return artwork;
+  return <span className="files-link-art">
+    {artwork}
+    <span className="files-link-badge" aria-hidden="true"><LinkIcon /></span>
+  </span>;
 }
 
 function selectionEvent(event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): SelectionEvent {
@@ -154,11 +177,15 @@ function useItemKeyboard(props: ViewProps) {
 }
 
 function rowHandlers(props: ViewProps, item: Item, keyboard: ReturnType<typeof useItemKeyboard>, index: number) {
-  const canDrop = !props.picker && item.directory && !item.host && props.draggingKey !== null && props.draggingKey !== item.key;
+  const canDrag = !props.picker && (!item.host || (props.writable && !item.link));
+  const dropTarget = !props.picker && item.directory && !item.link && !item.appPath && !item.appFolder
+    && (!item.host || props.writable) && props.draggingKey !== item.key;
+  const canDrop = (event: ReactDragEvent<HTMLElement>) => dropTarget &&
+    (props.draggingKey !== null || (!!event.dataTransfer && hasOsFileDrag(event.dataTransfer)));
   return {
     tabIndex: keyboard.rovingKey === item.key ? 0 : -1,
     onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => keyboard.onKeyDown(event, item, index),
-    draggable: !props.picker && !item.host,
+    draggable: canDrag,
     onClick: (event: ReactMouseEvent<HTMLElement>) => {
       if (props.openOnTap) {
         props.onOpen(item);
@@ -173,25 +200,41 @@ function rowHandlers(props: ViewProps, item: Item, keyboard: ReturnType<typeof u
       props.onMenu?.(item, event.clientX, event.clientY, event.currentTarget);
     },
     onDragStart: (event: ReactDragEvent<HTMLElement>) => {
-      if (props.picker || item.host) return;
+      if (!canDrag) {
+        event.preventDefault();
+        return;
+      }
       if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", item.key);
+        if (item.appPath && item.key.startsWith("app:")) {
+          writeOsDrag(event.dataTransfer, { kind: "app", id: item.key.slice(4) });
+        } else if (!item.appPath && !item.appFolder) {
+          if (item.host) {
+            // Host-home drags stay local to the Files window; never expose a
+            // host path as a cross-application file identity.
+            event.dataTransfer.setData("text/plain", item.name);
+          } else {
+            writeOsDrag(event.dataTransfer, { kind: "file", id: item.key, name: item.name, directory: item.directory });
+          }
+        }
       }
       props.onDragStart?.(item);
     },
     onDragEnd: () => props.onDragEnd?.(),
     onDragOver: (event: ReactDragEvent<HTMLElement>) => {
-      if (canDrop) {
+      if (canDrop(event)) {
         event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
         props.onDragOver?.(item.key);
       }
     },
     onDragLeave: () => { if (props.dragOverKey === item.key) props.onDragOver?.(null); },
     onDrop: (event: ReactDragEvent<HTMLElement>) => {
-      if (canDrop) {
+      if (canDrop(event)) {
         event.preventDefault();
-        props.onDropOn?.(item);
+        event.stopPropagation();
+        const dragged = event.dataTransfer ? readOsDrag(event.dataTransfer) : null;
+        props.onDropOn?.(item, dragged?.kind === "file" ? dragged : undefined);
       }
     }
   };
@@ -231,22 +274,24 @@ function ItemMenuButton({ item, onMenu, tabIndex }: { item: Item; onMenu: NonNul
 
 export function FileGrid(props: ViewProps) {
   const { t } = useI18n();
+  const [friendlyNames] = useFriendlyFolderNames();
   const keyboard = useItemKeyboard(props);
   return <ul className="files-grid" aria-label={`${t("files.title")}, ${t("files.grid")}`}>{props.items.map((item, index) => {
-    const label = item.label ?? item.name;
+    const label = item.label ?? (item.directory ? folderDisplayName(item.name, t, friendlyNames) : item.name);
     return <li key={item.key} className="files-grid-cell">
       <div
         ref={keyboard.register(item.key)}
         data-file-key={item.key}
         data-file-focus
-        data-kind={item.app || item.appPath ? "app" : item.directory ? "folder" : "file"}
+        data-kind={itemKind(item)}
+        data-link={item.link ? "true" : undefined}
         className={`files-tile ${classes(props, item)}`}
         role="button"
         aria-pressed={props.selected.has(item.key)}
         aria-label={`${label}, ${itemType(item, t)}`}
         style={{ animationDelay: `${Math.min(index, 12) * 24}ms` }}
         {...rowHandlers(props, item, keyboard, index)}>
-        <span className="files-tile__icon" aria-hidden="true">{item.icon ? <span className="files-tile__app">{item.icon}</span> : item.directory ? <FolderArtwork className="files-folder-art" count={item.children} /> : <FileArtwork className="files-icon-file" name={item.name} />}</span>
+        <span className="files-tile__icon" aria-hidden="true"><ItemArtwork item={item} appClassName="files-tile__app" /></span>
         <span className="files-tile__copy">
           {props.renameKey === item.key && props.onRenameCommit && props.onRenameCancel
             ? <RenameInput item={item} onCommit={props.onRenameCommit} onCancel={props.onRenameCancel} />
@@ -265,6 +310,7 @@ export function FileGrid(props: ViewProps) {
 
 export function FileList(props: ViewProps) {
   const { t, locale } = useI18n();
+  const [friendlyNames] = useFriendlyFolderNames();
   const keyboard = useItemKeyboard(props);
   return <div className={`files-list${props.hostView ? "" : " files-list--no-modified"}`} role="table" aria-label={`${t("files.title")}, ${t("files.list")}`}>
     <div className="files-list__head" role="row">
@@ -275,18 +321,19 @@ export function FileList(props: ViewProps) {
       <span className="files-list__actions" role="columnheader"><span className="visually-hidden">{t("files.actions")}</span></span>
     </div>
     <ul role="rowgroup">{props.items.map((item, index) => {
-      const label = item.label ?? item.name;
+      const label = item.label ?? (item.directory ? folderDisplayName(item.name, t, friendlyNames) : item.name);
       const handlers = rowHandlers(props, item, keyboard, index);
       const { tabIndex, onKeyDown, ...row } = handlers;
       return <li key={item.key}
         data-file-key={item.key}
-        data-kind={item.app || item.appPath ? "app" : item.directory ? "folder" : "file"}
+        data-kind={itemKind(item)}
+        data-link={item.link ? "true" : undefined}
         className={`files-row ${classes(props, item)}`}
         role="row"
         aria-selected={props.selected.has(item.key)}
         {...row}>
         <span className="files-row__name" role="cell" data-file-focus ref={keyboard.register(item.key)} tabIndex={tabIndex} onKeyDown={onKeyDown}>
-          {item.icon ? <span className="files-row__app">{item.icon}</span> : item.directory ? <FolderArtwork className="files-folder-art" count={item.children} /> : <FileArtwork className="files-icon-file" name={item.name} />}
+          <ItemArtwork item={item} appClassName="files-row__app" />
           <span className="files-row__text">
             {props.renameKey === item.key && props.onRenameCommit && props.onRenameCancel
               ? <RenameInput item={item} onCommit={props.onRenameCommit} onCancel={props.onRenameCancel} />

@@ -20,6 +20,14 @@ export interface AdminSession {
   expiresAt: number;
   revokedAt: number | null;
   active: boolean;
+  /** Present for the account's own session list. */
+  current?: boolean;
+  /** Browser user agent observed for this session. */
+  userAgent?: string | null;
+  /** Most recent client IP address observed for this session. */
+  ipAddress?: string | null;
+  /** Most recent client MAC address resolved from the local network. */
+  macAddress?: string | null;
 }
 
 export interface AdminAuditEntry {
@@ -46,7 +54,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { Accept: "application/json", ...init?.headers }
   });
   if (!response.ok) throw new AdminRequestError(response.status);
-  return response.json() as Promise<T>;
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 function mutation(method: string, body?: unknown): RequestInit {
@@ -91,6 +101,14 @@ export async function listAdminSessions(): Promise<AdminSession[]> {
 
 export async function revokeAdminSession(sessionId: string): Promise<void> {
   await request(`/api/v1/admin/sessions/${encodeURIComponent(sessionId)}`, mutation("DELETE"));
+}
+
+export async function listUserSessions(): Promise<AdminSession[]> {
+  return (await request<{ sessions: AdminSession[] }>("/api/v1/shell/sessions")).sessions;
+}
+
+export async function revokeUserSession(sessionId: string): Promise<void> {
+  await request(`/api/v1/shell/sessions/${encodeURIComponent(sessionId)}`, mutation("DELETE"));
 }
 
 export async function listAdminAudit(limit = 50, offset = 0): Promise<AdminAuditEntry[]> {

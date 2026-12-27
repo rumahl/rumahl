@@ -23,6 +23,7 @@ import {
   RumahlFieldGroup,
   RumahlMultiSelect,
   RumahlSwitch,
+  RumahlSwitchInput,
   RumahlRange,
   RumahlFileInput,
   RumahlInputGroup,
@@ -69,7 +70,7 @@ export function DesignLab() {
   return (
     <section className="settings-content display-settings design-lab">
       <header className="settings-page-heading">
-        <h1>design.rl</h1>
+        <h1>design.rux</h1>
         <p>Component playground · lokale Testwerte / local test values</p>
       </header>
       <fieldset>
@@ -445,9 +446,7 @@ export function DesignLab() {
           />
           <label className="appearance-switch">
             Switch
-            <input
-              type="checkbox"
-              role="switch"
+            <RumahlSwitchInput
               checked={toggle}
               onChange={(e) => setToggle(e.target.checked)}
             />

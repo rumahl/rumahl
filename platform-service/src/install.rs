@@ -12,32 +12,49 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use rumahl_app_operations::{AppOperationRunner, AppRuntimeServices};
+use rumahl_app_operations::{AppOperationObserver, AppOperationRunner, AppRuntimeServices};
 use rumahl_core::{
-    AccountStateRepository, AppRuntimeInstallationState, AppRuntimeProvider, GrantAuthority,
-    GrantIssuerPolicy, Identity, InMemoryGrantStore, InstallationId, InstalledApp, PermissionId,
-    PermissionScope, PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, PlatformState,
-    ResourceRef, RuntimeEntrypointId, RuntimeKind, UserIdentity, UserRole,
+    APP_NETWORK_PERMISSION, AccountStateRepository, AppOperationResource,
+    AppRuntimeInstallationState, AppRuntimeProvider, AppVersion, GrantAuthority, GrantIssuerPolicy,
+    Identity, InMemoryGrantStore, InstallationId, InstalledApp, PermissionId, PermissionScope,
+    PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, PlatformState, ResourceRef,
+    RuntimeEntrypointId, RuntimeKind, RuntimeLifecycle, RuntimeLogPage, RuntimeLogQuery,
+    RuntimeProgressReporter, UserIdentity, UserRole,
 };
 use rumahl_oidc_provider::InstalledAppOriginResolver;
 use rumahl_persistence_sqlite::{
-    SecretEncryptionKeyId, SqliteAccountStateRepository, SqliteAppDatabaseProvider,
-    SqliteAppOperationRepository, SqliteOidcClientRepository, SqliteSecretStore,
-    SqliteSnapshotRepository,
+    LocalFieldKeyProvider, SecretEncryptionKeyId, SqliteAccountStateRepository,
+    SqliteAppDatabaseProvider, SqliteAppOperationRepository, SqliteAppSettings,
+    SqliteOidcClientRepository, SqliteSecretStore, SqliteSnapshotRepository,
 };
 use rumahl_platform_buildroot::{
     PackageImportError, PackageImporter, PackageImporterConfig, PackageImporterConfigError,
-    Tpm2Authorization, Tpm2Object, Tpm2SealedKey, Tpm2UnsealKeyProvider, UnixAppRuntimeProvider,
-    UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderError, UnixDockerImageImporter,
-    UnixDockerImageImporterConfig, UnixRuntimeSecretDelivery, UnixRuntimeSecretDeliveryConfig,
+    RuntimeSpecFlags, SharedServiceBinding, Tpm2Authorization, Tpm2Object, Tpm2SealedKey,
+    Tpm2UnsealKeyProvider, UnixAppRuntimeProvider, UnixAppRuntimeProviderConfig,
+    UnixAppRuntimeProviderError, UnixDockerImageImporter, UnixDockerImageImporterConfig,
+    UnixRuntimeSecretDelivery, UnixRuntimeSecretDeliveryConfig,
 };
 
 /// Routes app runtime operations: container apps use the supervisor, static web
 /// apps have no external runtime and are accepted as a no-op.
+#[allow(clippy::type_complexity)]
 struct PlatformRuntimeProvider {
     supervisor: UnixAppRuntimeProvider,
     storage: Option<(PathBuf, QuotaSource)>,
     channel: Option<std::sync::Arc<crate::channel::ChannelTokens>>,
+    endpoint_ports: Option<std::sync::Arc<crate::app_ports::BrokerAppPorts>>,
+    /// Live resolver for the persistent per-app cgroup memory budget.
+    memory_limit: Option<std::sync::Arc<dyn Fn(&InstallationId) -> u64 + Send + Sync>>,
+    /// State directory containing `platform.sqlite` for shared provider lookup.
+    platform_state_dir: Option<PathBuf>,
+    /// Persisted manifest settings, used to inject declared environment
+    /// variables into container apps.
+    settings: Option<std::sync::Arc<SqliteAppSettings>>,
+    /// Native and upstream apps are installed as verified artifacts/rootfs;
+    /// their process lifecycle is owned by the OS service manager or the
+    /// stream supervisor, so the app runtime only records state here.
+    native:
+        std::sync::Mutex<std::collections::HashMap<InstallationId, AppRuntimeInstallationState>>,
 }
 
 /// Where the per-app storage quota comes from: a fixed deployment value or a
@@ -48,10 +65,28 @@ enum QuotaSource {
 }
 
 impl QuotaSource {
-    fn resolve(&self) -> u64 {
+    fn configured(&self) -> u64 {
         match self {
             Self::Fixed(quota) => *quota,
             Self::Live(resolve) => resolve(),
+        }
+    }
+
+    /// Whether `used` bytes exceed the effective budget. Live policy budgets
+    /// grow dynamically with usable free space on the data volume; the OS
+    /// reserve and global disk warnings stay the capacity guard. A fixed
+    /// deployment override keeps its exact ceiling.
+    fn exceeded(&self, root: &Path, used: u64) -> bool {
+        match self {
+            Self::Fixed(quota) => used >= *quota,
+            Self::Live(_) => {
+                let quota = rumahl_platform_web::app_storage::effective_app_storage_quota_at(
+                    root,
+                    self.configured(),
+                    used,
+                );
+                used > quota
+            }
         }
     }
 }
@@ -62,16 +97,30 @@ pub enum PlatformRuntimeError {
     /// The app's private data has reached its quota; the OS refuses to start
     /// it rather than letting it grow without bound.
     QuotaExceeded,
+    /// The app's private data usage could not be measured. This is a transient
+    /// I/O or permission problem, not proof that a quota was reached.
+    StorageUnavailable,
     /// The app's private data directory cannot be prepared for the container.
     AppData(std::io::Error),
+    /// Native/upstream runtime state is unavailable.
+    StateUnavailable,
+    /// A container endpoint could not be discovered or published to nginx.
+    EndpointUnavailable,
 }
 
 impl fmt::Display for PlatformRuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Supervisor(error) => write!(f, "runtime supervisor failed: {error}"),
-            Self::QuotaExceeded => write!(f, "the app's storage quota is exhausted"),
+            Self::QuotaExceeded => write!(f, "the app's data limit was reached"),
+            Self::StorageUnavailable => {
+                write!(f, "the app's data usage could not be measured")
+            }
             Self::AppData(error) => write!(f, "app data directory is unavailable: {error}"),
+            Self::StateUnavailable => write!(f, "native runtime state is unavailable"),
+            Self::EndpointUnavailable => {
+                write!(f, "the container HTTP endpoint is not reachable")
+            }
         }
     }
 }
@@ -80,10 +129,29 @@ impl Error for PlatformRuntimeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Supervisor(error) => Some(error),
-            Self::QuotaExceeded => None,
+            Self::QuotaExceeded
+            | Self::StorageUnavailable
+            | Self::StateUnavailable
+            | Self::EndpointUnavailable => None,
             Self::AppData(error) => Some(error),
         }
     }
+}
+
+/// Deterministic session credential shared with the Hermes container and its
+/// nginx upstream. The browser never sees it: nginx overrides the header on
+/// every authorized request.
+fn hermes_dashboard_session_token(installation: &InstallationId) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(format!(
+        "rumahl-hermes-dashboard-session-token-v1:{installation}"
+    ));
+    let mut token = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut token, "{byte:02x}");
+    }
+    token
 }
 
 impl PlatformRuntimeProvider {
@@ -92,7 +160,281 @@ impl PlatformRuntimeProvider {
             supervisor,
             storage: None,
             channel: None,
+            endpoint_ports: None,
+            memory_limit: None,
+            platform_state_dir: None,
+            settings: None,
+            native: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    fn with_platform_state_dir(mut self, state_dir: PathBuf) -> Self {
+        self.platform_state_dir = Some(state_dir);
+        self
+    }
+
+    fn with_app_settings(mut self, settings: std::sync::Arc<SqliteAppSettings>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    fn base_runtime_spec_flags(&self, app: &InstalledApp) -> RuntimeSpecFlags {
+        let memory_limit_bytes = self
+            .memory_limit
+            .as_ref()
+            .map(|resolve| resolve(app.identity().installation_id()))
+            .unwrap_or(0);
+        let environment = self
+            .platform_state_dir
+            .as_ref()
+            .map(|state_dir| {
+                crate::app_environment::effective_environment(
+                    app.manifest(),
+                    app.identity().installation_id(),
+                    self.settings.as_deref(),
+                    state_dir,
+                )
+            })
+            .unwrap_or_default();
+        let service_ports = self
+            .platform_state_dir
+            .as_ref()
+            .map(|state_dir| {
+                let reserved = self
+                    .endpoint_ports
+                    .as_ref()
+                    .map(|ports| ports.reserved_ports())
+                    .unwrap_or_else(crate::app_ports::reserved_ports_from_env);
+                match crate::app_service_ports::effective_ports(app, state_dir, &reserved) {
+                    Ok(ports) => ports
+                        .into_iter()
+                        .map(|port| (port.key, port.host_port))
+                        .collect(),
+                    Err(error) => {
+                        eprintln!(
+                            "rumahl platform: could not assign app ports for {}: {}",
+                            app.identity().app_id(),
+                            error.code
+                        );
+                        Vec::new()
+                    }
+                }
+            })
+            .unwrap_or_default();
+        RuntimeSpecFlags {
+            network_egress: app.manifest().permission_requests().iter().any(|request| {
+                matches!(
+                    request.permission().as_str(),
+                    APP_NETWORK_PERMISSION
+                        | rumahl_core::NETWORK_PRIVATE_PERMISSION
+                        | rumahl_core::NETWORK_INTERNAL_PERMISSION
+                )
+            }),
+            always_on: self
+                .platform_state_dir
+                .as_ref()
+                .map(|state_dir| {
+                    crate::app_lifecycle::resolve(
+                        app.manifest().lifecycle(),
+                        state_dir,
+                        &app.identity().installation_id().to_string(),
+                    )
+                })
+                .unwrap_or_else(|| app.manifest().lifecycle())
+                == RuntimeLifecycle::AlwaysOn,
+            memory_limit_bytes,
+            shared_services: Vec::new(),
+            environment,
+            service_ports,
+        }
+    }
+
+    fn runtime_spec_flags(&self, app: &InstalledApp) -> RuntimeSpecFlags {
+        let mut flags = self.base_runtime_spec_flags(app);
+        flags.shared_services = self.resolve_shared_services(app);
+        flags
+    }
+
+    /// Selects installed compatible shared service providers for the app's
+    /// shareable services. A running provider is preferred, then the newest
+    /// installed version satisfying any `minVersion`/`fixedVersion` constraint.
+    fn resolve_shared_services(&self, app: &InstalledApp) -> Vec<SharedServiceBinding> {
+        let Some(state_dir) = self.platform_state_dir.as_ref() else {
+            return Vec::new();
+        };
+        let Some(snapshot) = SqliteSnapshotRepository::open(state_dir.join("platform.sqlite"))
+            .ok()
+            .and_then(|repository| repository.load().ok())
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        let apps = snapshot
+            .installed_apps()
+            .iter()
+            .map(|entry| entry.installed_app().clone())
+            .collect::<Vec<_>>();
+        let mut bindings = Vec::new();
+        for service in app.manifest().runtime().services() {
+            let Some(kind) = service.service_kind() else {
+                continue;
+            };
+            if service.sharing() == rumahl_core::ServiceSharing::Unsupported {
+                continue;
+            }
+            // A service provider always runs its own implementation; it never
+            // replaces its service with another provider of the same kind.
+            if app
+                .manifest()
+                .service_provider()
+                .is_some_and(|provider| provider.kind() == kind)
+            {
+                continue;
+            }
+            let mut candidates: Vec<(bool, AppVersion, &InstalledApp, RuntimeEntrypointId)> =
+                Vec::new();
+            for provider_app in &apps {
+                if provider_app.identity().installation_id() == app.identity().installation_id() {
+                    continue;
+                }
+                let Some(provider) = provider_app.manifest().service_provider() else {
+                    continue;
+                };
+                if provider.kind() != kind {
+                    continue;
+                }
+                if !provider_version_matches(service, provider_app.manifest().version()) {
+                    continue;
+                }
+                let Some(provider_service) = provider_app
+                    .manifest()
+                    .runtime()
+                    .services()
+                    .iter()
+                    .find(|candidate| {
+                        candidate.service_kind() == Some(kind)
+                            && candidate.sharing() != rumahl_core::ServiceSharing::Unsupported
+                    })
+                else {
+                    continue;
+                };
+                let active = matches!(
+                    self.supervisor
+                        .installation_state(provider_app.identity().installation_id()),
+                    Ok(AppRuntimeInstallationState::Active)
+                );
+                candidates.push((
+                    active,
+                    *provider_app.manifest().version(),
+                    provider_app,
+                    provider_service.id().clone(),
+                ));
+            }
+            candidates.sort_by(|left, right| {
+                right
+                    .0
+                    .cmp(&left.0)
+                    .then_with(|| compare_app_versions(&right.1, &left.1))
+            });
+            for (active, _, provider_app, provider_service) in candidates {
+                if !active {
+                    let provider_flags = self.base_runtime_spec_flags(provider_app);
+                    if self
+                        .supervisor
+                        .prepare_installation_with_flags_progress(
+                            provider_app,
+                            provider_flags.clone(),
+                            None,
+                        )
+                        .is_err()
+                        || self
+                            .supervisor
+                            .activate_installation_with_flags_progress(
+                                provider_app,
+                                provider_flags,
+                                None,
+                            )
+                            .is_err()
+                    {
+                        continue;
+                    }
+                }
+                bindings.push(SharedServiceBinding::new(
+                    service.id().clone(),
+                    *provider_app.identity().installation_id(),
+                    provider_service,
+                ));
+                break;
+            }
+        }
+        bindings
+    }
+
+    fn with_memory_limit_resolver(
+        mut self,
+        resolve: std::sync::Arc<dyn Fn(&InstallationId) -> u64 + Send + Sync>,
+    ) -> Self {
+        self.memory_limit = Some(resolve);
+        self
+    }
+
+    /// Publishes a container app's discovered private endpoint to the root
+    /// broker, which rewrites the installation's nginx server block.
+    fn with_endpoint_ports(
+        mut self,
+        ports: std::sync::Arc<crate::app_ports::BrokerAppPorts>,
+    ) -> Self {
+        self.endpoint_ports = Some(ports);
+        self
+    }
+
+    fn publish_endpoint(&self, app: &InstalledApp) -> Result<(), PlatformRuntimeError> {
+        if app.manifest().runtime().container_http_endpoint().is_none() {
+            return Ok(());
+        }
+        let Some(ports) = self.endpoint_ports.as_ref() else {
+            // Development without the root broker keeps the runtime installed
+            // but does not invent a public route.
+            return Ok(());
+        };
+        let installation = *app.identity().installation_id();
+        let mut endpoint = None;
+        let mut last_error = None;
+        for attempt in 0..3u64 {
+            match self.supervisor.endpoint(&installation) {
+                Ok(Some(address)) => {
+                    endpoint = Some(address);
+                    break;
+                }
+                Ok(None) => last_error = Some(PlatformRuntimeError::EndpointUnavailable),
+                Err(error) => last_error = Some(PlatformRuntimeError::Supervisor(error)),
+            }
+            if attempt < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1)));
+            }
+        }
+        let endpoint = endpoint
+            .ok_or_else(|| last_error.unwrap_or(PlatformRuntimeError::EndpointUnavailable))?;
+        let token = (app.identity().app_id().as_str() == "com.nousresearch.hermes.server")
+            .then(|| hermes_dashboard_session_token(&installation));
+        let accepted = if let Some(token) = token.as_deref() {
+            ports.set_upstream_with_header(
+                &installation.to_string(),
+                &endpoint.host().to_string(),
+                endpoint.port(),
+                Some(("X-Hermes-Session-Token", token)),
+            )
+        } else {
+            ports.set_upstream(
+                &installation.to_string(),
+                &endpoint.host().to_string(),
+                endpoint.port(),
+            )
+        };
+        if !accepted {
+            return Err(PlatformRuntimeError::EndpointUnavailable);
+        }
+        Ok(())
     }
 
     /// Enforces a fixed per-app storage quota before a container app starts.
@@ -128,8 +470,24 @@ impl PlatformRuntimeProvider {
         };
         let identity = app.identity();
         let directory = root.join(identity.app_id().as_str());
-        crate::channel::create_private_directory(&directory, 0o750)
+        let has_services = app.manifest().runtime().has_services();
+        let mode = if has_services { 0o2770 } else { 0o750 };
+        crate::channel::create_private_directory(&directory, mode)
             .map_err(PlatformRuntimeError::AppData)?;
+        if has_services {
+            // Service stacks create their per-service volume directories as
+            // the runtime supervisor account. Keep the app directory group
+            // writable and inheriting the parent's apps group even for
+            // directories created before this rule existed.
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(parent), Ok(created)) = (
+                std::fs::symlink_metadata(root),
+                std::fs::symlink_metadata(&directory),
+            ) && created.gid() != parent.gid()
+            {
+                let _ = std::os::unix::fs::chown(&directory, None, Some(parent.gid()));
+            }
+        }
         if let Some(channel) = self.channel.as_ref() {
             let installation = *identity.installation_id();
             match channel.issue(installation) {
@@ -154,12 +512,48 @@ impl PlatformRuntimeProvider {
         app.manifest().runtime().kind() == RuntimeKind::Web
     }
 
+    fn is_native(app: &InstalledApp) -> bool {
+        app.manifest().runtime().kind() == RuntimeKind::Native
+    }
+
+    fn is_upstream(app: &InstalledApp) -> bool {
+        app.manifest().runtime().kind() == RuntimeKind::Upstream
+    }
+
+    /// Native apps are managed by the OS service manager, so the in-memory
+    /// runtime table starts empty in every process. Rebuild it from the
+    /// recovered snapshot; otherwise an uninstall would fall through to the
+    /// container supervisor and fail on a missing control socket.
+    fn restore_native(&self, state: &PlatformState) {
+        let Ok(mut native) = self.native.lock() else {
+            return;
+        };
+        for app in state.installed_apps().apps() {
+            if Self::is_native(app) || Self::is_upstream(app) {
+                native
+                    .entry(*app.installation_id())
+                    .or_insert(AppRuntimeInstallationState::Prepared);
+            }
+        }
+    }
+
+    fn set_native_state(
+        &self,
+        installation_id: &InstallationId,
+        state: AppRuntimeInstallationState,
+    ) -> Result<(), PlatformRuntimeError> {
+        self.native
+            .lock()
+            .map_err(|_| PlatformRuntimeError::StateUnavailable)?
+            .insert(*installation_id, state);
+        Ok(())
+    }
+
     fn within_quota(&self, app: &InstalledApp) -> Result<(), PlatformRuntimeError> {
         let Some((root, quota)) = self.storage.as_ref() else {
             return Ok(());
         };
-        let quota = quota.resolve();
-        if quota == 0 {
+        if quota.configured() == 0 {
             return Err(PlatformRuntimeError::QuotaExceeded);
         }
         let directory = root.join(app.identity().app_id().as_str());
@@ -167,14 +561,68 @@ impl PlatformRuntimeProvider {
         // failure must block startup, including an unreadable or oversized tree.
         match std::fs::symlink_metadata(&directory) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(PlatformRuntimeError::QuotaExceeded),
+            Err(_) => return Err(PlatformRuntimeError::StorageUnavailable),
             Ok(_) => {}
         }
-        match crate::apps::app_storage_usage_at(root, app.identity().app_id().as_str()) {
-            Ok(used) if used >= quota => Err(PlatformRuntimeError::QuotaExceeded),
+        match crate::apps::measure_app_storage_usage(root, app.identity().app_id().as_str()) {
+            Ok(used) if quota.exceeded(root, used) => Err(PlatformRuntimeError::QuotaExceeded),
             Ok(_) => Ok(()),
-            Err(_) => Err(PlatformRuntimeError::QuotaExceeded),
+            Err(_) => Err(PlatformRuntimeError::StorageUnavailable),
         }
+    }
+}
+
+impl PlatformRuntimeProvider {
+    fn prepare_installation_progress(
+        &self,
+        app: &InstalledApp,
+        progress: Option<RuntimeProgressReporter>,
+    ) -> Result<(), PlatformRuntimeError> {
+        if Self::is_web(app) {
+            return Ok(());
+        }
+        if Self::is_native(app) || Self::is_upstream(app) {
+            return self
+                .set_native_state(app.installation_id(), AppRuntimeInstallationState::Prepared);
+        }
+        self.within_quota(app)?;
+        self.prepare_app_storage(app)?;
+        self.supervisor
+            .prepare_installation_with_flags_progress(app, self.runtime_spec_flags(app), progress)
+            .map_err(PlatformRuntimeError::Supervisor)
+    }
+
+    fn activate_installation_progress(
+        &self,
+        app: &InstalledApp,
+        progress: Option<RuntimeProgressReporter>,
+    ) -> Result<(), PlatformRuntimeError> {
+        if Self::is_web(app) {
+            return Ok(());
+        }
+        if Self::is_native(app) || Self::is_upstream(app) {
+            return self
+                .set_native_state(app.installation_id(), AppRuntimeInstallationState::Active);
+        }
+        // Activation must always reconcile the prepared runtime with the
+        // current specification. After an OS or app update the persisted
+        // containers may still carry an older runtime specification; the
+        // supervisor then replaces those disposable containers while keeping
+        // the persistent /apps volumes before starting the app.
+        let flags = self.runtime_spec_flags(app);
+        self.supervisor
+            .prepare_installation_with_flags_progress(app, flags.clone(), None)
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        self.supervisor
+            .activate_installation_with_flags_progress(app, flags, progress)
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        if let Err(error) = self.publish_endpoint(app) {
+            let _ = self
+                .supervisor
+                .deactivate_installation(app.identity().installation_id());
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -182,29 +630,42 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
     type Error = PlatformRuntimeError;
 
     fn prepare_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
-        if Self::is_web(app) {
-            return Ok(());
-        }
-        self.within_quota(app)?;
-        self.prepare_app_storage(app)?;
-        self.supervisor
-            .prepare_installation(app)
-            .map_err(PlatformRuntimeError::Supervisor)
+        self.prepare_installation_progress(app, None)
+    }
+
+    fn prepare_installation_with_progress(
+        &self,
+        app: &InstalledApp,
+        progress: &RuntimeProgressReporter,
+    ) -> Result<(), Self::Error> {
+        self.prepare_installation_progress(app, Some(progress.clone()))
     }
 
     fn activate_installation(&self, app: &InstalledApp) -> Result<(), Self::Error> {
-        if Self::is_web(app) {
-            return Ok(());
-        }
-        self.supervisor
-            .activate_installation(app)
-            .map_err(PlatformRuntimeError::Supervisor)
+        self.activate_installation_progress(app, None)
+    }
+
+    fn activate_installation_with_progress(
+        &self,
+        app: &InstalledApp,
+        progress: &RuntimeProgressReporter,
+    ) -> Result<(), Self::Error> {
+        self.activate_installation_progress(app, Some(progress.clone()))
     }
 
     fn installation_state(
         &self,
         installation_id: &rumahl_core::InstallationId,
     ) -> Result<AppRuntimeInstallationState, Self::Error> {
+        if let Some(state) = self
+            .native
+            .lock()
+            .map_err(|_| PlatformRuntimeError::StateUnavailable)?
+            .get(installation_id)
+            .copied()
+        {
+            return Ok(state);
+        }
         self.supervisor
             .installation_state(installation_id)
             .map_err(PlatformRuntimeError::Supervisor)
@@ -214,8 +675,69 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         &self,
         installation_id: &rumahl_core::InstallationId,
     ) -> Result<bool, Self::Error> {
+        if let Some(state) = self
+            .native
+            .lock()
+            .map_err(|_| PlatformRuntimeError::StateUnavailable)?
+            .get_mut(installation_id)
+        {
+            let changed = *state == AppRuntimeInstallationState::Active;
+            *state = AppRuntimeInstallationState::Prepared;
+            return Ok(changed);
+        }
         self.supervisor
             .deactivate_installation(installation_id)
+            .map_err(PlatformRuntimeError::Supervisor)
+    }
+
+    fn usage(
+        &self,
+        installation_id: &rumahl_core::InstallationId,
+    ) -> Result<Option<rumahl_core::RuntimeUsage>, Self::Error> {
+        self.supervisor
+            .usage(installation_id)
+            .map_err(PlatformRuntimeError::Supervisor)
+    }
+
+    fn update_memory_limit(&self, app: &InstalledApp, limit_bytes: u64) -> Result<(), Self::Error> {
+        if app.manifest().runtime().kind() != RuntimeKind::Container {
+            return Ok(());
+        }
+        let installation = app.identity().installation_id();
+        let state = self
+            .supervisor
+            .installation_state(installation)
+            .map_err(PlatformRuntimeError::Supervisor)?;
+        if state == AppRuntimeInstallationState::Absent {
+            // Nothing is running yet; the persisted limit is picked up by the
+            // next prepare/activate call.
+            return Ok(());
+        }
+        let mut flags = self.runtime_spec_flags(app);
+        flags.memory_limit_bytes = limit_bytes;
+        // The unchanged spec fingerprint matches the existing containers;
+        // the Docker target only applies the new cgroup memory limit live.
+        self.supervisor
+            .prepare_installation_with_flags_progress(app, flags, None)
+            .map_err(PlatformRuntimeError::Supervisor)
+    }
+
+    fn logs(
+        &self,
+        installation_id: &rumahl_core::InstallationId,
+        query: &RuntimeLogQuery,
+    ) -> Result<Option<RuntimeLogPage>, Self::Error> {
+        if self
+            .native
+            .lock()
+            .map_err(|_| PlatformRuntimeError::StateUnavailable)?
+            .contains_key(installation_id)
+        {
+            return Ok(None);
+        }
+        self.supervisor
+            .logs(installation_id, query)
+            .map(Some)
             .map_err(PlatformRuntimeError::Supervisor)
     }
 
@@ -223,12 +745,24 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
         &self,
         installation_id: &rumahl_core::InstallationId,
     ) -> Result<bool, Self::Error> {
+        if self
+            .native
+            .lock()
+            .map_err(|_| PlatformRuntimeError::StateUnavailable)?
+            .remove(installation_id)
+            .is_some()
+        {
+            return Ok(true);
+        }
         let removed = self
             .supervisor
             .remove_installation(installation_id)
             .map_err(PlatformRuntimeError::Supervisor)?;
         if let Some(channel) = self.channel.as_ref() {
             channel.revoke(installation_id);
+        }
+        if let Some(ports) = self.endpoint_ports.as_ref() {
+            let _ = ports.release(&installation_id.to_string());
         }
         Ok(removed)
     }
@@ -298,6 +832,8 @@ struct InstallConfig {
     secret_key_id: SecretEncryptionKeyId,
     secret_key_object: Tpm2Object,
     secret_key_policy_session: Option<PathBuf>,
+    system_trust_store: Option<PathBuf>,
+    native_root: Option<PathBuf>,
     app_host_suffix: String,
 }
 
@@ -306,6 +842,14 @@ impl InstallConfig {
         let secret_key_id = SecretEncryptionKeyId::parse(required("RUMAHL_SECRET_KEY_ID")?)
             .map_err(|_| InstallError::InvalidEnv("RUMAHL_SECRET_KEY_ID"))?;
         let secret_key_policy_session = match env::var("RUMAHL_SECRET_KEY_POLICY_SESSION") {
+            Ok(path) if !path.is_empty() => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let system_trust_store = match env::var("RUMAHL_SYSTEM_TRUST_STORE") {
+            Ok(path) if !path.is_empty() => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        let native_root = match env::var("RUMAHL_NATIVE_APP_ROOT") {
             Ok(path) if !path.is_empty() => Some(PathBuf::from(path)),
             _ => None,
         };
@@ -320,6 +864,8 @@ impl InstallConfig {
             secret_key_object: Tpm2Object::parse(&required("RUMAHL_SECRET_KEY_OBJECT")?)
                 .map_err(|_| InstallError::InvalidEnv("RUMAHL_SECRET_KEY_OBJECT"))?,
             secret_key_policy_session,
+            system_trust_store,
+            native_root,
             app_host_suffix: app_host_suffix()?,
         })
     }
@@ -341,7 +887,21 @@ fn runtime_provider(
             .with_data_root(root)
             .map_err(InstallError::provider)?;
     }
-    let mut provider = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(provider_config));
+    let mut provider = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(provider_config))
+        .with_platform_state_dir(state_dir.to_path_buf());
+    let keys_dir = state_dir.join("keys");
+    std::fs::create_dir_all(&keys_dir).map_err(InstallError::provider)?;
+    std::fs::set_permissions(&keys_dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(InstallError::provider)?;
+    let field_key = std::sync::Arc::new(
+        LocalFieldKeyProvider::open_or_create(keys_dir.join("field.key"))
+            .map_err(InstallError::provider)?,
+    );
+    let app_settings = std::sync::Arc::new(
+        SqliteAppSettings::open(state_dir.join("platform.sqlite"), field_key)
+            .map_err(InstallError::provider)?,
+    );
+    provider = provider.with_app_settings(app_settings);
     if let Some(root) = data_root {
         // An explicit deployment override caps the machine; otherwise the
         // device policy decides, resolved live before every app start.
@@ -373,6 +933,16 @@ fn runtime_provider(
     provider = provider.with_channel(std::sync::Arc::new(
         crate::channel::ChannelTokens::in_state(state_dir),
     ));
+    if let Some(ports) = crate::app_ports::BrokerAppPorts::from_env() {
+        provider = provider.with_endpoint_ports(std::sync::Arc::new(ports));
+    }
+    let memory_state_dir = state_dir.to_path_buf();
+    provider = provider.with_memory_limit_resolver(std::sync::Arc::new(move |installation| {
+        rumahl_platform_web::app_memory::effective_app_memory_limit(
+            &memory_state_dir,
+            &installation.to_string(),
+        )
+    }));
     Ok(provider)
 }
 
@@ -397,16 +967,32 @@ pub fn runtime_adapters_from_env(
         .ok()?;
     registry
         .register(Box::new(
-            rumahl_core::ProviderRuntimeAdapter::new(rumahl_core::RuntimeKind::Container, provider)
-                .with_channels(std::sync::Arc::clone(channels)),
+            rumahl_core::ProviderRuntimeAdapter::new(
+                rumahl_core::RuntimeKind::Container,
+                provider.clone(),
+            )
+            .with_channels(std::sync::Arc::clone(channels)),
         ))
         .ok()?;
+    registry
+        .register(Box::new(
+            rumahl_core::ProviderRuntimeAdapter::new(
+                rumahl_core::RuntimeKind::Upstream,
+                provider.clone(),
+            )
+            .with_channels(std::sync::Arc::clone(channels)),
+        ))
+        .ok()?;
+    // Native system packages are installed and published, but their process
+    // lifecycle belongs to the OS service supervisor. The standard runtime
+    // control API therefore stays unavailable for them instead of pretending
+    // that the container supervisor can manage a host binary.
     Some(std::sync::Arc::new(registry))
 }
 
 /// Verifies and installs a package, recovering interrupted container installs.
 pub fn install_package(state_dir: &Path, package_dir: &Path) -> Result<(), InstallError> {
-    install_with(&InstallConfig::from_env()?, state_dir, package_dir).map(|_| ())
+    install_with(&InstallConfig::from_env()?, state_dir, package_dir, false).map(|_| ())
 }
 
 /// Installs a package from a staged directory and returns its public metadata.
@@ -415,7 +1001,39 @@ pub fn install_package_dir(
     state_dir: &Path,
     package_dir: &Path,
 ) -> Result<InstalledPackageInfo, InstallError> {
-    install_with(&InstallConfig::from_env()?, state_dir, package_dir)
+    install_with(&InstallConfig::from_env()?, state_dir, package_dir, false)
+}
+
+/// Installs a package from a staged directory after explicit user consent for
+/// an unsigned custom app. Signed packages are still verified normally.
+pub fn install_package_dir_consented(
+    state_dir: &Path,
+    package_dir: &Path,
+    allow_unsigned: bool,
+) -> Result<InstalledPackageInfo, InstallError> {
+    install_with(
+        &InstallConfig::from_env()?,
+        state_dir,
+        package_dir,
+        allow_unsigned,
+    )
+}
+
+/// Same as [`install_package_dir_consented`], reporting the real operation
+/// stages (verifying package, preparing runtime, starting, finalizing).
+pub fn install_package_dir_consented_with_progress(
+    state_dir: &Path,
+    package_dir: &Path,
+    allow_unsigned: bool,
+    progress: Option<rumahl_platform_web::AppProgressReporter>,
+) -> Result<InstalledPackageInfo, InstallError> {
+    install_with_progress(
+        &InstallConfig::from_env()?,
+        state_dir,
+        package_dir,
+        allow_unsigned,
+        progress,
+    )
 }
 
 /// Public metadata of an installed package, read from the trusted snapshot.
@@ -480,6 +1098,8 @@ fn uninstall_with(
         version: app.manifest().version().to_string(),
     };
 
+    runtime_provider.restore_native(&state);
+
     let runner = AppOperationRunner::new(
         journal,
         databases,
@@ -500,17 +1120,68 @@ fn uninstall_with(
         .join("app-assets")
         .join(installation_id.to_string());
     let _ = std::fs::remove_dir_all(assets);
-    crate::app_runtime::remove_runtime_record(state_dir, installation_id);
-    if let Some(apps_root) = crate::apps_data_root() {
-        let _ = std::fs::remove_dir_all(apps_root.join(&info.app_id));
+    if let Some(native_root) = &config.native_root {
+        let _ = std::fs::remove_dir_all(native_root.join(installation_id.to_string()));
     }
+    crate::app_runtime::remove_runtime_record(state_dir, installation_id);
+    remove_app_data(&info.app_id);
     Ok(info)
+}
+
+/// Removes an app's data directory with the root host broker when available
+/// (container-created files may be owned by arbitrary image UIDs). The local
+/// fallback covers development and custom roots.
+fn remove_app_data(app_id: &str) {
+    if matches!(rumahl_platform_web::app_data_remove(app_id), Some(Ok(()))) {
+        return;
+    }
+    if let Some(apps_root) = crate::apps_data_root() {
+        let directory = apps_root.join(app_id);
+        if let Ok(metadata) = std::fs::symlink_metadata(&directory)
+            && metadata.is_dir()
+            && !metadata.file_type().is_symlink()
+            && directory.starts_with(&apps_root)
+        {
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+    }
+}
+
+/// Reads the signed package identity for best-effort cleanup. The value is
+/// only used as a single safe directory name under the apps root.
+fn package_app_id(package_dir: &Path) -> Option<String> {
+    let bytes = std::fs::read(package_dir.join("package.json")).ok()?;
+    if bytes.len() > 512 * 1024 {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let app_id = value.get("app")?.get("appId")?.as_str()?;
+    if app_id.is_empty()
+        || app_id.len() > 128
+        || !app_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(app_id.to_owned())
 }
 
 fn install_with(
     config: &InstallConfig,
     state_dir: &Path,
     package_dir: &Path,
+    allow_unsigned: bool,
+) -> Result<InstalledPackageInfo, InstallError> {
+    install_with_progress(config, state_dir, package_dir, allow_unsigned, None)
+}
+
+fn install_with_progress(
+    config: &InstallConfig,
+    state_dir: &Path,
+    package_dir: &Path,
+    allow_unsigned: bool,
+    progress: Option<rumahl_platform_web::AppProgressReporter>,
 ) -> Result<InstalledPackageInfo, InstallError> {
     let platform = state_dir.join("platform.sqlite");
 
@@ -545,6 +1216,8 @@ fn install_with(
             .map_err(|error| InstallError::Recovery(Box::new(error)))?;
     }
 
+    runtime_provider.restore_native(&state);
+
     let runner = AppOperationRunner::new(
         journal,
         databases,
@@ -554,13 +1227,78 @@ fn install_with(
         snapshot_repository,
         secret_store,
     );
+    let runner = if let Some(reporter) = progress.clone() {
+        use rumahl_platform_web::{AppOperationStage as Stage, AppProgressUpdate as Update};
+        let observer: AppOperationObserver = std::sync::Arc::new(move |resource| {
+            let update = match resource {
+                AppOperationResource::AppDatabases => {
+                    Update::new(Stage::Preparing, 20).with_detail("Preparing app storage")
+                }
+                AppOperationResource::RuntimeInstance => {
+                    Update::new(Stage::Preparing, 24).with_detail("Preparing app runtime")
+                }
+                AppOperationResource::OidcClient => {
+                    Update::new(Stage::Preparing, 70).with_detail("Connecting app sign-in")
+                }
+                AppOperationResource::RuntimeActivation => {
+                    Update::new(Stage::Starting, 72).with_detail("Starting app")
+                }
+                AppOperationResource::PlatformSnapshot => {
+                    Update::new(Stage::Finalizing, 97).with_detail("Saving installation")
+                }
+            };
+            reporter(update);
+        });
+        let progress_reporter = progress.clone().expect("progress is present");
+        let progress_observer: rumahl_app_operations::AppOperationProgressObserver =
+            std::sync::Arc::new(move |resource, percent, detail| {
+                let (stage, start, span, fallback) = match resource {
+                    AppOperationResource::RuntimeInstance => {
+                        (Stage::Preparing, 24u16, 46u16, "Preparing app runtime")
+                    }
+                    AppOperationResource::RuntimeActivation => {
+                        (Stage::Starting, 72u16, 24u16, "Starting app")
+                    }
+                    _ => return,
+                };
+                let mapped = (start + u16::from(percent.min(100)) * span / 100) as u8;
+                let detail = if detail.trim().is_empty() {
+                    fallback
+                } else {
+                    detail.trim()
+                };
+                progress_reporter(Update::new(stage, mapped).with_detail(detail));
+            });
+        runner
+            .with_observer(observer)
+            .with_progress_observer(progress_observer)
+    } else {
+        runner
+    };
 
-    let importer = PackageImporter::new(
+    let mut package_config =
         PackageImporterConfig::new(&config.trust_store, state_dir.join("app-assets"))
-            .map_err(InstallError::Importer)?,
-        image_importer,
-    )
-    .map_err(InstallError::Importer)?;
+            .map_err(InstallError::Importer)?
+            .with_allow_unsigned(allow_unsigned);
+    if let Some(path) = &config.system_trust_store {
+        package_config = package_config.with_system_trust_store(path);
+    }
+    if let Some(path) = &config.native_root {
+        package_config = package_config
+            .with_native_root(path)
+            .map_err(InstallError::Importer)?;
+    }
+    // Upstream apps live beside the stream supervisor's persistent state so the
+    // supervisor can mount the same rootfs when it starts the session.
+    let upstream_root = env::var_os("RUMAHL_STREAM_STATE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_dir.join("streaming-state"));
+    let upstream_helper = env::var_os("RUMAHL_UPSTREAM_INSTALLER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/local/libexec/rumahl/upstream-rootfs.sh"));
+    package_config = package_config.with_upstream_root(upstream_root, upstream_helper);
+    let importer =
+        PackageImporter::new(package_config, image_importer).map_err(InstallError::Importer)?;
 
     // The publisher allowlist is a device policy; an empty list keeps every
     // trusted publisher installable.
@@ -573,15 +1311,53 @@ fn install_with(
         )))
     })?;
     let allowed_publishers = rumahl_platform_web::PolicyEngine::allowed_publishers(&allowed_engine);
-    let installed = importer
-        .install(
-            &runner,
-            package_dir,
-            &mut state,
-            &mut grants,
-            &allowed_publishers,
-        )
-        .map_err(InstallError::Import)?;
+    if let Some(reporter) = &progress {
+        reporter(
+            rumahl_platform_web::AppProgressUpdate::new(
+                rumahl_platform_web::AppOperationStage::Verifying,
+                12,
+            )
+            .with_detail("Checking app package"),
+        );
+    }
+    // Remember a first-time install's app id before importing, so a failed
+    // activation can remove the data directory the runtime created under
+    // /apps. Updates keep the existing directory.
+    let cleanup_app_id = package_app_id(package_dir).filter(|app_id| {
+        !state
+            .installed_apps()
+            .apps()
+            .iter()
+            .any(|app| app.identity().app_id().as_str() == app_id)
+    });
+    // A fresh install must not inherit a stale directory left behind by an
+    // older failed attempt (for example a persisted app config). Updates keep
+    // their existing data.
+    if let Some(app_id) = cleanup_app_id.as_deref() {
+        remove_app_data(app_id);
+    }
+    let installed = match importer.install(
+        &runner,
+        package_dir,
+        &mut state,
+        &mut grants,
+        &allowed_publishers,
+    ) {
+        Ok(installed) => installed,
+        Err(error) => {
+            if let Some(app_id) = cleanup_app_id.as_deref() {
+                let still_installed = state
+                    .installed_apps()
+                    .apps()
+                    .iter()
+                    .any(|app| app.identity().app_id().as_str() == app_id);
+                if !still_installed {
+                    remove_app_data(app_id);
+                }
+            }
+            return Err(InstallError::Import(error));
+        }
+    };
 
     // Public metadata of the freshly installed app, read from the trusted snapshot.
     let info = installed_info(&platform, installed.installation_id())?;
@@ -693,6 +1469,20 @@ fn install_with(
     Ok(info)
 }
 
+fn compare_app_versions(left: &AppVersion, right: &AppVersion) -> std::cmp::Ordering {
+    (left.major(), left.minor(), left.patch()).cmp(&(right.major(), right.minor(), right.patch()))
+}
+
+fn provider_version_matches(service: &rumahl_core::ContainerService, version: &AppVersion) -> bool {
+    if let Some(fixed) = service.fixed_version() {
+        version == fixed
+    } else if let Some(minimum) = service.min_version() {
+        compare_app_versions(version, minimum) != std::cmp::Ordering::Less
+    } else {
+        true
+    }
+}
+
 /// Reads the public metadata of an installed app from the trusted snapshot.
 fn installed_info(
     platform: &Path,
@@ -747,7 +1537,9 @@ fn app_host_suffix() -> Result<String, InstallError> {
     let origin = required("RUMAHL_PUBLIC_ORIGIN")?;
     let host = origin
         .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
         .ok_or(InstallError::InvalidEnv("RUMAHL_PUBLIC_ORIGIN"))?;
+    let host = host.split('/').next().unwrap_or(host);
     let host = host.split(':').next().unwrap_or(host);
     Ok(format!("apps.{host}"))
 }
@@ -1038,12 +1830,30 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_policy_quota_grows_beyond_a_small_configured_value() {
+        let storage = tempfile::tempdir().unwrap();
+        let app = container_app();
+        let data = storage.path().join(app.identity().app_id().as_str());
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("big.bin"), vec![0_u8; 64]).unwrap();
+        let config = UnixAppRuntimeProviderConfig::new("/run/rumahl/control.sock", 0).unwrap();
+        // A policy value far below the app's used bytes is only a floor; the
+        // live filesystem budget grows, so the app is not blocked by a limit
+        // the user forgot about. It proceeds to the supervisor (and fails
+        // there only because the test has no supervisor socket).
+        let provider = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(config))
+            .with_storage_quota_resolver(storage.path().to_path_buf(), std::sync::Arc::new(|| 16));
+        let error = provider.prepare_installation(&app).unwrap_err();
+        assert!(matches!(error, PlatformRuntimeError::Supervisor(_)));
+    }
+
+    #[test]
     fn refuses_to_start_when_storage_usage_cannot_be_measured() {
         let storage = tempfile::tempdir().unwrap();
         let app = container_app();
         let mut path = storage.path().join(app.identity().app_id().as_str());
         std::fs::create_dir(&path).unwrap();
-        for _ in 0..18 {
+        for _ in 0..66 {
             path = path.join("nested");
             std::fs::create_dir(&path).unwrap();
         }
@@ -1053,7 +1863,7 @@ mod tests {
             .with_storage_quota(storage.path().to_path_buf(), 1024);
         assert!(matches!(
             provider.prepare_installation(&app),
-            Err(PlatformRuntimeError::QuotaExceeded)
+            Err(PlatformRuntimeError::StorageUnavailable)
         ));
 
         // A failed policy lookup resolves to zero and also blocks a fresh app.
@@ -1128,10 +1938,12 @@ mod tests {
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
             secret_key_object: state.path().join("root-1.ctx").into(),
             secret_key_policy_session: None,
+            system_trust_store: None,
+            native_root: None,
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         // The snapshot records the app and its assets are published.
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
@@ -1149,6 +1961,83 @@ mod tests {
         assert_eq!(
             fs::read(installation.join("frontend/index.html")).unwrap(),
             b"<html>notes</html>"
+        );
+    }
+
+    #[test]
+    fn installs_an_unsigned_web_package_only_with_explicit_consent() {
+        let state = tempfile::tempdir().unwrap();
+        let package = tempfile::tempdir().unwrap();
+        let generated = GeneratedKey::generate("publisher-1").unwrap();
+        let trust_store_path = state.path().join("trust-store.json");
+        fs::write(
+            &trust_store_path,
+            serde_json::to_vec(&trust_store_json(
+                "publisher-1",
+                "com.rumahl",
+                &generated.public_key(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(package.path().join("frontend")).unwrap();
+        fs::write(
+            package.path().join("frontend/index.html"),
+            b"<html>custom</html>",
+        )
+        .unwrap();
+        let template = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.custom",
+                "version": "1.0.0",
+                "displayName": "Custom",
+                "runtime": {
+                    "kind": "web",
+                    "entrypoints": [
+                        { "id": "main", "kind": "web-asset", "path": "frontend/index.html" },
+                    ],
+                },
+            },
+        });
+        let manifest =
+            PackageManifest::from_bytes(&serde_json::to_vec(&template).unwrap()).unwrap();
+        generated
+            .key_store()
+            .signer()
+            .unwrap()
+            .sign(package.path(), &manifest)
+            .unwrap();
+        fs::remove_file(package.path().join("package.sig.json")).unwrap();
+
+        let config = InstallConfig {
+            runtime_uid: 0,
+            control_socket: state.path().join("control.sock"),
+            secret_socket: state.path().join("secret.sock"),
+            image_socket: state.path().join("image.sock"),
+            trust_store: trust_store_path,
+            tpm_executable: PathBuf::from("/usr/bin/tpm2_unseal"),
+            secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
+            secret_key_object: state.path().join("root-1.ctx").into(),
+            secret_key_policy_session: None,
+            system_trust_store: None,
+            native_root: None,
+            app_host_suffix: "apps.rumahl.test".to_owned(),
+        };
+
+        assert!(install_with(&config, state.path(), package.path(), false).is_err());
+        install_with(&config, state.path(), package.path(), true).unwrap();
+
+        let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
+            .unwrap()
+            .load()
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.installed_apps().len(), 1);
+        assert_eq!(
+            snapshot.installed_apps()[0].manifest().display_name(),
+            "Custom"
         );
     }
 
@@ -1223,9 +2112,11 @@ mod tests {
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
             secret_key_object: state.path().join("root-1.ctx").into(),
             secret_key_policy_session: None,
+            system_trust_store: None,
+            native_root: None,
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -1474,10 +2365,12 @@ mod tests {
             secret_key_id: SecretEncryptionKeyId::parse("root-1").unwrap(),
             secret_key_object: state.path().join("root-1.ctx").into(),
             secret_key_policy_session: None,
+            system_trust_store: None,
+            native_root: None,
             app_host_suffix: "apps.rumahl.test".to_owned(),
         };
 
-        install_with(&config, state.path(), package.path()).unwrap();
+        install_with(&config, state.path(), package.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()
@@ -1527,7 +2420,7 @@ mod tests {
             .sign(upgrade.path(), &manifest)
             .unwrap();
 
-        install_with(&config, state.path(), upgrade.path()).unwrap();
+        install_with(&config, state.path(), upgrade.path(), false).unwrap();
 
         let snapshot = SqliteSnapshotRepository::open(state.path().join("platform.sqlite"))
             .unwrap()

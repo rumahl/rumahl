@@ -5,6 +5,12 @@ import { demoSnapshot } from "../demo/snapshot";
 import { DemoBackend } from "../demo/backend";
 import { versionLabel } from "../system-labels";
 
+test("marks the native Pets app as AI-created in its details", async () => {
+  render(<App snapshot={demoSnapshot} initialLocation="/settings/apps/system/pets" />);
+  expect(await screen.findByRole("heading", { level: 1, name: "Pets" })).toBeInTheDocument();
+  expect(screen.getByText("Created entirely with AI")).toBeInTheDocument();
+});
+
 test("settings overview keeps existing routes and the active navigation state", async () => {
   render(<App snapshot={demoSnapshot} initialLocation="/settings" />);
   expect(await screen.findByText("Make this desktop your own.")).toBeInTheDocument();
@@ -16,18 +22,27 @@ test("settings overview keeps existing routes and the active navigation state", 
   fireEvent.click(screen.getByRole("link", { name: /Surface effects/ }));
   expect(await screen.findByRole("heading", { level: 1, name: "Surface effects" })).toBeInTheDocument();
   expect(await screen.findByRole("switch", { name: "Transparency effects" })).toBeInTheDocument();
-  const workspace = within(navigation).getByRole("link", { name: "Workspace" });
-  fireEvent.click(workspace);
-  await waitFor(() => expect(workspace).toHaveAttribute("aria-current", "page"));
-  expect(await screen.findByRole("button", { name: "Save arrangement" })).toBeInTheDocument();
+  expect(within(navigation).queryByRole("link", { name: "Workspace" })).toBeNull();
+  const accessibility = within(navigation).getByRole("link", { name: "Accessibility" });
+  fireEvent.click(accessibility);
+  await waitFor(() => expect(accessibility).toHaveAttribute("aria-current", "page"));
+  expect(await screen.findByRole("switch", { name: "Still backgrounds" })).toBeInTheDocument();
 });
 
 test("personalization overview links every section page", async () => {
   render(<App snapshot={demoSnapshot} initialLocation="/settings/display" />);
   expect(await screen.findByRole("heading", { name: "Personalization" })).toBeInTheDocument();
-  for (const [name, href] of [["Appearance", "/settings/display/appearance"], ["Typography", "/settings/display/typography"], ["Surface effects", "/settings/display/surface"], ["Advanced", "/settings/display/advanced"]] as const) {
+  for (const [name, href] of [
+    ["Appearance", "/settings/display/appearance"],
+    ["Wallpaper", "/settings/display/wallpaper"],
+    ["Window behaviour", "/settings/display/windows"],
+    ["Typography", "/settings/display/typography"],
+    ["Surface effects", "/settings/display/surface"],
+    ["Manage themes", "/settings/display/themes"],
+  ] as const) {
     expect(document.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)).toHaveTextContent(name);
   }
+  expect(document.querySelector('a[href="/settings/display/advanced"]')).toBeNull();
 });
 
 test("personalization subpage keeps the back button and section content", async () => {
@@ -97,10 +112,9 @@ test("administration navigation is only shown to administrators", async () => {
 });
 
 test("administrator user management loads accounts", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }] })
-  })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }]
+  }), { status: 200, headers: { "Content-Type": "application/json" } })));
   try {
     render(<App snapshot={demoSnapshot} initialLocation="/settings/admin/users" />);
     expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
@@ -125,10 +139,9 @@ test("overview search links to subpages and never reveals administrator links to
 });
 
 test("selecting a user opens a focused account detail view", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }] })
-  })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }]
+  }), { status: 200, headers: { "Content-Type": "application/json" } })));
   try {
     render(<App snapshot={demoSnapshot} initialLocation="/settings/admin/users/20000000-0000-4000-8000-000000000001" />);
     expect(await screen.findByRole("heading", { level: 1, name: "Ada Example" })).toBeInTheDocument();
@@ -178,25 +191,39 @@ test("app management opens without an app-specific settings link", async () => {
   expect(screen.queryByRole("link", { name: /App settings/ })).toBeNull();
 });
 
-test("system exposes device and frontend version as submenus", async () => {
+test("system exposes hardware, network, storage, system and client under the sidebar", async () => {
   render(<App snapshot={demoSnapshot} initialLocation="/settings/system" />);
   expect(await screen.findByRole("heading", { name: "System" })).toBeInTheDocument();
-  const device = document.querySelector<HTMLAnchorElement>('a[href="/settings/system/device"]');
-  const version = document.querySelector<HTMLAnchorElement>('a[href="/settings/system/version"]');
-  expect(device).toHaveTextContent("This device");
-  expect(version).toHaveTextContent("Version");
-});
-
-test("frontend version lives under System Version", async () => {
-  render(<App snapshot={demoSnapshot} initialLocation="/settings/system/version" />);
-  expect(await screen.findByRole("heading", { name: "Version" })).toBeInTheDocument();
-  expect(screen.getByText("Frontend version")).toBeInTheDocument();
+  const navigation = screen.getByRole("navigation", { name: "Settings" });
+  for (const [name, href] of [
+    ["Hardware", "/settings/system/hardware"],
+    ["Network", "/settings/system/network"],
+    ["Storage", "/settings/system/storage"],
+    ["System", "/settings/system"],
+    ["Client", "/settings/system/client"]
+  ] as const) {
+    expect(within(navigation).getByRole("link", { name })).toHaveAttribute("href", href);
+  }
+  expect(within(navigation).getByRole("link", { name: "System" })).toHaveAttribute("aria-current", "page");
+  expect(document.querySelector('a[href="/settings/system/device"]')).toBeNull();
+  expect(document.querySelector('a[href="/settings/system/version"]')).toBeNull();
+  expect(screen.queryByText("Frontend version")).toBeNull();
+  expect(screen.getAllByText("Version").length).toBeGreaterThan(0);
   expect(screen.getByText(versionLabel(false))).toBeInTheDocument();
 });
 
-test("device settings show honest unavailable-worker state", async () => {
+test("the retired version route lands on System", async () => {
+  render(<App snapshot={demoSnapshot} initialLocation="/settings/system/version" />);
+  expect(await screen.findByRole("heading", { name: "System" })).toBeInTheDocument();
+  expect(screen.queryByText("Frontend version")).toBeNull();
+  expect(screen.getAllByText("Version").length).toBeGreaterThan(0);
+});
+
+test("device settings land in the client area and show honest unavailable-worker state", async () => {
   render(<App snapshot={demoSnapshot} initialLocation="/settings/system/device" />);
-  expect(await screen.findByRole("heading", { name: "This device" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Client" })).toBeInTheDocument();
+  const navigation = screen.getByRole("navigation", { name: "Settings" });
+  expect(within(navigation).getByRole("link", { name: "Client" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByText("Secure connection required")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry registration" })).toBeDisabled();
   expect(screen.getByText(/private files and apps still require the server/)).toBeInTheDocument();
@@ -219,4 +246,30 @@ test("supported browser without a registration is not reported as active", async
     Reflect.deleteProperty(navigator, "serviceWorker");
     vi.unstubAllGlobals();
   }
+});
+
+test("accessibility controls affect the shell and the skip button moves focus to settings content", async () => {
+  render(<App snapshot={demoSnapshot} initialLocation="/settings/accessibility" />);
+  expect(await screen.findByRole("heading", { name: "Accessibility", level: 1 })).toBeInTheDocument();
+  const skip = screen.getByRole("button", { name: "Skip settings navigation" });
+  skip.focus();
+  fireEvent.click(skip);
+  expect(screen.getByRole("region", { name: "Settings content" })).toHaveFocus();
+
+  for (const [label, className] of [
+    ["Stronger focus outline", "accessibility-strong-focus"],
+    ["Underline links", "accessibility-underline-links"],
+    ["Stronger secondary text", "accessibility-strong-text"]
+  ] as const) {
+    const control = screen.getByRole("switch", { name: label });
+    expect(control).not.toBeChecked();
+    fireEvent.click(control);
+    expect(control).toBeChecked();
+    expect(document.body).toHaveClass(className);
+    fireEvent.click(control);
+    expect(document.body).not.toHaveClass(className);
+  }
+  expect(screen.getByRole("slider", { name: "Text size" })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Reduce motion" })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Still backgrounds" })).toBeInTheDocument();
 });

@@ -78,3 +78,83 @@
     animation: none;
   }
 }
+
+/* A grouped app icon shows how many OS windows it owns. */
+.os-dock .dock-item .dock-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  bottom: auto;
+  left: auto;
+  display: grid;
+  width: max-content;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-accent, #2f7d59);
+  color: #f2fbf6;
+  font: 650 9px/1 var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  font-style: normal;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 6px #0004;
+  pointer-events: none;
+}
+
+/* App badge counters (bridge-set or unread notifications). */
+.shell .os-dock .dock-item .dock-badge,
+.shell .app-tile__badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  bottom: auto;
+  left: auto;
+  display: grid;
+  width: max-content;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--rumahl-ui-color-danger, #e5484d);
+  color: #fff;
+  font: 700 9px/1 var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  letter-spacing: .01em;
+  box-shadow: 0 2px 7px #0005, 0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-panel-background, #1b1e1d) 82%, transparent);
+  pointer-events: none;
+}
+.shell .os-dock .dock-item:has(.dock-badge) .dock-count {
+  right: auto;
+  left: -4px;
+}
+.shell .app-tile__icon { position: relative; }
+.shell .app-tile__badge { top: -4px; right: -6px; }
+
+/* Open apps mode: grouped mode gets a clear internal divider and capsule;
+   inline mode leaves them as ordinary neighbours of the pinned apps. */
+.shell .os-dock .dock-separator {
+  width: 1px;
+  height: 34px;
+  flex: none;
+  margin: 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--rumahl-ui-color-text-primary) 28%, transparent) 18%,
+    color-mix(in srgb, var(--rumahl-ui-color-text-primary) 28%, transparent) 82%,
+    transparent
+  );
+  box-shadow: none;
+}
+.shell .os-dock .dock-windows {
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}

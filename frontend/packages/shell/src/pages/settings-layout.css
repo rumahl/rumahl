@@ -1,0 +1,623 @@
+/* Settings app shell: persistent navigation rail and one centered reading column.
+   This file is imported outside the cascade layers so it owns the final metrics
+   after the legacy/new-design/font-scale rules have had their say. */
+.shell .settings-layout {
+  --settings-nav-default: min(300px, calc(232px * var(--rumahl-ui-typography-scale, 1)));
+  --settings-gutter: clamp(
+    18px,
+    2.4vw,
+    calc(40px * var(--rumahl-ui-typography-scale, 1))
+  );
+  --settings-content-max: 1060px;
+  grid-template-columns: var(--settings-nav-width, var(--settings-nav-default)) minmax(0, 1fr);
+}
+.shell .settings-layout[data-resizing="true"] { cursor: col-resize; }
+
+/* Sidebar ---------------------------------------------------------------- */
+.shell .settings-layout .settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 14px 16px 16px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 3%, transparent), transparent 24%),
+    var(--material-sidebar, var(--nd-side, var(--surface-fill)));
+  border-right: 1px solid var(--material-line, var(--nd-divider, var(--surface-edge)));
+  scrollbar-width: thin;
+}
+.shell .settings-layout .settings-sidebar .settings-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 9%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 4%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+}
+.shell .settings-layout .settings-sidebar .settings-identity > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shell .settings-layout .settings-sidebar .settings-identity strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+.shell .settings-layout .settings-sidebar .settings-identity .small {
+  margin-top: 2px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.shell .settings-layout .settings-sidebar .settings-identity .settings-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-on-accent) 16%, transparent);
+}
+.shell .settings-layout .settings-sidebar nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+}
+.shell .settings-layout .settings-sidebar nav > .rumahl-tooltip-anchor {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+.shell .settings-layout .settings-sidebar .nav-heading {
+  margin: 14px 11px 4px;
+  padding: 0;
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-muted) 88%, transparent);
+  font-size: 10.5px;
+  font-weight: 720;
+  letter-spacing: 0.085em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+.shell .settings-layout .settings-sidebar .nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 76%, var(--rumahl-ui-color-text-muted));
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease, scale 120ms ease;
+}
+.shell .settings-layout .settings-sidebar .nav-item span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shell .settings-layout .settings-sidebar .nav-item svg {
+  box-sizing: content-box;
+  width: 15px;
+  height: 15px;
+  padding: 4.5px;
+  flex: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 72%, var(--rumahl-ui-color-text-muted));
+  opacity: 0.82;
+  transition: color 140ms ease, opacity 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.shell .settings-layout .settings-sidebar .nav-item:hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+}
+.shell .settings-layout .settings-sidebar .nav-item:hover svg {
+  opacity: 1;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 8%, transparent);
+}
+.shell .settings-layout .settings-sidebar .nav-item:active,
+.shell .settings-layout .settings-sidebar .nav-item[aria-current="page"]:active {
+  scale: 0.975;
+  box-shadow:
+    inset 0 3px 7px color-mix(in srgb, #000 28%, transparent),
+    inset 0 1px 2px color-mix(in srgb, #000 22%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 32%, transparent);
+}
+.shell .settings-layout .settings-sidebar .nav-item[aria-current="page"] {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-accent) 21%, transparent), color-mix(in srgb, var(--rumahl-ui-color-accent) 13%, transparent));
+  box-shadow:
+    inset 0 3px 6px color-mix(in srgb, #000 22%, transparent),
+    inset 0 1px 2px color-mix(in srgb, #000 16%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 28%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font-weight: 630;
+}
+.shell .settings-layout .settings-sidebar .nav-item[aria-current="page"] svg {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 22%, transparent);
+  box-shadow: inset 0 2px 3px color-mix(in srgb, #000 16%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 22%, transparent);
+  color: var(--rumahl-ui-color-accent);
+  opacity: 1;
+}
+.shell .settings-layout .settings-sidebar .side-bottom {
+  margin-top: auto;
+  padding: 8px 0 0;
+}
+.shell .settings-layout .settings-sidebar .side-bottom .build {
+  padding: 12px 11px 4px;
+  border-top: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 9%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.shell .settings-layout .settings-sidebar .side-bottom .build b {
+  color: var(--rumahl-ui-color-text-primary);
+  font-weight: 650;
+}
+
+/* Content scroller and centered reading column --------------------------- */
+.shell .settings-layout > .settings-content,
+.shell[data-mobile="true"] .settings-layout > .settings-content,
+.shell[data-mobile="true"][data-launcher="app"] .settings-layout > .settings-content {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+  container-name: settings-pane;
+}
+.shell .settings-layout .settings-column {
+  width: 100%;
+  max-width: var(--settings-content-max, 1060px);
+  margin-inline: auto;
+  padding: 0 var(--settings-gutter) calc(48px * var(--rumahl-ui-typography-scale, 1));
+}
+.shell .settings-layout .settings-column > * {
+  min-width: 0;
+}
+.shell .settings-layout .settings-page-heading {
+  /* The sticky bar spans the whole content pane while its inner content stays
+     aligned with the centered reading column. 100cqw is the settings pane.
+     The heading box keeps identical metrics in both states; the frosted
+     material lives on a pseudo-element that cross-fades on scroll, so the
+     page content never shifts and the surface never pops in abruptly. */
+  width: 100cqw;
+  margin-top: 0;
+  margin-bottom: calc(28px * var(--rumahl-ui-typography-scale, 1));
+  margin-inline: calc((100% - 100cqw) / 2);
+  padding:
+    calc(30px * var(--rumahl-ui-typography-scale, 1))
+    calc((100cqw - 100%) / 2)
+    calc(12px * var(--rumahl-ui-typography-scale, 1));
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  isolation: isolate;
+  transition: none;
+}
+.shell .settings-layout .settings-page-heading::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -1px;
+  z-index: -1;
+  border-bottom: 1px solid var(--material-line, var(--surface-edge));
+  background: var(--material-sidebar, var(--window-background, var(--material-solid, #f8faf7)));
+  box-shadow: 0 12px 28px -20px rgb(0 0 0 / 0.55);
+  backdrop-filter: blur(22px) saturate(1.2);
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+.shell .settings-layout .settings-page-heading[data-stuck]::before {
+  opacity: 1;
+}
+/* The translucent sidebar material lets the scrolled content and wallpaper
+   show through in light mode, so the stuck heading appears in the wrong
+   colour. Use the light window surface at high opacity instead. */
+.shell[data-scheme="light"] .settings-layout .settings-page-heading::before {
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f5f5f7) 94%, transparent);
+}
+/* Dock Settings keeps its heading static; anchor the backdrop to the heading
+   box instead of the next positioned ancestor. */
+.shell .settings-layout .settings-content:has(.dock-settings) .settings-page-heading {
+  position: relative;
+}
+.shell .settings-layout .settings-page-heading h1 {
+  text-wrap: balance;
+}
+.shell .settings-layout .settings-page-heading p {
+  max-width: 56ch;
+}
+.shell .settings-layout .settings-content p {
+  text-wrap: pretty;
+}
+.shell .settings-layout .settings-breadcrumb {
+  margin-bottom: 6px;
+}
+.shell .settings-layout .settings-heading {
+  gap: 11px;
+  margin: 0;
+}
+.shell .settings-layout .section-title {
+  margin: 0 0 11px 2px;
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 86%, var(--rumahl-ui-color-text-muted));
+  font-size: calc(11.5px * var(--rumahl-ui-typography-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+.shell .settings-layout .settings-content fieldset {
+  margin-top: 0;
+}
+.shell .settings-layout .settings-content .settings-group {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 4%, transparent);
+}
+
+/* iPad/tablet and opt-in desktop browsers carry data-mobile for font/touch
+   polish; only the phone shell gets the phone Settings chrome. */
+.shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout {
+  grid-template-columns: var(--settings-nav-width, var(--settings-nav-default)) minmax(0, 1fr);
+}
+.shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout .settings-page-heading {
+  display: block !important;
+}
+.shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout .settings-content {
+  font-size: calc(13px * var(--rumahl-ui-typography-scale, 1));
+}
+.shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout .section-title {
+  font-size: calc(12px * var(--rumahl-ui-typography-scale, 1));
+  letter-spacing: 0.06em;
+}
+
+/* Compact navigation appears when the rail no longer fits. */
+.shell .settings-layout .settings-compact-nav {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: calc(16px * var(--rumahl-ui-typography-scale, 1)) var(--settings-gutter) 0;
+}
+.shell .settings-layout .settings-compact-nav__label {
+  flex: none;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 720;
+  letter-spacing: 0.085em;
+  text-transform: uppercase;
+}
+.shell .settings-layout .settings-compact-nav select {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 13%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong, var(--rumahl-ui-color-panel-background)) 58%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+}
+.shell .settings-layout .settings-compact-nav + .settings-column .settings-page-heading {
+  padding-top: calc(20px * var(--rumahl-ui-typography-scale, 1));
+}
+
+/* Overview --------------------------------------------------------------- */
+.shell .settings-layout .settings-overview .settings-page-heading {
+  margin-bottom: 2px;
+  padding-bottom: calc(10px * var(--rumahl-ui-typography-scale, 1));
+}
+.shell .settings-layout .settings-overview .settings-find {
+  width: 100%;
+  margin: 0 0 26px;
+}
+.shell .settings-layout .settings-overview__groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.shell .settings-layout .settings-overview__groups > [data-category] {
+  min-width: 0;
+  margin-bottom: 22px;
+}
+.shell .settings-layout .settings-overview .settings-nav__row {
+  min-height: 64px;
+}
+.shell .settings-layout .settings-overview .settings-nav__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+@container settings-pane (min-width: 886px) {
+  .shell .settings-layout .settings-overview__groups {
+    display: block;
+    columns: 2;
+    column-gap: 26px;
+  }
+  .shell .settings-layout .settings-overview__groups > [data-category] {
+    break-inside: avoid;
+    -webkit-column-break-inside: avoid;
+  }
+  .shell .settings-layout .settings-overview__groups:has(> [data-category]:only-child) {
+    columns: 1;
+  }
+  .shell .settings-layout .settings-overview .settings-find {
+    width: calc((100% - 26px) / 2);
+  }
+}
+
+/* Compact layouts -------------------------------------------------------- */
+@container settings (max-width: 880px) {
+  .shell .settings-layout,
+  .shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell .settings-layout .settings-sidebar,
+  .shell .settings-layout .settings-resizer {
+    display: none;
+  }
+  .shell .settings-layout .settings-compact-nav {
+    display: flex;
+  }
+}
+
+/* Narrow desktop pages keep the single column inside the heading gutter. */
+@container settings-pane (max-width: 656px) {
+  .shell .settings-layout .settings-overview__groups {
+    display: grid;
+  }
+  .shell .settings-layout .settings-page-heading h1 {
+    font-size: calc(25px * var(--rumahl-ui-typography-scale, 1));
+  }
+  .shell .settings-layout .settings-content .theme-parameter,
+  .shell .settings-layout .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell .settings-layout .settings-content .theme-parameter :is(output, .theme-swatches) {
+    grid-column: 1;
+  }
+  .shell .settings-layout .settings-content .appearance-switch {
+    flex-wrap: wrap;
+  }
+  .shell .settings-layout .settings-content .material-presets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Phone shell ------------------------------------------------------------ */
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-compact-nav {
+  display: none !important;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-sidebar {
+  display: none;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-resizer {
+  display: none;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-column {
+  max-width: none;
+  padding: 0 var(--mobile-gutter, 18px) var(--mobile-bottom-space, 28px);
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .section-title {
+  margin: 0 0 10px 2px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-heading-wrap:not(:has(.mobile-large-title)) + * {
+  margin-top: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell .settings-layout .settings-sidebar .nav-item,
+  .shell .settings-layout .settings-sidebar .nav-item svg { transition: none; }
+  .shell .settings-layout .settings-sidebar .nav-item:active { scale: none; }
+  .shell .settings-layout .settings-page-heading::before { transition: none; }
+}
+
+
+/* Responsive settings navigation -----------------------------------------
+   Wide windows keep the full sidebar. Smaller windows collapse it to an icon
+   rail that opens the labelled sidebar as a left overlay. Phone shells hide
+   the rail completely and expose only the hamburger in the mobile nav bar. */
+.shell .settings-layout .settings-nav-overlay-toggle {
+  display: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  cursor: pointer;
+}
+.shell .settings-layout .settings-nav-overlay-toggle:hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+}
+.shell .settings-layout .settings-nav-overlay-toggle svg { width: 17px; height: 17px; }
+.shell .settings-layout .settings-nav-backdrop { display: none; }
+
+@container settings (max-width: 900px) {
+  .shell .settings-layout,
+  .shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .shell .settings-layout .settings-resizer { display: none; }
+  .shell .settings-layout .settings-sidebar,
+  .shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout .settings-sidebar {
+    display: flex;
+    padding: 14px 8px 12px;
+  }
+  .shell .settings-layout .settings-sidebar .settings-nav-overlay-toggle {
+    display: grid;
+    margin: 0 auto 8px;
+  }
+  .shell .settings-layout .settings-sidebar .settings-identity {
+    justify-content: center;
+    gap: 0;
+    flex: none;
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0;
+    margin: 0 auto 10px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+  }
+  .shell .settings-layout .settings-sidebar .settings-identity:hover {
+    background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  }
+  .shell .settings-layout .settings-sidebar .settings-identity > div { display: none; }
+  .shell .settings-layout .settings-sidebar .settings-identity .settings-avatar {
+    width: 36px;
+    height: 36px;
+    box-shadow: none;
+  }
+  .shell .settings-layout .settings-sidebar nav { justify-items: center; }
+  .shell .settings-layout .settings-sidebar nav > .rumahl-tooltip-anchor {
+    width: fit-content;
+    margin-inline: auto;
+  }
+  .shell .settings-layout .settings-sidebar .nav-heading { display: none; }
+  .shell .settings-layout .settings-sidebar .nav-item {
+    justify-content: center;
+    width: 42px;
+    padding: 8px;
+    gap: 0;
+  }
+  .shell .settings-layout .settings-sidebar .nav-item span { display: none; }
+  .shell .settings-layout .settings-sidebar .side-bottom { display: none; }
+
+  .shell .settings-layout[data-nav-overlay="true"] .settings-nav-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 24;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, #061018 10%, transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    cursor: default;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar,
+  .shell[data-mobile="true"]:not([data-shell-mode="mobile"]) .settings-layout[data-nav-overlay="true"] .settings-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 25;
+    display: flex;
+    width: min(300px, 86%);
+    padding: 22px 14px 16px 16px;
+    border-right: 1px solid var(--material-line, var(--nd-divider, var(--surface-edge)));
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 3%, transparent), transparent 24%),
+      var(--rumahl-ui-color-panel-background, var(--material-sidebar, var(--nd-side, var(--surface-fill))));
+    box-shadow: 24px 0 70px -20px #000a;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .settings-nav-overlay-toggle {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 2;
+    display: grid;
+    margin: 0;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .settings-identity {
+    justify-content: flex-start;
+    gap: 11px;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: 10px 44px 10px 11px;
+    margin: 0 0 12px;
+    border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 9%, transparent);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 4%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .settings-identity > div { display: block; }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .settings-identity .settings-avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar nav { justify-items: stretch; }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar nav > .rumahl-tooltip-anchor {
+    width: 100%;
+    margin-inline: 0;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .nav-heading { display: block; }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .nav-item {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 7px 10px;
+    gap: 10px;
+  }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .nav-item span { display: inline; }
+  .shell .settings-layout[data-nav-overlay="true"] .settings-sidebar .side-bottom { display: block; }
+}
+
+/* Phone shell: no rail, only the hamburger menu and the left overlay. */
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout > .settings-content {
+  grid-column: 1;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout .settings-sidebar { display: none; }
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout[data-nav-overlay="true"] .settings-sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 25;
+  display: flex;
+  width: min(320px, 86vw);
+  padding: 24px 16px 18px;
+  border-right: 1px solid var(--material-line, var(--nd-divider, var(--surface-edge)));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 3%, transparent), transparent 24%),
+    var(--rumahl-ui-color-panel-background, var(--material-sidebar, var(--nd-side, var(--surface-fill))));
+  box-shadow: 24px 0 70px -20px #000a;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout[data-nav-overlay="true"] .settings-sidebar .settings-nav-overlay-toggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  margin: 0;
+}
+.shell[data-mobile="true"][data-shell-mode="mobile"] .settings-layout[data-nav-overlay="true"] .settings-nav-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, #061018 10%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  cursor: default;
+}

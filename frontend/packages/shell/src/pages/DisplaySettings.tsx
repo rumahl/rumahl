@@ -1,22 +1,19 @@
+import { RumahlSwitch } from "@rumahl/ui/components";
 import { RumahlButtonGroup } from "../components/RumahlButtonGroup";
 import { LoadingStatus } from "../components/LoadingStatus";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTheme } from "@rumahl/ui";
-import type { ColorParameter, Theme } from "@rumahl/ui/themes";
+import type { ColorParameter, Theme, ThemeParameter } from "@rumahl/ui/themes";
 import {
-  installTheme,
   isThemeTrusted,
-  prepareThemeFile,
   revokeThemeTrust,
   trustTheme,
-  useThemeRegistry,
-  type PreparedThemeInstall
+  useThemeRegistry
 } from "../preferences/installed-themes";
 import { ThemeConsent } from "../components/ThemeConsent";
 import { useOptionalShell } from "../shell/ShellContext";
 import { useFullAccessThemes } from "../preferences/theme-policy";
 import { reportActivity } from "../apps/recovery-client";
-import { ThemeSafetyError } from "../preferences/theme-safety";
 import type { MessageKey } from "../i18n/locales/en";
 import { useShellPreferences } from "../preferences/ShellPreferences";
 import { useThemeTuning } from "../preferences/theme-tuning";
@@ -84,17 +81,18 @@ function AppearanceChoice({ label, moreLabel, options, value, onChange }: {
     </span> : undefined} />;
 }
 
-export type DisplaySection = "appearance" | "typography" | "surface" | "advanced";
+export type DisplaySection = "appearance" | "typography" | "surface";
 
 const sections: readonly { id: DisplaySection; title: MessageKey; help: MessageKey }[] = [
   { id: "appearance", title: "theme.appearance", help: "theme.help" },
   { id: "typography", title: "theme.typography", help: "theme.typographyHelp" },
   { id: "surface", title: "theme.materials", help: "theme.surfaceHelp" },
-  { id: "advanced", title: "theme.advanced", help: "theme.advancedHelp" },
 ];
 
 export const displayOverviewRows: readonly { to: string; title: MessageKey; help: MessageKey }[] = [
   { to: "/settings/display/appearance", title: "theme.appearance", help: "theme.help" },
+  { to: "/settings/display/dock", title: "settings.dock", help: "settings.dockHelp" },
+  { to: "/settings/display/wallpaper", title: "wallpaper.title", help: "wallpaper.overviewHelp" },
   { to: "/settings/display/windows", title: "workspace.fullscreen", help: "workspace.fullscreenPageHelp" },
   ...sections.filter((section) => section.id !== "appearance").map((section) => ({
     to: `/settings/display/${section.id}`,
@@ -130,13 +128,10 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
   const { tokens, theme: activeTheme } = useTheme();
   const shell = useOptionalShell();
   const fullAccessAllowed = useFullAccessThemes(shell?.live);
-  const installRef = useRef<HTMLInputElement>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
   const [pendingTheme, setPendingTheme] = useState<{ scope: "user" | "device"; value: string | null } | null>(null);
   const [consent, setConsent] = useState<{
     theme: Theme;
     codeHash: string | null;
-    prepared?: PreparedThemeInstall;
     value?: string | null;
   } | null>(null);
   const activity = (action: string) => {
@@ -172,53 +167,17 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
       ]
     });
   }, [pendingTheme, settings.preferences, t]);
-  const finishInstall = (prepared: PreparedThemeInstall, execution: "sandbox" | "trusted") => {
-    const theme = installTheme(prepared.data, "manual", {
-      execution,
-      ...(prepared.codeHash ? { codeHash: prepared.codeHash } : {}),
-    });
-    activity(`theme install ${theme.id} ${execution}`);
-    chooseThemeNow(theme.id);
-    setInstallError(null);
-  };
-
-  const installPackage = async (file: File) => {
-    try {
-      const prepared = await prepareThemeFile(file);
-      const runtime = prepared.theme.runtime ?? "shell";
-      if (!prepared.theme.code || runtime === "sandbox") {
-        finishInstall(prepared, "sandbox");
-      } else {
-        setConsent({
-          theme: prepared.theme,
-          codeHash: prepared.codeHash,
-          prepared,
-        });
-      }
-    } catch (error) {
-      setInstallError(
-        error instanceof ThemeSafetyError
-          ? error.message
-          : t("themes.invalid")
-      );
-    }
-  };
-
   const chooseExecution = (execution: "sandbox" | "trusted") => {
     if (!consent) return;
     const current = consent;
     setConsent(null);
-    if (current.prepared) {
-      finishInstall(current.prepared, execution);
-      return;
-    }
     if (execution === "trusted") {
       void trustTheme(current.theme.id, current.codeHash ?? undefined)
         .then(() => {
           activity(`theme trust ${current.theme.id}`);
           if (current.value !== undefined) chooseThemeNow(current.value);
         })
-        .catch(() => setInstallError(t("themes.invalid")));
+        .catch(() => undefined);
     } else {
       revokeThemeTrust(current.theme.id);
       activity(`theme revoke ${current.theme.id}`);
@@ -235,14 +194,12 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
     setTransparency,
     setAutoColor,
     setWallpaperTint,
-    setWallpaperMotion,
     setGlassEnabled,
     setGlassColor,
     setGlassTint,
     setGlassBackend,
     setGlassQuality,
     setGlassReduced,
-    setAnimations,
     setPerformanceMode,
     setMaterialPreset,
     setAdaptiveType,
@@ -319,30 +276,46 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
       );
     },
   );
-  // A locked theme is a fixed art direction: its parameters ARE the theme
-  // options and belong right next to the picker. Other themes keep their full
-  // tuning in the advanced section.
-  const themeOptions = activeTheme.locked ? activeTheme.parameters : [];
+  // Locked themes are a fixed art direction: their parameters belong together
+  // next to the picker. Unlocked themes distribute the same controls into the
+  // Appearance, Typography and Surface effects pages by what they affect.
+  const themeOptions = activeTheme.locked ? activeTheme.parameters.filter((parameter) => parameter.token !== "texture.wallpaper") : [];
   const tuningParams = activeTheme.locked ? [] : activeTheme.parameters;
-  const ranges = tuningParams.filter(
-    (parameter) => parameter.kind === "range",
-  );
-  const choices = tuningParams.filter(
-    (parameter) => parameter.kind !== "range",
-  );
-  const seedParams = choices.filter(
-    (parameter) =>
-      parameter.kind === "choice" ||
-      (parameter.kind === "color" && parameter.seed),
-  );
-  const overrideColors = choices.filter(
+  const hasIrisControls = (activeTheme.base ?? "iris") === "iris" && !activeTheme.locked &&
+    (Boolean(activeTheme.presets?.look) || Boolean(activeTheme.presets?.material));
+  const isSurfaceValue = (parameter: ThemeParameter) =>
+    parameter.token === "app.inputs" ||
+    parameter.token.startsWith("material.") ||
+    parameter.token.startsWith("glass.");
+  const overrideColors = tuningParams.filter(
     (parameter): parameter is ColorParameter =>
       parameter.kind === "color" && !parameter.seed,
   );
-  const overridesActive =
-    overrideColors.some(
-      (parameter) => tuning.tokens[parameter.token] !== undefined,
-    ) || tuning.mode !== null;
+  const overrideColorTokens = new Set(overrideColors.map((parameter) => parameter.token));
+  const typographyParams = tuningParams.filter((parameter) =>
+    parameter.token.startsWith("typography."),
+  );
+  const typographyTokens = new Set(typographyParams.map((parameter) => parameter.token));
+  const surfaceParams = tuningParams.filter((parameter) =>
+    !overrideColorTokens.has(parameter.token) &&
+    !typographyTokens.has(parameter.token) &&
+    isSurfaceValue(parameter),
+  );
+  const surfaceTokens = new Set(surfaceParams.map((parameter) => parameter.token));
+  const appearanceParams = tuningParams.filter((parameter) =>
+    parameter.token !== "texture.wallpaper" &&
+    !overrideColorTokens.has(parameter.token) &&
+    !typographyTokens.has(parameter.token) &&
+    !surfaceTokens.has(parameter.token) &&
+    !(hasIrisControls && parameter.token === "iris.controls"),
+  );
+  const appearanceStandalone = appearanceParams.filter((parameter) => parameter.kind !== "range");
+  const appearanceRanges = appearanceParams.filter((parameter) => parameter.kind === "range");
+  const surfaceChoices = surfaceParams.filter((parameter) => parameter.kind !== "range");
+  const surfaceRanges = surfaceParams.filter((parameter) => parameter.kind === "range");
+  const overridesActive = overrideColors.some(
+    (parameter) => tuning.tokens[parameter.token] !== undefined,
+  );
   const renderParameter = (
     parameter: (typeof activeTheme.parameters)[number],
   ) => {
@@ -525,6 +498,35 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
                 />}
           </div>
         </div>
+        {activeTheme.modes.includes("dark") ? (
+          <div className="setting">
+            <div className="copy">
+              <strong>{t("theme.parameter.mode")}</strong>
+              <p>{t("theme.modeHelp")}</p>
+            </div>
+            <div className="visual">
+              <RumahlButtonGroup<"auto" | "light" | "dark">
+                label={t("theme.parameter.mode")}
+                value={tuning.mode === "light" && !activeTheme.modes.includes("light") ? "dark" : tuning.mode === null ? "auto" : tuning.mode}
+                onChange={(value) => setMode(value === "auto" ? null : value)}
+                options={[
+                  { value: "auto", label: t("theme.mode.auto") },
+                  ...(activeTheme.modes.includes("light") ? [{ value: "light" as const, label: t("theme.mode.light") }] : []),
+                  { value: "dark", label: t("theme.mode.dark") }
+                ]}
+              />
+            </div>
+          </div>
+        ) : null}
+        <div className="setting">
+          <div className="copy">
+            <strong>{t("wallpaper.title")}</strong>
+            <p>{t("wallpaper.overviewHelp")}</p>
+          </div>
+          <div className="visual">
+            <ShellLink className="btn btn--secondary btn--sm" to="/settings/display/wallpaper">{t("wallpaper.openAction")}</ShellLink>
+          </div>
+        </div>
         <div className="setting">
           <div className="copy">
             <strong>{t("theme.title")}</strong>
@@ -549,37 +551,18 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
             </div>
           </div>
         </div>
-        <div className="setting">
-          <div className="copy">
-            <strong>{t("theme.install")}</strong>
-            <p>{t("theme.installHelp")}</p>
-            {installError ? (
-              <p role="alert" style={{ color: "var(--rumahl-ui-color-danger, #e5484d)" }}>
-                {installError}
-              </p>
-            ) : null}
-          </div>
-          <div className="visual">
-            <input
-              ref={installRef}
-              type="file"
-              accept="application/json,.json,application/zip,.zip"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void installPackage(file);
-              }}
-            />
-            <Button onClick={() => installRef.current?.click()}>
-              {t("theme.installAction")}
-            </Button>
-          </div>
-        </div>
       </div>
       </> : null}
 
       {section === "typography" ? <>
+      {typographyParams.length > 0 ? <>
+        <h3 className="section-title">{t("theme.fonts")}</h3>
+        <div className="settings-group">
+          {typographyParams.map(renderParameter)}
+          <SettingsReset label={t("settings.resetGroup")} description={t("themes.resetOptionsHelp")}
+            disabled={!tuningReady || tuningSaving} onReset={() => resetParameters(typographyParams)} />
+        </div>
+      </> : null}
       <h3 className="section-title">{t("theme.textSize")}</h3>
       <div className="settings-group">
         <div className="setting">
@@ -642,12 +625,22 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
       </div>
       </> : null}
 
-      {section === "appearance" && themeOptions.length > 0 ? (
+      {section === "appearance" && (themeOptions.length > 0 || appearanceParams.length > 0) ? (
         <>
           <h3 className="section-title">{t("theme.options")}</h3>
           <div className="settings-group">
             {themeOptions.map(renderParameter)}
-            <SettingsReset label={t("settings.resetGroup")} description={t("themes.resetOptionsHelp")} disabled={!tuningReady || tuningSaving} onReset={() => resetParameters(themeOptions)} />
+            {appearanceStandalone.map(renderParameter)}
+            {appearanceRanges.length > 0 ? (
+              <details className="theme-custom-variant">
+                <summary>{t("theme.customVariant")}</summary>
+                <p className="theme-custom-variant__help">{t("theme.customVariantHelp")}</p>
+                <div className="theme-range-params">{appearanceRanges.map(renderParameter)}</div>
+              </details>
+            ) : null}
+            <SettingsReset label={t("settings.resetGroup")} description={t("themes.resetOptionsHelp")}
+              disabled={!tuningReady || tuningSaving}
+              onReset={() => resetParameters(themeOptions.length > 0 ? themeOptions : appearanceParams)} />
           </div>
         </>
       ) : null}
@@ -741,9 +734,7 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
             <p>{t("theme.autoColorHelp")}</p>
           </div>
           <div className="visual">
-            <input
-              type="checkbox"
-              role="switch"
+            <RumahlSwitch
               aria-label={t("theme.autoColor")}
               checked={tuning.autoColor === true}
               onChange={(event) => setAutoColor(event.target.checked)}
@@ -758,9 +749,7 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
                 <p>{t("theme.transparencyHelp")}</p>
               </div>
               <div className="visual">
-                <input
-                  type="checkbox"
-                  role="switch"
+                <RumahlSwitch
                   aria-label={t("theme.transparencyEffects")}
                   checked={!transparencyOff}
                   disabled={performanceMode}
@@ -778,9 +767,7 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
                 <p>{t("theme.wallpaperTintHelp")}</p>
               </div>
               <div className="visual">
-                <input
-                  type="checkbox"
-                  role="switch"
+                <RumahlSwitch
                   aria-label={t("theme.wallpaperTint")}
                   checked={tuning.wallpaperTint !== false}
                   onChange={(event) => setWallpaperTint(event.target.checked)}
@@ -789,23 +776,49 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
             </div>
           </>
         ) : null}
-        <div className="setting">
-          <div className="copy">
-            <strong>{t("theme.wallpaperMotion")}</strong>
-            <p>{t("theme.wallpaperMotionHelp")}</p>
-          </div>
-          <div className="visual">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={t("theme.wallpaperMotion")}
-              checked={tuning.wallpaperMotion !== false}
-              onChange={(event) => setWallpaperMotion(event.target.checked)}
-            />
-          </div>
-        </div>
         {groupReset("surface")}
       </div>
+
+      {overrideColors.length > 0 ? (
+        <>
+          <h3 className="section-title">{t("theme.overrides")}</h3>
+          <div className="settings-group">
+            <details className="theme-custom-variant">
+              <summary>
+                {t("theme.overrides")}
+                <span className="theme-custom-variant__state">
+                  {overridesActive ? t("theme.customized") : t("theme.auto")}
+                </span>
+              </summary>
+              <p className="theme-custom-variant__help">
+                {t("theme.overridesHelp")}
+              </p>
+              {overrideColors.map(renderOverride)}
+            </details>
+            <SettingsReset label={t("theme.resetAuto")} description={t("settings.resetGroupHelp")}
+              disabled={!tuningReady || tuningSaving}
+              onReset={() => resetOverrides(overrideColors.map((parameter) => parameter.token))} />
+          </div>
+        </>
+      ) : null}
+
+      {surfaceParams.length > 0 ? (
+        <>
+          <h3 className="section-title">{t("theme.materialTune")}</h3>
+          <div className="settings-group">
+            {surfaceChoices.map(renderParameter)}
+            {surfaceRanges.length > 0 ? (
+              <details className="theme-custom-variant">
+                <summary>{t("theme.materialTune")}</summary>
+                <p className="theme-custom-variant__help">{t("theme.materialTuneHelp")}</p>
+                <div className="theme-range-params">{surfaceRanges.map(renderParameter)}</div>
+              </details>
+            ) : null}
+            <SettingsReset label={t("settings.resetGroup")} description={t("themes.resetOptionsHelp")}
+              disabled={!tuningReady || tuningSaving} onReset={() => resetParameters(surfaceParams)} />
+          </div>
+        </>
+      ) : null}
 
       {activeTheme.material !== "solid" ? (
         <>
@@ -833,9 +846,7 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
                 <p>{t("theme.glass.enabledHelp")}</p>
               </div>
               <div className="visual">
-                <input
-                  type="checkbox"
-                  role="switch"
+                <RumahlSwitch
                   aria-label={t("theme.glass.enabled")}
                   disabled={performanceMode}
                   checked={
@@ -853,9 +864,7 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
                 <p>{t("theme.glass.colorEnabledHelp")}</p>
               </div>
               <div className="visual">
-                <input
-                  type="checkbox"
-                  role="switch"
+                <RumahlSwitch
                   aria-label={t("theme.glass.colorEnabled")}
                   disabled={reduced || transparencyOff}
                   checked={tuning.glassColor !== false}
@@ -1086,94 +1095,15 @@ export function DisplaySettings({ section = "appearance" }: { section?: DisplayS
             <p>{t("theme.performance.modeHelp")}</p>
           </div>
           <div className="visual">
-            <input
-              type="checkbox"
-              role="switch"
+            <RumahlSwitch
               aria-label={t("theme.performance.mode")}
               checked={tuning.performanceMode === true}
               onChange={(event) => setPerformanceMode(event.target.checked)}
             />
           </div>
         </div>
-        <div className="setting">
-          <div className="copy">
-            <strong>{t("theme.performance.animations")}</strong>
-            <p>{t("theme.performance.animationsHelp")}</p>
-          </div>
-          <div className="visual">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={t("theme.performance.animations")}
-              disabled={performanceMode}
-              checked={tuning.animations !== false}
-              onChange={(event) => setAnimations(event.target.checked)}
-            />
-          </div>
-        </div>
         {groupReset("performance")}
       </div>
-
-      </> : null}
-
-      {section === "advanced" ? <>
-      {tuningParams.length > 0 ? (
-        <>
-          <h3 className="section-title">{t("theme.customize")}</h3>
-          <div className="settings-group">
-            {seedParams.map(renderParameter)}
-            {ranges.length > 0 ? (
-              <details className="theme-custom-variant">
-                <summary>{t("theme.customVariant")}</summary>
-                <p className="theme-custom-variant__help">
-                  {t("theme.customVariantHelp")}
-                </p>
-                <div className="theme-range-params">
-                  {ranges.map(renderParameter)}
-                </div>
-              </details>
-            ) : null}
-            <SettingsReset label={t("settings.resetGroup")} description={t("themes.resetOptionsHelp")} disabled={!tuningReady || tuningSaving} onReset={() => resetParameters(tuningParams)} />
-          </div>
-        </>
-      ) : null}
-
-      {overrideColors.length > 0 || activeTheme.modes.includes("dark") ? (
-        <>
-          <h3 className="section-title">{t("theme.overrides")}</h3>
-          <div className="settings-group">
-            <details className="theme-custom-variant">
-              <summary>
-                {t("theme.overrides")}
-                <span className="theme-custom-variant__state">
-                  {overridesActive ? t("theme.customized") : t("theme.auto")}
-                </span>
-              </summary>
-              <p className="theme-custom-variant__help">
-                {t("theme.overridesHelp")}
-              </p>
-              {activeTheme.modes.includes("dark") ? (
-                <div className="theme-parameter">
-                  <span>{t("theme.parameter.mode")}</span>
-                  <RumahlButtonGroup<"auto" | "light" | "dark">
-                    label={t("theme.parameter.mode")}
-                    value={tuning.mode === "light" && !activeTheme.modes.includes("light") ? "dark" : tuning.mode === null ? "auto" : tuning.mode}
-                    onChange={(value) => setMode(value === "auto" ? null : value)}
-                    options={[
-                      { value: "auto", label: t("theme.mode.auto") },
-                      ...(activeTheme.modes.includes("light") ? [{ value: "light" as const, label: t("theme.mode.light") }] : []),
-                      { value: "dark", label: t("theme.mode.dark") }
-                    ]}
-                  />
-                </div>
-              ) : null}
-              {overrideColors.map(renderOverride)}
-              <SettingsReset label={t("theme.resetAuto")} description={t("settings.resetGroupHelp")} disabled={!tuningReady || tuningSaving}
-                onReset={() => resetOverrides(overrideColors.map(parameter => parameter.token))} />
-            </details>
-          </div>
-        </>
-      ) : null}
 
       </> : null}
 

@@ -4,11 +4,59 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 export interface StoreSource {
   /** Stable identity: the canonical index URL. */
   id: string;
-  /** "github" sources derive their index URL from a repository spec. */
-  kind: "website" | "github";
   name: string;
   url: string;
   enabled: boolean;
+  /** The built-in official store: always listed, can be disabled, never removed. */
+  official?: boolean;
+}
+
+function officialSource(): StoreSource {
+  return {
+    id: OFFICIAL_STORE_INDEX_URL,
+    name: "rumahl Store",
+    url: OFFICIAL_STORE_INDEX_URL,
+    enabled: true,
+    official: true
+  };
+}
+
+export const OFFICIAL_STORE_HOST = "store.rumahl.com";
+/** Canonical index of the official store. */
+export const OFFICIAL_STORE_INDEX_URL = `https://${OFFICIAL_STORE_HOST}/store.json`;
+
+export type StoreSourceKind = "official" | "community";
+
+/**
+ * The official store is identified by the canonical HTTPS host in the source
+ * URL, never by a display name or by metadata from the index.
+ */
+export function storeSourceKind(source: Pick<StoreSource, "url"> | string | null | undefined): StoreSourceKind {
+  const raw = typeof source === "string" ? source : source?.url;
+  if (!raw) return "community";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return "community";
+    return url.hostname.replace(/\.$/, "").toLocaleLowerCase() === OFFICIAL_STORE_HOST ? "official" : "community";
+  } catch {
+    return "community";
+  }
+}
+
+/** A local HTTPS developer store is trusted for system-entry previews only in
+ * development builds. A copied public store is still a community source. */
+export function isLocalDeveloperStore(source: Pick<StoreSource, "url"> | string | null | undefined): boolean {
+  if (!import.meta.env.DEV) return false;
+  const raw = typeof source === "string" ? source : source?.url;
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.replace(/\.$/, "").toLocaleLowerCase();
+    return url.protocol === "https:" && Boolean(url.port) && !url.username && !url.password
+      && (host === "127.0.0.1" || host === "localhost") && url.pathname === "/site/store.json";
+  } catch {
+    return false;
+  }
 }
 
 const STORAGE_KEY = "rumahl.store.sources.v1";
@@ -30,89 +78,6 @@ function normalizeName(value: string, url: string): string {
   return name || new URL(url).hostname;
 }
 
-const DEFAULT_GITHUB_RAW_BASE = "https://raw.githubusercontent.com";
-const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62})$/;
-const GITHUB_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
-const GITHUB_REF = /^[A-Za-z0-9._-]{1,100}$/;
-
-/** Raw host for GitHub sources. A developer shell may set
- * `globalThis.__RUMAHL_GITHUB_RAW_BASE__` (HTTPS) to point the resolution at a
- * local example-store mirror instead of raw.githubusercontent.com. */
-function githubRawBase(): string {
-  const override = (globalThis as { __RUMAHL_GITHUB_RAW_BASE__?: unknown }).__RUMAHL_GITHUB_RAW_BASE__;
-  if (typeof override === "string" && override.trim()) {
-    try {
-      const url = new URL(override.trim());
-      if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
-        return url.href.replace(/\/+$/, "");
-    } catch { /* fall back to the public host */ }
-  }
-  return DEFAULT_GITHUB_RAW_BASE;
-}
-
-export interface GithubSourceSpec {
-  owner: string;
-  repo: string;
-  /** Branch or tag; path separators are not supported in refs here. */
-  ref: string;
-  /** Optional directory inside the repository that holds the store. */
-  path: string;
-  /** Derived raw index URL (`<dir>/store.json`). */
-  indexUrl: string;
-}
-
-/** Accepts `github:owner/repo[@ref][/path]` and
- * `https://github.com/owner/repo[/tree/ref/path]`. */
-export function parseGithubSource(input: string): GithubSourceSpec | null {
-  const value = input.trim();
-  let owner: string;
-  let repo: string;
-  let ref = "main";
-  let path = "";
-  if (value.startsWith("github:")) {
-    let spec = value.slice("github:".length).replace(/^\/+|\/+$/g, "");
-    const at = spec.indexOf("@");
-    if (at >= 0) {
-      const refAndPath = spec.slice(at + 1).split("/");
-      ref = refAndPath[0] ?? "";
-      path = refAndPath.slice(1).join("/");
-      spec = spec.slice(0, at);
-    }
-    const segments = spec.split("/");
-    if (segments.length < 2) return null;
-    owner = segments[0] ?? "";
-    repo = (segments[1] ?? "").replace(/\.git$/, "");
-    if (segments.length > 2) path = segments.slice(2).join("/");
-  } else if (/^https?:\/\//i.test(value)) {
-    let url: URL;
-    try { url = new URL(value); } catch { return null; }
-    if (url.protocol !== "https:" || !["github.com", "www.github.com"].includes(url.hostname)) return null;
-    const segments = url.pathname.split("/").filter(Boolean);
-    if (segments.length < 2) return null;
-    owner = segments[0] ?? "";
-    repo = (segments[1] ?? "").replace(/\.git$/, "");
-    const tree = segments[2];
-    if (tree === "tree" && segments[3]) {
-      ref = segments[3];
-      path = segments.slice(4).join("/");
-    } else if (segments.length > 2) {
-      path = segments.slice(2).join("/");
-    }
-  } else {
-    return null;
-  }
-  if (!GITHUB_OWNER.test(owner) || !GITHUB_REPO.test(repo) || !GITHUB_REF.test(ref)) return null;
-  if (path.split("/").some((segment) => segment === "." || segment === "..")) return null;
-  path = path.replace(/^\/+|\/+$/g, "");
-  const segments = [owner, repo, ref, ...path.split("/").filter(Boolean), "store.json"];
-  const indexUrl = `${githubRawBase()}/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`;
-  return { owner, repo, ref, path, indexUrl };
-}
-
-function defaultSourceName(url: string, github: GithubSourceSpec | null): string {
-  return github ? `${github.owner}/${github.repo}` : new URL(url).hostname;
-}
-
 function parseSources(value: unknown): StoreSource[] {
   if (!Array.isArray(value)) return [];
   const sources: StoreSource[] = [];
@@ -122,16 +87,27 @@ function parseSources(value: unknown): StoreSource[] {
     if (typeof record.url !== "string" || typeof record.name !== "string" || typeof record.enabled !== "boolean") continue;
     try {
       const url = normalizeSourceUrl(record.url);
-      const kind = record.kind === "github" ? "github" as const : "website" as const;
-      sources.push({ id: url, kind, name: normalizeName(record.name, url), url, enabled: record.enabled });
+      const official = storeSourceKind(url) === "official";
+      sources.push({ id: url, name: official ? "rumahl Store" : normalizeName(record.name, url), url, enabled: record.enabled, ...(official ? { official: true } : {}) });
     } catch { /* ignore invalid persisted entries */ }
   }
   return sources;
 }
 
 function read(): StoreSource[] {
-  if (typeof localStorage === "undefined") return [];
-  try { return parseSources(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")); } catch { return []; }
+  let stored: StoreSource[] = [];
+  if (typeof localStorage !== "undefined") {
+    try { stored = parseSources(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")); } catch { stored = []; }
+  }
+  const storedOfficial = stored.find((source) => storeSourceKind(source) === "official");
+  const official = {
+    ...officialSource(),
+    enabled: storedOfficial?.enabled ?? true
+  };
+  return [
+    official,
+    ...stored.filter((source) => storeSourceKind(source) !== "official")
+  ];
 }
 
 function write(sources: StoreSource[]): void {
@@ -148,27 +124,17 @@ export function useStoreSources() {
     return () => { window.removeEventListener(STORE_CHANGED, sync); window.removeEventListener("storage", sync); };
   }, []);
   const add = useCallback((name: string, rawUrl: string) => {
-    const github = parseGithubSource(rawUrl);
-    const url = github ? normalizeSourceUrl(github.indexUrl) : normalizeSourceUrl(rawUrl);
-    const kind = github ? "github" as const : "website" as const;
-    const trimmed = name.trim();
-    if (trimmed.length > 64) throw new Error("source name is too long");
+    const url = normalizeSourceUrl(rawUrl);
     const current = read();
     if (current.some((source) => source.url === url)) throw new Error("source already exists");
     if (current.length >= MAX_SOURCES) throw new Error("too many sources");
-    const next: StoreSource[] = [...current, {
-      id: url,
-      kind,
-      name: trimmed || defaultSourceName(url, github),
-      url,
-      enabled: true
-    }];
+    const next = [...current, { id: url, name: normalizeName(name, url), url, enabled: true }];
     write(next);
     setSources(next);
     return next.at(-1)!;
   }, []);
   const remove = useCallback((id: string) => {
-    const next = read().filter((source) => source.id !== id);
+    const next = read().filter((source) => source.id !== id || storeSourceKind(source) === "official");
     write(next);
     setSources(next);
   }, []);
@@ -180,17 +146,20 @@ export function useStoreSources() {
   return useMemo(() => ({ sources, add, remove, setEnabled }), [sources, add, remove, setEnabled]);
 }
 
+export type StoreSecuritySeverity = "critical" | "high" | "medium" | "low";
+
 export interface StoreAppSecurity {
   advisory?: string;
-  severity?: "critical" | "high" | "medium" | "low";
+  severity?: StoreSecuritySeverity;
   summary?: string;
 }
 
 export interface StoreAppAdvisory {
   id: string;
-  severity?: "critical" | "high" | "medium" | "low";
+  severity?: StoreSecuritySeverity;
   summary?: string;
   url?: string;
+  /** First release that fixes this advisory. */
   fixed?: string;
 }
 
@@ -201,11 +170,14 @@ export interface StoreAppRelease {
   packageUrl?: string;
   releaseNotesUrl?: string;
   signed?: boolean;
-  security?: StoreAppSecurity;
-  vulnerable?: boolean;
-  advisories?: StoreAppAdvisory[];
+  /** Maintenance line, such as "3" or "2026.12". */
   line?: string;
+  /** Release channel, such as stable or beta. */
   channel?: string;
+  security?: StoreAppSecurity;
+  /** This release is affected by a public advisory. */
+  vulnerable?: boolean;
+  advisories?: readonly StoreAppAdvisory[];
 }
 
 export interface StoreAppLine {
@@ -222,6 +194,62 @@ export interface StoreAppLine {
   security?: StoreAppSecurity;
 }
 
+/**
+ * How the Store obtains the software itself. `bundled` ships the package from
+ * the source, `upstream` downloads it from the vendor at install time, and
+ * `external` only points at the vendor's own download or installation page.
+ */
+export type StoreDistributionType = "bundled" | "upstream" | "external";
+
+export interface StoreDistribution {
+  type: StoreDistributionType;
+  /** Whether the source may redistribute the package itself. */
+  redistribution: boolean;
+  /** Vendors download/terms origin, when the source names one. */
+  source?: string;
+  /** Vendor package name (for example `google-chrome-stable`). */
+  package?: string;
+  /** The vendor's licence or terms page. */
+  terms?: string;
+}
+
+/** A Store app or system component that an app needs in order to run. */
+export interface StoreAppRequirement {
+  /** App id when the requirement is a Store listing. */
+  appId?: string;
+  /** Reserved system capability when the provider is resolved by capability. */
+  capability?: string;
+  /** Presentation role only; the signed package remains authoritative. */
+  role?: "runtime" | "service" | "component";
+  /** Minimum provider version, when the source declares one. */
+  minVersion?: string;
+}
+
+export type StoreAppInfoBoxTone = "info" | "warning";
+
+/** Developer-authored callout shown on an app's detail page. */
+export interface StoreAppInfoBox {
+  title?: string;
+  body: string;
+  tone?: StoreAppInfoBoxTone;
+}
+
+export interface StoreAppService {
+  id: string;
+  /** Pinned container image reference; the digest is authoritative. */
+  image: string;
+  /** Stable service kind used to match a shared provider. */
+  kind?: string;
+  /** Whether apps may share one provider instance instead of a private copy. */
+  shareable?: boolean;
+  /** Minimum provider version this service accepts. */
+  minVersion?: string;
+  /** Exact provider version this service requires. */
+  fixedVersion?: string;
+  /** Service ids this container starts after. */
+  dependsOn?: readonly string[];
+}
+
 export interface StoreAppEntry {
   sourceId: string;
   sourceName: string;
@@ -235,6 +263,15 @@ export interface StoreAppEntry {
   developer?: string;
   developerVerified?: boolean;
   submittedBy?: string;
+  maintainer?: string;
+  license?: string;
+  /** The app was created entirely with AI and is marked as such in the Store. */
+  ai?: boolean;
+  /** Optional notice the developer attaches to the app detail page. */
+  infoBox?: StoreAppInfoBox;
+  distribution?: StoreDistribution;
+  /** First-party alpha catalog entry: visible, but installation is staged. */
+  alpha?: boolean;
   packageUrl: string;
   sourceUrl?: string;
   runtime?: string;
@@ -242,8 +279,17 @@ export interface StoreAppEntry {
   screenshotAspect?: "portrait" | "landscape" | undefined;
   signed?: boolean;
   versionHistory: readonly StoreAppRelease[];
-  releaseLines: readonly StoreAppLine[];
+  /** Maintained release lines, when the source publishes more than one. */
+  releaseLines?: readonly StoreAppLine[];
+  /** Container services installed by the app, including its main container. */
+  services?: readonly StoreAppService[];
+  /** Plain-text technical metadata mirrored from the public storefront. */
+  systemRequirements?: readonly string[];
+  supportedArchitectures?: readonly string[];
+  dependencies?: readonly string[];
+  integrations?: readonly string[];
   categories: readonly string[];
+  /** Optional curation/search tags declared by the listing. */
   searchTags: readonly string[];
   iconUrl: string | null;
   screenshots: readonly string[];
@@ -258,11 +304,60 @@ export interface StoreAppEntry {
   detailUrl?: string;
   detailSha256?: string;
   detailBytes?: number;
+  /** Apps and system components the app uses when it runs. */
+  requires?: readonly StoreAppRequirement[];
+  /**
+   * Signed system app or service. Only the official store may show these;
+   * a copied store on another host is a community source and drops them.
+   */
+  system?: "app" | "service";
+}
+
+export interface StoreThemeEntry {
+  sourceId: string;
+  sourceName: string;
+  id: string;
+  title: string;
+  version?: string;
+  packageUrl?: string;
+  summary: string;
+  modes: readonly string[];
+  categories: readonly string[];
+  iconUrl: string | null;
+  screenshots: readonly string[];
+  featured: boolean;
+}
+
+export interface StoreEditorialCollection {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  image: string | null;
+}
+
+export interface StoreEditorialFeature {
+  eyebrow: string;
+  title: string;
+  summary: string;
+  cta: string;
+  target: string;
+  appIds: readonly string[];
+}
+
+export interface StoreEditorial {
+  featured: readonly string[];
+  popular: readonly string[];
+  recent: readonly string[];
+  feature: StoreEditorialFeature | null;
+  collections: readonly StoreEditorialCollection[];
 }
 
 export interface ParsedStoreIndex {
   name: string;
   apps: StoreAppEntry[];
+  themes: StoreThemeEntry[];
+  editorial: StoreEditorial | null;
 }
 
 const APP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
@@ -287,6 +382,179 @@ function mediaUrl(value: unknown, base: string): string | null {
   }
 }
 
+function optionalText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+/** An external project link. Only HTTPS, without credentials or fragments. */
+function optionalLink(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 2048) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+function optionalNames(value: unknown, limit: number, max: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value.slice(0, limit)) {
+    if (typeof item !== "string") continue;
+    const name = item.trim().slice(0, max);
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function optionalIds(value: unknown, known: ReadonlySet<string>, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids: string[] = [];
+  for (const item of value.slice(0, limit)) {
+    if (typeof item !== "string") continue;
+    const id = item.trim().slice(0, 255);
+    if (known.has(id) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function parseInfoBox(value: unknown): StoreAppInfoBox | undefined {
+  if (typeof value === "string") {
+    const body = value.trim().slice(0, 6000);
+    return body ? { body } : undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const title = optionalText(record.title, 120);
+  const rawBody = typeof record.body === "string" ? record.body
+    : typeof record.text === "string" ? record.text
+      : typeof record.message === "string" ? record.message
+        : "";
+  const body = rawBody.trim().slice(0, 6000);
+  if (!body) return undefined;
+  const tone = record.tone === "warning" || record.tone === "notice" ? "warning" : "info";
+  return {
+    ...(title ? { title } : {}),
+    body,
+    ...(tone === "warning" ? { tone } : {}),
+  };
+}
+
+const REQUIREMENT_ROLES: ReadonlySet<string> = new Set(["runtime", "service", "component"]);
+
+function parseRequirements(value: unknown): StoreAppRequirement[] {
+  if (!Array.isArray(value)) return [];
+  const requirements: StoreAppRequirement[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 16)) {
+    let appId = "";
+    let capability = "";
+    let role: StoreAppRequirement["role"];
+    let minVersion = "";
+    if (typeof item === "string") {
+      appId = item.trim().slice(0, 255);
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>;
+      appId = optionalText(record.appId, 255);
+      capability = optionalText(record.capability, 255);
+      if (typeof record.role === "string" && REQUIREMENT_ROLES.has(record.role)) {
+        role = record.role as StoreAppRequirement["role"];
+      }
+      minVersion = optionalText(record.minVersion, 64);
+    }
+    if (appId && !APP_ID.test(appId)) appId = "";
+    if (!appId && !capability) continue;
+    const key = `${appId}\u0000${capability}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    requirements.push({
+      ...(appId ? { appId } : {}),
+      ...(capability ? { capability } : {}),
+      ...(role ? { role } : {}),
+      ...(minVersion ? { minVersion } : {})
+    });
+  }
+  return requirements;
+}
+
+function parseThemes(value: unknown, source: StoreSource): StoreThemeEntry[] {
+  if (!Array.isArray(value)) return [];
+  const themes: StoreThemeEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 64)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const theme = item as Record<string, unknown>;
+    const id = optionalText(theme.id, 255);
+    const title = optionalText(theme.title, 256);
+    const version = optionalText(theme.version, 64);
+    const packageUrl = storePackageUrl(theme.packageUrl, source.url);
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    themes.push({
+      sourceId: source.id,
+      sourceName: source.name,
+      id,
+      title,
+      ...(version ? { version } : {}),
+      ...(packageUrl ? { packageUrl } : {}),
+      summary: optionalText(theme.summary, 600),
+      modes: optionalNames(theme.modes, 4, 24),
+      categories: optionalNames(theme.categories, 6, 48),
+      iconUrl: mediaUrl(theme.iconUrl, source.url),
+      screenshots: Array.isArray(theme.screenshots)
+        ? theme.screenshots.slice(0, 6).map((entry) => mediaUrl(entry, source.url)).filter((entry): entry is string => entry !== null)
+        : [],
+      featured: theme.featured === true
+    });
+  }
+  return themes;
+}
+
+function parseEditorial(value: unknown, source: StoreSource, known: ReadonlySet<string>): StoreEditorial | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const collections: StoreEditorialCollection[] = [];
+  if (Array.isArray(raw.collections)) {
+    for (const item of raw.collections.slice(0, 6)) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const collection = item as Record<string, unknown>;
+      const id = optionalText(collection.id, 64);
+      const title = optionalText(collection.title, 120);
+      if (!id || !title) continue;
+      collections.push({
+        id,
+        title,
+        summary: optionalText(collection.summary, 600),
+        category: optionalText(collection.category, 48),
+        image: mediaUrl(collection.image, source.url)
+      });
+    }
+  }
+  let feature: StoreEditorialFeature | null = null;
+  if (raw.feature && typeof raw.feature === "object" && !Array.isArray(raw.feature)) {
+    const entry = raw.feature as Record<string, unknown>;
+    const title = optionalText(entry.title, 120);
+    const summary = optionalText(entry.summary, 600);
+    if (title && summary) {
+      feature = {
+        eyebrow: optionalText(entry.eyebrow, 48) || "Editorial",
+        title,
+        summary,
+        cta: optionalText(entry.cta, 64) || "Browse apps",
+        target: optionalText(entry.target, 48) || "All Apps",
+        appIds: optionalIds(entry.appIds, known, 8)
+      };
+    }
+  }
+  const featured = optionalIds(raw.featured, known, 24);
+  const popular = optionalIds(raw.popular, known, 24);
+  const recent = optionalIds(raw.recent, known, 24);
+  if (!feature && !featured.length && !popular.length && !recent.length && !collections.length) return null;
+  return {featured, popular, recent, feature, collections};
+}
+
 function categories(app: Record<string, unknown>): string[] {
   const result: string[] = [];
   const add = (value: unknown) => {
@@ -300,10 +568,6 @@ function categories(app: Record<string, unknown>): string[] {
   return result;
 }
 
-function optionalText(value: unknown, max: number): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
-
 function storePackageUrl(value: unknown, base: string): string | undefined {
   if (typeof value !== "string" || !value.trim() || value.length > 2048) return undefined;
   try {
@@ -315,85 +579,140 @@ function storePackageUrl(value: unknown, base: string): string | undefined {
   }
 }
 
-function security(value: unknown): StoreAppSecurity | undefined {
+const DISTRIBUTION_TYPES: ReadonlySet<string> = new Set(["bundled", "upstream", "external"]);
+
+function parseDistribution(value: unknown): StoreDistribution | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entry = value as Record<string, unknown>;
-  const advisory = optionalText(entry.advisory, 128);
-  const severity = optionalText(entry.severity, 16).toLowerCase();
-  const summary = optionalText(entry.summary, 500);
-  const safeSeverity = severity === "critical" || severity === "high" || severity === "medium" || severity === "low"
-    ? severity
-    : undefined;
-  if (!advisory && !safeSeverity && !summary) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.type !== "string" || !DISTRIBUTION_TYPES.has(raw.type)) return undefined;
+  const type = raw.type as StoreDistributionType;
+  const source = optionalLink(raw.source);
+  const terms = optionalLink(raw.terms);
+  const vendorPackage = optionalText(raw.package, 128);
   return {
-    ...(advisory ? {advisory} : {}),
-    ...(safeSeverity ? {severity: safeSeverity} : {}),
-    ...(summary ? {summary} : {}),
+    type,
+    redistribution: typeof raw.redistribution === "boolean" ? raw.redistribution : type === "bundled",
+    ...(source ? { source } : {}),
+    ...(vendorPackage ? { package: vendorPackage } : {}),
+    ...(terms ? { terms } : {})
   };
 }
 
-function releaseLines(app: Record<string, unknown>, source: StoreSource): StoreAppLine[] {
-  if (!Array.isArray(app.releaseLines)) return [];
+const SECURITY_SEVERITIES: ReadonlySet<string> = new Set(["critical", "high", "medium", "low"]);
+
+function parseSecurity(value: unknown): StoreAppSecurity | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const advisory = optionalText(record.advisory, 128);
+  const severity = optionalText(record.severity, 16).toLocaleLowerCase();
+  const summary = optionalText(record.summary, 500);
+  if (!advisory && !summary && !SECURITY_SEVERITIES.has(severity)) return undefined;
+  return {
+    ...(advisory ? { advisory } : {}),
+    ...(SECURITY_SEVERITIES.has(severity) ? { severity: severity as StoreSecuritySeverity } : {}),
+    ...(summary ? { summary } : {})
+  };
+}
+
+function parseAdvisories(value: unknown): StoreAppAdvisory[] {
+  if (!Array.isArray(value)) return [];
+  const advisories: StoreAppAdvisory[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 128)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const id = optionalText(record.id, 128);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const severity = optionalText(record.severity, 16).toLocaleLowerCase();
+    const summary = optionalText(record.summary, 500);
+    const fixed = optionalText(record.fixed, 64);
+    const url = optionalLink(record.url);
+    advisories.push({
+      id,
+      ...(SECURITY_SEVERITIES.has(severity) ? { severity: severity as StoreSecuritySeverity } : {}),
+      ...(summary ? { summary } : {}),
+      ...(url ? { url } : {}),
+      ...(fixed ? { fixed } : {})
+    });
+  }
+  return advisories;
+}
+
+function releaseDate(value: unknown): string | undefined {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && !Number.isNaN(Date.parse(value)) ? value : undefined;
+}
+
+const LINE_STATUSES: ReadonlySet<string> = new Set(["active", "lts", "deprecated", "eol"]);
+const LINE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function parseReleaseLines(value: unknown, source: StoreSource): StoreAppLine[] {
+  if (!Array.isArray(value)) return [];
   const lines: StoreAppLine[] = [];
   const seen = new Set<string>();
-  for (const value of app.releaseLines.slice(0, 16)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const entry = value as Record<string, unknown>;
-    const id = optionalText(entry.id, 64);
-    const version = optionalText(entry.version, 128);
-    const channel = optionalText(entry.channel, 32) || "stable";
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) || !version) continue;
-    const key = `${id}:${channel}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const status = optionalText(entry.status, 16).toLowerCase();
-    const until = optionalText(entry.until, 10);
-    const publishedAt = optionalText(entry.publishedAt, 10);
-    const linePackageUrl = storePackageUrl(entry.packageUrl, source.url);
-    const lineSecurity = security(entry.security);
+  for (const item of value.slice(0, 32)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const id = optionalText(record.id, 64);
+    const label = optionalText(record.label, 128);
+    const version = optionalText(record.version, 128);
+    if (!id || !LINE_ID.test(id) || !label || !version || seen.has(`${id}:${optionalText(record.channel, 32)}`)) continue;
+    const channel = optionalText(record.channel, 32) || "stable";
+    const status = optionalText(record.status, 16);
+    const packageUrl = storePackageUrl(record.packageUrl, source.url);
+    const security = parseSecurity(record.security);
+    const until = releaseDate(record.until);
+    const publishedAt = releaseDate(record.publishedAt);
+    seen.add(`${id}:${channel}`);
     lines.push({
       id,
-      label: optionalText(entry.label, 64) || id,
+      label,
       channel,
       version,
-      status: status === "lts" || status === "deprecated" || status === "eol" ? status : "active",
-      ...(entry.maintained === true || entry.maintained === false ? {maintained: entry.maintained} : {}),
-      ...(entry.recommended === true ? {recommended: true} : {}),
-      ...(/^\d{4}-\d{2}-\d{2}$/.test(until) ? {until} : {}),
-      ...(/^\d{4}-\d{2}-\d{2}$/.test(publishedAt) ? {publishedAt} : {}),
-      ...(linePackageUrl ? {packageUrl: linePackageUrl} : {}),
-      ...(lineSecurity ? {security: lineSecurity} : {}),
+      status: (LINE_STATUSES.has(status) ? status : "active") as StoreAppLine["status"],
+      maintained: record.maintained !== false,
+      recommended: record.recommended === true,
+      ...(until ? { until } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(packageUrl ? { packageUrl } : {}),
+      ...(security ? { security } : {})
     });
   }
   return lines;
 }
 
-function advisories(value: unknown): StoreAppAdvisory[] {
+function parseServices(value: unknown): StoreAppService[] {
   if (!Array.isArray(value)) return [];
-  const result: StoreAppAdvisory[] = [];
+  const services: StoreAppService[] = [];
   const seen = new Set<string>();
-  for (const item of value.slice(0, 128)) {
+  for (const item of value.slice(0, 32)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
-    const id = optionalText(entry.id, 128);
-    if (!id || seen.has(id)) continue;
+    const record = item as Record<string, unknown>;
+    const id = optionalText(record.id, 64);
+    const image = optionalText(record.image, 512);
+    if (!id || !LINE_ID.test(id) || !image || seen.has(id)) continue;
     seen.add(id);
-    const severity = optionalText(entry.severity, 16).toLowerCase();
-    const safeSeverity = severity === "critical" || severity === "high" || severity === "medium" || severity === "low"
-      ? severity
-      : undefined;
-    const summary = optionalText(entry.summary, 500);
-    const url = storePackageUrl(entry.url, "https://store.rumahl.com/");
-    const fixed = optionalText(entry.fixed, 64);
-    result.push({
+    const kind = optionalText(record.kind, 64);
+    const minVersion = optionalText(record.minVersion, 64);
+    const fixedVersion = optionalText(record.fixedVersion, 64);
+    const dependsOn = Array.isArray(record.dependsOn)
+      ? record.dependsOn
+          .slice(0, 16)
+          .filter((entry): entry is string => typeof entry === "string" && LINE_ID.test(entry.trim()))
+          .map((entry) => entry.trim())
+      : [];
+    services.push({
       id,
-      ...(safeSeverity ? {severity: safeSeverity} : {}),
-      ...(summary ? {summary} : {}),
-      ...(url ? {url} : {}),
-      ...(fixed ? {fixed} : {}),
+      image,
+      ...(kind ? { kind } : {}),
+      shareable: record.shareable === true,
+      ...(minVersion ? { minVersion } : {}),
+      ...(fixedVersion ? { fixedVersion } : {}),
+      ...(dependsOn.length ? { dependsOn } : {})
     });
   }
-  return result;
+  return services;
 }
 
 function versionHistory(app: Record<string, unknown>, source: StoreSource, current: StoreAppRelease): StoreAppRelease[] {
@@ -405,32 +724,37 @@ function versionHistory(app: Record<string, unknown>, source: StoreSource, curre
     if (typeof entry.version !== "string" || !entry.version.trim() || entry.version.length > 128 || seen.has(entry.version.trim())) return;
     const version = entry.version.trim();
     const packageUrl = storePackageUrl(entry.packageUrl, source.url);
-    const releaseNotesUrl = storePackageUrl(entry.releaseNotesUrl, source.url);
-    const publishedAt = typeof entry.publishedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.publishedAt)
-      && !Number.isNaN(Date.parse(entry.publishedAt)) ? entry.publishedAt : undefined;
-    const entrySecurity = security(entry.security);
-    const entryAdvisories = advisories(entry.advisories);
-    const vulnerable = entry.vulnerable === true || entryAdvisories.length > 0;
+    const publishedAt = releaseDate(entry.publishedAt);
+    const releaseNotesUrl = optionalLink(entry.releaseNotesUrl);
     const line = optionalText(entry.line, 64);
     const channel = optionalText(entry.channel, 32);
+    const security = parseSecurity(entry.security);
+    const advisories = parseAdvisories(entry.advisories);
     seen.add(version);
     releases.push({
       version,
       releaseNotes: typeof entry.releaseNotes === "string" ? entry.releaseNotes.slice(0, 6000) : "",
       ...(packageUrl ? {packageUrl} : {}),
-      ...(releaseNotesUrl ? {releaseNotesUrl} : {}),
       ...(publishedAt ? {publishedAt} : {}),
+      ...(releaseNotesUrl ? {releaseNotesUrl} : {}),
       ...(entry.signed === true || entry.signed === false ? {signed: entry.signed} : {}),
-      ...(entrySecurity ? {security: entrySecurity} : {}),
-      ...(vulnerable ? {vulnerable: true} : {}),
-      ...(entryAdvisories.length ? {advisories: entryAdvisories} : {}),
       ...(line ? {line} : {}),
       ...(channel ? {channel} : {}),
+      ...(security ? {security} : {}),
+      ...(entry.vulnerable === true || advisories.length ? {vulnerable: true} : {}),
+      ...(advisories.length ? {advisories} : {}),
     });
   };
-  if (Array.isArray(app.versionHistory)) app.versionHistory.slice(0, 256).forEach(add);
+  if (Array.isArray(app.versionHistory)) app.versionHistory.slice(0, 64).forEach(add);
   if (!seen.has(current.version)) releases.unshift(current);
   return releases;
+}
+
+let directStoreImages = false;
+
+/** Demo-only: the static build has no store image bridge, so use the source URL directly. */
+export function setStoreImageDemoMode(enabled: boolean): void {
+  directStoreImages = enabled;
 }
 
 function searchTagList(app: Record<string, unknown>): string[] {
@@ -443,7 +767,17 @@ function searchTagList(app: Record<string, unknown>): string[] {
 }
 
 export function storeImageUrl(url: string): string {
-  return `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
+  // Built-in catalogue artwork is a Vite asset URL (same origin); only source
+  // metadata is fetched through the image bridge. A same-origin source (the
+  // development example store) serves its media directly as well.
+  if (url.startsWith("/") || url.startsWith("data:") || url.startsWith("blob:")) return url;
+  if (typeof location !== "undefined") {
+    try {
+      const absolute = new URL(url, location.origin);
+      if (absolute.origin === location.origin) return absolute.href;
+    } catch { /* fall through to the image bridge */ }
+  }
+  return directStoreImages ? url : `/api/v1/shell/store/image?url=${encodeURIComponent(url)}`;
 }
 
 export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStoreIndex {
@@ -453,15 +787,25 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     throw new Error("invalid store index");
   const name = text(record.name, 96);
   const seen = new Set<string>();
-  const apps = record.apps.map((item): StoreAppEntry => {
+  const apps = record.apps.flatMap((item): StoreAppEntry[] => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("invalid store app");
     const app = item as Record<string, unknown>;
     const id = text(app.id, 255);
     if (!APP_ID.test(id) || seen.has(id)) throw new Error("invalid store app id");
     seen.add(id);
-    const rawPackage = text(app.packageUrl, 2048);
+    const distribution = parseDistribution(app.distribution);
+    const rawPackage = typeof app.packageUrl === "string" ? app.packageUrl.trim() : "";
     let packageUrl: URL;
-    try { packageUrl = new URL(rawPackage, source.url); } catch { throw new Error("invalid package URL"); }
+    if (rawPackage) {
+      if (rawPackage.length > 2048) throw new Error("invalid package URL");
+      try { packageUrl = new URL(rawPackage, source.url); } catch { throw new Error("invalid package URL"); }
+    } else if (distribution?.type === "external" && (distribution.source || distribution.terms)) {
+      // An external listing needs no signed package: the vendor page is the
+      // only destination, and the Store never hands it to the installer.
+      packageUrl = new URL((distribution.source ?? distribution.terms)!);
+    } else {
+      throw new Error("invalid package URL");
+    }
     if (packageUrl.protocol !== "https:" || packageUrl.username || packageUrl.password || packageUrl.hash)
       throw new Error("invalid package URL");
     const screenshots = Array.isArray(app.screenshots)
@@ -473,6 +817,7 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     const downloads = typeof app.downloads === "number" && Number.isSafeInteger(app.downloads) && app.downloads >= 0
       ? app.downloads
       : null;
+    const requires = parseRequirements(app.requires);
     const permissions = Array.isArray(app.permissions)
       ? Array.from(new Set(app.permissions
           .filter((value): value is string => typeof value === "string")
@@ -490,7 +835,27 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     const detailBytes = typeof app.detailBytes === "number" && Number.isSafeInteger(app.detailBytes) && app.detailBytes > 0
       ? app.detailBytes
       : undefined;
-    return {
+    if (app.system !== undefined && app.system !== "app" && app.system !== "service")
+      throw new Error("invalid system kind");
+    const system = app.system as "app" | "service" | undefined;
+    // A copied store on a non-official host never sees system entries at all.
+    // The local HTTPS example store is the one development-only exception.
+    if (system && storeSourceKind(source) !== "official" && !isLocalDeveloperStore(source)) return [];
+    const history = versionHistory(app, source, {
+      version,
+      releaseNotes,
+      packageUrl: packageUrl.href,
+      signed,
+    });
+    const releaseLines = parseReleaseLines(app.releaseLines, source);
+    const services = parseServices(app.services);
+    const systemRequirements = optionalNames(app.systemRequirements, 24, 256);
+    const supportedArchitectures = optionalNames(app.supportedArchitectures, 16, 64);
+    const dependencyNames = optionalNames(app.dependencies, 24, 256);
+    const integrations = optionalNames(app.integrations, 16, 256);
+    const ai = app.ai === true || app.aiGenerated === true || app.aiCreated === true;
+    const infoBox = parseInfoBox(app.infoBox ?? app.developerInfo ?? app.developerNotice);
+    return [{
       sourceId: source.id,
       sourceName: source.name,
       id,
@@ -500,19 +865,28 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       description: typeof app.description === "string" ? app.description.slice(0, 12000).trim() : "",
       releaseNotes,
       publisher: typeof app.publisher === "string" ? app.publisher.slice(0, 256) : "",
-      ...(optionalText(app.developer, 256) ? {developer: optionalText(app.developer, 256)} : {}),
-      ...(app.developerVerified === true ? {developerVerified: true} : {}),
-      ...(optionalText(app.submittedBy, 64) ? {submittedBy: optionalText(app.submittedBy, 64)} : {}),
+      developer: optionalText(app.developer, 256),
+      developerVerified: app.developerVerified === true,
+      submittedBy: optionalText(app.submittedBy, 64),
+      maintainer: optionalText(app.maintainer, 256),
+      license: optionalText(app.license, 120),
+      ...(ai ? { ai: true } : {}),
+      ...(infoBox ? { infoBox } : {}),
+      ...(distribution ? { distribution } : {}),
+      alpha: app.alpha === true,
       packageUrl: packageUrl.href,
-      ...(storePackageUrl(app.sourceUrl, source.url) ? {sourceUrl: storePackageUrl(app.sourceUrl, source.url)!} : {}),
-      ...(optionalText(app.runtime, 32) ? {runtime: optionalText(app.runtime, 32)} : {}),
-      ...(optionalText(app.lifecycle, 32) ? {lifecycle: optionalText(app.lifecycle, 32)} : {}),
-      ...(app.screenshotAspect === "portrait" || app.screenshotAspect === "landscape"
-        ? {screenshotAspect: app.screenshotAspect}
-        : {}),
+      sourceUrl: optionalLink(app.sourceUrl),
+      runtime: optionalText(app.runtime, 32),
+      lifecycle: optionalText(app.lifecycle, 32),
+      screenshotAspect: app.screenshotAspect === "portrait" ? "portrait" : app.screenshotAspect === "landscape" ? "landscape" : undefined,
       signed,
-      versionHistory: versionHistory(app, source, {version, releaseNotes, packageUrl: packageUrl.href, signed}),
-      releaseLines: releaseLines(app, source),
+      versionHistory: history,
+      ...(releaseLines.length ? { releaseLines } : {}),
+      ...(services.length ? { services } : {}),
+      ...(systemRequirements.length ? { systemRequirements } : {}),
+      ...(supportedArchitectures.length ? { supportedArchitectures } : {}),
+      ...(dependencyNames.length ? { dependencies: dependencyNames } : {}),
+      ...(integrations.length ? { integrations } : {}),
       categories: categories(app),
       searchTags: searchTagList(app),
       iconUrl: mediaUrl(app.iconUrl, source.url),
@@ -522,23 +896,23 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       featured: app.featured === true,
       permissions,
       fullAccess: app.fullAccess === true,
-      ...(detailUrl && detailSha256 && detailBytes ? {detailUrl, detailSha256, detailBytes} : {})
-    };
+      ...(detailUrl && detailSha256 && detailBytes ? { detailUrl, detailSha256, detailBytes } : {}),
+      ...(requires.length ? { requires } : {}),
+      ...(system ? { system } : {})
+    }];
   });
-  return { name, apps };
+  const known = new Set(apps.map((entry) => entry.id));
+  return {
+    name,
+    apps,
+    themes: parseThemes(record.themes, source),
+    editorial: parseEditorial(record.editorial, source, known)
+  };
 }
 
 export interface StorePackageFile {
   path: string;
   content: string;
-}
-
-/** The source returned 404; a GitHub source falls back to a single app. */
-export class StoreSourceNotFoundError extends Error {
-  constructor(message = "store source not found") {
-    super(message);
-    this.name = "StoreSourceNotFoundError";
-  }
 }
 
 export class UntrustedCertificateError extends Error {
@@ -575,15 +949,71 @@ export function parseStorePackage(value: unknown): StorePackageFile[] {
   });
 }
 
-export async function fetchStoreDocument(request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024, expectedSha256 = ""): Promise<unknown> {
-  const response = await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}`, {
+export interface StoreDownloadProgress {
+  received: number;
+  total: number | null;
+}
+
+async function readStoreDownload(response: Response, maximum: number, onProgress: (progress: StoreDownloadProgress) => void): Promise<string> {
+  const size = Number(response.headers.get("content-length"));
+  const encoding = response.headers.get("content-encoding");
+  const total = Number.isSafeInteger(size) && size > 0 && (!encoding || encoding === "identity") ? size : null;
+  if (total !== null && total > maximum) {
+    await response.body?.cancel();
+    throw new Error("store response too large");
+  }
+  onProgress({ received: 0, total });
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let received = 0;
+  let lastReported = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maximum) {
+        await reader.cancel();
+        throw new Error("store response too large");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+      const now = Date.now();
+      if (now - lastReported >= 200) {
+        onProgress({ received, total: total !== null && received <= total ? total : null });
+        lastReported = now;
+      }
+    }
+    if (total !== null && received !== total) throw new Error("store download incomplete");
+    onProgress({ received, total });
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function fetchStoreDocument(
+  request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024,
+  onProgress?: (progress: StoreDownloadProgress) => void,
+  expectedSha256 = "",
+): Promise<unknown> {
+  const absolute = typeof location === "undefined" ? url : new URL(url, location.origin).href;
+  const sameOrigin = typeof location !== "undefined" && new URL(absolute).origin === location.origin;
+  const options = {
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
-    signal
-  });
-  const body = await response.text();
-  if (response.status === 428) {
+    signal,
+  } as const;
+  const response = sameOrigin
+    ? await fetch(absolute, options)
+    : await request(`/api/v1/shell/store/fetch?url=${encodeURIComponent(url)}${onProgress ? "&stream=true" : ""}`, options);
+  const body = response.ok && onProgress
+    ? await readStoreDownload(response, maximum, onProgress)
+    : await response.text();
+  if (!sameOrigin && response.status === 428) {
     try {
       const value = JSON.parse(body) as Record<string, unknown>;
       if (value.storeError === "untrusted-certificate" &&
@@ -593,15 +1023,6 @@ export async function fetchStoreDocument(request: ShellRequest, url: string, sig
       }
     } catch (failure) {
       if (failure instanceof UntrustedCertificateError) throw failure;
-    }
-    throw new Error("store source unavailable");
-  }
-  if (response.status === 404) {
-    try {
-      const value = JSON.parse(body) as Record<string, unknown>;
-      if (value.storeError === "not-found") throw new StoreSourceNotFoundError();
-    } catch (failure) {
-      if (failure instanceof StoreSourceNotFoundError) throw failure;
     }
     throw new Error("store source unavailable");
   }
@@ -630,61 +1051,18 @@ export async function trustStoreCertificate(request: ShellRequest, host: string,
 /** Loads the immutable per-app detail file that carries history and advisories. */
 export async function fetchStoreAppDetail(request: ShellRequest, source: StoreSource, entry: StoreAppEntry, signal: AbortSignal): Promise<StoreAppEntry> {
   if (!entry.detailUrl || !entry.detailSha256) return entry;
-  const value = await fetchStoreDocument(request, entry.detailUrl, signal, 8 * 1024 * 1024, entry.detailSha256);
+  const value = await fetchStoreDocument(request, entry.detailUrl, signal, 8 * 1024 * 1024, undefined, entry.detailSha256);
   const detail = parseStoreIndex({storeVersion: 1, name: source.name, apps: [value]}, source).apps[0];
   if (!detail || detail.id !== entry.id) throw new Error("store detail does not match the app");
   return {...detail, detailUrl: entry.detailUrl, detailSha256: entry.detailSha256, ...(entry.detailBytes !== undefined ? {detailBytes: entry.detailBytes} : {})};
 }
 
 export async function fetchStoreIndex(request: ShellRequest, source: StoreSource, signal: AbortSignal): Promise<ParsedStoreIndex> {
-  try {
-    return parseStoreIndex(await fetchStoreDocument(request, source.url, signal), source);
-  } catch (failure) {
-    if (source.kind !== "github" || !(failure instanceof StoreSourceNotFoundError)) throw failure;
-    return fetchSingleAppIndex(request, source, signal);
-  }
+  // The official index carries release history for every listing and is
+  // already above 1 MiB; keep headroom without accepting unbounded documents.
+  return parseStoreIndex(await fetchStoreDocument(request, source.url, signal, 4 * 1024 * 1024), source);
 }
 
-/** A GitHub repository without `store.json` may be one signed app: its
- * `manifest.json` names it, `store-package.json` is the installable bundle. */
-async function fetchSingleAppIndex(request: ShellRequest, source: StoreSource, signal: AbortSignal): Promise<ParsedStoreIndex> {
-  const directory = source.url.slice(0, source.url.lastIndexOf("/") + 1);
-  const manifest = await fetchStoreDocument(request, `${directory}manifest.json`, signal) as Record<string, unknown>;
-  if (!manifest || typeof manifest !== "object" || manifest.formatVersion !== 1) throw new Error("invalid store source");
-  const app = manifest.app as Record<string, unknown> | undefined;
-  if (!app || typeof app !== "object") throw new Error("invalid store source");
-  const id = app.appId;
-  const version = app.version;
-  const title = app.displayName;
-  if (typeof id !== "string" || !APP_ID.test(id) ||
-      typeof version !== "string" || !version.trim() ||
-      typeof title !== "string" || !title.trim()) throw new Error("invalid store source");
-  return {
-    name: source.name,
-    apps: [{
-      sourceId: source.id,
-      sourceName: source.name,
-      id,
-      title: title.trim(),
-      version: version.trim(),
-      summary: "",
-      publisher: typeof manifest.publisherId === "string" ? manifest.publisherId.slice(0, 256) : "",
-      packageUrl: `${directory}store-package.json`,
-      versionHistory: [],
-      releaseLines: [],
-      categories: [],
-      searchTags: [],
-      iconUrl: null,
-      screenshots: [],
-      rating: null,
-      downloads: null,
-      featured: false,
-      permissions: [],
-      fullAccess: false
-    }]
-  };
-}
-
-export async function fetchStorePackage(request: ShellRequest, entry: StoreAppEntry, signal: AbortSignal): Promise<StorePackageFile[]> {
-  return parseStorePackage(await fetchStoreDocument(request, entry.packageUrl, signal, 44 * 1024 * 1024));
+export async function fetchStorePackage(request: ShellRequest, entry: StoreAppEntry, signal: AbortSignal, onProgress?: (progress: StoreDownloadProgress) => void): Promise<StorePackageFile[]> {
+  return parseStorePackage(await fetchStoreDocument(request, entry.packageUrl, signal, 44 * 1024 * 1024, onProgress));
 }

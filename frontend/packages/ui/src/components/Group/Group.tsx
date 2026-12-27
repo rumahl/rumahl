@@ -26,7 +26,7 @@ export function GroupContainer({ children, floating, className = "", style }: Gr
 }
 
 export interface GroupRowProps {
-  title: ReactNode;
+  title?: ReactNode;
   description?: ReactNode;
   /** Read-only value (right-aligned, muted). */
   value?: ReactNode;
@@ -51,15 +51,15 @@ export function GroupRow({ title, description, value, children, className = "", 
   return (
     <div
       className={`rumahl-group__row ${className}`}
-      role="group"
-      aria-labelledby={`${id}-title`}
+      role={title != null ? "group" : undefined}
+      aria-labelledby={title != null ? `${id}-title` : undefined}
       aria-describedby={description ? `${id}-description` : undefined}
       data-variant={value !== undefined && children === undefined ? "value" : undefined}
     >
-      <div className="rumahl-group__copy">
+      {title != null || description ? <div className="rumahl-group__copy">
         {controlId ? <label id={`${id}-title`} htmlFor={controlId}>{title}</label> : <strong id={`${id}-title`}>{title}</strong>}
         {description ? <p id={`${id}-description`}>{description}</p> : null}
-      </div>
+      </div> : null}
       <div className="rumahl-group__visual">
         {value !== undefined ? <span>{value}</span> : children}
       </div>

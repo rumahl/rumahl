@@ -1,0 +1,837 @@
+/* Activity Manager: RUI AppNavLayout + Sidenav, RUI groups/tables/controls.
+   Only app-specific charts and small identity cells are styled here. */
+.shell-window__content:has(> .activity-manager-app) {
+  padding: 0;
+  overflow: hidden;
+}
+.shell-window:has(.activity-manager-app)::before { content: none; }
+.shell-window:has(.activity-manager-app) .shell-window__titlebar {
+  background: var(--activity-nav-surface);
+  border-bottom: 0;
+}
+.shell-window:has(.activity-manager-app),
+.activity-manager-app {
+  --activity-nav-surface: var(--material-sidebar, var(--surface-fill));
+}
+
+.activity-manager-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--rumahl-ui-color-text-primary);
+  background: transparent;
+  container: activity-manager / inline-size;
+}
+.activity-manager-layout { flex: 1; min-height: 0; }
+.activity-manager-layout .rumahl-app-nav-layout__body { position: relative; }
+.activity-manager-sidebar.rumahl-sidenav {
+  background: var(--activity-nav-surface);
+  border-inline-end: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.activity-manager-content { padding: 0; overflow: hidden; }
+@container activity-manager (min-width: 761px) {
+  .activity-manager-layout .rumahl-app-nav-layout__body::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: var(--rumahl-app-nav-rail-width);
+    z-index: 2;
+    width: 24px;
+    height: 24px;
+    background: radial-gradient(circle at 24px 24px, transparent 0 23.5px, var(--activity-nav-surface) 24px);
+    pointer-events: none;
+  }
+  .activity-manager-content {
+    position: relative;
+    z-index: 1;
+    border-top-left-radius: 24px;
+    background: color-mix(in srgb, var(--nd-row, var(--rumahl-ui-color-row)) 50%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--nd-divider, var(--rumahl-ui-color-divider)) 70%, transparent),
+      inset 0 10px 18px -16px #00000036,
+      inset 12px 0 20px -18px #0000002e;
+  }
+}
+.shell[data-material="translucent"] .activity-manager-content {
+  background: color-mix(in srgb, var(--rumahl-ui-color-window-background-solid) 22%, transparent);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .shell[data-material="translucent"] .activity-manager-content {
+    background: var(--rumahl-ui-color-window-background-solid);
+  }
+}
+.shell[data-mobile="true"] .activity-manager-content {
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+.activity-manager-content .rumahl-group { margin-bottom: 18px; }
+.activity-manager__page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+
+/* Custom window topbar (same pattern as Files, Editor and Store). */
+.activity-manager-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.activity-manager-topbar > * { pointer-events: auto; }
+.activity-manager-topbar--inline {
+  flex: none;
+  height: 56px;
+  border-bottom: 1px solid var(--rumahl-ui-color-outline, rgba(0, 0, 0, 0.14));
+  background: var(--rumahl-ui-color-panel-background);
+  pointer-events: auto;
+}
+.activity-manager-topbar__brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.activity-manager-topbar__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, var(--rumahl-ui-color-accent), #488887));
+  color: var(--rumahl-ui-color-on-accent);
+  box-shadow: var(--control-button-shadow);
+}
+.activity-manager-topbar__mark svg { width: 17px; height: 17px; }
+.activity-manager-topbar__brand strong { overflow: hidden; font-size: 13px; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+.activity-manager-topbar__spacer { flex: 1 1 auto; }
+.activity-manager-topbar__search { flex: 0 1 460px; min-width: 160px; margin-inline: auto; }
+.activity-manager-topbar__search .rumahl-input-group { width: 100%; }
+.activity-manager-topbar__meta { overflow: hidden; color: var(--rumahl-ui-color-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+
+.activity-manager__sectionIntro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: -4px 2px 12px;
+}
+.activity-manager__sectionIntro p { margin: 0; color: var(--rumahl-ui-color-text-muted); font-size: 12.5px; line-height: 1.5; }
+.activity-manager__meta { color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
+.activity-manager__error {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 30%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 10%, transparent);
+  color: var(--rumahl-ui-color-danger, #b33a3a);
+  font-size: 13px;
+  font-weight: 600;
+}
+.activity-manager__empty { margin: 0 0 12px; color: var(--rumahl-ui-color-text-muted); font-size: 12.5px; line-height: 1.5; }
+
+.activity-manager__facts.rumahl-group { margin-top: 8px; }
+.activity-manager__problems.rumahl-group { margin-bottom: 0; }
+.activity-manager__problemTitle { display: inline-flex; align-items: center; gap: 8px; }
+.activity-manager__problemDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #7fb2f0; }
+.activity-manager__problemDot.is-warning { background: #d79a2b; }
+.activity-manager__problemDot.is-error { background: #d14a4a; }
+
+.activity-manager__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.activity-manager__identity > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.activity-manager__identity strong { font-weight: 620; overflow-wrap: anywhere; }
+.activity-manager__identity small { color: var(--rumahl-ui-color-text-muted); font-size: 11.5px; }
+.activity-manager__process-command { display: block; max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-manager__icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
+.activity-manager__icon svg { width: 20px; height: 20px; color: var(--rumahl-ui-color-accent); }
+.activity-manager__icon img.icon { width: 26px; height: 26px; object-fit: contain; }
+.activity-manager__state { display: inline-flex; align-items: center; gap: 6px; color: var(--rumahl-ui-color-text-muted); white-space: nowrap; }
+.activity-manager__state i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, currentColor 40%, transparent); }
+.activity-manager__state.is-active { color: var(--rumahl-ui-color-success, #2f9e68); font-weight: 600; }
+.activity-manager__state.is-active i { background: currentColor; }
+.activity-manager__rowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.activity-manager-content .rumahl-table-wrap { margin-bottom: 4px; }
+
+@container activity-manager (max-width: 760px) {
+  .activity-manager__scrollArea { padding: 14px 16px 20px; }
+  .activity-manager__page--processes > .activity-manager__scrollArea,
+  .activity-manager__page--programs > .activity-manager__scrollArea,
+  .activity-manager__page--services > .activity-manager__scrollArea { padding: 0; }
+  .activity-manager__toolbar { padding: 8px 10px; }
+  .activity-manager-topbar__meta { display: none; }
+  .activity-manager-topbar__search { flex-basis: 220px; }
+}
+@container rumahl-group (max-width: 520px) {
+  .activity-manager__problems .rumahl-group__visual { max-width: 40%; }
+}
+
+.activity-manager__summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  margin-block: 0 24px;
+}
+.activity-manager__summary-card {
+  display: grid;
+  align-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--material-line, var(--surface-edge));
+  border-radius: var(--group-radius, 15px);
+  background: var(--material-surface, var(--surface-fill));
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.activity-manager__summary-card:hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 8%, var(--material-surface, var(--surface-fill)));
+}
+.activity-manager__summary-card:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: 2px;
+}
+.activity-manager__summary-card > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 13px;
+}
+.activity-manager__summary-card svg { flex: none; width: 17px; height: 17px; }
+.activity-manager__summary-card strong { font-size: 27px; font-variant-numeric: tabular-nums; line-height: 1; }
+.activity-manager__search { width: min(100%, 320px); margin-block-end: 18px; }
+
+.activity-manager__performance {
+  display: grid;
+  grid-template-columns: minmax(150px, 190px) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.activity-manager__performance-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 6px;
+}
+.activity-manager__performance-metrics button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.activity-manager__performance-metrics button:hover,
+.activity-manager__performance-metrics button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+}
+.activity-manager__performance-metrics button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 45%, transparent);
+}
+.activity-manager__performance-metrics button:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: 2px;
+}
+.activity-manager__performance-metrics button strong,
+.activity-manager__performance-metrics button small { display: block; overflow-wrap: anywhere; }
+.activity-manager__performance-metrics button small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+@container activity-manager (max-width: 760px) {
+  .activity-manager__performance { grid-template-columns: minmax(0, 1fr); }
+}
+
+.activity-manager-sidebar.rumahl-sidenav .rumahl-sidenav__item {
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.activity-manager-sidebar.rumahl-sidenav .rumahl-sidenav__icon {
+  box-sizing: content-box;
+  width: 15px;
+  height: 15px;
+  padding: 4.5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 72%, var(--rumahl-ui-color-text-muted));
+}
+.activity-manager-sidebar.rumahl-sidenav .rumahl-sidenav__item[aria-current="page"] {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--rumahl-ui-color-accent) 21%, transparent),
+    color-mix(in srgb, var(--rumahl-ui-color-accent) 13%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rumahl-ui-color-accent) 28%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font-weight: 630;
+}
+.activity-manager-sidebar.rumahl-sidenav .rumahl-sidenav__item[aria-current="page"] .rumahl-sidenav__icon {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 22%, transparent);
+  color: var(--rumahl-ui-color-accent);
+}
+
+.activity-manager__processToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-block-end: 8px; }
+.activity-manager__processHint { margin: 0 0 12px; color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
+.activity-manager__processTable .rumahl-table tbody tr[aria-selected] { cursor: pointer; }
+.activity-manager__processTable .rumahl-table tbody tr.is-selected { background: color-mix(in srgb, var(--rumahl-ui-color-accent) 16%, transparent); }
+.activity-manager__processTable .rumahl-table tbody tr[aria-selected]:focus-visible { outline: 2px solid var(--rumahl-ui-color-accent); outline-offset: -2px; }
+
+.activity-manager__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-end: 12px; }
+.activity-manager__toolbar .activity-manager__rowActions { margin-inline-start: auto; align-items: center; }
+.activity-manager__toolbar .rumahl-toggle-group { flex: 0 1 auto; min-width: 0; }
+.activity-manager__compactSection { margin-block-end: 14px; }
+.activity-manager__label { margin: 0 0 6px; color: var(--rumahl-ui-color-text-muted); font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; }
+.activity-manager__page .rumahl-group { margin-bottom: 12px; }
+.activity-manager__page .rumahl-section { margin-bottom: 14px; }
+
+.activity-manager__scrollArea { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 20px 22px; }
+.activity-manager__page > .activity-manager__toolbar { flex: 0 0 auto; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--material-line, var(--surface-edge)); }
+.activity-manager__page--processes > .activity-manager__scrollArea,
+.activity-manager__page--programs > .activity-manager__scrollArea,
+.activity-manager__page--services > .activity-manager__scrollArea { padding: 0; }
+.activity-manager__scrollArea .rumahl-table-wrap { width: 100%; overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.activity-manager__page--processes > .activity-manager__scrollArea,
+.activity-manager__page--programs > .activity-manager__scrollArea,
+.activity-manager__page--services > .activity-manager__scrollArea { flex: 1 1 0; height: 100%; }
+.activity-manager__page--processes .rumahl-table,
+.activity-manager__page--programs .rumahl-table,
+.activity-manager__page--services .rumahl-table { min-height: 100%; }
+.activity-manager__scrollArea .rumahl-table th { position: sticky; top: 0; z-index: 2; background: var(--rumahl-ui-color-panel-background, var(--surface-fill)); box-shadow: 0 1px 0 var(--control-border); }
+.activity-manager__scrollArea .rumahl-table th:first-child,
+.activity-manager__scrollArea .rumahl-table th:last-child { border-radius: 0; }
+
+
+
+.activity-manager__cores { display: grid; gap: 10px; margin-top: 18px; }
+.activity-manager__coresHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.activity-manager__coresHead strong { font-size: 13px; font-weight: 650; }
+.activity-manager__coresHead span { color: var(--rumahl-ui-color-text-muted); font-size: 12px; }
+.activity-manager__coresGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.activity-manager__coreCard { display: grid; gap: 5px; min-width: 0; }
+.activity-manager__coreTop { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.activity-manager__coreTop span { color: var(--rumahl-ui-color-text-muted); font-size: 12px; font-weight: 600; }
+.activity-manager__coreTop strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.activity-manager__coreChart.activity-manager__chart { height: 72px; }
+
+/* Process icons */
+.activity-manager__identity .activity-manager__processIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--process-tone, var(--rumahl-ui-color-accent)) 13%, transparent);
+  color: var(--process-tone, var(--rumahl-ui-color-accent));
+}
+.activity-manager__processIcon svg { width: 16px; height: 16px; color: inherit; }
+.activity-manager__processIcon.is-service { --process-tone: #6dbbfa; }
+.activity-manager__processIcon.is-display { --process-tone: #73d38f; }
+.activity-manager__processIcon.is-apps { --process-tone: #50d7bb; }
+.activity-manager__processIcon.is-system { --process-tone: #9aa7b8; }
+.activity-manager__processIcon.is-recovery { --process-tone: #ffc078; }
+.activity-manager__processIcon.is-terminal { --process-tone: #b3a1f5; }
+.activity-manager__processIcon.is-runtime { --process-tone: #ff847c; }
+.activity-manager__processIcon.is-browser { --process-tone: #ffc078; }
+.activity-manager__processIcon.is-network { --process-tone: #73d38f; }
+.activity-manager__processIcon.is-container { --process-tone: #6dbbfa; }
+.activity-manager__processIcon.is-database { --process-tone: #ff847c; }
+.activity-manager__processIcon.is-storage { --process-tone: #b3a1f5; }
+.activity-manager__processIcon.is-default { --process-tone: var(--rumahl-ui-color-accent); }
+.activity-manager__processInitial { font-size: 12px; font-weight: 700; line-height: 1; }
+
+/* Reworked overview */
+.activity-manager__scrollArea.activity-manager__overview { display: flex; flex-direction: column; gap: 22px; padding: 20px 22px 28px; }
+.activity-manager__overview .activity-manager__summary { margin: 0; }
+.activity-manager__overviewSection { display: grid; gap: 10px; min-width: 0; }
+.activity-manager__overviewHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.activity-manager__overviewHead h2 { margin: 0; font-size: 15px; font-weight: 680; letter-spacing: -.02em; }
+.activity-manager__overview .activity-manager__metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); gap: 10px; }
+.activity-manager__overview .rumahl-group { margin: 0; }
+.activity-manager__overview .activity-manager__problems.rumahl-group { margin: 0; }
+.activity-manager__overview .activity-manager__summary-card { gap: 12px; }
+@media (max-width: 760px) {
+  .activity-manager__scrollArea.activity-manager__overview { padding: 14px 14px 22px; gap: 18px; }
+}
+
+/* Collapsible navigation rail (hamburger in the custom titlebar). */
+.activity-manager-layout .rumahl-app-nav-layout__body { transition: grid-template-columns 180ms ease; }
+.activity-manager-layout.is-sidebar-collapsed { --rumahl-app-nav-rail-width: 66px; }
+.activity-manager-sidebar.is-collapsed.rumahl-sidenav { padding: 14px 8px; align-items: center; }
+.activity-manager-sidebar.is-collapsed .rumahl-sidenav__nav { width: 100%; gap: 4px; }
+.activity-manager-sidebar.is-collapsed .rumahl-sidenav__section { width: 100%; gap: 4px; }
+.activity-manager-sidebar.is-collapsed .rumahl-sidenav__item { justify-content: center; gap: 0; padding: 7px 0; }
+.activity-manager-sidebar.is-collapsed .rumahl-sidenav__label { display: none; }
+.activity-manager-sidebar.is-collapsed.rumahl-sidenav .rumahl-sidenav__icon { width: 17px; height: 17px; padding: 5px; }
+.activity-manager-sidebar.is-collapsed .rumahl-sidenav__section + .rumahl-sidenav__section {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--material-line, var(--surface-edge));
+}
+.shell[data-mobile="true"] .activity-manager-topbar__menu { display: none; }
+
+.activity-manager-topbar__mark { overflow: hidden; background: transparent; color: inherit; }
+.activity-manager-topbar__mark > .app-icon-image { width: 100%; height: 100%; object-fit: cover; }
+.activity-manager__overviewHead .btn > .app-icon-image { width: 15px; height: 15px; object-fit: cover; }
+
+.activity-manager__toolbarSearch { flex: 1 1 240px; min-width: 160px; max-width: 440px; }
+.activity-manager__toolbarSearch .rumahl-input-group { width: 100%; }
+
+
+/* Overview storage banner: shown only when the data volume or a disk crosses
+   the storage warning threshold; Settings owns the detailed control. */
+.activity-manager__storageBanner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, #d98a1c 42%, transparent);
+  border-radius: var(--group-radius, 15px);
+  background: color-mix(in srgb, #d98a1c 12%, var(--material-surface, var(--surface-fill)));
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.activity-manager__storageBanner[data-level="error"] {
+  border-color: color-mix(in srgb, #d14b42 46%, transparent);
+  background: color-mix(in srgb, #d14b42 12%, var(--material-surface, var(--surface-fill)));
+}
+.activity-manager__storageBanner:hover {
+  background: color-mix(in srgb, #d98a1c 18%, var(--material-surface, var(--surface-fill)));
+}
+.activity-manager__storageBanner[data-level="error"]:hover {
+  background: color-mix(in srgb, #d14b42 18%, var(--material-surface, var(--surface-fill)));
+}
+.activity-manager__storageBanner:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: 2px;
+}
+.activity-manager__storageBannerIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #d98a1c 18%, transparent);
+  color: #b36a0c;
+}
+.activity-manager__storageBanner[data-level="error"] .activity-manager__storageBannerIcon {
+  background: color-mix(in srgb, #d14b42 18%, transparent);
+  color: #b53a2f;
+}
+.activity-manager__storageBannerIcon svg { width: 18px; height: 18px; }
+.activity-manager__storageBannerCopy { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.activity-manager__storageBannerCopy strong { font-size: 13px; font-weight: 680; }
+.activity-manager__storageBannerCopy small { color: var(--rumahl-ui-color-text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.activity-manager__storageBannerAction {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+ * Phone layout — Activity Manager
+ * ----------------------------------------------------------------------- */
+@container activity-manager (max-width: 760px) {
+  .activity-manager-topbar {
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .activity-manager-topbar__brand {
+    gap: 8px;
+  }
+  .activity-manager-topbar__brand strong {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+  .activity-manager-topbar .rumahl-icon-button {
+    width: var(--mobile-touch-target, 44px);
+    height: var(--mobile-touch-target, 44px);
+    min-width: var(--mobile-touch-target, 44px);
+    min-height: var(--mobile-touch-target, 44px);
+  }
+  .activity-manager-topbar__search {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+  }
+  .activity-manager__scrollArea,
+  .activity-manager__scrollArea.activity-manager__overview {
+    padding: 12px 14px 24px;
+  }
+  .activity-manager__scrollArea.activity-manager__overview {
+    gap: 18px;
+  }
+  .activity-manager__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 0;
+  }
+  .activity-manager__summary-card {
+    gap: 10px;
+    min-height: 92px;
+    padding: 12px 14px;
+    border-radius: var(--group-radius, 16px);
+  }
+  .activity-manager__summary-card > span {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .activity-manager__summary-card strong {
+    font-size: 26px;
+  }
+  .activity-manager__storageBanner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px 12px;
+    align-items: start;
+    padding: 12px 14px;
+  }
+  .activity-manager__storageBannerIcon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .activity-manager__storageBannerCopy strong {
+    font-size: 13px;
+  }
+  .activity-manager__storageBannerCopy small {
+    font-size: 12px;
+  }
+  .activity-manager__storageBannerAction {
+    grid-column: 1 / -1;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    margin-left: 44px;
+    padding: 6px 12px;
+  }
+  .activity-manager__overviewHead h2 {
+    font-size: 16px;
+  }
+  .activity-manager__overviewHead .btn {
+    min-height: 40px;
+  }
+  .activity-manager__overview .activity-manager__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .activity-manager__metric {
+    border-radius: var(--group-radius, 15px);
+  }
+  .activity-manager__metricTop {
+    gap: 6px;
+    padding: 10px 11px 0;
+  }
+  .activity-manager__metricTop span {
+    font-size: 11.5px;
+  }
+  .activity-manager__metricTop strong {
+    font-size: 18px;
+  }
+  .activity-manager__metricBody {
+    padding: 0 8px;
+  }
+  .activity-manager__metric.is-compact .activity-manager__chart {
+    height: 52px;
+  }
+  .activity-manager__metric--uptime .activity-manager__metricHint {
+    padding: 0 11px 10px;
+  }
+  .activity-manager__overview .rumahl-group__row {
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .activity-manager__overview .rumahl-group__row[data-variant="value"] {
+    flex-wrap: wrap;
+  }
+  .activity-manager__overview .rumahl-group__row[data-variant="value"] .rumahl-group__visual {
+    max-width: 100%;
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .activity-manager__problemTitle {
+    align-items: flex-start;
+  }
+  .activity-manager__performance {
+    gap: 12px;
+  }
+  .activity-manager__performance-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .activity-manager__performance-metrics button {
+    gap: 8px;
+    min-height: 54px;
+    padding: 8px;
+  }
+  .activity-manager__performance-preview {
+    flex-basis: 42px;
+    height: 32px;
+  }
+  .activity-manager__usageHead {
+    gap: 8px 12px;
+    align-items: flex-start;
+  }
+  .activity-manager__usageHead strong {
+    font-size: 28px;
+  }
+  .activity-manager__usageStats {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 4px 14px;
+    text-align: left;
+  }
+  .activity-manager__usageChart {
+    gap: 6px;
+  }
+  .activity-manager__usagePlot {
+    height: 190px;
+  }
+  .activity-manager__coresGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .activity-manager__coreChart.activity-manager__chart {
+    height: 60px;
+  }
+  .activity-manager__scrollArea .rumahl-group__row {
+    padding: 12px 14px;
+  }
+  .activity-manager__toolbar,
+  .activity-manager__page > .activity-manager__toolbar {
+    align-items: stretch;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 14px;
+  }
+  .activity-manager__toolbarSearch {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .activity-manager__toolbarSearch .rumahl-input-group {
+    width: 100%;
+    min-height: var(--mobile-touch-target, 44px);
+  }
+  .activity-manager__mobileFilters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+  .activity-manager__mobileFilters > * {
+    min-width: 0;
+    width: 100%;
+  }
+  .activity-manager__mobileFilters .rumahl-select {
+    width: 100%;
+  }
+  .activity-manager__toolbar .rumahl-toggle-group {
+    display: flex;
+    flex-wrap: nowrap !important;
+    width: 100%;
+    overflow-x: visible !important;
+  }
+  .activity-manager__toolbar .rumahl-toggle-group > button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .activity-manager__toolbar .activity-manager__rowActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    justify-content: stretch;
+  }
+  .activity-manager__toolbar .activity-manager__rowActions .btn {
+    width: 100%;
+    min-height: var(--mobile-touch-target, 44px);
+    justify-content: center;
+    padding-inline: 8px;
+  }
+  .activity-manager__toolbar .activity-manager__rowActions .activity-manager__meta {
+    grid-column: 1 / -1;
+    padding-top: 2px;
+    text-align: center;
+  }
+  .activity-manager__page--processes .activity-manager__scrollArea,
+  .activity-manager__page--programs .activity-manager__scrollArea,
+  .activity-manager__page--services .activity-manager__scrollArea {
+    padding: 10px 12px 20px;
+  }
+  .activity-manager__processTable.rumahl-table-wrap {
+    overflow: visible;
+  }
+  .activity-manager__processTable .rumahl-table,
+  .activity-manager__processTable .rumahl-table tbody {
+    display: block;
+    width: 100%;
+  }
+  .activity-manager__processTable .rumahl-table thead {
+    display: none;
+  }
+  .activity-manager__processTable .rumahl-table tbody {
+    display: grid;
+    gap: 10px;
+  }
+  .activity-manager__processTable .rumahl-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    align-items: start;
+    padding: 12px;
+    border: 1px solid var(--material-line, var(--surface-edge));
+    border-radius: var(--group-radius, 15px);
+    background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 2.5%, transparent);
+    cursor: default;
+  }
+  .activity-manager__processTable .rumahl-table tbody tr[aria-selected] {
+    cursor: pointer;
+  }
+  .activity-manager__processTable .rumahl-table tbody tr:hover {
+    background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  }
+  .activity-manager__processTable .rumahl-table tbody tr.is-selected {
+    border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--rumahl-ui-color-accent) 10%, transparent);
+  }
+  .activity-manager__processTable .rumahl-table td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    color: var(--rumahl-ui-color-text-primary);
+    font-size: 12.5px;
+    line-height: 1.35;
+    text-align: left !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .activity-manager__processTable .rumahl-table td::before {
+    content: attr(data-label);
+    color: var(--rumahl-ui-color-text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+  .activity-manager__processTable .rumahl-table td:empty {
+    display: none;
+  }
+  .activity-manager__processTable .rumahl-table td:first-child {
+    grid-column: 1 / -1;
+    padding-bottom: 9px !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
+  }
+  .activity-manager__processTable .rumahl-table td:first-child::before {
+    display: none;
+  }
+  .activity-manager__processTable .activity-manager__identity {
+    align-items: flex-start;
+    gap: 9px;
+    width: 100%;
+  }
+  .activity-manager__processTable .activity-manager__identity strong {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .activity-manager__processTable .activity-manager__process-command {
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .activity-manager__processTable .activity-manager__icon {
+    width: 32px;
+    height: 32px;
+  }
+  .activity-manager__processTable .activity-manager__icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .activity-manager__processTable .activity-manager__icon img.icon {
+    width: 28px;
+    height: 28px;
+  }
+  .activity-manager__page--programs .activity-manager__processTable td:last-child,
+  .activity-manager__page--services .activity-manager__processTable td:last-child {
+    grid-column: 1 / -1;
+    padding-top: 9px !important;
+    border-top: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
+  }
+  .activity-manager__page--programs .activity-manager__processTable td:last-child::before,
+  .activity-manager__page--services .activity-manager__processTable td:last-child:empty {
+    display: none;
+  }
+  .activity-manager__page--programs .activity-manager__processTable td:last-child:empty {
+    display: none;
+  }
+  .activity-manager__processTable .activity-manager__rowActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    justify-content: stretch;
+  }
+  .activity-manager__processTable .activity-manager__rowActions .btn {
+    width: 100%;
+    min-height: var(--mobile-touch-target, 44px);
+    justify-content: center;
+    padding-inline: 8px;
+  }
+  .activity-manager__processTable .activity-manager__state {
+    white-space: normal;
+    text-align: left;
+  }
+}
+
+.shell[data-mobile="true"] .activity-manager-content {
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+
+.shell[data-mobile="true"] .activity-manager-topbar__menu {
+  display: none;
+}
+
+.shell[data-mobile="true"] .activity-manager__scrollArea {
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+}
+
+.shell[data-mobile="true"] .shell-window:has(.activity-manager-app) .shell-window__titlebar {
+  background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, #f8faf7) var(--mobile-chrome-opacity, 92%), transparent);
+  border-bottom: 0.5px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 14%, transparent);
+  backdrop-filter: blur(var(--mobile-chrome-blur, 20px)) saturate(var(--mobile-chrome-saturation, 1.6));
+  -webkit-backdrop-filter: blur(var(--mobile-chrome-blur, 20px)) saturate(var(--mobile-chrome-saturation, 1.6));
+}

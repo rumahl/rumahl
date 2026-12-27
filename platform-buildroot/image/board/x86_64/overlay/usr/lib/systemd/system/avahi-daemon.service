@@ -1,7 +1,8 @@
 [Unit]
 Description=Avahi mDNS/DNS-SD Stack
 Requires=avahi-daemon.socket
-After=network.target
+After=network.target rumahl-hosts.service
+Wants=rumahl-hosts.service
 
 [Service]
 Type=simple

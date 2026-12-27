@@ -2,22 +2,27 @@
 .command-palette {
   --search-ink: var(--rumahl-ui-color-text-primary, #eef2f5);
   --search-muted: var(--rumahl-ui-color-text-muted, #91a2b2);
-  --search-base: var(--rumahl-ui-color-panel-background, #292d30);
+  --search-base: var(--rumahl-ui-color-window-background-solid, var(--rumahl-ui-color-surface-strong, #363842));
   --search-line: color-mix(in srgb, var(--search-ink) 12%, transparent);
-  --search-accent: var(--rumahl-ui-color-accent-ink, var(--rumahl-ui-color-accent));
+  --search-accent: var(--rumahl-ui-color-accent, var(--rumahl-ui-color-accent-ink, #e5484d));
+  --search-field: var(--control-fill, color-mix(in srgb, var(--search-ink) 6%, transparent));
+  --search-field-hover: var(--control-hover, color-mix(in srgb, var(--search-ink) 9%, transparent));
+  --search-border: var(--control-border, var(--search-line));
+  --search-border-hover: var(--control-border-hover, color-mix(in srgb, var(--search-ink) 20%, transparent));
   font-family: var(--rumahl-ui-typography-family, Inter, system-ui, sans-serif);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   max-height: min(70dvh, 560px);
   padding: 8px;
-  border: 1px solid var(--search-line);
+  border: 1px solid var(--search-border);
   border-radius: var(--command-palette-radius, 14px);
   background: color-mix(in srgb, var(--search-base) 96%, transparent);
   color: var(--search-ink);
   box-shadow:
     0 12px 36px #00000026,
-    0 2px 6px #00000012;
+    0 2px 6px #00000012,
+    inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -33,12 +38,15 @@
   min-height: 52px;
   padding: 4px 12px 12px;
   border-bottom: 1px solid var(--search-line);
+  background: transparent;
+  color: var(--search-ink);
 }
 .command-palette__input > svg {
   width: 17px;
   height: 17px;
   flex: none;
   color: var(--search-muted);
+  transition: color 150ms ease;
 }
 .command-palette__input input {
   flex: 1;
@@ -55,17 +63,23 @@
   border-bottom: 2px solid var(--search-accent);
   padding-bottom: 11px;
 }
+.command-palette__input:focus-within > svg {
+  color: var(--search-accent);
+}
 .command-palette__input input::placeholder {
   color: var(--search-muted);
 }
 .command-palette__hint {
   flex: none;
-  padding: 3px 5px;
-  border: 1px solid var(--search-line);
-  border-radius: 4px;
-  color: var(--search-muted);
+  padding: 3px 6px;
+  border: 1px solid color-mix(in srgb, var(--search-ink) 18%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--search-ink) 9%, var(--search-field));
+  color: var(--search-ink);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
   line-height: 1.2;
 }
 .command-palette__results {
@@ -106,11 +120,11 @@
   cursor: pointer;
 }
 .command-palette__item:hover {
-  background: color-mix(in srgb, var(--search-ink) 5%, transparent);
+  background: color-mix(in srgb, var(--search-ink) 6%, transparent);
 }
 .command-palette__item.is-selected {
-  background: color-mix(in srgb, var(--search-accent) 8%, transparent);
-  box-shadow: inset 0 0 0 1px var(--search-accent);
+  background: color-mix(in srgb, var(--search-accent) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--search-accent) 72%, transparent);
 }
 .command-palette__item:disabled {
   opacity: .45;
@@ -128,6 +142,11 @@
   border-radius: var(--command-palette-icon-radius, 12px);
   background: color-mix(in srgb, var(--search-ink) 6%, transparent);
   color: var(--search-ink);
+  transition: background 150ms ease, color 150ms ease;
+}
+.command-palette__item.is-selected .command-palette__icon {
+  background: color-mix(in srgb, var(--search-accent) 16%, transparent);
+  color: var(--search-accent);
 }
 .command-palette__icon svg {
   width: 20px;
@@ -213,7 +232,8 @@
   width: 46px;
   height: 46px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--search-ink) 7%, transparent);
+  background: color-mix(in srgb, var(--search-accent) 15%, transparent);
+  color: var(--search-accent);
 }
 .command-palette__preview-icon svg {
   width: 24px;
@@ -263,7 +283,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 12px 4px 0;
+  padding: 10px 4px 0;
 }
 .command-palette__filters button,
 .command-palette__favorite {
@@ -284,8 +304,9 @@
 .command-palette__filters button:hover,
 .command-palette__favorite:hover { background: color-mix(in srgb, var(--search-ink) 6%, transparent); }
 .command-palette__filters button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--search-ink) 7%, transparent);
-  border-color: var(--search-line);
+  background: color-mix(in srgb, var(--search-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--search-accent) 36%, transparent);
+  color: var(--search-ink);
   font-weight: 600;
 }
 .command-palette__filters button:focus-visible,
@@ -302,6 +323,10 @@
   stroke-linejoin: round;
   flex: none;
 }
+.command-palette__favorite[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--search-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--search-accent) 14%, transparent);
+}
 .command-palette__favorite[aria-pressed="true"] svg { fill: currentColor; }
 .command-palette__footer {
   display: flex;
@@ -316,11 +341,14 @@
 .command-palette__footer > span { display: flex; align-items: center; gap: 4px; }
 .command-palette__footer > span:last-child { margin-inline-start: auto; }
 .command-palette__footer kbd {
-  padding: 2px 5px;
-  border: 1px solid var(--search-line);
-  border-radius: 4px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--search-ink) 18%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--search-ink) 9%, var(--search-field));
   color: var(--search-ink);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
   font: inherit;
+  font-weight: 600;
 }
 .command-palette input { caret-color: var(--search-accent); }
 .command-palette ::selection { background: var(--search-accent); color: var(--search-base); }

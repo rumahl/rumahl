@@ -10,7 +10,7 @@
 use crate::{
     GatewayState, ShellBackendError, ShellIdentity,
     preferences::{error, user},
-    server::{authenticate, credential, secure_headers, valid_origin},
+    server::{authenticate, credential, secure_headers},
 };
 use axum::{
     Router,
@@ -151,7 +151,7 @@ async fn identity(
 }
 
 fn require_json(headers: &HeaderMap, state: &GatewayState) -> Option<Response> {
-    if !valid_origin(headers, &state.config.public_origin) {
+    if !state.config.accepts_origin(headers) {
         return Some(error(StatusCode::FORBIDDEN));
     }
     if headers
@@ -599,10 +599,13 @@ mod tests {
                 title: "Weather".to_owned(),
                 version: "1.0.0".to_owned(),
                 launchable: false,
+                background: false,
                 capabilities: self.capabilities.clone(),
+                system_capabilities: Vec::new(),
                 runtime: "web".to_owned(),
                 lifecycle: "on-demand".to_owned(),
                 connectors: Vec::new(),
+                system: None,
             }])
         }
 
@@ -693,12 +696,16 @@ mod tests {
         );
         let warnings = Arc::new(SqliteWeatherWarnings::open_in_memory().unwrap());
         let state = GatewayState {
+            recovery_auth: None,
             config,
             backend: Arc::new(TestBackend(ShellIdentity {
                 user_id: UserId::new(),
                 session_id: SessionId::new(),
             })),
             events: Arc::new(InMemoryShellEvents::new(8)),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(8),
+            ))),
             widgets: Arc::new(TestWidgets),
             streams: None,
             apps: Some(apps),
@@ -717,6 +724,7 @@ mod tests {
             audit: None,
             state_dir: Some(std::path::PathBuf::from(Path::new("/tmp"))),
             platform_config: None,
+            device_setup: None,
         };
         Fixture {
             app: router(state),

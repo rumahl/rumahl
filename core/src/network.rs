@@ -34,6 +34,19 @@ pub fn private(ip: IpAddr) -> bool {
     }
 }
 
+/// Loopback/this-device addresses need the internal-network permission.
+pub fn internal(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.to_ipv4().is_some_and(|v4| v4.is_loopback()),
+    }
+}
+
+/// Private LAN/CGNAT addresses (excluding loopback/internal addresses).
+pub fn lan(ip: IpAddr) -> bool {
+    private(ip) && !internal(ip)
+}
+
 /// True when a brokered request may target this address under the grant scope.
 pub fn allowed(ip: IpAddr, allow_private: bool) -> bool {
     !blocked(ip) && (allow_private || !private(ip))
@@ -91,6 +104,14 @@ mod tests {
             assert!(private(ip), "{value} must be private");
             assert!(!allowed(ip, false), "{value} must need consent");
             assert!(allowed(ip, true), "{value} must be reachable with consent");
+        }
+        for value in ["127.0.0.1", "::1"] {
+            assert!(internal(value.parse().unwrap()), "{value} must be internal");
+            assert!(!lan(value.parse().unwrap()), "{value} is not a LAN address");
+        }
+        for value in ["192.168.1.2", "10.0.0.1", "fd00::1"] {
+            assert!(lan(value.parse().unwrap()), "{value} must be LAN");
+            assert!(!internal(value.parse().unwrap()), "{value} is not internal");
         }
         for value in ["93.184.216.34", "2606:4700:4700::1111", "2001:db8::1"] {
             let ip: IpAddr = value.parse().unwrap();

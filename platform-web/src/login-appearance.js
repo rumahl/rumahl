@@ -23,6 +23,7 @@
       root.style.colorScheme = saved.scheme;
     }
     if (saved.material === "solid" || saved.material === "translucent") root.dataset.material = saved.material;
+    if (saved.motion === "reduced") root.dataset.loginMotion = "reduced";
   } catch {
     // Corrupt or unavailable storage falls back to the server's standard theme.
   }
@@ -39,7 +40,16 @@
     const dateFormat = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" });
     function update() {
       const now = new Date();
-      time.textContent = timeFormat.format(now);
+      const parts = timeFormat.formatToParts(now);
+      const period = parts.find(part => part.type === "dayPeriod");
+      if (period && parts.at(-1) === period) {
+        const marker = document.createElement("span");
+        marker.className = "login-clock-period";
+        marker.textContent = period.value;
+        time.replaceChildren(parts.slice(0, -1).map(part => part.value).join("").trimEnd(), marker);
+      } else {
+        time.textContent = timeFormat.format(now);
+      }
       time.dateTime = now.toISOString();
       date.textContent = dateFormat.format(now);
     }
@@ -88,7 +98,7 @@
       if (controls.hidden) return;
       const target = card.getBoundingClientRect();
       const rect = track.getBoundingClientRect();
-      track.scrollBy({ left: target.left + target.width / 2 - rect.left - rect.width / 2, behavior: reduced.matches ? "instant" : "smooth" });
+      track.scrollBy({ left: target.left + target.width / 2 - rect.left - rect.width / 2, behavior: reduced.matches || document.documentElement.dataset.loginMotion === "reduced" ? "instant" : "smooth" });
     }
     previous.addEventListener("click", () => go(current - 1));
     next.addEventListener("click", () => go(current + 1));
@@ -134,6 +144,38 @@
   let lastProfile;
   let submitting = false;
   let transition;
+  const motionAllowed = () => document.documentElement.dataset.loginMotion !== "reduced" &&
+    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  function enablePasswordControls() {
+    document.querySelectorAll(".login-profiles [data-login-reveal]").forEach(button => { button.hidden = false; });
+  }
+  document.addEventListener("login:view", enablePasswordControls);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", enablePasswordControls, { once: true });
+  else enablePasswordControls();
+
+  function revealPassword(button, visible) {
+    const input = button.closest("form")?.querySelector('input[name="password"]');
+    if (!input) return;
+    input.type = visible ? "text" : "password";
+    button.setAttribute("aria-label", visible ? button.dataset.hide : button.dataset.show);
+    button.setAttribute("aria-pressed", String(visible));
+    button.toggleAttribute("data-revealed", visible);
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (event.target.closest?.(".login-profiles [data-login-reveal]") &&
+        document.activeElement?.matches('.login-profiles input[name="password"]')) {
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("focusout", event => {
+    const field = event.target.closest?.(".login-profiles .rumahl-password");
+    if (field && !field.contains(event.relatedTarget)) {
+      const reveal = field.querySelector("[data-login-reveal][data-revealed]");
+      if (reveal) revealPassword(reveal, false);
+    }
+  });
+
   async function replaceView(current, next, commit = () => {}) {
     clearPasswords();
     const incomingAvatar = next.querySelector(".selected-avatar");
@@ -143,7 +185,7 @@
       current.replaceWith(document.importNode(next, true));
       document.dispatchEvent(new Event("login:view"));
     };
-    if (!document.startViewTransition || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { update(); clearAvatarNames(); return; }
+    if (!document.startViewTransition || !motionAllowed()) { update(); clearAvatarNames(); return; }
     next.dataset.transitioned = "true";
     transition?.skipTransition();
     document.documentElement.dataset.loginTransition = "true";
@@ -151,13 +193,16 @@
     transition = active;
     active.ready.catch(() => {});
     active.finished.catch(() => {}).finally(() => {
-      clearAvatarNames();
-      if (transition === active) delete document.documentElement.dataset.loginTransition;
+      if (transition === active) {
+        clearAvatarNames();
+        delete document.documentElement.dataset.loginTransition;
+      }
     });
     await active.updateCallbackDone;
   }
   function clearPasswords() {
-    document.querySelectorAll('.login-profiles input[type="password"]').forEach(input => { input.value = ""; });
+    document.querySelectorAll('.login-profiles input[name="password"]').forEach(input => { input.value = ""; });
+    document.querySelectorAll(".login-profiles [data-login-reveal]").forEach(button => revealPassword(button, false));
   }
   function clearAvatarNames() {
     document.querySelectorAll(".rumahl-avatar").forEach(avatar => avatar.style.removeProperty("view-transition-name"));
@@ -197,6 +242,17 @@
   }
   document.addEventListener("click", event => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const reveal = event.target.closest?.(".login-profiles [data-login-reveal]");
+    if (reveal) {
+      if (!submitting) {
+        revealPassword(reveal, !reveal.hasAttribute("data-revealed"));
+        const field = reveal.closest(".rumahl-password");
+        if (field && !field.contains(document.activeElement)) {
+          field.querySelector('input[name="password"]')?.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
     const link = event.target.closest?.('.login-profiles a.account, .login-profiles a.login-action');
     if (!link || link.target || link.hasAttribute("download")) return;
     const url = new URL(link.href);
@@ -212,7 +268,11 @@
     void navigate(url, true);
   });
   window.addEventListener("popstate", () => {
-    if (location.pathname === "/login") { submitting = false; void navigate(new URL(location.href), false); }
+    if (location.pathname === "/login") {
+      submitting = false;
+      document.body.removeAttribute("data-login-leaving");
+      void navigate(new URL(location.href), false);
+    }
   });
   document.addEventListener("submit", event => {
     const form = event.target;
@@ -227,11 +287,13 @@
     const version = ++revision;
     const de = document.documentElement.lang === "de";
     const button = form.querySelector('button[type="submit"]');
-    const status = document.createElement("p");
-    status.className = "login-status";
-    status.setAttribute("role", "status");
-    form.querySelector(".login-status")?.remove();
-    form.append(status);
+    const panel = form.closest(".login-profiles");
+    const status = panel?.querySelector(".login-status") || document.createElement("p");
+    if (!status.isConnected) {
+      status.className = "login-status";
+      status.setAttribute("role", "status");
+      (panel ?? form).append(status);
+    }
     const message = text => { status.textContent = text; };
     if (!navigator.onLine) {
       message(de ? "Du bist offline. Bitte verbinde dich und versuche es erneut." : "You’re offline. Reconnect and try again.");
@@ -240,6 +302,8 @@
     const body = new URLSearchParams();
     for (const [key, value] of new FormData(form)) if (typeof value === "string") body.append(key, value);
     submitting = true;
+    const reveal = form.querySelector("[data-login-reveal]");
+    if (reveal) { revealPassword(reveal, false); reveal.disabled = true; }
     form.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
     message(de ? "Anmeldung läuft …" : "Signing in …");
@@ -260,7 +324,11 @@
           clearPasswords();
           message(de ? "Dein Arbeitsbereich wird geöffnet …" : "Opening your workspace …");
           leaving = true;
-          location.replace(target.href);
+          if (motionAllowed() && document.body.classList.contains("login-screen")) {
+            document.body.setAttribute("data-login-leaving", "");
+            await new Promise(resolve => setTimeout(resolve, 160));
+          }
+          if (version === revision) location.replace(target.href);
           return;
         }
         if (response.status === 401 && response.headers.get("content-type")?.includes("text/html")) {
@@ -286,16 +354,20 @@
           submitting = false;
           form.removeAttribute("aria-busy");
           if (button) button.disabled = false;
+          if (reveal) reveal.disabled = false;
         }
       }
     })();
   }, true);
   window.addEventListener("pageshow", () => {
     submitting = false;
+    document.body.removeAttribute("data-login-leaving");
     document.querySelectorAll('[data-login-form]').forEach(form => {
       form.removeAttribute("aria-busy");
       const button = form.querySelector('button[type="submit"]');
       if (button) button.disabled = false;
+      const reveal = form.querySelector("[data-login-reveal]");
+      if (reveal) reveal.disabled = false;
     });
   });
   window.addEventListener("pagehide", () => { ++revision; pending?.abort(); clearPasswords(); });

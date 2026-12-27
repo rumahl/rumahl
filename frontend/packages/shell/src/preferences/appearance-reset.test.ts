@@ -18,9 +18,9 @@ test("typography reset cannot change palette, wallpaper, glass or performance", 
   expect(original.tokens["typography.scale"]).toBe("1.4");
 });
 
-test("surface, glass and performance resets remain independent", () => {
+test("surface, glass, performance and motion resets remain independent", () => {
   const surface = resetAppearanceGroup(original, "surface");
-  expect(surface.wallpaperMotion).toBeUndefined();
+  expect(surface.wallpaperMotion).toBe(false);
   expect(surface.tokens["material.opacity"]).toBeUndefined();
   expect(surface.glassTint).toBe(original.glassTint);
   expect(surface.performanceMode).toBe(true);
@@ -30,9 +30,14 @@ test("surface, glass and performance resets remain independent", () => {
   expect(glass.tokens).toEqual(original.tokens);
   const performance = resetAppearanceGroup(original, "performance");
   expect(performance.performanceMode).toBeUndefined();
-  expect(performance.animations).toBeUndefined();
+  expect(performance.animations).toBe(false);
   expect(performance.tokens).toEqual(original.tokens);
   expect(performance.glassBackend).toBe("webgl");
+  const motion = resetAppearanceGroup(original, "motion");
+  expect(motion.animations).toBeUndefined();
+  expect(motion.wallpaperMotion).toBeUndefined();
+  expect(motion.performanceMode).toBe(true);
+  expect(motion.tokens).toEqual(original.tokens);
 });
 
 test("theme reset only clears declared options, including an explicitly declared seed", () => {
@@ -44,9 +49,9 @@ test("theme reset only clears declared options, including an explicitly declared
   expect(resetThemeParameters(original, [{ token: "color.accent", kind: "color", seed: true }]).seed).toBeNull();
 });
 
-test("color overrides reset the displayed colors and mode, not other customizations", () => {
+test("color overrides reset the displayed colors without touching the light or dark choice", () => {
   const next = resetColorOverrides(original, ["color.text.primary"]);
-  expect(next.mode).toBeNull();
+  expect(next.mode).toBe("dark");
   expect(next.tokens["color.text.primary"]).toBeUndefined();
   expect(next.tokens["typography.scale"]).toBe("1.4");
   expect(next.seed).toBe(original.seed);

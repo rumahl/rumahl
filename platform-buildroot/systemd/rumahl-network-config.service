@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish persistent managed network configuration to systemd-networkd
+DefaultDependencies=no
+After=var.mount rumahl-data-dirs.service rumahl-linux-auth.service
+Requires=var.mount
+Before=local-fs.target systemd-networkd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/rumahl-network-config
+UMask=0077
+
+[Install]
+WantedBy=local-fs.target

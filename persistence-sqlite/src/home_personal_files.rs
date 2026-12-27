@@ -1,6 +1,6 @@
 //! Personal documents stored as real files in each account's home directory.
 //!
-//! The home (`/home/<username>`) is the source of truth for user files: the
+//! The home (`/user/<username>`) is the source of truth for user files: the
 //! explorer, editors and other tools see the same documents. This
 //! implementation keeps the [`PersonalFiles`] contract:
 //!
@@ -16,7 +16,7 @@
 //!   (the deployment's data volume is not assumed to be encrypted); without
 //!   one the files are plain, exactly as other tools expect.
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,9 +29,32 @@ use crate::{FieldEnvelope, FieldKeyProvider, open_field, seal_field};
 /// Sealed file marker, so sealed and plain files can coexist in one home.
 const SEALED_MAGIC: &[u8; 4] = b"RHF1";
 /// Mirrors the personal-files body limit of the HTTP API.
-const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONTENT_BYTES: usize = rumahl_core::MAX_PERSONAL_FILE_BYTES as usize;
 /// Bounded directory listing, like the store.
 const MAX_ENTRIES: usize = 1001;
+/// Shared between the owning Linux account and the platform service through
+/// the dedicated `rumahl-home` group. Other accounts cannot join that group.
+const HOME_FILE_MODE: u32 = 0o660;
+const HOME_DIRECTORY_MODE: u32 = 0o2770;
+
+fn file_meta(meta: &std::fs::Metadata) -> (u64, u64, u64, u32) {
+    let seconds = |value: std::io::Result<std::time::SystemTime>| {
+        value
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0)
+    };
+    let modified = seconds(meta.modified());
+    let created = seconds(meta.created());
+    let accessed = seconds(meta.accessed());
+    (
+        modified,
+        if created == 0 { modified } else { created },
+        if accessed == 0 { modified } else { accessed },
+        meta.permissions().mode() & 0o777,
+    )
+}
 
 fn content_context(owner: UserId, id: &str) -> String {
     format!("home-file:{owner}:{id}")
@@ -64,9 +87,41 @@ pub struct HomePersonalFiles {
     accounts: PathBuf,
     index: PathBuf,
     key_provider: Option<Arc<dyn FieldKeyProvider>>,
+    mutations: std::sync::Mutex<()>,
 }
 
 impl HomePersonalFiles {
+    fn write_inner(&self, owner: UserId, id: &str, data: Vec<u8>) -> Result<(), E> {
+        if data.len() > MAX_CONTENT_BYTES {
+            return Err(E::Limit);
+        }
+        let (path, _) = self.resolve(owner, id)?;
+        let meta = std::fs::symlink_metadata(&path).map_err(io_error)?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(E::Missing);
+        }
+        let sealed = self.seal(owner, id, &data)?;
+        let directory = path.parent().ok_or(E::Invalid)?;
+        let temporary = directory.join(format!(
+            ".{}.tmp-{}",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            UserId::new()
+        ));
+        {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(HOME_FILE_MODE)
+                .open(&temporary)
+                .map_err(|_| E::Unavailable)?;
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(HOME_FILE_MODE));
+            file.write_all(&sealed).map_err(|_| E::Unavailable)?;
+            file.sync_all().map_err(|_| E::Unavailable)?;
+        }
+        std::fs::rename(&temporary, &path).map_err(|_| E::Unavailable)
+    }
+
     /// Plain files in the home (deployments with an encrypted data volume).
     pub fn open(
         home_root: impl AsRef<Path>,
@@ -98,6 +153,7 @@ impl HomePersonalFiles {
             accounts: accounts.as_ref().into(),
             index: index.as_ref().into(),
             key_provider,
+            mutations: std::sync::Mutex::new(()),
         };
         let connection = this.connect()?;
         connection.execute_batch(
@@ -307,6 +363,7 @@ impl HomePersonalFiles {
         } else {
             0
         };
+        let (modified, created, accessed, mode) = file_meta(&meta);
         Ok(Some(PersonalFile {
             id,
             parent: parent.to_owned(),
@@ -314,6 +371,10 @@ impl HomePersonalFiles {
             directory,
             size: if directory { 0 } else { meta.len() },
             children,
+            modified,
+            created,
+            accessed,
+            mode,
         }))
     }
 }
@@ -350,6 +411,7 @@ impl PersonalFiles for HomePersonalFiles {
         name: &str,
         data: Option<Vec<u8>>,
     ) -> Result<(), E> {
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
         let (directory, relative) = self.resolve_directory(owner, parent)?;
         if !name_valid(name) {
             return Err(E::Invalid);
@@ -370,13 +432,15 @@ impl PersonalFiles for HomePersonalFiles {
                 let id = Self::id_for_path(&connection, owner, &path)?;
                 let sealed = self.seal(owner, &id, &data)?;
                 let mut options = std::fs::OpenOptions::new();
-                options.write(true).create_new(true).mode(0o600);
+                options.write(true).create_new(true).mode(HOME_FILE_MODE);
                 let written =
                     options
                         .open(&target)
                         .map_err(|_| E::Conflict)
                         .and_then(|mut file| {
                             use std::io::Write;
+                            let _ = file
+                                .set_permissions(std::fs::Permissions::from_mode(HOME_FILE_MODE));
                             file.write_all(&sealed).map_err(|_| E::Unavailable)
                         });
                 if let Err(error) = written {
@@ -391,8 +455,12 @@ impl PersonalFiles for HomePersonalFiles {
             }
             None => {
                 let mut builder = std::fs::DirBuilder::new();
-                builder.mode(0o700);
+                builder.mode(HOME_DIRECTORY_MODE);
                 builder.create(&target).map_err(|_| E::Conflict)?;
+                let _ = std::fs::set_permissions(
+                    &target,
+                    std::fs::Permissions::from_mode(HOME_DIRECTORY_MODE),
+                );
                 let connection = self.connect().map_err(db)?;
                 Self::id_for_path(&connection, owner, &path)?;
                 Ok(())
@@ -419,36 +487,30 @@ impl PersonalFiles for HomePersonalFiles {
     }
 
     fn write(&self, owner: UserId, id: &str, data: Vec<u8>) -> Result<(), E> {
-        if data.len() > MAX_CONTENT_BYTES {
-            return Err(E::Limit);
-        }
-        let (path, _) = self.resolve(owner, id)?;
-        let meta = std::fs::symlink_metadata(&path).map_err(io_error)?;
-        if !meta.is_file() || meta.file_type().is_symlink() {
-            return Err(E::Missing);
-        }
-        let sealed = self.seal(owner, id, &data)?;
-        let directory = path.parent().ok_or(E::Invalid)?;
-        let temporary = directory.join(format!(
-            ".{}.tmp-{}",
-            path.file_name().unwrap_or_default().to_string_lossy(),
-            UserId::new()
-        ));
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
+        self.write_inner(owner, id, data)
+    }
+
+    fn replace_if_unchanged(
+        &self,
+        owner: UserId,
+        expected: &PersonalFile,
+        bytes: &[u8],
+        data: Vec<u8>,
+    ) -> Result<(), E> {
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
+        let current = PersonalFiles::entry(self, owner, &expected.id)?;
+        if current.parent != expected.parent
+            || current.name != expected.name
+            || self.read(owner, &expected.id)?.1 != bytes
         {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)
-                .map_err(|_| E::Unavailable)?;
-            file.write_all(&sealed).map_err(|_| E::Unavailable)?;
-            file.sync_all().map_err(|_| E::Unavailable)?;
+            return Err(E::Conflict);
         }
-        std::fs::rename(&temporary, &path).map_err(|_| E::Unavailable)
+        self.write_inner(owner, &expected.id, data)
     }
 
     fn relocate(&self, owner: UserId, id: &str, parent: &str, name: &str) -> Result<(), E> {
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
         if !name_valid(name) {
             return Err(E::Invalid);
         }
@@ -530,6 +592,7 @@ impl PersonalFiles for HomePersonalFiles {
                 None => "root".to_owned(),
             }
         };
+        let (modified, created, accessed, mode) = file_meta(&meta);
         Ok(PersonalFile {
             id: id.to_owned(),
             parent: parent_id,
@@ -537,6 +600,10 @@ impl PersonalFiles for HomePersonalFiles {
             directory,
             size: if directory { 0 } else { meta.len() },
             children: 0,
+            modified,
+            created,
+            accessed,
+            mode,
         })
     }
 
@@ -599,6 +666,7 @@ impl PersonalFiles for HomePersonalFiles {
             }
             relative = Self::join(&relative, segment);
             let id = Self::id_for_path(&connection, owner, &relative)?;
+            let (modified, created, accessed, mode) = file_meta(&meta);
             trail.push(PersonalFile {
                 id: id.clone(),
                 parent: parent.clone(),
@@ -606,13 +674,31 @@ impl PersonalFiles for HomePersonalFiles {
                 directory,
                 size: if directory { 0 } else { meta.len() },
                 children: 0,
+                modified,
+                created,
+                accessed,
+                mode,
             });
             parent = id;
         }
         Ok(trail)
     }
 
+    fn set_mode(&self, owner: UserId, id: &str, mode: u32) -> Result<(), E> {
+        if mode > 0o777 {
+            return Err(E::Invalid);
+        }
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
+        let (path, _) = self.resolve(owner, id)?;
+        let meta = std::fs::symlink_metadata(&path).map_err(io_error)?;
+        if meta.file_type().is_symlink() {
+            return Err(E::Invalid);
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).map_err(io_error)
+    }
+
     fn delete(&self, owner: UserId, id: &str) -> Result<(), E> {
+        let _guard = self.mutations.lock().map_err(|_| E::Unavailable)?;
         let (path, relative) = self.resolve(owner, id)?;
         let meta = std::fs::symlink_metadata(&path).map_err(io_error)?;
         if meta.file_type().is_symlink() {

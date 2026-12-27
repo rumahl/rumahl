@@ -7,7 +7,8 @@
 use crate::{AppRuntimeInstallationState, AppRuntimeProvider, InstalledApp, OperationContext};
 
 use super::{
-    RuntimeAdapter, RuntimeAdapterError, RuntimeChannelRegistry, RuntimeKind, RuntimeStatus,
+    RuntimeAdapter, RuntimeAdapterError, RuntimeChannelRegistry, RuntimeKind,
+    RuntimeProgressReporter, RuntimeStatus,
 };
 
 /// Adapts one `AppRuntimeProvider` for one `RuntimeKind`.
@@ -34,6 +35,32 @@ impl<P> ProviderRuntimeAdapter<P> {
     }
 }
 
+fn adapter_failure<E: std::error::Error + 'static>(error: &E) -> RuntimeAdapterError {
+    let mut parts = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !parts.iter().any(|part| part == &text) {
+            parts.push(text);
+        }
+        if parts.len() >= 6 {
+            break;
+        }
+        source = cause.source();
+    }
+    let detail: String = parts
+        .join(": ")
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(1200)
+        .collect();
+    if detail.is_empty() {
+        RuntimeAdapterError::Failed
+    } else {
+        RuntimeAdapterError::FailedWithDetail(detail)
+    }
+}
+
 impl<P> RuntimeAdapter for ProviderRuntimeAdapter<P>
 where
     P: AppRuntimeProvider + Send + Sync,
@@ -50,7 +77,19 @@ where
         // Activation is idempotent, so replaying it is safe.
         self.provider
             .activate_installation(app)
-            .map_err(|_| RuntimeAdapterError::Failed)?;
+            .map_err(|error| adapter_failure(&error))?;
+        Ok(RuntimeStatus::Running)
+    }
+
+    fn start_with_progress(
+        &self,
+        _context: &OperationContext,
+        app: &InstalledApp,
+        progress: &RuntimeProgressReporter,
+    ) -> Result<RuntimeStatus, RuntimeAdapterError> {
+        self.provider
+            .activate_installation_with_progress(app, progress)
+            .map_err(|error| adapter_failure(&error))?;
         Ok(RuntimeStatus::Running)
     }
 
@@ -61,7 +100,7 @@ where
     ) -> Result<RuntimeStatus, RuntimeAdapterError> {
         self.provider
             .deactivate_installation(app.installation_id())
-            .map_err(|_| RuntimeAdapterError::Failed)?;
+            .map_err(|error| adapter_failure(&error))?;
         Ok(RuntimeStatus::Stopped)
     }
 
@@ -73,13 +112,45 @@ where
         let state = self
             .provider
             .installation_state(app.installation_id())
-            .map_err(|_| RuntimeAdapterError::Failed)?;
+            .map_err(|error| adapter_failure(&error))?;
         Ok(match state {
             AppRuntimeInstallationState::Active => RuntimeStatus::Running,
             AppRuntimeInstallationState::Prepared | AppRuntimeInstallationState::Absent => {
                 RuntimeStatus::Stopped
             }
         })
+    }
+
+    fn usage(
+        &self,
+        app: &InstalledApp,
+    ) -> Result<Option<crate::RuntimeUsage>, RuntimeAdapterError> {
+        self.provider
+            .usage(app.installation_id())
+            .map_err(|error| adapter_failure(&error))
+    }
+
+    fn update_memory_limit(
+        &self,
+        _context: &OperationContext,
+        app: &InstalledApp,
+        limit_bytes: u64,
+    ) -> Result<(), RuntimeAdapterError> {
+        self.provider
+            .update_memory_limit(app, limit_bytes)
+            .map_err(|error| adapter_failure(&error))
+    }
+
+    fn logs(
+        &self,
+        _context: &OperationContext,
+        app: &InstalledApp,
+        query: &crate::RuntimeLogQuery,
+    ) -> Result<super::RuntimeLogPage, RuntimeAdapterError> {
+        self.provider
+            .logs(app.installation_id(), query)
+            .map_err(|error| adapter_failure(&error))?
+            .ok_or(RuntimeAdapterError::Unavailable)
     }
 
     fn execute_capability(

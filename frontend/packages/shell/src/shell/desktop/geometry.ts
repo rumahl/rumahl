@@ -31,6 +31,12 @@ export function rectsIntersect(a: SelectionRect, b: SelectionRect): boolean {
 }
 
 /** Center a new window within the measured desktop, including small screens. */
+/** Keep a floating window's own titlebar below the OS top bar. */
+export function constrainBelowTopbar(rect: WindowRect, area: WorkArea, topInset: number): WindowRect {
+  const top = Math.min(Math.max(0, topInset), Math.max(0, area.height - 1));
+  if (rect.y >= top) return rect;
+  return { ...rect, y: top, height: Math.min(rect.height, Math.max(1, area.height - top)) };
+}
 export function centeredRect(area: WorkArea, preferred: { width: number; height: number } = { width: 760, height: 540 }): WindowRect {
   const width = Math.min(preferred.width, area.width), height = Math.min(preferred.height, area.height);
   return { x: (area.width - width) / 2, y: (area.height - height) / 2, width, height };

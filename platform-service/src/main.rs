@@ -6,13 +6,13 @@ use axum::{
     response::Response,
     routing::get,
 };
-use rumahl_core::{AccountStateRepository, UnixTimestamp};
-use rumahl_persistence_sqlite::SqliteAccountStateRepository;
 use rumahl_platform_service::*;
-use rumahl_platform_web::{GatewayConfig, GatewayState, InMemoryShellEvents, router, serve_router};
+use rumahl_platform_web::{
+    GatewayConfig, GatewayState, InMemoryShellEvents, RegisteredStreamProvider, StreamAccess,
+    router, serve_router,
+};
 use rumahl_ui_contracts::{ShellEvent, SystemState};
 use std::{
-    collections::HashMap,
     env,
     io::{IsTerminal, Read},
     os::unix::fs::PermissionsExt,
@@ -51,6 +51,69 @@ fn private_directory(path: &std::path::Path) -> Result<(), ServiceError> {
         );
     }
     Ok(())
+}
+
+/// The Host header may carry an explicit port when the appliance is reached
+/// through a forwarded non-default port (for example QEMU's 8443). The shell
+/// allowlist stores bare host names, so compare without the port while keeping
+/// IPv6 brackets intact.
+fn valid_device_hostname(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 63
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+}
+
+fn authority_without_port(authority: &str) -> &str {
+    if authority.starts_with('[')
+        && let Some(end) = authority.find(']')
+    {
+        return &authority[..=end];
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host,
+        _ => authority,
+    }
+}
+
+/// Returns the public recovery reason while a restart/shutdown intent written
+/// by the privileged host broker is fresh. Used to send every open browser
+/// (including new navigations) to the clean handover screen.
+fn active_lifecycle_reason(state_dir: &std::path::Path) -> Option<&'static str> {
+    let path = state_dir.join("lifecycle");
+    let fresh = std::fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age.as_secs() < 300);
+    if !fresh {
+        return None;
+    }
+    match std::fs::read_to_string(&path).ok()?.trim() {
+        "shutting-down" => Some("poweroff"),
+        "restarting" => Some("restart"),
+        _ => None,
+    }
+}
+
+fn is_document_navigation(request: &Request) -> bool {
+    let method = request.method();
+    if method != axum::http::Method::GET && method != axum::http::Method::HEAD {
+        return false;
+    }
+    request
+        .headers()
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .to_ascii_lowercase()
+                .split(',')
+                .any(|part| part.trim().starts_with("text/html"))
+        })
 }
 
 /// Device addresses published by rumahl-hosts.service. The platform sandbox
@@ -122,7 +185,17 @@ fn local_unicast_addresses() -> Vec<std::net::IpAddr> {
 /// Builds the field-encryption key provider from the TPM environment, if set.
 /// A deployment without TPM stores file content as plaintext.
 fn optional_key_provider() -> Option<Arc<dyn rumahl_persistence_sqlite::FieldKeyProvider>> {
+    // The platform unit runs with PrivateDevices=yes, so the TPM device is
+    // normally hidden. Never hand out a provider that cannot unseal: every
+    // write would fail with Service Unavailable.
+    if !std::path::Path::new("/dev/tpmrm0").exists() && !std::path::Path::new("/dev/tpm0").exists()
+    {
+        return None;
+    }
     let executable = env::var("RUMAHL_TPM2_EXECUTABLE").ok()?;
+    if !std::path::Path::new(&executable).is_file() {
+        return None;
+    }
     let key_id = rumahl_persistence_sqlite::SecretEncryptionKeyId::parse(
         env::var("RUMAHL_SECRET_KEY_ID").ok()?,
     )
@@ -139,9 +212,29 @@ fn optional_key_provider() -> Option<Arc<dyn rumahl_persistence_sqlite::FieldKey
     let sealed =
         rumahl_platform_buildroot::Tpm2SealedKey::new(key_id.clone(), object, authorization)
             .ok()?;
-    rumahl_platform_buildroot::Tpm2UnsealKeyProvider::new(executable, key_id, [sealed])
-        .ok()
-        .map(|provider| Arc::new(provider) as Arc<dyn rumahl_persistence_sqlite::FieldKeyProvider>)
+    let provider =
+        rumahl_platform_buildroot::Tpm2UnsealKeyProvider::new(executable, key_id, [sealed]).ok()?;
+    // Validate once at startup; an unprovisioned or broken TPM must fall back
+    // to the local state key instead of failing every later file write.
+    use rumahl_persistence_sqlite::SecretEncryptionKeyProvider;
+    if let Err(error) = provider.active_key() {
+        eprintln!("rumahl platform: TPM unseal unavailable ({error}); using local state key");
+        return None;
+    }
+    Some(Arc::new(provider) as Arc<dyn rumahl_persistence_sqlite::FieldKeyProvider>)
+}
+
+fn local_field_key_provider(
+    state_dir: &std::path::Path,
+) -> Result<Arc<dyn rumahl_persistence_sqlite::FieldKeyProvider>, ServiceError> {
+    let key_dir = state_dir.join("keys");
+    std::fs::create_dir_all(&key_dir)?;
+    std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(Arc::new(
+        rumahl_persistence_sqlite::LocalFieldKeyProvider::open_or_create(
+            key_dir.join("field.key"),
+        )?,
+    ))
 }
 
 /// The key provider for file content: the TPM provider unless the deployment
@@ -157,6 +250,78 @@ fn file_key_provider() -> Option<Arc<dyn rumahl_persistence_sqlite::FieldKeyProv
 
 async fn run() -> Result<(), ServiceError> {
     let args: Vec<String> = env::args().skip(1).collect();
+    // Recovery credentials are provisioned once during setup and are
+    // independent of the account database. Handle them before opening any
+    // user-system storage so a damaged user database cannot block setup.
+    if args.first().map(String::as_str) == Some("generate-recovery-password") {
+        if args.len() != 1 {
+            return Err(std::io::Error::other("usage: generate-recovery-password").into());
+        }
+        let path = rumahl_platform_web::auth_file_path_from_env();
+        let password = rumahl_platform_web::generate_password_file(&path)?;
+        println!("{password}");
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("set-recovery-password") {
+        if args.len() != 2 || args[1] != "--password-stdin" || std::io::stdin().is_terminal() {
+            return Err(std::io::Error::other(
+                "usage: set-recovery-password --password-stdin (pipe from a hidden prompt)",
+            )
+            .into());
+        }
+        let mut password = Zeroizing::new(String::new());
+        std::io::stdin().take(8193).read_to_string(&mut password)?;
+        if password.len() > 8192 {
+            return Err(std::io::Error::other("password input too large").into());
+        }
+        if password.ends_with('\n') {
+            password.pop();
+            if password.ends_with('\r') {
+                password.pop();
+            }
+        }
+        let path = rumahl_platform_web::auth_file_path_from_env();
+        rumahl_platform_web::write_password_file(&path, &password)?;
+        println!("Recovery password saved.");
+        return Ok(());
+    }
+    // The web availability guard verifies the independent recovery password
+    // through this small CLI mode while the platform service is stopped or
+    // failed. It runs before state access so a damaged account database cannot
+    // block the fallback recovery login.
+    if args.as_slice() == ["verify-recovery-password"] {
+        let path = rumahl_platform_web::auth_file_path_from_env();
+        let auth = rumahl_platform_web::RecoveryAuth::new(path);
+        let mut password = Zeroizing::new(String::new());
+        std::io::stdin().take(8193).read_to_string(&mut password)?;
+        if password.len() > 8192 {
+            println!("{{\"ok\":false,\"error\":\"invalid-recovery-password\"}}");
+            return Ok(());
+        }
+        if password.ends_with('\n') {
+            password.pop();
+            if password.ends_with('\r') {
+                password.pop();
+            }
+        }
+        let document = match auth.verify_password(&password) {
+            Ok(()) => serde_json::json!({ "ok": true }),
+            Err(rumahl_platform_web::RecoveryAuthError::Invalid) => {
+                serde_json::json!({ "ok": false, "error": "invalid-recovery-password" })
+            }
+            Err(rumahl_platform_web::RecoveryAuthError::Throttled { .. }) => {
+                serde_json::json!({ "ok": false, "error": "too-many-attempts" })
+            }
+            Err(rumahl_platform_web::RecoveryAuthError::NotConfigured) => {
+                serde_json::json!({ "ok": false, "error": "recovery-password-not-configured" })
+            }
+            Err(rumahl_platform_web::RecoveryAuthError::Unavailable) => {
+                serde_json::json!({ "ok": false, "error": "recovery-auth-unavailable" })
+            }
+        };
+        println!("{document}");
+        return Ok(());
+    }
     let state_dir = PathBuf::from(required("RUMAHL_STATE_DIR")?);
     if !state_dir.is_absolute() {
         return Err(std::io::Error::other("state directory must be absolute").into());
@@ -165,6 +330,20 @@ async fn run() -> Result<(), ServiceError> {
     // A stale stop-intent from a previous run must never label a fresh start.
     let _ = std::fs::remove_file(state_dir.join("lifecycle"));
     let accounts = state_dir.join("accounts.sqlite");
+    // A rollback must be able to restore older schema snapshots even while the
+    // current databases were migrated by a newer slot. This command therefore
+    // runs before the schema guard below.
+    if args.first().map(String::as_str) == Some("restore-databases") {
+        if args.len() != 2 {
+            return Err(std::io::Error::other("usage: restore-databases BACKUP_DIR").into());
+        }
+        rumahl_platform_service::restore_state_databases(
+            std::path::Path::new(&args[1]),
+            &state_dir,
+        )?;
+        println!("State databases restored.");
+        return Ok(());
+    }
     // Refuse a database written by a newer binary before any provider opens it.
     for database in [
         accounts.clone(),
@@ -248,8 +427,19 @@ async fn run() -> Result<(), ServiceError> {
         println!("State backup written.");
         return Ok(());
     }
+    if args.first().map(String::as_str) == Some("backup-databases") {
+        if args.len() != 2 {
+            return Err(std::io::Error::other("usage: backup-databases DESTINATION_DIR").into());
+        }
+        rumahl_platform_service::backup_state_databases(
+            &state_dir,
+            std::path::Path::new(&args[1]),
+        )?;
+        println!("State database backup written.");
+        return Ok(());
+    }
     if args.as_slice() != ["serve"] {
-        return Err(std::io::Error::other("usage: rumahl-platform-service serve").into());
+        return Err(std::io::Error::other("usage: rumahl-platform-service serve | provision-account | generate-recovery-password | set-recovery-password | backup | backup-databases | restore-databases | install-package").into());
     }
     let build_file = PathBuf::from(required("RUMAHL_CLIENT_BUILD")?);
     let build: serde_json::Value = serde_json::from_slice(&std::fs::read(build_file)?)?;
@@ -290,23 +480,46 @@ async fn run() -> Result<(), ServiceError> {
     if host_names.is_empty() {
         host_names.push(primary_host.clone());
     }
+    // The device name chosen during web setup becomes reachable on the local
+    // network as <name> and <name>.local after the setup restart.
+    if let Ok(raw) = std::fs::read_to_string(state_dir.join("hostname")) {
+        let name = raw.trim().to_ascii_lowercase();
+        if valid_device_hostname(&name) {
+            for candidate in [name.clone(), format!("{name}.local")] {
+                if !host_names
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&candidate))
+                {
+                    host_names.push(candidate);
+                }
+            }
+        }
+    }
     let device_ips = configured_device_ips();
-    let mut allowed_origins: Vec<String> = host_names
-        .iter()
-        .map(|host| format!("https://{host}{port_suffix}"))
-        .collect();
-    allowed_origins.extend(device_ips.iter().map(|ip| match ip {
-        std::net::IpAddr::V6(_) => format!("https://[{ip}]{port_suffix}"),
-        std::net::IpAddr::V4(_) => format!("https://{ip}{port_suffix}"),
-    }));
+    let authority_for_ip = |ip: &std::net::IpAddr| match ip {
+        std::net::IpAddr::V6(_) => format!("[{ip}]"),
+        std::net::IpAddr::V4(_) => format!("{ip}"),
+    };
+    let mut allowed_origins: Vec<String> = Vec::new();
+    for host in &host_names {
+        allowed_origins.push(format!("https://{host}{port_suffix}"));
+        allowed_origins.push(format!("http://{host}{port_suffix}"));
+    }
+    for ip in &device_ips {
+        let authority = authority_for_ip(ip);
+        allowed_origins.push(format!("https://{authority}{port_suffix}"));
+        allowed_origins.push(format!("http://{authority}{port_suffix}"));
+    }
     config
         .add_allowed_origins(allowed_origins)
         .map_err(|_| std::io::Error::other("invalid public host configuration"))?;
-    let allowed_authorities: Vec<String> = config
-        .allowed_origins
-        .iter()
-        .map(|origin| origin.as_str()[8..].trim_end_matches('/').to_owned())
-        .collect();
+    // The address and hostname files are refreshed while the device runs.
+    // Reading them on demand means an address that appears after the service
+    // started (for example DHCP right after the setup restart) never causes 421.
+    config.set_dynamic_host_sources(
+        env::var("RUMAHL_DEVICE_HOSTS_FILE").unwrap_or_else(|_| "/run/rumahl/hosts".to_owned()),
+        env::var("RUMAHL_DEVICE_IPS_FILE").unwrap_or_else(|_| "/run/rumahl/ips".to_owned()),
+    );
     // App hosts use per-host suffixes. RUMAHL_APP_HOST_SUFFIX keeps a single
     // explicit suffix for the primary host for backwards compatibility.
     let mut app_suffixes: Vec<String> = Vec::new();
@@ -327,59 +540,52 @@ async fn run() -> Result<(), ServiceError> {
     // store remains only as the rollback for the `migrate-files` upgrade.
     let home_root = rumahl_platform_service::user_homes::home_root();
     let files_index = state_dir.join("files-index.sqlite");
-    let personal_files: std::sync::Arc<dyn rumahl_core::PersonalFiles> = {
-        match file_key_provider() {
-            Some(provider) => Arc::new(
+    // Setting secrets and personal file content share the TPM key when it is
+    // actually usable, otherwise a random 0600 key under the private state
+    // directory. This also keeps uploads working on TPM-less devices and when
+    // the platform service cannot access the TPM device.
+    let field_key = match file_key_provider() {
+        Some(provider) => provider,
+        None => local_field_key_provider(&state_dir)?,
+    };
+    let personal_files: std::sync::Arc<dyn rumahl_core::PersonalFiles> =
+        if env::var("RUMAHL_FILE_ENCRYPTION").as_deref() == Ok("off") {
+            eprintln!("rumahl platform: file content encryption disabled by configuration");
+            Arc::new(rumahl_persistence_sqlite::HomePersonalFiles::open(
+                &home_root,
+                &accounts,
+                &files_index,
+            )?)
+        } else {
+            Arc::new(
                 rumahl_persistence_sqlite::HomePersonalFiles::open_encrypted(
                     &home_root,
                     &accounts,
                     &files_index,
-                    provider,
+                    field_key.clone(),
                 )?,
-            ),
-            None => {
-                eprintln!(
-                    "rumahl platform: file content encryption disabled (no TPM key configured)"
-                );
-                Arc::new(rumahl_persistence_sqlite::HomePersonalFiles::open(
-                    &home_root,
-                    &accounts,
-                    &files_index,
-                )?)
-            }
-        }
-    };
+            )
+        };
     // Administrative policies resolve from the identity store on every check.
     let policies: Arc<dyn rumahl_platform_web::PolicyEngine> =
         Arc::new(rumahl_platform_service::policy_engine::LocalPolicyEngine::open(&accounts)?);
     let apps_provider = apps::PersistentApps::open(&accounts, &platform, app_root)?
         .with_account_roles(&accounts)?
-        .with_personal_files(personal_files.clone())
-        // The displayed budget follows the same precedence as the enforced
-        // one: an explicit deployment override, then the device policy.
-        .with_storage_quota(match apps::storage_quota_override() {
-            Some(quota) => quota,
-            None => policies.app_storage_quota(),
-        });
+        .with_personal_files(personal_files.clone());
+    // The displayed budget follows the same precedence as the enforced one:
+    // an explicit deployment override, then the live device policy. Without
+    // an override the effective budget grows dynamically with free disk space.
+    let apps_provider = match apps::storage_quota_override() {
+        Some(quota) => apps_provider.with_storage_quota(quota),
+        None => {
+            let policy_engine = policies.clone();
+            apps_provider
+                .with_storage_quota_resolver(Arc::new(move || policy_engine.app_storage_quota()))
+        }
+    };
     let apps_provider = match apps_data_root() {
         Some(data_root) => apps_provider.with_data_root(data_root)?,
         None => apps_provider,
-    };
-    // Setting secrets use the TPM key when it is available. Development and
-    // TPM-less hosts get a random 0600 key file under the private state
-    // directory, so no app credential ever lands in SQLite as plaintext.
-    let field_key = match file_key_provider() {
-        Some(provider) => provider,
-        None => {
-            let key_dir = state_dir.join("keys");
-            std::fs::create_dir_all(&key_dir)?;
-            std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o700))?;
-            Arc::new(
-                rumahl_persistence_sqlite::LocalFieldKeyProvider::open_or_create(
-                    key_dir.join("field.key"),
-                )?,
-            )
-        }
     };
     let app_settings = Arc::new(rumahl_persistence_sqlite::SqliteAppSettings::open(
         state_dir.join("platform.sqlite"),
@@ -397,6 +603,23 @@ async fn run() -> Result<(), ServiceError> {
         Some(adapters) => apps_provider.with_runtime_adapters(adapters),
         None => apps_provider,
     };
+    // Optional native streamed apps. The provider is shared with the gateway,
+    // while the supervisor owns the engine process and its private socket.
+    let stream_provider = Arc::new(RegisteredStreamProvider::new());
+    stream_provider.enable_file_picker(personal_files.clone(), policies.clone());
+    stream_provider.set_notification_root(state_dir.join("runtime-notifications"));
+    stream_provider.set_subapp_index(state_dir.join("runtime-subapps"));
+    if let Some(root) = env::var_os("RUMAHL_APPS_ROOT") {
+        stream_provider.set_subapp_profiles(PathBuf::from(root));
+    }
+    let stream_access = Arc::new(StreamAccess::new(stream_provider.clone()));
+    let apps_provider =
+        match rumahl_platform_service::stream_supervisor::LocalStreamSupervisor::from_env(
+            stream_provider.clone(),
+        ) {
+            Some(supervisor) => apps_provider.with_stream_supervisor(supervisor),
+            None => apps_provider,
+        };
     let app_ports: Option<Arc<dyn rumahl_platform_web::AppPortProvider>> = match (
         env::var("RUMAHL_HOST_CONFIG_SOCKET"),
         env::var("RUMAHL_APP_PORTS_FILE"),
@@ -425,23 +648,83 @@ async fn run() -> Result<(), ServiceError> {
         .map_err(|_| std::io::Error::other("invalid app host configuration"))?
         .with_policies(policies.clone()),
     );
+    // Start all apps whose effective lifecycle is always-on at system boot.
+    // Docker's restart policy handles crashes; this reconciliation also covers
+    // containers that were stopped before a reboot or created before the
+    // always-on override was applied. Recovery boot keeps apps off.
+    let recovery_boot = rumahl_platform_web::recovery_boot();
+    if !recovery_boot {
+        let autostart_apps = apps.clone();
+        let autostart_state_dir = state_dir.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            for _ in 0..8 {
+                let apps = autostart_apps.clone();
+                let state_dir = autostart_state_dir.clone();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let settings = rumahl_platform_web::load_recovery_settings(Some(&state_dir));
+                    if settings.safe_mode {
+                        return Ok::<bool, rumahl_platform_web::AppAccessError>(true);
+                    }
+                    let catalog =
+                        apps.scoped_catalog(rumahl_platform_web::AppAccessScope::Recovery)?;
+                    let mut pending = false;
+                    for app in catalog
+                        .into_iter()
+                        .filter(|app| app.runtime == "container" && app.lifecycle == "always-on")
+                    {
+                        if rumahl_platform_web::recovery_app_disabled(&settings, &app.id) {
+                            continue;
+                        }
+                        let installation = app.installation_id.to_string();
+                        match apps.scoped_runtime(
+                            rumahl_platform_web::AppAccessScope::Recovery,
+                            &app.id,
+                            &installation,
+                            rumahl_platform_web::RuntimeAction::Status,
+                        ) {
+                            Ok(rumahl_platform_web::RuntimeState::Running) => {}
+                            Ok(rumahl_platform_web::RuntimeState::Stopped) => {
+                                if apps
+                                    .scoped_runtime(
+                                        rumahl_platform_web::AppAccessScope::Recovery,
+                                        &app.id,
+                                        &installation,
+                                        rumahl_platform_web::RuntimeAction::Start,
+                                    )
+                                    .is_err()
+                                {
+                                    pending = true;
+                                }
+                            }
+                            Err(_) => pending = true,
+                        }
+                    }
+                    Ok(!pending)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(true)) => break,
+                    Ok(Ok(false)) | Ok(Err(_)) | Err(_) => {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+    }
     let events = Arc::new(InMemoryShellEvents::new(128));
     // Kept for the shutdown signal: the OS tells every client when it stops.
     let lifecycle_events = events.clone();
-    let snapshot_store = Arc::new(rumahl_persistence_sqlite::SqliteShellPreferences::open(
-        state_dir.join("preferences.sqlite"),
-    )?);
-    let snapshots = PersistentShellSnapshots::open(&accounts, &platform, build_id, &locale)?
-        .with_preferences(snapshot_store.clone())
-        .with_workspace(snapshot_store.clone());
-    let account_feed = SqliteAccountStateRepository::open(&accounts)?;
     let audit: Arc<dyn rumahl_core::AuditLog> = Arc::new(
         rumahl_persistence_sqlite::SqliteAuditLog::open(state_dir.join("audit.sqlite"))?,
     );
+    stream_provider.set_audit(audit.clone());
     let home_root = rumahl_platform_service::user_homes::home_root();
+    let linux_login_path = state_dir.join("linux-login.tsv");
     let administration = Arc::new(
         rumahl_platform_service::LocalAdministration::open(&accounts, Some(audit.clone()))?
-            .with_home_root(home_root.clone()),
+            .with_home_root(home_root.clone())
+            .with_linux_login_file(linux_login_path),
     );
     // Heal missing homes for existing accounts (best effort, never fatal).
     match rumahl_platform_service::user_homes::ensure_account_homes(&accounts, &home_root) {
@@ -478,7 +761,60 @@ async fn run() -> Result<(), ServiceError> {
         state_dir.join("os-events.jsonl"),
     ));
     tokio::spawn(monitor_sensors(audit.clone()));
+    {
+        let state_dir = state_dir.clone();
+        let accounts = accounts.clone();
+        let home_root = home_root.clone();
+        let audit = audit.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(2));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                let state_dir = state_dir.clone();
+                let accounts = accounts.clone();
+                let home_root = home_root.clone();
+                let audit = audit.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    rumahl_platform_service::linux_sync::sync_from_linux(
+                        &state_dir,
+                        &accounts,
+                        &home_root,
+                        Some(&audit),
+                    )
+                })
+                .await;
+            }
+        });
+    }
+    let blocklist_path = env::var_os("RUMAHL_PASSWORD_BLOCKLIST")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_dir.join("password-blocklist.txt"));
+    let device_setup = LocalDeviceSetup::new(
+        state_dir.clone(),
+        accounts.clone(),
+        home_root.clone(),
+        rumahl_platform_web::auth_file_path_from_env(),
+        blocklist_path,
+    );
+    let app_operations = Arc::new(rumahl_platform_web::AppOperationManager::new(
+        events.clone(),
+    ));
+    if let Err(error) = rumahl_platform_service::cli_server::start(
+        rumahl_platform_service::cli_server::CliContext {
+            accounts: accounts.clone(),
+            apps: apps.clone(),
+            operations: app_operations.clone(),
+            audit: audit.clone(),
+        },
+    ) {
+        eprintln!("rumahl platform: CLI control socket unavailable: {error}");
+    }
+    let shell_host_config = config.clone();
+    let lifecycle_state_dir = state_dir.clone();
     let state = GatewayState {
+        recovery_auth: Some(Arc::new(rumahl_platform_web::RecoveryAuth::from_env())),
         config,
         backend: shell_backend(&accounts, &platform, build_id, &locale)?,
         browser_sessions: Some(Arc::new(
@@ -489,8 +825,9 @@ async fn run() -> Result<(), ServiceError> {
         admin: Some(administration),
         login_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         events: events.clone(),
+        app_operations,
         widgets: Arc::new(NoWidgets),
-        streams: None,
+        streams: Some(stream_access),
         apps: Some(apps.clone()),
         files: Some(personal_files),
         workspace: Some(Arc::new(
@@ -524,6 +861,7 @@ async fn run() -> Result<(), ServiceError> {
         platform_config: Some(Arc::new(
             rumahl_platform_web::PlatformConfig::from_environment(),
         )),
+        device_setup: Some(Arc::new(device_setup)),
     };
     // Serve every built-in theme stylesheet so the account theme renders on the
     // first paint without a flash of the default theme.
@@ -537,9 +875,11 @@ async fn run() -> Result<(), ServiceError> {
             }),
         );
     }
+    let platform_started = std::time::Instant::now();
     let app = app.layer(middleware::from_fn(move |request: Request, next: Next| {
-        let allowed_authorities = allowed_authorities.clone();
+        let shell_host_config = shell_host_config.clone();
         let apps = apps.clone();
+        let lifecycle_state_dir = lifecycle_state_dir.clone();
         async move {
             let host = request
                 .headers()
@@ -547,6 +887,14 @@ async fn run() -> Result<(), ServiceError> {
                 .and_then(|h| h.to_str().ok())
                 .unwrap_or("")
                 .to_owned();
+            let scheme = request
+                .headers()
+                .get("x-forwarded-proto")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .map(|value| value.trim().to_ascii_lowercase())
+                .filter(|value| value == "http" || value == "https")
+                .unwrap_or_else(|| "https".to_owned());
             if request.headers().get_all("host").iter().count() != 1 {
                 return rumahl_platform_web::app_error(rumahl_platform_web::AppAccessError::Denied);
             }
@@ -559,17 +907,79 @@ async fn run() -> Result<(), ServiceError> {
                     );
                 }
                 let path = request.uri().path().to_owned();
+                if path == "/_rumahl/authorize" {
+                    let cookie = request
+                        .headers()
+                        .get("cookie")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned);
+                    let authorizer = apps.clone();
+                    let authorize_host = host.clone();
+                    let authorize_scheme = scheme.clone();
+                    return match tokio::task::spawn_blocking(move || {
+                        authorizer.authorize_container_for_scheme(
+                            &authorize_host,
+                            cookie.as_deref(),
+                            &authorize_scheme,
+                        )
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::NO_CONTENT;
+                            response
+                        }
+                        // auth_request only forwards 401/403; a 404 would make
+                        // nginx turn a missing app cookie into a 500.
+                        Ok(Err(
+                            rumahl_platform_web::AppAccessError::Denied
+                            | rumahl_platform_web::AppAccessError::ConsentRequired
+                            | rumahl_platform_web::AppAccessError::SystemComponentRequired { .. }
+                            | rumahl_platform_web::AppAccessError::Action { .. },
+                        )) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::FORBIDDEN;
+                            response
+                        }
+                        Ok(Err(rumahl_platform_web::AppAccessError::Unavailable)) | Err(_) => {
+                            let mut response = Response::new(Body::empty());
+                            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                            response
+                        }
+                    };
+                }
                 let head = request.method() == axum::http::Method::HEAD;
                 let loader = apps.clone();
                 let load_host = host.clone();
-                return match tokio::task::spawn_blocking(move || loader.resource(&load_host, &path))
-                    .await
+                let load_scheme = scheme.clone();
+                return match tokio::task::spawn_blocking(move || {
+                    loader.resource_for_scheme(&load_host, &path, &load_scheme)
+                })
+                .await
                 {
-                    Ok(Ok(asset)) => {
-                        let mut response = apps.asset_response(&host, asset);
+                    Ok(Ok(rumahl_platform_web::AppHostResponse::Asset(asset))) => {
+                        let mut response = apps.asset_response_for_scheme(&host, asset, &scheme);
                         if head {
                             *response.body_mut() = Body::empty();
                         }
+                        response
+                    }
+                    Ok(Ok(rumahl_platform_web::AppHostResponse::ContainerLaunch {
+                        location,
+                        cookie,
+                    })) => {
+                        let mut response = Response::new(Body::empty());
+                        *response.status_mut() = StatusCode::SEE_OTHER;
+                        let headers = response.headers_mut();
+                        if let Ok(value) = HeaderValue::from_str(&location) {
+                            headers.insert("location", value);
+                        }
+                        if let Ok(value) = HeaderValue::from_str(&cookie) {
+                            headers.insert("set-cookie", value);
+                        }
+                        headers.insert("cache-control", HeaderValue::from_static("no-store"));
+                        headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
                         response
                     }
                     Ok(Err(error)) => rumahl_platform_web::app_error(error),
@@ -578,59 +988,72 @@ async fn run() -> Result<(), ServiceError> {
                     ),
                 };
             }
-            if !allowed_authorities.iter().any(|allowed| allowed == &host) {
+            let shell_host = authority_without_port(&host);
+            if !shell_host_config.accepts_authority(shell_host) {
                 let mut response = Response::new(Body::empty());
                 *response.status_mut() = StatusCode::MISDIRECTED_REQUEST;
+                return response;
+            }
+            let path = request.uri().path();
+            if recovery_boot && is_document_navigation(&request) && path != "/recovery" {
+                let mut response = Response::new(Body::empty());
+                *response.status_mut() = StatusCode::FOUND;
+                response.headers_mut().insert(
+                    axum::http::header::LOCATION,
+                    HeaderValue::from_static("/recovery"),
+                );
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                );
+                return response;
+            }
+            // When the desktop renderer has failed or disappeared after boot,
+            // hand document navigations over to the Recovery Environment
+            // instead of leaving the browser on a dead shell page. The grace
+            // period avoids flashing recovery while the renderer starts.
+            if !recovery_boot
+                && is_document_navigation(&request)
+                && platform_started.elapsed() >= Duration::from_secs(20)
+                && !shell_host_config.ssr_socket.exists()
+                && !matches!(
+                    path,
+                    "/recovery" | "/offline" | "/login" | "/setup" | "/setup/done"
+                )
+            {
+                let mut response = Response::new(Body::empty());
+                *response.status_mut() = StatusCode::FOUND;
+                response.headers_mut().insert(
+                    axum::http::header::LOCATION,
+                    HeaderValue::from_static("/recovery"),
+                );
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                );
+                return response;
+            }
+            if is_document_navigation(&request)
+                && path != "/recovery"
+                && path != "/offline"
+                && let Some(reason) = active_lifecycle_reason(&lifecycle_state_dir)
+            {
+                let mut response = Response::new(Body::empty());
+                *response.status_mut() = StatusCode::FOUND;
+                if let Ok(location) = HeaderValue::from_str(&format!("/recovery?reason={reason}")) {
+                    response
+                        .headers_mut()
+                        .insert(axum::http::header::LOCATION, location);
+                }
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                );
                 return response;
             }
             next.run(request).await
         }
     }));
-    // Poll persisted data; the bus is only a notification layer. Reconnecting
-    // clients always reload an authoritative snapshot after service restarts.
-    let snapshots = Arc::new(snapshots);
-    let account_feed = Arc::new(account_feed);
-    tokio::spawn(async move {
-        let mut revisions = HashMap::new();
-        let mut interval = tokio::time::interval(Duration::from_secs(2));
-        loop {
-            interval.tick().await;
-            let snapshots = snapshots.clone();
-            let account_feed = account_feed.clone();
-            let loaded =
-                tokio::task::spawn_blocking(move || -> Result<HashMap<_, _>, ServiceError> {
-                    let state = account_feed.load()?;
-                    let now = UnixTimestamp::now()?;
-                    let mut active = HashMap::new();
-                    for session in state
-                        .sessions()
-                        .sessions()
-                        .iter()
-                        .filter(|s| s.is_active_at(now))
-                    {
-                        let user = session.user_id();
-                        if active.contains_key(user) {
-                            continue;
-                        }
-                        if let Ok(snapshot) = snapshots.for_user(user, None) {
-                            active.insert(*user, snapshot.revision().to_owned());
-                        }
-                    }
-                    Ok(active)
-                })
-                .await;
-            if let Ok(Ok(active)) = loaded {
-                for (user, revision) in &active {
-                    if revisions.get(user).is_some_and(|old| old != revision)
-                        && let Ok(event) = ShellEvent::snapshot_changed(revision)
-                    {
-                        events.publish(*user, event);
-                    }
-                }
-                revisions = active;
-            }
-        }
-    });
     let socket = PathBuf::from(required("RUMAHL_GATEWAY_SOCKET")?);
     let group = match env::var("RUMAHL_GATEWAY_SOCKET_ACCESS").as_deref() {
         Ok("group") => true,
@@ -639,7 +1062,7 @@ async fn run() -> Result<(), ServiceError> {
     };
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        result = serve_router(&socket, app, group) => result.map_err(|_| std::io::Error::other("gateway listener failed"))?,
+        result = serve_router(&socket, app, group) => result.map_err(|error| std::io::Error::other(format!("gateway listener failed: {error:?}")))?,
         _ = terminate.recv() => {},
         _ = tokio::signal::ctrl_c() => {},
     }
@@ -780,4 +1203,50 @@ fn stylesheet_response(css: String) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{active_lifecycle_reason, authority_without_port, valid_device_hostname};
+
+    #[test]
+    fn lifecycle_reason_is_read_only_while_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(active_lifecycle_reason(dir.path()), None);
+        std::fs::write(dir.path().join("lifecycle"), "restarting\n").unwrap();
+        assert_eq!(active_lifecycle_reason(dir.path()), Some("restart"));
+        std::fs::write(dir.path().join("lifecycle"), "shutting-down\n").unwrap();
+        assert_eq!(active_lifecycle_reason(dir.path()), Some("poweroff"));
+        std::fs::write(dir.path().join("lifecycle"), "services\n").unwrap();
+        assert_eq!(active_lifecycle_reason(dir.path()), None);
+    }
+
+    #[test]
+    fn authority_without_port_keeps_bare_hosts() {
+        assert_eq!(authority_without_port("rumahl.local"), "rumahl.local");
+        assert_eq!(authority_without_port("10.0.2.15"), "10.0.2.15");
+    }
+
+    #[test]
+    fn authority_without_port_strips_forwarded_ports() {
+        assert_eq!(authority_without_port("rumahl.local:8443"), "rumahl.local");
+        assert_eq!(authority_without_port("10.0.2.15:8443"), "10.0.2.15");
+        assert_eq!(authority_without_port("[fe80::1]:8443"), "[fe80::1]");
+    }
+
+    #[test]
+    fn device_hostname_validation_is_strict() {
+        assert!(valid_device_hostname("rumahl"));
+        assert!(valid_device_hostname("study-1"));
+        assert!(!valid_device_hostname("-study"));
+        assert!(!valid_device_hostname("Study"));
+        assert!(!valid_device_hostname("study.local"));
+        assert!(!valid_device_hostname(""));
+    }
+
+    #[test]
+    fn authority_without_port_leaves_unbracketed_ipv6_alone() {
+        assert_eq!(authority_without_port("fe80::1"), "fe80::1");
+        assert_eq!(authority_without_port("[fe80::1]"), "[fe80::1]");
+    }
 }

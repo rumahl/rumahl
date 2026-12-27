@@ -3,7 +3,7 @@ import { emptySearchMemory, parseSearchMemory, rememberSearch, resolveSearchMemo
 
 test("invalid or untrusted storage cannot become executable targets", () => {
   expect(parseSearchMemory("invalid")).toEqual(emptySearchMemory());
-  expect(parseSearchMemory(JSON.stringify({ favorites: [null, 1, "", "typed", "design.rl", "app:files", "app:files"], recent: {} })))
+  expect(parseSearchMemory(JSON.stringify({ favorites: [null, 1, "", "typed", "design.rux", "app:files", "app:files"], recent: {} })))
     .toEqual({ favorites: ["app:files"], recent: [] });
 });
 
@@ -15,7 +15,7 @@ test("recents are unique, newest first and bounded", () => {
   expect(memory.recent[0]).toBe("app:30");
   expect(memory.recent.filter(id => id === "app:30")).toHaveLength(1);
   expect(rememberSearch(memory, "typed")).toEqual(memory);
-  expect(rememberSearch(memory, "design.rl")).toEqual(memory);
+  expect(rememberSearch(memory, "design.rux")).toEqual(memory);
 });
 
 test("favorites toggle without changing recent history", () => {

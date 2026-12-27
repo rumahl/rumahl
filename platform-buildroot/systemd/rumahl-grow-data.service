@@ -1,0 +1,18 @@
+[Unit]
+Description=Grow the persistent data partition to use available disk space
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+DefaultDependencies=no
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+Before=local-fs-pre.target var.mount
+ConditionPathExists=/usr/libexec/rumahl-grow-data
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rumahl-grow-data
+RemainAfterExit=yes
+TimeoutStartSec=120s
+
+[Install]
+WantedBy=local-fs-pre.target

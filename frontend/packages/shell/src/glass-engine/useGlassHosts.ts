@@ -43,30 +43,31 @@ export function useGlassHosts(): void {
       root.querySelectorAll?.(HOST_SELECTOR).forEach(upgrade);
     };
 
+    const unmount = (element: Element) => {
+      mounted.get(element)?.handle.destroy();
+      mounted.delete(element);
+    };
+
     scan(document.body);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
+        if (record.type === "attributes" && record.target instanceof HTMLElement) {
+          if (record.target.matches(HOST_SELECTOR)) upgrade(record.target);
+          else unmount(record.target);
+          continue;
+        }
         record.addedNodes.forEach((node) => {
           if (node instanceof HTMLElement) scan(node);
         });
         record.removedNodes.forEach((node) => {
           if (!(node instanceof HTMLElement)) return;
-          const record = mounted.get(node);
-          if (record) {
-            record.handle.destroy();
-            mounted.delete(node);
-          }
-          node.querySelectorAll?.(HOST_SELECTOR).forEach((child) => {
-            const childRecord = mounted.get(child);
-            if (childRecord) {
-              childRecord.handle.destroy();
-              mounted.delete(child);
-            }
-          });
+          if (node.isConnected) return;
+          unmount(node);
+          node.querySelectorAll?.(HOST_SELECTOR).forEach(unmount);
         });
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-glass-material"] });
 
     return () => {
       observer.disconnect();

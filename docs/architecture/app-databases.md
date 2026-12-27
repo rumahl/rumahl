@@ -112,7 +112,8 @@ Implemented:
 Remaining:
 
 - explicit purge policy and audit workflow;
-- update execution with migration, health-check, backup, and rollback policy;
+- update backup/restore and health-check rollback are wired; declared database
+  changes and the schema-migration policy remain;
 - quota and storage-health reporting;
 - audit events without credentials or query contents.
 

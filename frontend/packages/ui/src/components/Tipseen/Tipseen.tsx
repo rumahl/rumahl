@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { colorStyle, onColor } from "../../tint";
 
 export interface TipseenProps {
@@ -17,6 +17,14 @@ export interface TipseenProps {
 
 /** Rich, dismissible hint card (coachmark). Accent-filled by default. */
 export function Tipseen({ title, children, onClose, closeLabel = "Close", actions, color, backgroundColor, className = "" }: TipseenProps) {
+  useEffect(() => {
+    if (!onClose) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
     <div
       className={`rumahl-tipseen ${className}`}

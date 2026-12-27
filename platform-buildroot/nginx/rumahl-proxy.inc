@@ -1,6 +1,8 @@
 proxy_pass http://rumahl_platform;
 proxy_http_version 1.1;
 proxy_set_header Host $http_host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header Origin $http_origin;
 proxy_set_header Cookie $http_cookie;
 proxy_set_header Upgrade $http_upgrade;
@@ -9,4 +11,5 @@ proxy_set_header X-User-Id "";
 proxy_set_header X-Session-Id "";
 proxy_set_header X-Forwarded-User "";
 proxy_buffering off;
-proxy_read_timeout 75s;
+proxy_read_timeout 1200s;
+proxy_send_timeout 1200s;

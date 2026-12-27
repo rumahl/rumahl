@@ -1,0 +1,277 @@
+/* Start menu: a compact app launcher with the same glass language as the dock. */
+.shell .start-menu {
+  width: min(760px, calc(100vw - 32px));
+  max-height: min(78dvh, 700px);
+  margin: auto auto 96px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--window-border, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 14%, transparent));
+  border-radius: 24px;
+  color: var(--rumahl-ui-color-text-primary);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #ffffff 10%, transparent), transparent 36%),
+    color-mix(in srgb, var(--rumahl-ui-color-surface-strong, var(--rumahl-ui-color-panel-background, #363842)) 88%, transparent);
+  box-shadow:
+    0 28px 80px color-mix(in srgb, var(--rumahl-ui-color-shadow, #000) 38%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
+  backdrop-filter: blur(28px) saturate(1.4);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+}
+.shell[data-material="solid"] .start-menu {
+  background: var(--rumahl-ui-color-surface-strong, var(--rumahl-ui-color-panel-background, #363842));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.shell .start-menu::backdrop {
+  background: color-mix(in srgb, #061018 48%, transparent);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
+.shell .start-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0;
+  padding: 16px 18px 10px;
+}
+.start-menu__identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.start-menu__mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 11px;
+  background: linear-gradient(155deg, var(--rumahl-ui-color-accent-strong, #4f8f78), var(--rumahl-ui-color-accent, #28694c));
+  color: var(--rumahl-ui-color-on-accent, #fff);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent),
+    0 3px 8px color-mix(in srgb, #000 26%, transparent);
+}
+.start-menu__mark svg { width: 20px; height: 20px; }
+.shell .start-menu .start-menu__identity h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.shell .start-menu .start-menu__identity p {
+  margin: 2px 0 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.shell .start-menu .start-menu__close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+}
+.shell .start-menu .start-menu__close:hover {
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.shell .start-menu .start-menu__close svg { width: 16px; height: 16px; }
+.shell .start-menu .start-menu__search {
+  display: block;
+  margin: 0 18px 10px;
+  padding: 0;
+  color: var(--rumahl-ui-color-text-muted);
+}
+.shell .start-menu__search .rumahl-input-group {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 14px;
+}
+.shell .start-menu__body {
+  display: grid;
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 12px 14px 18px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.shell .start-menu__section {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.shell .start-menu__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.shell .start-menu__section-head h3 {
+  margin: 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  text-transform: uppercase;
+}
+.shell .start-menu__section .app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 10px 8px;
+}
+.shell .start-menu .app-tile-item {
+  position: relative;
+  min-width: 0;
+}
+.shell .start-menu .app-tile {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--rumahl-ui-color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+.shell .start-menu .app-tile:hover {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 7%, transparent);
+  transform: translateY(-1px);
+}
+.shell .start-menu .app-tile:focus-visible {
+  outline: 2px solid var(--rumahl-ui-color-accent);
+  outline-offset: -2px;
+}
+.shell .start-menu .app-tile:active {
+  transform: translateY(1px) scale(0.98);
+}
+.shell .start-menu .app-tile__icon {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--app-icon-radius);
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 24%, transparent),
+    0 5px 14px color-mix(in srgb, #000 22%, transparent);
+}
+.shell .start-menu .app-tile__icon > :is(img, svg, .app-icon-glyph, .app-icon-stream, .app-icon-folder) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shell .start-menu .app-tile__title,
+.shell .start-menu .app-tile > span:last-child {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell .start-menu .app-tile__title { font-weight: 560; }
+.shell .start-menu__folder .app-tile__icon.folder-preview {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  place-items: stretch;
+  gap: 3px;
+  padding: 8px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #fff) 46%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.shell .start-menu__folder .folder-preview > span {
+  border-radius: calc(var(--app-icon-radius) * 0.45);
+  overflow: hidden;
+}
+.shell .start-menu__folder .folder-preview > span .app-icon-vendor,
+.shell .start-menu__folder .folder-preview > span img.icon {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shell .start-menu__back {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--control-border, color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.shell .start-menu__back:hover {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 30%, transparent);
+}
+.shell .start-menu__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 11px 18px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 10%, transparent);
+}
+.shell .start-menu__footer-hint {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.shell .start-menu .start-menu__settings {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.shell .start-menu .empty-state {
+  padding: 26px 12px;
+  color: var(--rumahl-ui-color-text-muted);
+}
+@media (max-width: 720px) {
+  .shell .start-menu {
+    width: calc(100vw - 12px);
+    max-width: none;
+    max-height: calc(100dvh - 118px);
+    margin: auto auto calc(92px + env(safe-area-inset-bottom));
+    border-radius: 22px;
+  }
+  .shell .start-menu__header { padding: 14px 14px 8px; }
+  .shell .start-menu .start-menu__search { margin: 0 14px 8px; }
+  .shell .start-menu__body { padding: 2px 8px 12px 14px; }
+  .shell .start-menu__section .app-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+  }
+  .shell .start-menu .app-tile__icon { width: 60px; height: 60px; }
+  .shell .start-menu__footer { padding: 10px 14px 12px; }
+  .shell .start-menu__search input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .start-menu .app-tile { transition: none; }
+}

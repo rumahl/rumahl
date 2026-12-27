@@ -9,7 +9,7 @@ import wallpaperUrl from "../assets/monstera.jpg";
 import { describe, expect, test } from "vitest";
 import { defaultTheme } from "@rumahl/ui";
 import { defineTheme } from "@rumahl/ui/sdk";
-import { applyTuning, enableGlass, wallpaperSeed } from "./theme-tuning";
+import { applyTuning, enableGlass, enableTransparencyOnly, wallpaperSeed } from "./theme-tuning";
 import { emptyAppearance, parseAppearance } from "./Workspace";
 
 test("automatic colour survives parsing and follows wallpaper changes", () => {
@@ -91,6 +91,43 @@ test("explicit glass activation recovers from solid and automatic reduction", ()
   expect(next.tokens["color.accent"]).toBe("#abcdef");
   expect(solid.tokens["material.opacity"]).toBe("1");
 });
+test("transparency-only keeps translucency, disables glass and leaves performance modes", () => {
+  const solid = {
+    ...emptyAppearance,
+    glassReduced: true,
+    performanceMode: true,
+    ultraPerformance: true,
+    tokens: {
+      "material.opacity": "1",
+      "material.morphism": "0",
+      "material.blur": "0px",
+      "color.accent": "#abcdef",
+    },
+  };
+  const next = enableTransparencyOnly(solid);
+  expect(next.glassEnabled).toBe(false);
+  expect(next.glassReduced).toBe(false);
+  expect(next.performanceMode).toBe(false);
+  expect(next.ultraPerformance).toBe(false);
+  expect(next.tokens["material.opacity"]).toBe("0.72");
+  expect(next.tokens["material.morphism"]).toBe("1");
+  expect(next.tokens["material.blur"]).toBe("12px");
+  expect(next.tokens["color.accent"]).toBe("#abcdef");
+  const custom = enableTransparencyOnly({
+    ...emptyAppearance,
+    tokens: { "material.opacity": "0.55", "material.morphism": "0.5", "material.blur": "20px" },
+  });
+  expect(custom.tokens["material.opacity"]).toBe("0.55");
+  expect(custom.tokens["material.morphism"]).toBe("0.5");
+  expect(custom.tokens["material.blur"]).toBe("20px");
+});
+
+test("glass activation exits performance modes", () => {
+  const next = enableGlass({ ...emptyAppearance, performanceMode: true, ultraPerformance: true });
+  expect(next.performanceMode).toBe(false);
+  expect(next.ultraPerformance).toBe(false);
+});
+
 test("glass activation supplies transparent defaults but preserves custom glass values", () => {
   expect(enableGlass(emptyAppearance).tokens["material.opacity"]).toBe("0.72");
   const tokens = {
@@ -141,7 +178,7 @@ describe("glass colour preferences", () => {
 });
 
 
-const packageFile = (name: string) => readFileSync(`${process.cwd()}/../../../examples/themes/hallows/${name}`, "utf8");
+const packageFile = (name: string) => readFileSync(`${process.cwd()}/../../../tests/fixtures/themes/hallows/${name}`, "utf8");
 const hallowsTheme = themeFromPackage(
   JSON.parse(packageFile("theme.json")),
   packageFile("styles.css"),

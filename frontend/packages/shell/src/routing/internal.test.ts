@@ -3,7 +3,7 @@ import { DESIGN_URI, shellLocation } from "./internal";
 import { localPath } from "./paths";
 import { describeRoute } from "./routes";
 import { readInternalWindows, writeInternalWindows } from "../shell/internal-windows";
-import { windowBelongsToLink } from "../shell/dock-model";
+import { appForWindow, windowBelongsToLink } from "../shell/dock-model";
 
 const design = { id: "internal:design", title: "Design", subtitle: "", location: DESIGN_URI, minimized: true };
 describe("internal destinations and dock identity", () => {
@@ -26,5 +26,12 @@ describe("internal destinations and dock identity", () => {
     expect(windowBelongsToLink({ ...design, location: "/app/files" }, "/settings/apps")).toBe(false);
     expect(windowBelongsToLink({ ...design, location: "/settings-other" }, "/settings")).toBe(false);
     expect(windowBelongsToLink(design, "/settings")).toBe(false);
+  });
+  test("gives the Activity window its own app identity for dock, taskbar and switcher icons", () => {
+    const activity = { ...design, id: "internal:activity", title: "Activity", location: "/activity" };
+    const app = appForWindow(activity, []);
+    expect(app).toMatchObject({ id: "activity", path: "/activity", system: true });
+    expect(appForWindow({ ...design, location: "/activity?filter=failed" }, [], "Aktivität")?.title).toBe("Aktivität");
+    expect(appForWindow(design, [])).toBeUndefined();
   });
 });

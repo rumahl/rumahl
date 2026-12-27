@@ -134,12 +134,15 @@ try {
   await page.keyboard.press("Shift+ArrowLeft");
   assert((await appWindow.boundingBox()).width < width, "keyboard resize failed");
   await appWindow.getByRole("button", { name: "Maximize Files", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Maximize window", exact: true }).click();
   assert((await appWindow.boundingBox()).width > width, "maximize failed");
   await appWindow.getByRole("button", { name: "Restore Files", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Restore window", exact: true }).click();
   await page.getByRole("button", { name: "Open launcher", exact: true }).click();
   const menu = page.getByRole("dialog");
   await menu.getByRole("searchbox").fill("Settings");
   assert.equal(await menu.getByRole("link").count(), 1);
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
   if (process.env.RUMAHL_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.RUMAHL_SCREENSHOT_DIR, "desktop.png") });
@@ -259,35 +262,45 @@ try {
   // Save a snapped workspace and app folder; verify a real browser reload.
   await page.goto(`${info.origin}/app/files`);
   await page.locator(".files-app").waitFor();
-  // Snap controls live in a hover flyout on the window chrome.
-  await page.locator('[data-window-id="app:files"] .window-control-group').hover();
-  await page.getByRole("button", { name: "Snap Files left", exact: true }).click();
+  // The window state menu lives behind the maximize/restore control; snapping
+  // is available from the focused titlebar with Alt+ArrowLeft.
+  const filesTitlebar = page.locator('[data-window-id="app:files"] .shell-window__titlebar');
+  await filesTitlebar.focus();
+  await page.keyboard.press("Alt+ArrowRight");
   await page.waitForFunction(() => Math.abs(globalThis.document.querySelector('[data-window-id="app:files"]').getBoundingClientRect().width - globalThis.document.querySelector(".window-layer").getBoundingClientRect().width / 2) < 2);
   const snapped = await page.getByRole("region", { name: "Files", exact: true }).boundingBox();
   const workArea = await page.locator(".window-layer").boundingBox();
   assert(Math.abs(snapped.width - workArea.width / 2) < 2);
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Settings", exact: true }).click();
-  // The snapped Files window can overlap the Settings sidebar; dispatch the
-  // navigation directly instead of relying on hit-testing through the stack.
-  await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link", { name: "Workspace", exact: true }).dispatchEvent("click");
-  // The snapped Files window overlaps this window's chrome, so drive the
-  // controls directly instead of relying on hit-testing through the stack.
-  await page.getByRole("button", { name: "Save arrangement", exact: true }).dispatchEvent("click");
-  await page.getByRole("button", { name: "Save arrangement", exact: true }).waitFor();
-  await page.getByText("Create app folder", { exact: true }).dispatchEvent("click");
-  await page.getByLabel("Folder name", { exact: true }).fill("Tools");
-  // React observes checkbox state through the click event; the previous
-  // synthetic `change` event was not always picked up, leaving the folder empty.
-  await page.getByRole("checkbox", { name: "Files", exact: true }).evaluate((element) => {
-    if (!element.checked) element.click();
-  });
+  // Save the snapped window arrangement and create a Tools app folder with
+  // Files from the desktop context menu; both persist to the account workspace.
+  await page.waitForTimeout(500);
+  const arrangementSaved = page.waitForResponse(r => r.url().includes("/api/v1/shell/workspace?") && r.request().method() === "PUT");
+  await page.mouse.click(320, 520, { button: "right" });
+  await page.getByRole("menuitem", { name: "Save arrangement", exact: true }).click();
+  assert.equal((await arrangementSaved).status(), 200);
+  await page.waitForTimeout(150);
+  const folderCreated = page.waitForResponse(r => r.url().includes("/api/v1/shell/workspace?") && r.request().method() === "PUT");
+  await page.mouse.click(320, 520, { button: "right" });
+  await page.getByRole("menuitem", { name: "New app folder", exact: true }).click();
+  assert.equal((await folderCreated).status(), 200);
+  const desktopRename = page.locator(".desktop-rename");
+  await desktopRename.waitFor();
+  await desktopRename.fill("Tools");
   const folderSaved = page.waitForResponse(r => r.url().includes("/api/v1/shell/workspace?") && r.request().method() === "PUT");
-  await page.getByRole("button", { name: "Save folder", exact: true }).dispatchEvent("click");
+  await desktopRename.press("Enter");
   assert.equal((await folderSaved).status(), 200);
+  await page.waitForTimeout(150);
+  const filesIcon = page.locator('.desktop-shortcuts [data-app-id="files"]');
+  const movedToFolder = page.waitForResponse(r => r.url().includes("/api/v1/shell/workspace?") && r.request().method() === "PUT");
+  await filesIcon.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Tools", exact: true }).click();
+  assert.equal((await movedToFolder).status(), 200);
+  await page.waitForTimeout(150);
   await page.reload();
   await page.locator('.shell[data-session-ready="true"]').waitFor();
   await page.getByRole("region", { name: "Files", exact: true }).waitFor();
   assert(Math.abs((await page.getByRole("region", { name: "Files", exact: true }).boundingBox()).width - snapped.width) < 2);
+  await page.locator('.desktop-shortcuts .desktop-icon').filter({ hasText: "Tools" }).waitFor();
   const files = page.getByRole("region", { name: "Files", exact: true });
   // New folder through the explorer toolbar, then open it. The new folder is
   // created immediately and renamed inline, so wait for both API calls.
@@ -336,7 +349,7 @@ try {
   await moveDialog.waitFor();
   const [moved] = await Promise.all([
     page.waitForResponse(response => response.url().includes("/api/v1/files?") && response.request().method() === "PUT"),
-    moveDialog.getByRole("button", { name: "Select folder", exact: true }).click()
+    moveDialog.getByRole("button", { name: "Open folder", exact: true }).click()
   ]);
   assert(moved.ok(), `move failed with ${moved.status()}`);
   await files.getByRole("button", { name: "Up", exact: true }).click();
@@ -356,28 +369,26 @@ try {
   workspacePage.setDefaultTimeout(60000);
   await login(workspacePage);
   // The account workspace can lag behind the first load on a busy runner; reload
-  // and retry the delivery before failing.
-  let folderDelivered = false;
-  for (let attempt = 0; attempt < 3 && !folderDelivered; attempt += 1) {
+  // and retry the delivery before failing. Desktop app folders are device-local;
+  // the account-scoped saved Files window is restored in the independent profile.
+  let windowDelivered = false;
+  for (let attempt = 0; attempt < 3 && !windowDelivered; attempt += 1) {
     try {
       await workspacePage.reload();
       await workspacePage.locator(".shell").waitFor();
-      await workspacePage.locator(".topbar__mode").getByRole("button", { name: "Launcher", exact: true }).click();
-      await workspacePage.getByRole("button", { name: "Tools", exact: true }).waitFor({ timeout: 15000 });
-      await workspacePage.getByRole("button", { name: "Tools", exact: true }).dblclick();
-      await workspacePage.getByRole("link", { name: "Files", exact: true }).waitFor({ timeout: 15000 });
-      folderDelivered = true;
+      await workspacePage.locator('[data-window-id="app:files"]').waitFor({ timeout: 15000 });
+      windowDelivered = true;
     } catch {
       // Retry with a fresh load.
     }
   }
-  if (!folderDelivered) {
+  if (!windowDelivered) {
     const state = await workspacePage.evaluate(async () => {
       const device = globalThis.localStorage.getItem("rumahl.browser-profile.v1");
       const response = await globalThis.fetch(`/api/v1/shell/workspace?device=${encodeURIComponent(device)}`, { credentials: "same-origin", cache: "no-store" });
       return { status: response.status, body: await response.text() };
     });
-    throw new Error(`saved account folder was not delivered to the independent profile: ${JSON.stringify(state)}`);
+    throw new Error(`saved account window was not delivered to the independent profile: ${JSON.stringify(state)}`);
   }
   await workspaceContext.close();
   await page.getByRole("button", { name: "Search system", exact: true }).click();

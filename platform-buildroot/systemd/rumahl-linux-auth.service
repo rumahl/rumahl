@@ -1,0 +1,16 @@
+[Unit]
+Description=Prepare persistent Linux login accounts on the data volume
+DefaultDependencies=no
+After=var.mount rumahl-data-dirs.service
+Requires=var.mount
+Before=local-fs.target user.mount apps.mount getty.target getty@tty1.service serial-getty@ttyS0.service rumahl-first-boot.service rumahl-host-config.service rumahl-platform.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /usr/libexec/rumahl-linux-auth.py
+UMask=0077
+
+[Install]
+WantedBy=local-fs.target

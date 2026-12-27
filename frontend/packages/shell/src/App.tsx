@@ -29,6 +29,13 @@ export function App({ snapshot, live, theme, ...routing }: ShellRouterOptions & 
   const [current, setCurrent] = useState(snapshot);
   const [warningsRevision, setWarningsRevision] = useState(0);
   const redirecting = useRef(false);
+  // rumahl OS owns every right-click surface. Custom menus are implemented in
+  // React and still receive the event; only the browser's own menu is blocked.
+  useEffect(() => {
+    const blockBrowserMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("contextmenu", blockBrowserMenu, true);
+    return () => window.removeEventListener("contextmenu", blockBrowserMenu, true);
+  }, []);
   useEffect(() => {
     if (!live) return;
     return watchShellUpdates(snapshot.revision, live, setCurrent, () => {
@@ -90,8 +97,9 @@ function ShellThemeGate({ override, serverTheme, children }: PropsWithChildren<{
     return { ...selected, tokens };
   }, [override, preferences.theme, serverTheme, tuning, systemMode, adaptiveScale, registry]);
   useEffect(() => {
-    rememberLoginAppearance(theme, resolveThemeScheme(theme, tuning.mode, systemMode));
-  }, [theme, tuning.mode, systemMode]);
+    rememberLoginAppearance(theme, resolveThemeScheme(theme, tuning.mode, systemMode),
+      tuning.animations === false || tuning.performanceMode === true || tuning.ultraPerformance === true);
+  }, [theme, tuning.mode, tuning.animations, tuning.performanceMode, tuning.ultraPerformance, systemMode]);
   useEffect(() => {
     const root = document.documentElement;
     const accent = theme.tokens["color.accent"];

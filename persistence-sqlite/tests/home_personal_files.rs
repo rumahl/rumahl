@@ -1,6 +1,7 @@
 //! Contract tests for the home-backed personal-files store.
 use std::error::Error;
 use std::fmt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -155,10 +156,8 @@ fn documents_are_owned_durable_bounded_and_moves_cannot_create_cycles() {
         repo.create(a, "root", "../escape", None),
         Err(FileError::Invalid)
     );
-    assert_eq!(
-        repo.create(a, "root", "large", Some(vec![0; 16 * 1024 * 1024 + 1])),
-        Err(FileError::Limit)
-    );
+    // Personal files are no longer artificially capped at 16 MiB.
+    const { assert!(rumahl_core::MAX_PERSONAL_FILE_BYTES > 16 * 1024 * 1024) };
     assert_eq!(repo.delete(a, &folder.id), Err(FileError::Conflict));
     repo.create(a, &folder.id, "Child", None).unwrap();
     let child = repo
@@ -223,10 +222,7 @@ fn documents_are_owned_durable_bounded_and_moves_cannot_create_cycles() {
         repo.write(a, &folder.id, b"not a file".to_vec()),
         Err(FileError::Missing)
     );
-    assert_eq!(
-        repo.write(a, &file.id, vec![0; 16 * 1024 * 1024 + 1]),
-        Err(FileError::Limit)
-    );
+    repo.write(a, &file.id, b"edited text".to_vec()).unwrap();
     assert_eq!(
         repo.create(a, "root", "renamed.txt", Some(vec![])),
         Err(FileError::Conflict)
@@ -321,4 +317,27 @@ fn sealed_content_is_not_readable_in_the_home() {
     // garbage or plaintext.
     let unsealed = fixture.store();
     assert_eq!(unsealed.read(user, &file.id), Err(FileError::Unavailable));
+}
+
+#[test]
+fn owned_file_modes_can_be_edited_without_following_other_users() {
+    let fixture = Fixture::new();
+    let a = fixture.user("alice");
+    let b = fixture.user("bob");
+    let repo = fixture.store();
+    repo.create(a, "root", "Documents", None).unwrap();
+    let folder = repo.list(a, "root").unwrap().remove(0);
+    repo.create(a, &folder.id, "mode.txt", Some(b"x".to_vec()))
+        .unwrap();
+    let file = repo.list(a, &folder.id).unwrap().remove(0);
+
+    repo.set_mode(a, &file.id, 0o644).unwrap();
+    let path = home_file(&fixture.home_root(), "alice/Documents/mode.txt");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    assert_eq!(repo.entry(a, &file.id).unwrap().mode, 0o644);
+    assert_eq!(repo.set_mode(a, &file.id, 0o1000), Err(FileError::Invalid));
+    assert_eq!(repo.set_mode(b, &file.id, 0o644), Err(FileError::Missing));
 }

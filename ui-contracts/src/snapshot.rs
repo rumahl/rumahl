@@ -146,6 +146,8 @@ impl ShellUserRole {
 #[serde(rename_all = "camelCase")]
 pub struct ShellUser {
     display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
     locale: String,
     role: ShellUserRole,
 }
@@ -305,6 +307,7 @@ pub enum ShellSnapshotError {
     InvalidBuildId,
     InvalidRevision,
     InvalidDisplayName,
+    InvalidUsername,
     InvalidLocale,
     InvalidThemeId,
     InvalidStylesheetUrl,
@@ -360,6 +363,8 @@ struct WireShellApp {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WireShellUser {
     display_name: String,
+    #[serde(default)]
+    username: Option<String>,
     locale: String,
     #[serde(default)]
     role: Option<ShellUserRole>,
@@ -548,9 +553,37 @@ impl ShellUser {
         }
         Ok(Self {
             display_name,
+            username: None,
             locale,
             role: ShellUserRole::User,
         })
+    }
+
+    pub fn with_username(
+        mut self,
+        username: impl Into<String>,
+    ) -> Result<Self, ShellSnapshotError> {
+        let username = username.into();
+        if username.is_empty()
+            || username.len() > 32
+            || !username.chars().all(|character| {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || matches!(character, '.' | '_' | '-')
+            })
+            || !username
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_alphanumeric())
+            || !username
+                .chars()
+                .next_back()
+                .is_some_and(|character| character.is_ascii_alphanumeric())
+        {
+            return Err(ShellSnapshotError::InvalidUsername);
+        }
+        self.username = Some(username);
+        Ok(self)
     }
 
     pub fn with_role(mut self, role: ShellUserRole) -> Self {
@@ -564,6 +597,10 @@ impl ShellUser {
 
     pub fn display_name(&self) -> &str {
         &self.display_name
+    }
+
+    pub fn username(&self) -> Option<&str> {
+        self.username.as_deref()
     }
 
     pub fn locale(&self) -> &str {
@@ -876,8 +913,11 @@ impl ShellSnapshot {
                 wire.extension_api_version,
             ));
         }
-        let user = ShellUser::new(wire.user.display_name, wire.user.locale)?
-            .with_role(wire.user.role.unwrap_or(ShellUserRole::User));
+        let mut user = ShellUser::new(wire.user.display_name, wire.user.locale)?;
+        if let Some(username) = wire.user.username {
+            user = user.with_username(username)?;
+        }
+        let user = user.with_role(wire.user.role.unwrap_or(ShellUserRole::User));
         let theme = ShellTheme::from_wire(wire.theme)?;
         let apps = wire
             .apps
@@ -1161,6 +1201,7 @@ impl fmt::Display for ShellSnapshotError {
             Self::InvalidBuildId => write!(f, "shell build ID is invalid"),
             Self::InvalidRevision => write!(f, "shell revision is invalid"),
             Self::InvalidDisplayName => write!(f, "shell user display name is invalid"),
+            Self::InvalidUsername => write!(f, "shell username is invalid"),
             Self::InvalidLocale => write!(f, "shell user locale is invalid"),
             Self::InvalidThemeId => write!(f, "shell theme id is invalid"),
             Self::InvalidStylesheetUrl => write!(f, "shell theme stylesheet URL is invalid"),

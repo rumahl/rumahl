@@ -51,7 +51,8 @@ where
             .locales
             .load_locale(subject.user_id())?
             .unwrap_or_else(|| DEFAULT_SHELL_LOCALE.to_owned());
-        Ok(ShellUser::new(account.display_name(), locale)?)
+        Ok(ShellUser::new(account.display_name(), locale)?
+            .with_username(account.username().as_str())?)
     }
 }
 
@@ -111,6 +112,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(english.display_name(), "Ada Example");
+        assert_eq!(english.username(), Some("ada"));
         assert_eq!(english.locale(), "en-US");
         assert_eq!(german.locale(), "de-DE");
     }

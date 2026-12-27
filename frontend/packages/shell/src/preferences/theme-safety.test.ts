@@ -165,7 +165,7 @@ describe("validateTheme", () => {
       }
     };
     walk("themes");
-    walk("../../../examples/themes");
+    walk("../../../tests/fixtures/themes");
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       const report = validateTheme(JSON.parse(readFileSync(file, "utf8")));

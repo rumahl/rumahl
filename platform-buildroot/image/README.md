@@ -45,15 +45,25 @@ account databases are provisioned onto the data disk, never baked into the
 system image. Do not use `-snapshot` on the data disk for persistence acceptance.
 
 The current version is pinned in `buildroot-source.json`, including its archive
-SHA-256. This is a development target, not a completed signed-update or hardware
-release. A/B updates, boot verification, TPM provisioning, installer media and
-additional boards need their own acceptance work.
+SHA-256. The UEFI image implements signed A/B system updates with GRUB boot
+counting, rollback and pre-update database snapshots; Secure Boot signing,
+TPM-bound update policy, installer media and additional boards still need
+their own acceptance work.
 
 ## Build
 
 `build.sh` automates the whole sequence below (fetch and verify Buildroot,
 configure the external tree, build the toolchain, cross-compile the Rust
 services, build the frontend, stage assets and build the image):
+For a release build, pass `--os-version VERSION --os-channel stable|beta
+--update-key /path/to/update-key.json`; `build.sh` generates the matching
+update trust store and writes `images/rumahl-update-<version>.tar.zst` plus its
+`.sha256` after the UEFI image completes. A Git tag `v*` runs this
+automatically in `.github/workflows/image-build.yml`, compresses the disk image
+as `rumahl-os-<version>-x86_64.img.zst`, and publishes a GitHub Release whose
+body is the real update description (annotated tag message, `RELEASE_NOTES.md`
+or commit message). GitHub requires the repository secret
+`RUMAHL_UPDATE_SIGNING_KEY` containing the signing keystore JSON.
 
 ```sh
 platform-buildroot/image/build.sh
@@ -114,7 +124,7 @@ TLS is configured by the HTTPS edge; the renderer cannot access account SQLite.
 `rumahl_x86_64_uefi_defconfig` builds a GPT disk image with an EFI system
 partition, a read-only `rumahl-root` ext4 partition and an empty
 `rumahl-data` partition. GRUB loads the kernel from the ESP; the data partition
-is mounted at `/var` and provides `/home` and `/apps` bind mounts.
+is mounted at `/var` and provides `/user` and `/apps` bind mounts.
 
 ```sh
 platform-buildroot/image/build.sh \
@@ -139,20 +149,64 @@ exercise the sealed secret-store key):
 platform-buildroot/image/boot-uefi.sh --output <repo>/buildroot/uefi-output --tpm
 ```
 
-On a real device the first boot runs an interactive console setup on
-`/dev/console` (HDMI or serial) and asks for the admin account, display name,
-hostname and password. It creates the device CA, an initial TLS certificate and
-the first local account. If a TPM 2.0 device is present it seals a random
-32-byte secret-store key and persists it at handle `0x81000001` (no PCR policy
-yet). The host-config broker then adds the current IP SANs. If
-`first-boot.env` was baked in, the setup runs unattended; `FIRST_BOOT_WIFI_*`
-adds an iwd profile.
+On a real device the first boot starts the services automatically and opens the
+web setup panel at `https://<device-address>/` (also reachable directly at
+`/setup`). The device address is printed on the console and is printed by the
+service log. In a browser on the same network, choose the administrator
+username, display name, device name, password and a separate recovery password
+(each at least 15 characters). The first-boot bootstrap creates the device CA,
+an initial TLS certificate and persistent state; if a TPM 2.0 device is present
+it seals a random 32-byte secret-store key and persists it at handle `0x81000001`
+(no PCR policy yet). The host-config broker adds the current IP SANs. Completing
+setup provisions the account and recovery verifier, marks the device provisioned
+and restarts it automatically; afterwards the normal sign-in screen appears. No
+console login or console wizard is required.
 
-Avahi publishes `rumahl.local` over mDNS; clients need mDNS support. Wi-Fi is
-managed by iwd (`iwctl`, and an optional first-boot profile).
+If `first-boot.env` was baked in with `FIRST_BOOT_PASSWORD` (development and
+acceptance only), the bootstrap runs unattended and marks the device provisioned
+immediately; `FIRST_BOOT_WIFI_*` adds an iwd profile.
 
-The data partition is a fixed 8 GiB image. Grow it after flashing when the
-device has more space (`parted`/`growpart` plus `resize2fs`).
+The kernel image includes virtual terminals, the framebuffer console and local
+keyboard support; GRUB keeps both the local display and the serial console
+active, with the local display as the primary console. Boot does not wait for a
+missing TPM device (`systemd.tpm2_wait=0`), so setup and services start promptly
+on machines without a TPM. On an unprovisioned device the local and serial
+consoles show the setup banner with the reachable HTTPS addresses and no Linux
+login prompt; `getty@tty1` and the optional `serial-getty@ttyS0` only start after
+`.provisioned` exists. `rumahl-hosts.service` bind-mounts the runtime banner
+`/run/rumahl/issue` over `/etc/issue` so getty shows the same text above its
+prompt while `/etc/issue` remains a regular image file. The administrator account created by web setup (or unattended
+first boot) also works for the Linux console login with the same password: the
+boot-time `rumahl-linux-auth.service` merges the SHA-512 crypt verifier from
+`/var/lib/rumahl/linux-login.tsv` into persistent
+`/var/lib/rumahl/linux-auth/{passwd,shadow,group}` copies on the data volume
+and bind-mounts them over the read-only `/etc` files before logins start. The
+account's `/user/<name>` home is owned by that Linux user. Account creation,
+password resets, profile/status changes and deletions in the web administration
+update the same record file; the next boot applies them to Linux login (disabled
+accounts get a locked shadow entry, deleted accounts are removed).
+
+The device CA certificate can be downloaded in a browser from `/device-ca.pem`
+(linked on the setup, completion and sign-in pages) for trusting HTTPS on client
+devices. Wired network settings persist on the data volume under
+`/var/lib/rumahl-host/network/` and are published to `/run/systemd/network/`
+while the patched DHCP defaults are written to the persistent `/etc` overlay
+at `/etc/systemd/network/`
+before `systemd-networkd` starts.
+
+Avahi publishes the configured device name over mDNS (`<device-name>.local`,
+default `rumahl.local`); clients need mDNS support. Wi-Fi is managed by iwd
+(`iwctl`, and an optional first-boot profile).
+
+The data partition is 20 GiB in the image so apps have room out of the box.
+At boot `rumahl-grow-data.service` automatically expands the last data
+partition and its ext4 filesystem to fill a larger physical disk; flashing
+onto the exact 20 GiB image needs no manual resize. While the system is
+running, `rumahl-grow-data-online.timer` re-checks the disk in the background
+(actual partition/rescan checks are throttled to every 30 seconds and skipped
+during first-run setup) and grows the last partition and mounted ext4
+filesystem live when the virtual
+or physical disk was enlarged.
 
 Still open for this target: PCR/measured-boot binding of the TPM key,
 Secure Boot signing, installer media, A/B updates and rollback, and physical
@@ -203,9 +257,11 @@ To reach an installed app from the host in the development VM, forward the port
 shown in its frame URL with `boot.sh --app-port N` (repeatable). Real hardware
 needs no forwarding because the app listens on the device itself.
 
-The data disk also carries the stable `/home` and `/apps` trees; the image binds
-them to those paths at boot. The system state stays under `/var/lib/rumahl` and
-is never mounted into the user- or app-visible path namespace. See
+The data disk also carries the stable `/user` and `/apps` trees; the image binds
+them to those paths at boot after `rumahl-data-dirs.service` creates them (and
+moves a legacy `/var/home` tree to `/var/user`). The system state stays under
+`/var/lib/rumahl` and is never mounted into the user- or app-visible path
+namespace. See
 [filesystem layout](../../../docs/architecture/filesystem-layout.md) and
 [storage and updates](../../../docs/architecture/storage-and-updates.md).
 

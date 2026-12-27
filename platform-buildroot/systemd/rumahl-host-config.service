@@ -19,7 +19,13 @@ ExecStart=/usr/bin/rumahl-host-config \
   --hosts-file /run/rumahl/hosts \
   --ips-file /run/rumahl/ips \
   --platform-user rumahl-platform \
-  --socket-group rumahl-runtime-control
+  --socket-group rumahl-runtime-control \
+  --network-dir /var/lib/rumahl-host/network \
+  --network-runtime-dir /run/systemd/network \
+  --iwd-dir /var/lib/iwd \
+  --platform-state-dir /var/lib/rumahl \
+  --update-dir /var/lib/rumahl/system-updates \
+  --apps-root /apps
 RuntimeDirectory=rumahl-host-config rumahl-host
 RuntimeDirectoryMode=0750
 StateDirectory=rumahl-host
@@ -35,10 +41,13 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/run/nginx /run/rumahl-host /var/lib/rumahl-tls /var/lib/rumahl-host
+ReadWritePaths=/run/nginx /run/rumahl-host /run/rumahl-host-config /run/systemd/network /var/lib/rumahl /var/lib/rumahl-update /var/lib/rumahl-tls /var/lib/rumahl-host /var/lib/iwd /var/user /apps -/var/apps /etc
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=yes
 LockPersonality=yes
+OOMScoreAdjust=-900
+MemoryMin=16M
+MemoryLow=32M
 
 [Install]
 WantedBy=multi-user.target

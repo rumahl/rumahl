@@ -1,0 +1,115 @@
+/* Desktop context menu reuses the Files context menu surface; these are the
+   desktop-only section labels and the server app status control. */
+.files-menu .desktop-menu__title {
+  margin: 3px 10px 4px;
+  padding: 0;
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+.files-menu__node {
+  min-width: 0;
+}
+.files-menu__check {
+  flex: none;
+  width: 16px;
+  margin-inline-start: 12px;
+  color: var(--rumahl-ui-color-accent);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.desktop-menu__server {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--menu-item-height, 32px);
+  margin: 0;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--menu-item-radius, 9px);
+  background: transparent;
+  cursor: default;
+}
+.desktop-menu__server-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-inline: 4.5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-muted) 62%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+.desktop-menu__server[data-running="true"] .desktop-menu__server-dot {
+  background: #35b26b;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #35b26b 24%, transparent);
+}
+.desktop-menu__server-copy {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.desktop-menu__server-copy strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 640;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop-menu__server-copy small {
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.desktop-menu__server-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 34%, var(--rumahl-ui-color-outline, transparent));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 12%, transparent);
+  color: var(--rumahl-ui-color-text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 620;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.desktop-menu__server-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 20%, transparent);
+}
+.desktop-menu__server-action.is-stop {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 34%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 10%, transparent);
+  color: var(--rumahl-ui-color-danger, #e5484d);
+}
+.desktop-menu__server-action.is-stop:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 48%, transparent);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #e5484d) 16%, transparent);
+}
+.desktop-menu__server-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.desktop-menu__server-action svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.files-menu .desktop-menu__server-action svg {
+  width: 12px;
+  height: 12px;
+}

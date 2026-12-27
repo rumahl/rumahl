@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 188.02399 227.69075">
+  <defs>
+    <style>
+      #paper stop:first-child { stop-color: #fbf5ff; }
+      #paper stop:last-child { stop-color: #e1d1fb; }
+      #mark stop:first-child { stop-color: #9076cf; }
+      #mark stop:last-child { stop-color: #6549a1; }
+    </style>
+    <linearGradient id="paper" x2="90%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+    <linearGradient id="mark" x2="90%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="3.558" width="183.721" height="224.132" rx="38.137" fill="url(#paper)"/>
+  <path d="M32 44h45M32 174h117m-117 15h83" stroke="#a99acb" stroke-width="5" stroke-linecap="round"/>
+  <rect x="24" y="69" width="136" height="82" rx="20" fill="url(#mark)"/>
+  <rect x="25" y="70" width="134" height="80" rx="19" fill="none" stroke="#fff" stroke-opacity=".32" stroke-width="2"/>
+  <path d="M46 128V92l19 21 19-21v36m43-36v35m-15-14 15 15 15-15"
+    fill="none" stroke="#faf7ff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="1" y="4.558" width="181.721" height="222.132" rx="37.137" fill="none" stroke="#51427e" stroke-opacity=".24" stroke-width="2"/>
+</svg>

@@ -1,0 +1,176 @@
+/* Updates center: rumahl OS, apps and themes in one place. */
+.shell .updates-settings .updates-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 22px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 12%, transparent);
+  border-radius: var(--group-radius, 15px);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--rumahl-ui-color-accent) var(--updates-accent-strength, 0%), transparent), transparent 62%), color-mix(in srgb, var(--rumahl-ui-color-surface-strong) 72%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+}
+.shell .updates-settings .updates-summary[data-available="true"] { --updates-accent-strength: 13%; }
+.shell .updates-settings .updates-summary__copy { display: grid; gap: 3px; min-width: 0; }
+.shell .updates-settings .updates-summary__copy strong { font-size: clamp(17px, 3cqi, 24px); font-weight: 650; letter-spacing: -0.015em; }
+.shell .updates-settings .updates-summary__copy span { color: var(--rumahl-ui-color-text-muted); font-size: 12px; line-height: 1.5; }
+.shell .updates-settings .updates-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 11px;
+}
+.shell .updates-settings .updates-section-head .section-title { margin-bottom: 5px; }
+.shell .updates-settings .updates-section-head .settings-section-help { margin: 0; }
+.shell .updates-settings .updates-section-actions,
+.shell .updates-settings .updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+}
+.shell .updates-settings .updates-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-text-primary) 11%, transparent);
+  border-radius: 999px;
+  color: var(--rumahl-ui-color-text-muted);
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 5%, transparent);
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.shell .updates-settings .updates-pill[data-tone="accent"] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-accent) 38%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent) 58%, var(--rumahl-ui-color-text-primary));
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent);
+}
+.shell .updates-settings .updates-pill[data-tone="ok"] {
+  border-color: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e68) 32%, transparent);
+  color: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e68) 68%, var(--rumahl-ui-color-text-primary));
+  background: color-mix(in srgb, var(--rumahl-ui-color-success, #2f9e68) 11%, transparent);
+}
+.shell .updates-settings .updates-pill[data-tone="muted"] { opacity: 0.72; }
+.shell .updates-settings .updates-release-notes { max-width: 52rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shell .updates-settings .updates-notice,
+.shell .updates-settings .updates-error {
+  margin: -6px 0 18px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.shell .updates-settings .updates-notice { color: var(--rumahl-ui-color-text-muted); }
+.shell .updates-settings .updates-error { color: var(--rumahl-ui-color-danger, #e5484d); }
+.shell .updates-settings .updates-app-row { gap: 12px; }
+.shell .updates-settings .updates-app-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 15px;
+}
+.shell .updates-settings .updates-app-icon :is(img, svg) { width: 100%; height: 100%; object-fit: contain; }
+.shell .updates-settings .updates-app-row .copy strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.shell .updates-settings .updates-app-kind {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary) 6%, transparent);
+  color: var(--rumahl-ui-color-text-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+.shell .updates-settings .updates-app-row .copy p { overflow-wrap: anywhere; }
+.shell .updates-settings .updates-app-row .copy code { font-size: 11px; color: var(--rumahl-ui-color-text-muted); }
+.shell .updates-settings .updates-app-row[data-available="true"] > .copy > p {
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent) 55%, var(--rumahl-ui-color-text-primary));
+}
+@container settings-pane (max-width: 560px) {
+  .shell .updates-settings .updates-summary,
+  .shell .updates-settings .updates-section-head { align-items: stretch; flex-direction: column; }
+  .shell .updates-settings .updates-summary .btn,
+  .shell .updates-settings .updates-section-actions .btn { align-self: flex-start; }
+  .shell .updates-settings .updates-section-actions { justify-content: flex-start; }
+  .shell .updates-settings .updates-app-row { flex-wrap: wrap; }
+  .shell .updates-settings .updates-app-row > .copy { flex-basis: calc(100% - 46px); }
+  .shell .updates-settings .updates-app-row > .visual { width: 100%; justify-content: flex-start; }
+}
+
+.shell .updates-settings .updates-version-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.shell .settings-layout :is(.updates-settings, .releases-settings) .settings-page-heading { margin-bottom: 12px; }
+.shell .settings-layout :is(.updates-settings, .releases-settings) .settings-page-heading p { margin-bottom: 4px; }
+
+.shell .updates-settings .updates-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.updates-summary__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 16%, transparent);
+  color: var(--rumahl-ui-color-accent);
+}
+.updates-summary__icon > svg { width: 22px; height: 22px; }
+
+.shell .updates-settings .updates-operations { margin-block: 0 16px; }
+.updates-operations h2 {
+  margin: 0 0 8px;
+  font-size: .82em;
+  font-weight: 650;
+  color: var(--rumahl-ui-color-text-muted);
+}
+.shell .updates-settings .updates-operations .updates-notice { margin: 8px 0 0; }
+
+.updates-navigation { margin: 0 0 14px; }
+.updates-category { min-width: 0; margin-bottom: 18px; }
+.shell .updates-settings .updates-section-head { align-items: center; margin: 14px 0 8px; }
+.shell .updates-settings .updates-section-head .section-title { margin: 0; }
+.shell .updates-settings .updates-section-head .settings-section-help { margin-top: 4px; }
+.shell .updates-settings .updates-system-row { gap: 12px; }
+.updates-release { display: grid; gap: 12px; padding: 12px 16px; }
+.updates-release__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.updates-release__heading p { margin: 3px 0 0; color: var(--rumahl-ui-color-text-muted); }
+.updates-release-details { border-top: 1px solid var(--rumahl-ui-color-outline); padding-top: 8px; }
+.updates-release-details summary { cursor: pointer; font-weight: 600; }
+.updates-release-details p { margin: 6px 0 8px; }
+.shell .updates-settings .updates-release .updates-error { margin: 0; }
+.shell .updates-settings .updates-version-choices { justify-content: flex-start; margin-block-start: 6px; }
+.shell .releases-settings .updates-section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@container settings-pane (max-width: 560px) {
+  .shell .updates-settings .updates-summary { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .shell .updates-settings .updates-summary > .btn { grid-column: 2; justify-self: start; }
+  .shell .updates-settings .updates-section-head { align-items: flex-start; }
+  .shell .updates-settings .updates-system-row { flex-wrap: wrap; }
+  .shell .updates-settings .updates-system-row .copy { flex-basis: calc(100% - 46px); }
+  .shell .updates-settings .updates-system-row .visual { justify-content: flex-start; }
+}

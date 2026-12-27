@@ -1,0 +1,227 @@
+.shell .shell-window__content:has(> .os-terminal) { padding: 0; overflow: hidden; }
+.os-terminal {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--rumahl-ui-color-text-primary);
+  background: var(--rumahl-ui-color-panel-background);
+}
+.os-terminal__bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  min-height: 42px;
+  padding: 4px 8px 0;
+  border-bottom: 1px solid var(--control-border);
+  background: var(--control-fill);
+}
+.os-terminal__tabs {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+.os-terminal__tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 200px;
+  min-height: 32px;
+  padding-inline-end: 3px;
+  border: 1px solid transparent;
+  border-radius: 9px 9px 0 0;
+}
+.os-terminal__tab[data-active] {
+  border-color: var(--control-border);
+  border-bottom-color: transparent;
+  background: var(--rumahl-ui-color-panel-background);
+}
+.os-terminal__tab > [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 30px;
+  padding-inline: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.os-terminal__tab > [role="tab"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.os-terminal__tab > [role="tab"] svg { width: 16px; height: 16px; flex: none; }
+.os-terminal__tools { display: flex; flex: none; gap: 3px; align-self: center; }
+.os-terminal__panel { flex: 1; min-height: 0; }
+.os-terminal__panel[hidden] { display: none; }
+.os-terminal__console { display: flex; flex-direction: column; height: 100%; }
+.os-terminal__screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--terminal-surface, #15191e);
+  background-image: radial-gradient(ellipse at 50% 0%, var(--terminal-glow, rgb(215 255 231 / 0.12)) 0%, transparent 60%);
+  color: var(--terminal-foreground, #edf1f5);
+  border-radius: 0 0 calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px) calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+/* The Glass layer is owned by the shared rumahl UI Iris glass engine. */
+.os-terminal__glass {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.os-terminal[data-glass="true"] .os-terminal__screen {
+  background-color: transparent;
+  background-image: none;
+}
+.os-terminal[data-glass="true"] .os-terminal__screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: radial-gradient(ellipse at 50% 0%, var(--terminal-glow, transparent) 0%, transparent 60%);
+}
+/* Let the wallpaper and windows show through when the terminal uses glass. */
+.shell .shell-window:has(> .shell-window__content > .os-terminal[data-glass="true"]) {
+  background: transparent;
+}
+.shell .shell-window:has(> .shell-window__content > .os-terminal[data-glass="true"]) > .shell-window__content {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.os-terminal__emulator,
+.os-terminal__start {
+  position: relative;
+  z-index: 2;
+}
+.os-terminal__error { z-index: 3; }
+.os-terminal__emulator .xterm .xterm-rows { color: var(--terminal-foreground, #edf1f5); }
+.os-terminal__emulator { flex: 1; min-height: 0; padding: 10px 12px; }
+.os-terminal__emulator > .xterm { height: 100%; }
+.os-terminal__emulator .xterm .xterm-screen canvas { cursor: text; }
+.os-terminal__start {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  padding: 28px;
+  overflow: auto;
+}
+.os-terminal__start-card,
+.os-terminal__native-card {
+  width: min(440px, 100%);
+  border: 1px solid color-mix(in srgb, var(--terminal-foreground, #edf1f5) 12%, transparent);
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgb(30 40 48 / 0.92), rgb(18 23 28 / 0.96));
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.32);
+  color: #edf1f5;
+  backdrop-filter: blur(18px);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.os-terminal__start-card {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 30px 28px;
+  text-align: center;
+}
+.os-terminal__start-card p {
+  max-width: 30ch;
+  margin: 0;
+  color: #a9b8c1;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.os-terminal__start-icon,
+.os-terminal__native-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 14px;
+  background: linear-gradient(145deg, #344652, #202d36);
+  color: #d7ffe7;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+}
+.os-terminal__start-icon svg,
+.os-terminal__native-icon svg { width: 23px; height: 23px; }
+.os-terminal__native-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 16px;
+  padding: 24px;
+}
+.os-terminal__native-card:focus-within {
+  border-color: rgb(255 215 150 / 0.26);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.32), 0 0 0 1px rgb(255 215 150 / 0.08);
+}
+.os-terminal__native-card form { display: grid; gap: 10px; }
+.os-terminal__native-icon {
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(145deg, #4a3a20, #2a2114);
+  color: #ffd796;
+}
+.os-terminal__native-copy { display: grid; align-content: center; gap: 4px; min-width: 0; }
+.os-terminal__native-copy h2 {
+  margin: 0;
+  color: #f4f8fa;
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.os-terminal__native-copy p {
+  margin: 0;
+  color: #a9b8c1;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.os-terminal__native-card form {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  padding-top: 16px;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+.os-terminal__error {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid rgb(229 72 77 / 0.4);
+  border-radius: 10px;
+  background: rgb(44 20 23 / 0.94);
+  color: #ffd7d9;
+  font-size: 12px;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.35);
+}
+.shell-window__app-topbar > .os-terminal__bar {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 3px 4px 0 12px;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+}
+.shell-window__app-topbar .os-terminal__tab,
+.shell-window__app-topbar .os-terminal__tools { pointer-events: auto; }
+.shell-window__app-topbar .os-terminal__tabs { align-self: flex-end; }
+
+.terminal-settings .terminal-color { width: 220px; max-width: 100%; }
+.terminal-settings .terminal-color .rumahl-color-picker { max-width: none; }
+.terminal-settings .rumahl-range { width: 190px; max-width: 100%; }
+.terminal-settings .rumahl-range[data-disabled],
+.terminal-settings .rumahl-range:has(input:disabled) { opacity: 0.45; }

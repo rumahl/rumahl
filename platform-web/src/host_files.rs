@@ -2,14 +2,14 @@
 //!
 //! The explorer can browse the managed personal store (the `files` API) and, in
 //! advanced mode or above, the real host roots: `/apps`, the protected
-//! `/rumahl` tree and the calling user's own home. Paths are always relative to
+//! `/system` tree and the calling user's own home. Paths are always relative to
 //! a named area root and validated by the provider, never raw absolute host
-//! paths from the client. Only the home area is writable; installed apps and
-//! the system tree stay read-only for the shell.
+//! paths from the client. Only the home/shared areas are writable; installed
+//! apps and the system tree stay read-only for the shell.
 use crate::{
     GatewayState,
     preferences::{error, user},
-    server::{record_audit, secure_headers, valid_origin},
+    server::{record_audit, secure_headers},
 };
 use axum::{
     Router,
@@ -27,16 +27,24 @@ use std::{collections::HashMap, sync::Arc};
 pub struct HostEntry {
     pub name: String,
     pub directory: bool,
+    /// A validated OS shortcut/link that browses as its target directory.
+    pub link: bool,
     pub size: u64,
     pub modified: u64,
+    pub created: u64,
+    pub accessed: u64,
+    pub mode: u32,
 }
 
 /// Named roots the explorer addresses. `Home` is the calling user's own home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostArea {
+    Root,
+    Users,
     Apps,
     System,
     Home,
+    Shared,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +85,7 @@ pub trait HostFiles: Send + Sync + 'static {
     /// Returns an entry's own name and whether it is a directory, without
     /// reading its content or listing a whole folder.
     fn stat(&self, area: HostArea, path: &str, user: UserId) -> Result<(String, bool), HostError>;
-    /// The caller's account name, used to validate the `/home/<name>` form of
+    /// The caller's account name, used to validate the `/user/<name>` form of
     /// an internal path. It is never another user's name.
     fn username(&self, user: UserId) -> Result<String, HostError>;
     /// Removes a file or an empty directory from the user's home.
@@ -85,10 +93,28 @@ pub trait HostFiles: Send + Sync + 'static {
     /// Renames one entry inside the user's home.
     fn rename(&self, area: HostArea, path: &str, name: &str, user: UserId)
     -> Result<(), HostError>;
+    /// Moves one file or directory to another folder inside the writable
+    /// home/shared tree.
+    fn move_entry(
+        &self,
+        area: HostArea,
+        path: &str,
+        parent: &str,
+        name: &str,
+        user: UserId,
+    ) -> Result<(), HostError>;
+    /// Changes the POSIX permission bits (0..=0o777) of one home/shared entry.
+    fn set_mode(
+        &self,
+        area: HostArea,
+        path: &str,
+        mode: u32,
+        user: UserId,
+    ) -> Result<(), HostError>;
 }
 
 /// Mirrors the personal-files body limit; a host write is a user document too.
-pub(crate) const MAX_WRITE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_WRITE_BYTES: usize = rumahl_core::MAX_PERSONAL_FILE_BYTES as usize;
 const MAX_NAME_BYTES: usize = 255;
 
 pub(crate) fn routes() -> Router<Arc<GatewayState>> {
@@ -103,31 +129,50 @@ pub(crate) fn routes() -> Router<Arc<GatewayState>> {
                 .put(write)
                 .layer(DefaultBodyLimit::max(MAX_WRITE_BYTES)),
         )
+        .route("/api/v1/shell/fs/move", axum::routing::put(move_entry))
         .route("/api/v1/shell/fs/resolve", get(resolve_path))
+        .route(
+            "/api/v1/shell/fs/permissions",
+            axum::routing::put(set_permissions),
+        )
 }
 
 fn parse_area(value: &str) -> Option<HostArea> {
     match value {
+        "root" => Some(HostArea::Root),
+        "users" | "user" => Some(HostArea::Users),
         "apps" => Some(HostArea::Apps),
         "system" => Some(HostArea::System),
         "home" => Some(HostArea::Home),
+        "shared" => Some(HostArea::Shared),
         _ => None,
     }
 }
 
 pub(crate) fn area_name(area: HostArea) -> &'static str {
     match area {
+        HostArea::Root => "root",
+        HostArea::Users => "users",
         HostArea::Apps => "apps",
         HostArea::System => "system",
         HostArea::Home => "home",
+        HostArea::Shared => "shared",
     }
 }
 
-/// One parsed path. Desktop is virtual; home carries the optional account
-/// name from an internal absolute path; apps/system map to a real host root.
+/// One parsed path. The desktop is the real `/user/<name>/Desktop` folder,
+/// home carries the account name from the absolute OS path, and apps/system
+/// map to their real host roots.
 #[derive(Debug, PartialEq, Eq)]
 enum PathTarget {
-    Desktop,
+    Root,
+    Users,
+    Shared {
+        relative: String,
+    },
+    Desktop {
+        username: Option<String>,
+    },
     Home {
         username: Option<String>,
         relative: String,
@@ -138,15 +183,15 @@ enum PathTarget {
     },
 }
 
-/// Parses both address forms into one target:
+/// Parses an OS path into one target:
 ///
-/// * `rumahl://home/Documents`, `rumahl://apps/<app-id>/...`,
-///   `rumahl://system/...`, `rumahl://desktop` — the client-neutral form.
-/// * `/home/<username>/Documents`, `/apps/...`, `/system/...` — the internal
-///   absolute form that other OS parts and apps resolve.
+/// * `/`, `/user/`, `/user/<username>/Documents`, `/user/<username>/Desktop`,
+///   `/apps/...` and `/system/...` — the real absolute OS paths.
+/// * `/home/<username>/...`, `rumahl://home/...`, `rumahl://apps/...`,
+///   `rumahl://system/...` and `rumahl://desktop` — accepted legacy aliases.
 ///
-/// Neither form can reach another user's home: the account name in
-/// `/home/<name>` must be the caller's, and `..` never escapes an area. There
+/// No form can reach another user's home: the account name in
+/// `/user/<name>` must be the caller's, and `..` never escapes an area. There
 /// are no drive letters and no arbitrary host paths.
 fn parse_path(value: &str) -> Option<PathTarget> {
     const MAX_PATH_BYTES: usize = 4096;
@@ -157,6 +202,9 @@ fn parse_path(value: &str) -> Option<PathTarget> {
         || value.chars().any(char::is_control)
     {
         return None;
+    }
+    if value.chars().all(|character| character == '/') {
+        return Some(PathTarget::Root);
     }
     if let Some(rest) = value.strip_prefix('/') {
         let mut parts = rest
@@ -172,14 +220,57 @@ fn parse_path(value: &str) -> Option<PathTarget> {
         }
         let relative = segments.join("/");
         return match area.as_str() {
+            "user" => {
+                if relative.is_empty() {
+                    return Some(PathTarget::Users);
+                }
+                if relative == "shared" {
+                    return Some(PathTarget::Shared {
+                        relative: String::new(),
+                    });
+                }
+                if let Some(rest) = relative.strip_prefix("shared/") {
+                    return Some(PathTarget::Shared {
+                        relative: rest.to_owned(),
+                    });
+                }
+                let (username, rest) = relative.split_once('/').unwrap_or((&relative, ""));
+                if username.is_empty() || username == "." || username == ".." {
+                    return None;
+                }
+                let (first, tail) = rest.split_once('/').unwrap_or((rest, ""));
+                if first.eq_ignore_ascii_case("desktop") {
+                    if tail.is_empty() {
+                        Some(PathTarget::Desktop {
+                            username: Some(username.to_owned()),
+                        })
+                    } else {
+                        Some(PathTarget::Home {
+                            username: Some(username.to_owned()),
+                            relative: format!("Desktop/{tail}"),
+                        })
+                    }
+                } else {
+                    Some(PathTarget::Home {
+                        username: Some(username.to_owned()),
+                        relative: rest.to_owned(),
+                    })
+                }
+            }
             "home" => {
                 let (username, rest) = relative.split_once('/').unwrap_or((&relative, ""));
                 if username.is_empty() || username == "." || username == ".." {
                     return None;
                 }
+                let (first, tail) = rest.split_once('/').unwrap_or((rest, ""));
+                let relative = if first.eq_ignore_ascii_case("desktop") {
+                    format!("Desktop/{tail}")
+                } else {
+                    rest.to_owned()
+                };
                 Some(PathTarget::Home {
                     username: Some(username.to_owned()),
-                    relative: rest.to_owned(),
+                    relative,
                 })
             }
             "apps" => Some(PathTarget::Host {
@@ -222,26 +313,48 @@ fn parse_path(value: &str) -> Option<PathTarget> {
             area: HostArea::System,
             relative,
         }),
-        "desktop" if relative.is_empty() => Some(PathTarget::Desktop),
+        "desktop" if relative.is_empty() => Some(PathTarget::Desktop { username: None }),
         _ => None,
     }
 }
 
-/// The client-neutral form shown in the address bar.
-fn rumahl_path(area: HostArea, relative: &str) -> String {
+/// The absolute OS path of a user's home entry.
+fn user_path(username: &str, relative: &str) -> String {
     if relative.is_empty() {
-        format!("rumahl://{}", area_name(area))
+        format!("/user/{username}")
     } else {
-        format!("rumahl://{}/{relative}", area_name(area))
+        format!("/user/{username}/{relative}")
     }
 }
 
-/// The internal absolute form other OS parts resolve.
-fn internal_path(username: &str, relative: &str) -> String {
+/// The absolute OS path of an apps/system host entry.
+fn area_path(area: HostArea, relative: &str) -> String {
+    let root = match area {
+        HostArea::Apps => "/apps",
+        HostArea::System => "/system",
+        HostArea::Root => "/",
+        HostArea::Users => "/user/",
+        HostArea::Home => "/user",
+        HostArea::Shared => "/user/shared/",
+    };
+    if area == HostArea::Root {
+        return if relative.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("/{relative}")
+        };
+    }
+    let base = root.trim_end_matches('/');
     if relative.is_empty() {
-        format!("/home/{username}")
+        if area == HostArea::Users {
+            "/user/".to_owned()
+        } else {
+            base.to_owned()
+        }
+    } else if area == HostArea::Users {
+        format!("/user/{relative}")
     } else {
-        format!("/home/{username}/{relative}")
+        format!("{base}/{relative}")
     }
 }
 
@@ -296,7 +409,10 @@ async fn authorize_area(
     device: BrowserProfileId,
     area: HostArea,
 ) -> Result<(), Response> {
-    if area == HostArea::Home {
+    if matches!(
+        area,
+        HostArea::Home | HostArea::Shared | HostArea::Root | HostArea::Users
+    ) {
         return Ok(());
     }
     let Some(mode_repository) = state.os_mode.clone() else {
@@ -331,7 +447,7 @@ fn allow_mutation(
     if query.contains_key("user") {
         return Some(error(StatusCode::FORBIDDEN));
     }
-    if valid_origin(headers, &state.config.public_origin) {
+    if state.config.accepts_origin(headers) {
         None
     } else {
         Some(error(StatusCode::FORBIDDEN))
@@ -415,9 +531,9 @@ fn name_of(query: &HashMap<String, String>) -> Result<String, Response> {
     Ok(name.clone())
 }
 
-/// Resolves a typed `rumahl://` path for the address bar: it decides whether
-/// the target is a folder or a file, whether it exists, and whether the caller
-/// may see that area. The frontend never interprets host paths itself.
+/// Resolves a typed OS path for the address bar: it decides whether the target
+/// is a folder or a file, whether it exists, and whether the caller may see
+/// that area. The frontend never interprets host paths itself.
 async fn resolve_path(
     State(state): State<Arc<GatewayState>>,
     Query(query): Query<HashMap<String, String>>,
@@ -444,17 +560,123 @@ async fn resolve_path(
         None => return error(StatusCode::BAD_REQUEST),
     };
     let (path, uri, area, relative, name, directory, writable, id, trail) = match target {
-        PathTarget::Desktop => (
-            "rumahl://desktop".to_owned(),
-            "rumahl://desktop".to_owned(),
-            "desktop",
+        PathTarget::Root => (
+            "/".to_owned(),
+            "/".to_owned(),
+            "root",
             String::new(),
-            "Desktop".to_owned(),
+            "Root".to_owned(),
             true,
-            true,
+            false,
             None,
             None,
         ),
+        PathTarget::Users => (
+            "/user/".to_owned(),
+            "/user/".to_owned(),
+            "users",
+            String::new(),
+            "user".to_owned(),
+            true,
+            false,
+            None,
+            None,
+        ),
+        PathTarget::Shared { relative } => {
+            let Some(provider) = state.host_files.clone() else {
+                return error(StatusCode::SERVICE_UNAVAILABLE);
+            };
+            let requested = relative.clone();
+            let (name, directory) = match tokio::task::spawn_blocking(move || {
+                provider.stat(HostArea::Shared, &requested, user)
+            })
+            .await
+            {
+                Ok(Ok(entry)) => entry,
+                Ok(Err(failure)) => return fail(failure),
+                Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+            };
+            let canonical = if relative.is_empty() {
+                "/user/shared/".to_owned()
+            } else {
+                format!("/user/shared/{relative}")
+            };
+            let name = if relative.is_empty() {
+                "Shared".to_owned()
+            } else {
+                name
+            };
+            (
+                canonical.clone(),
+                canonical,
+                "shared",
+                relative,
+                name,
+                directory,
+                true,
+                None,
+                None,
+            )
+        }
+        PathTarget::Desktop { username } => {
+            let Some(provider) = state.host_files.clone() else {
+                return error(StatusCode::SERVICE_UNAVAILABLE);
+            };
+            let user_for_name = user;
+            let account =
+                match tokio::task::spawn_blocking(move || provider.username(user_for_name)).await {
+                    Ok(Ok(name)) => name,
+                    Ok(Err(failure)) => return fail(failure),
+                    Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+                };
+            if let Some(requested) = username
+                && !requested.eq_ignore_ascii_case(&account)
+            {
+                // Another account's desktop is their read-only home folder,
+                // never the caller's virtual desktop.
+                let owner = match authorize_cross_user(&state, user, &requested).await {
+                    Ok(target) => target,
+                    Err(response) => return response,
+                };
+                let Some(provider) = state.host_files.clone() else {
+                    return error(StatusCode::SERVICE_UNAVAILABLE);
+                };
+                let (name, directory) = match tokio::task::spawn_blocking(move || {
+                    provider.stat(HostArea::Home, "Desktop", owner)
+                })
+                .await
+                {
+                    Ok(Ok(entry)) => entry,
+                    Ok(Err(failure)) => return fail(failure),
+                    Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE),
+                };
+                let canonical = user_path(&requested, "Desktop");
+                (
+                    canonical.clone(),
+                    canonical,
+                    "home",
+                    "Desktop".to_owned(),
+                    name,
+                    directory,
+                    false,
+                    None,
+                    None,
+                )
+            } else {
+                let canonical = user_path(&account, "Desktop");
+                (
+                    canonical.clone(),
+                    canonical,
+                    "desktop",
+                    String::new(),
+                    "Desktop".to_owned(),
+                    true,
+                    true,
+                    None,
+                    None,
+                )
+            }
+        }
         PathTarget::Host { area, relative } => {
             if let Err(response) = authorize_area(&state, user, device, area).await {
                 return response;
@@ -462,16 +684,11 @@ async fn resolve_path(
             let Some(provider) = state.host_files.clone() else {
                 return error(StatusCode::SERVICE_UNAVAILABLE);
             };
-            let canonical = rumahl_path(area, &relative);
-            let internal = match area {
-                HostArea::Apps => format!("/apps/{relative}"),
-                HostArea::System => format!("/system/{relative}"),
-                HostArea::Home => unreachable!("home is handled above"),
-            };
+            let canonical = area_path(area, &relative);
             let requested = relative.clone();
             match tokio::task::spawn_blocking(move || provider.stat(area, &requested, user)).await {
                 Ok(Ok((name, directory))) => (
-                    internal.trim_end_matches('/').to_owned(),
+                    canonical.clone(),
                     canonical,
                     area_name(area),
                     relative,
@@ -567,9 +784,10 @@ async fn resolve_path(
             } else {
                 account
             };
+            let canonical = user_path(&home_account, &relative);
             (
-                internal_path(&home_account, &relative),
-                rumahl_path(HostArea::Home, &relative),
+                canonical.clone(),
+                canonical,
                 "home",
                 relative,
                 name,
@@ -630,7 +848,7 @@ async fn read_actor(
     if username.is_empty() || username.len() > MAX_NAME_BYTES {
         return Err(error(StatusCode::BAD_REQUEST));
     }
-    if area != HostArea::Home {
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
         return Err(error(StatusCode::FORBIDDEN));
     }
     authorize_cross_user(state, caller, username).await
@@ -658,8 +876,12 @@ async fn list(
                     serde_json::json!({
                         "name": entry.name,
                         "directory": entry.directory,
+                        "link": entry.link,
                         "size": entry.size,
                         "modified": entry.modified,
+                        "created": entry.created,
+                        "accessed": entry.accessed,
+                        "mode": entry.mode,
                     })
                 })
                 .collect();
@@ -728,7 +950,7 @@ async fn write(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if area != HostArea::Home {
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
         return error(StatusCode::FORBIDDEN);
     }
     if body.len() > MAX_WRITE_BYTES {
@@ -741,7 +963,7 @@ async fn write(
         .map_or(rumahl_core::DEFAULT_MAX_FILE_BYTES, |engine| {
             engine.max_file_bytes(user)
         });
-    if body.len() as u64 > maximum {
+    if maximum < rumahl_core::UNLIMITED_QUOTA_BYTES && body.len() as u64 > maximum {
         return error(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let data = body.to_vec();
@@ -773,7 +995,7 @@ async fn create(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if area != HostArea::Home {
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
         return error(StatusCode::FORBIDDEN);
     }
     let name = match name_of(&query) {
@@ -821,7 +1043,7 @@ async fn rename(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if area != HostArea::Home {
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
         return error(StatusCode::FORBIDDEN);
     }
     let name = match name_of(&query) {
@@ -830,6 +1052,48 @@ async fn rename(
     };
     let audited = path.clone();
     match tokio::task::spawn_blocking(move || provider.rename(area, &path, &name, user)).await {
+        Ok(Ok(())) => {
+            audit_change(&state, user, area, &audited, AuditOutcome::Success);
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => {
+            audit_change(&state, user, area, &audited, AuditOutcome::Failure);
+            fail(error)
+        }
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+async fn move_entry(
+    State(state): State<Arc<GatewayState>>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(response) = allow_mutation(&state, &headers, &query) {
+        return response;
+    }
+    let (area, path, provider, user) = match context(&state, &headers, &query).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    let Some(parent) = query.get("parent").cloned() else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let name = match name_of(&query) {
+        Ok(name) => name,
+        Err(response) => return response,
+    };
+    let audited = path.clone();
+    match tokio::task::spawn_blocking(move || {
+        provider.move_entry(area, &path, &parent, &name, user)
+    })
+    .await
+    {
         Ok(Ok(())) => {
             audit_change(&state, user, area, &audited, AuditOutcome::Success);
             let mut response = StatusCode::NO_CONTENT.into_response();
@@ -856,11 +1120,54 @@ async fn remove(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if area != HostArea::Home {
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
         return error(StatusCode::FORBIDDEN);
     }
     let audited = path.clone();
     match tokio::task::spawn_blocking(move || provider.remove(area, &path, user)).await {
+        Ok(Ok(())) => {
+            audit_change(&state, user, area, &audited, AuditOutcome::Success);
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            secure_headers(&mut response);
+            response
+        }
+        Ok(Err(error)) => {
+            audit_change(&state, user, area, &audited, AuditOutcome::Failure);
+            fail(error)
+        }
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+/// Edits the POSIX mode of a file or folder inside the writable home/shared
+/// trees. The path is resolved by the provider, never followed as a symlink.
+async fn set_permissions(
+    State(state): State<Arc<GatewayState>>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(response) = allow_mutation(&state, &headers, &query) {
+        return response;
+    }
+    let (area, path, provider, user) = match context(&state, &headers, &query).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if !matches!(area, HostArea::Home | HostArea::Shared) {
+        return error(StatusCode::FORBIDDEN);
+    }
+    if path.is_empty() {
+        return error(StatusCode::BAD_REQUEST);
+    }
+    let Some(mode) = query
+        .get("mode")
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|mode| *mode <= 0o777)
+    else {
+        return error(StatusCode::BAD_REQUEST);
+    };
+    let audited = path.clone();
+    match tokio::task::spawn_blocking(move || provider.set_mode(area, &path, mode, user)).await {
         Ok(Ok(())) => {
             audit_change(&state, user, area, &audited, AuditOutcome::Success);
             let mut response = StatusCode::NO_CONTENT.into_response();
@@ -887,25 +1194,61 @@ mod tests {
                 relative: relative.to_owned(),
             })
         };
+        // Legacy aliases stay readable, but canonical OS paths are /user/...
+        assert_eq!(parse_path("/"), Some(PathTarget::Root));
+        assert_eq!(parse_path("/user"), Some(PathTarget::Users));
+        assert_eq!(parse_path("/user/"), Some(PathTarget::Users));
+        assert_eq!(
+            parse_path("/user/shared/"),
+            Some(PathTarget::Shared {
+                relative: String::new()
+            })
+        );
+        assert_eq!(
+            parse_path("/user/shared/team/plan.txt"),
+            Some(PathTarget::Shared {
+                relative: "team/plan.txt".to_owned()
+            })
+        );
         assert_eq!(parse_path("rumahl://home"), home(None, ""));
         assert_eq!(
             parse_path("rumahl://home/Documents/notes.txt"),
             home(None, "Documents/notes.txt")
         );
-        // The scheme and the area are case-insensitive; the path is not.
         assert_eq!(
             parse_path("RUMAHL://Home/Documents"),
             home(None, "Documents")
         );
-        // Empty and "." segments are normalized, never interpreted.
         assert_eq!(
             parse_path("rumahl://home//Documents/./x/"),
             home(None, "Documents/x")
         );
-        // The internal absolute form names the account explicitly.
         assert_eq!(
-            parse_path("/home/alice/Documents"),
-            home(Some("alice"), "Documents")
+            parse_path("/user/alice/Documents/notes.txt"),
+            home(Some("alice"), "Documents/notes.txt")
+        );
+        assert_eq!(parse_path("/user/alice"), home(Some("alice"), ""));
+        assert_eq!(
+            parse_path("/user/alice/Desktop"),
+            Some(PathTarget::Desktop {
+                username: Some("alice".to_owned())
+            })
+        );
+        // Lowercase "desktop" stays accepted as a legacy alias and normalizes
+        // to the canonical capitalized folder.
+        assert_eq!(
+            parse_path("/user/alice/desktop"),
+            Some(PathTarget::Desktop {
+                username: Some("alice".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_path("/user/alice/desktop/Projects"),
+            home(Some("alice"), "Desktop/Projects")
+        );
+        assert_eq!(
+            parse_path("/user/alice/Desktop/Projects"),
+            home(Some("alice"), "Desktop/Projects")
         );
         assert_eq!(parse_path("/home/alice"), home(Some("alice"), ""));
         assert_eq!(
@@ -922,14 +1265,17 @@ mod tests {
                 relative: "etc/hosts".to_owned()
             })
         );
-        assert_eq!(parse_path("rumahl://desktop"), Some(PathTarget::Desktop));
+        assert_eq!(
+            parse_path("rumahl://desktop"),
+            Some(PathTarget::Desktop { username: None })
+        );
         for invalid in [
             "rumahl://desktop/Documents",
             "rumahl://home/../etc",
-            "/home/alice/../etc",
-            "/home/alice/Documents/..",
+            "/user/alice/../etc",
+            "/user/alice/Documents/..",
             "rumahl://home\\Documents",
-            "/home/alice\\Documents",
+            "/user/alice\\Documents",
             "rumahl://home/Documents\0",
             "/home",
             "/home/",

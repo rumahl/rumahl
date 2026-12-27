@@ -133,6 +133,16 @@ describe("rich editor projections", () => {
     expect(source).toContain("| A | B |");
   });
 
+  test("round-trips table cells containing pipes and backslashes", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<table><thead><tr><th>A | B</th><th>C\\D</th></tr></thead><tbody><tr><td>x|y</td><td>z</td></tr></tbody></table>";
+    const source = htmlToMarkdown(root);
+    expect(source).toContain("A \\| B");
+    expect(source).toContain("C\\\\D");
+    const cells = [...rootOf(source).querySelectorAll("th,td")].map((cell) => cell.textContent);
+    expect(cells).toEqual(["A | B", "C\\D", "x|y", "z"]);
+  });
+
   test("round-trips a document through the rich surface", () => {
     const source = "# Title\n\nIntro with **bold** and _italic_.\n\n## List\n\n- item\n- [x] task";
     expect(htmlToMarkdown(rootOf(source))).toBe(source);
@@ -141,6 +151,26 @@ describe("rich editor projections", () => {
   test("keeps fenced code and its language", () => {
     const root = rootOf("```ts\nconst a = 1;\n```");
     expect(htmlToMarkdown(root)).toBe("```ts\nconst a = 1;\n```");
+  });
+
+
+  test("keeps inline color, font and size through the rich surface", () => {
+    const source = '<span data-font="serif" style="color:#c73545;background-color:#f2d675;font-size:18px">Styled</span>';
+    const markup = html(source);
+    expect(markup).toContain('data-font="serif"');
+    expect(markup).toContain('font-size:18px');
+    const round = htmlToMarkdown(rootOf(source));
+    expect(round).toContain('data-font="serif"');
+    expect(round).toContain('font-size:18px');
+    expect(round).toContain('Styled');
+  });
+
+  test("keeps nested styled spans", () => {
+    const source = '<span data-font="serif" style="color:#c73545">A <span style="background-color:#f2d675">B</span></span>';
+    const markup = html(source);
+    expect(markup).toContain('data-font="serif"');
+    expect(markup).toContain('background-color:#f2d675');
+    expect(markup).toContain('</span></span>');
   });
 
   test("drops unsafe links while serializing", () => {

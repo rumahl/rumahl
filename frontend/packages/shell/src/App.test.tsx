@@ -46,7 +46,7 @@ describe("protected shell behavior", () => {
     const { unmount } = render(<App snapshot={germanSnapshot} initialLocation="/" />);
 
     expect(screen.getByRole("navigation", { name: "Hauptnavigation" })).toBeInTheDocument();
-    expect(screen.getByText("Ein Zuhause für alles.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Desktop-Verknüpfungen" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("de");
 
     unmount();
@@ -57,7 +57,7 @@ describe("protected shell behavior", () => {
     );
 
     expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
-    expect(screen.getByText("A place for everything.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Desktop shortcuts" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("en");
   });
 
@@ -80,10 +80,10 @@ describe("protected shell behavior", () => {
     const window = await screen.findByRole("region", { name: "Firefox" });
     expect(within(window).getByRole("button", { name: "Minimize Firefox" })).toBeInTheDocument();
     const frame = await within(window).findByTitle("Firefox");
-    expect(frame).toHaveAttribute("src", `/api/v1/shell/streams/${id}/`);
+    expect(frame).toHaveAttribute("src", `/api/v1/shell/streams/${id}/?socket_worker=false#rumahl`);
     expect(frame).not.toHaveAttribute("src", expect.stringContaining("token="));
     fireEvent.click(within(window).getByRole("button", { name: "Close Firefox" }));
-    expect(screen.queryByRole("region", { name: "Firefox" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Firefox" })).not.toBeInTheDocument());
   });
 
   test("follows the system motion preference with the same switch as the appearance setting", async () => {

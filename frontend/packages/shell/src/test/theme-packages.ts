@@ -4,7 +4,7 @@ import type { Theme } from "@rumahl/ui/themes";
 
 /** Loads one of the example theme packages exactly like an installed ZIP. */
 export function loadThemePackage(name: "classic" | "hallows"): Theme {
-  const directory = `${process.cwd()}/../../../examples/themes/${name}`;
+  const directory = `${process.cwd()}/../../../tests/fixtures/themes/${name}`;
   const manifest = JSON.parse(readFileSync(`${directory}/theme.json`, "utf8")) as ThemePackageManifest;
   let code: string | undefined;
   try {

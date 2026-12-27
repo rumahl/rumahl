@@ -2,6 +2,7 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -167,6 +168,9 @@ fn start_supervisor(
     control_socket: &Path,
     secret_socket: &Path,
     image_socket: &Path,
+    native_root: &Path,
+    native_socket: &Path,
+    bwrap: &Path,
     supervisor_instance: &str,
     platform_user: &str,
 ) -> SupervisorProcess {
@@ -177,6 +181,12 @@ fn start_supervisor(
         .arg(runtime_root)
         .arg("--image-root")
         .arg(image_root)
+        .arg("--native-root")
+        .arg(native_root)
+        .arg("--native-socket")
+        .arg(native_socket)
+        .arg("--bwrap")
+        .arg(bwrap)
         .arg("--network")
         .arg("none")
         .arg("--instance")
@@ -199,7 +209,11 @@ fn start_supervisor(
     let mut process = SupervisorProcess { child: Some(child) };
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if control_socket.exists() && secret_socket.exists() && image_socket.exists() {
+        if control_socket.exists()
+            && secret_socket.exists()
+            && image_socket.exists()
+            && native_socket.exists()
+        {
             return process;
         }
         if let Some(status) = process.child.as_mut().unwrap().try_wait().unwrap() {
@@ -301,6 +315,12 @@ fn installs_runs_and_uninstalls_real_container_app() {
     let control_socket = root.join("runtime.sock");
     let secret_socket = root.join("secrets.sock");
     let image_socket = root.join("images.sock");
+    let native_root = root.join("native");
+    let native_socket = root.join("native.sock");
+    // The container lifecycle only probes the native target executable.
+    let bwrap = root.join("bwrap");
+    fs::write(&bwrap, b"#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&bwrap, fs::Permissions::from_mode(0o755)).unwrap();
     let supervisor_instance = format!("e2e-{}", InstallationId::new());
     let _cleanup = Cleanup {
         root: root.clone(),
@@ -314,6 +334,9 @@ fn installs_runs_and_uninstalls_real_container_app() {
         &control_socket,
         &secret_socket,
         &image_socket,
+        &native_root,
+        &native_socket,
+        &bwrap,
         &supervisor_instance,
         &platform_user,
     );
@@ -380,19 +403,31 @@ fn installs_runs_and_uninstalls_real_container_app() {
         .unwrap(),
         "running"
     );
+    let network_mode = docker_output(
+        &docker,
+        &[
+            "container",
+            "inspect",
+            "--format",
+            "{{.HostConfig.NetworkMode}}",
+            &container_name,
+        ],
+    )
+    .unwrap();
+    assert_eq!(network_mode, format!("none-{installation_id}"));
     assert_eq!(
         docker_output(
             &docker,
             &[
-                "container",
+                "network",
                 "inspect",
                 "--format",
-                "{{json .HostConfig.Dns}}",
-                &container_name,
+                "{{.Internal}}",
+                &network_mode,
             ],
         )
         .unwrap(),
-        "[\"127.0.0.1\"]"
+        "true"
     );
 
     // Simulate the service manager replacing only the runtime supervisor. The
@@ -401,6 +436,7 @@ fn installs_runs_and_uninstalls_real_container_app() {
     fs::remove_file(&control_socket).unwrap();
     fs::remove_file(&secret_socket).unwrap();
     fs::remove_file(&image_socket).unwrap();
+    fs::remove_file(&native_socket).unwrap();
     let _restarted_supervisor = start_supervisor(
         &docker,
         &runtime_root,
@@ -408,6 +444,9 @@ fn installs_runs_and_uninstalls_real_container_app() {
         &control_socket,
         &secret_socket,
         &image_socket,
+        &native_root,
+        &native_socket,
+        &bwrap,
         &supervisor_instance,
         &platform_user,
     );

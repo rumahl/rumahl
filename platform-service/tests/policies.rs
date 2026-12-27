@@ -45,6 +45,7 @@ fn state_of(
         .unwrap(),
     );
     GatewayState {
+        recovery_auth: None,
         host_files: Some(Arc::new(
             rumahl_platform_service::host_files::LocalHostFiles::new(
                 root.join("apps"),
@@ -66,7 +67,11 @@ fn state_of(
         audit: Some(audit),
         state_dir: None,
         platform_config: None,
+        device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,
@@ -244,7 +249,9 @@ async fn administrators_manage_groups_and_assignments() {
             "rumahl.files.max_file_bytes",
             "rumahl.files.durable_grants",
             "rumahl.apps.storage_quota_bytes",
-            "rumahl.apps.allowed_publishers"
+            "rumahl.apps.allowed_publishers",
+            "rumahl.apps.native_enabled",
+            "rumahl.apps.native_publishers"
         ]
     );
     assert_eq!(value["assignments"].as_array().unwrap().len(), 0);
@@ -483,7 +490,7 @@ async fn cross_user_home_access_needs_admin_role_and_policy() {
 
     // Without the policy even the owner is refused.
     let resolve =
-        format!("/api/v1/shell/fs/resolve?path=%2Fhome%2Fbob%2FDocuments&device={DEVICE}");
+        format!("/api/v1/shell/fs/resolve?path=%2Fuser%2Fbob%2FDocuments&device={DEVICE}");
     let (status, _) = json(&app, "GET", &resolve, Some(&alice), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -505,8 +512,8 @@ async fn cross_user_home_access_needs_admin_role_and_policy() {
 
     let (status, value) = json(&app, "GET", &resolve, Some(&alice), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(value["path"], "/home/bob/Documents");
-    assert_eq!(value["uri"], "rumahl://home/Documents");
+    assert_eq!(value["path"], "/user/bob/Documents");
+    assert_eq!(value["uri"], "/user/bob/Documents");
     assert_eq!(value["writable"], false);
     assert!(value["id"].is_null());
     // A normal user never gets the cross-user path: their own home answers
@@ -514,7 +521,7 @@ async fn cross_user_home_access_needs_admin_role_and_policy() {
     let (own, _) = json(
         &app,
         "GET",
-        &format!("/api/v1/shell/fs/resolve?path=%2Fhome%2Fbob&device={DEVICE}"),
+        &format!("/api/v1/shell/fs/resolve?path=%2Fuser%2Fbob&device={DEVICE}"),
         Some(&bob),
         None,
     )
@@ -523,7 +530,7 @@ async fn cross_user_home_access_needs_admin_role_and_policy() {
     let (status, _) = json(
         &app,
         "GET",
-        &format!("/api/v1/shell/fs/resolve?path=%2Fhome%2Falice%2FDocuments&device={DEVICE}"),
+        &format!("/api/v1/shell/fs/resolve?path=%2Fuser%2Falice%2FDocuments&device={DEVICE}"),
         Some(&bob),
         None,
     )
@@ -738,10 +745,13 @@ impl rumahl_platform_web::AppProvider for GateApps {
             title: "Gate".into(),
             version: "1.0.0".into(),
             launchable: true,
+            background: false,
             capabilities: Vec::new(),
+            system_capabilities: Vec::new(),
             runtime: "web".into(),
             lifecycle: "on-demand".into(),
             connectors: Vec::new(),
+            system: None,
         }])
     }
     fn entrypoint(
@@ -778,6 +788,7 @@ impl rumahl_platform_web::AppProvider for GateApps {
         &self,
         _identity: ShellIdentity,
         _files: Vec<PackageUploadFile>,
+        _allow_unsigned: bool,
     ) -> Result<ImportedApp, AppAccessError> {
         Ok(ImportedApp {
             id: "com.rumahl.gate".into(),
@@ -894,7 +905,7 @@ async fn installs_and_uninstalls_can_be_reserved_for_administrators() {
     let response = import(&bob).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = import(&alice).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
 
     // The uninstall gate follows the same pattern.
     let (status, _) = json(
@@ -928,7 +939,7 @@ async fn installs_and_uninstalls_can_be_reserved_for_administrators() {
     let response = uninstall(&bob).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = uninstall(&alice).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
 
     // Turning the policies back returns both rights to everyone.
     for key in [
@@ -946,7 +957,7 @@ async fn installs_and_uninstalls_can_be_reserved_for_administrators() {
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
     let response = import(&bob).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
     let response = uninstall(&bob).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
 }

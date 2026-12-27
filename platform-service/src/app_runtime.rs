@@ -182,6 +182,7 @@ impl PersistentApps {
             rumahl_core::RuntimeKind::Web => "web",
             rumahl_core::RuntimeKind::Container => "container",
             rumahl_core::RuntimeKind::Native => "native",
+            rumahl_core::RuntimeKind::Upstream => "upstream",
         };
         let state_dir = self.root.parent().ok_or_else(|| {
             eprintln!("[dbg] root parent");

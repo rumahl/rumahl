@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 188.02399 227.69075">
+  <defs>
+    <style>
+      #sky stop:first-child { stop-color: #f0faff; }
+      #sky stop:last-child { stop-color: #a3d8fb; }
+      #foreground stop:first-child { stop-color: #b9e4fb; }
+      #foreground stop:last-child { stop-color: #77acde; }
+    </style>
+    <clipPath id="page"><rect x="0" y="3.558" width="183.721" height="224.132" rx="38.137"/></clipPath>
+    <linearGradient id="sky" x2="0%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+    <linearGradient id="foreground" x2="85%" y2="100%">
+      <stop/>
+      <stop offset="1"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#page)">
+    <rect x="0" y="3.558" width="183.721" height="224.132" rx="38.137" fill="url(#sky)"/>
+    <circle cx="128" cy="65" r="23" fill="#f3faff"/>
+    <path d="M0 130l47-47a8 8 0 0 1 11 0l38 40 29-34a8 8 0 0 1 12 0l47 49v91H0z" fill="#9ccbf0"/>
+    <path d="m31 99 16-16a8 8 0 0 1 11 0l17 18-21-5-10 8zm80 7 14-17a8 8 0 0 1 12 0l16 17-22-5-11 9z" fill="#e6f5ff"/>
+    <path d="M0 167c35-13 57-36 88-25 34 12 47 28 96 10v77H0z" fill="url(#foreground)"/>
+    <path d="M0 190c50-13 67-38 104-25 27 9 44 22 80 13v51H0z" fill="#76aadb"/>
+    <path d="M22 204c30-8 43-19 64-20m48 14 26 1" stroke="#dcf0ff" stroke-opacity=".44" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+  </g>
+  <rect x="1" y="4.558" width="181.721" height="222.132" rx="37.137" fill="none" stroke="#416e9b" stroke-opacity=".24" stroke-width="2"/>
+</svg>

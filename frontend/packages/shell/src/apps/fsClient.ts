@@ -3,10 +3,15 @@ import type { ShellRequest } from "../snapshot-client";
 export interface HostEntry {
   name: string;
   directory: boolean;
+  /** A validated OS shortcut/link that browses as its target directory. */
+  link?: boolean;
   size: number;
   modified: number;
+  created?: number;
+  accessed?: number;
+  mode?: number;
 }
-export type HostArea = "apps" | "system" | "home";
+export type HostArea = "root" | "users" | "apps" | "system" | "home" | "shared";
 
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || !value || Array.isArray(value)) throw new Error("invalid host response");
@@ -15,7 +20,7 @@ function record(value: unknown): Record<string, unknown> {
 export function parseHostList(value: unknown): readonly HostEntry[] {
   const object = record(value);
   if (object.fsVersion !== 1 ||
-      (object.area !== "apps" && object.area !== "system" && object.area !== "home") ||
+      (object.area !== "root" && object.area !== "users" && object.area !== "apps" && object.area !== "system" && object.area !== "home" && object.area !== "shared") ||
       typeof object.path !== "string" || object.path.length > 4096 ||
       !Array.isArray(object.entries) || object.entries.length > 2000)
     throw new Error("invalid host listing");
@@ -27,7 +32,19 @@ export function parseHostList(value: unknown): readonly HostEntry[] {
         typeof entry.size !== "number" || !Number.isInteger(entry.size) || entry.size < 0 ||
         typeof entry.modified !== "number" || !Number.isInteger(entry.modified) || entry.modified < 0)
       throw new Error("invalid host entry");
-    return { name: entry.name, directory: entry.directory, size: entry.size, modified: entry.modified };
+    if (entry.link !== undefined && typeof entry.link !== "boolean")
+      throw new Error("invalid host entry");
+    for (const field of ["created", "accessed", "mode"] as const) {
+      if (entry[field] !== undefined && (typeof entry[field] !== "number" || !Number.isInteger(entry[field]) || (entry[field] as number) < 0))
+        throw new Error("invalid host entry metadata");
+    }
+    return {
+      name: entry.name, directory: entry.directory, size: entry.size, modified: entry.modified,
+      ...(entry.link === true ? { link: true } : {}),
+      ...(entry.created !== undefined ? { created: entry.created as number } : {}),
+      ...(entry.accessed !== undefined ? { accessed: entry.accessed as number } : {}),
+      ...(entry.mode !== undefined ? { mode: entry.mode as number } : {}),
+    };
   });
 }
 export async function fetchHostList(
@@ -65,8 +82,9 @@ export async function writeHostFile(
   bytes: BlobPart,
   device: string,
   signal: AbortSignal,
+  area: HostArea = "home",
 ): Promise<void> {
-  const query = new URLSearchParams({ area: "home", path, device });
+  const query = new URLSearchParams({ area, path, device });
   const response = await request(`/api/v1/shell/fs/content?${query.toString()}`, {
     method: "PUT",
     cache: "no-store",
@@ -78,6 +96,26 @@ export async function writeHostFile(
   if (!response.ok) throw fsFailure(response.status);
 }
 
+/** Changes the POSIX permission bits (0..=0o777) of one host entry. */
+export async function setHostPermissions(
+  request: ShellRequest,
+  area: HostArea,
+  path: string,
+  mode: number,
+  device: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) throw new Error("invalid mode");
+  const query = new URLSearchParams({ area, path, mode: String(mode), device });
+  const response = await request(`/api/v1/shell/fs/permissions?${query.toString()}`, {
+    method: "PUT",
+    cache: "no-store",
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw fsFailure(response.status === 400 ? 409 : response.status);
+}
+
 /** Creates one file or directory in the user's home area. */
 export async function createHostEntry(
   request: ShellRequest,
@@ -86,8 +124,9 @@ export async function createHostEntry(
   directory: boolean,
   device: string,
   signal: AbortSignal,
+  area: HostArea = "home",
 ): Promise<void> {
-  const query = new URLSearchParams({ area: "home", path: parent, name, directory: String(directory), device });
+  const query = new URLSearchParams({ area, path: parent, name, directory: String(directory), device });
   const response = await request(`/api/v1/shell/fs?${query.toString()}`, {
     method: "POST",
     cache: "no-store",
@@ -104,9 +143,30 @@ export async function renameHostEntry(
   name: string,
   device: string,
   signal: AbortSignal,
+  area: HostArea = "home",
 ): Promise<void> {
-  const query = new URLSearchParams({ area: "home", path, name, device });
+  const query = new URLSearchParams({ area, path, name, device });
   const response = await request(`/api/v1/shell/fs?${query.toString()}`, {
+    method: "PUT",
+    cache: "no-store",
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw fsFailure(response.status === 400 ? 409 : response.status);
+}
+
+/** Moves one entry inside the user's writable home or shared tree. */
+export async function moveHostEntry(
+  request: ShellRequest,
+  area: HostArea,
+  path: string,
+  parent: string,
+  name: string,
+  device: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const query = new URLSearchParams({ area, path, parent, name, device });
+  const response = await request(`/api/v1/shell/fs/move?${query.toString()}`, {
     method: "PUT",
     cache: "no-store",
     credentials: "same-origin",
@@ -121,8 +181,9 @@ export async function removeHostEntry(
   path: string,
   device: string,
   signal: AbortSignal,
+  area: HostArea = "home",
 ): Promise<void> {
-  const query = new URLSearchParams({ area: "home", path, device });
+  const query = new URLSearchParams({ area, path, device });
   const response = await request(`/api/v1/shell/fs?${query.toString()}`, {
     method: "DELETE",
     cache: "no-store",
@@ -132,17 +193,34 @@ export async function removeHostEntry(
   if (!response.ok) throw fsFailure(response.status === 400 ? 409 : response.status);
 }
 
-/** Areas the rumahl path syntax addresses. */
-export type RumahlArea = "home" | "apps" | "system" | "desktop";
+/** Areas the OS path syntax addresses. */
+export type RumahlArea = "root" | "users" | "home" | "apps" | "system" | "shared" | "desktop";
 
 export interface RumahlPath {
-  /** Canonical form sent to the service. */
+  /** Canonical OS path sent to the service. */
   canonical: string;
   area: RumahlArea;
   /** Path relative to the area root, without a leading slash. */
   relative: string;
-  /** True when the input was an internal absolute path (`/home/alice/...`). */
+  /** True when the input already used an absolute OS path. */
   internal: boolean;
+}
+
+/** The real absolute path of a user's home (or one of its entries). */
+export function userHomePath(username: string, relative = ""): string {
+  return relative ? `/user/${username}/${relative}` : `/user/${username}`;
+}
+
+/** The real absolute path of a user's desktop. */
+export function userDesktopPath(username: string): string {
+  return `/user/${username}/Desktop`;
+}
+
+function normalizeHomeRelative(relative: string): string {
+  if (!relative) return relative;
+  const [first, ...rest] = relative.split("/");
+  if (first?.toLowerCase() !== "desktop") return relative;
+  return ["Desktop", ...rest].join("/");
 }
 
 function hasControlCharacter(value: string): boolean {
@@ -162,28 +240,54 @@ function validSegments(value: string): string[] | null {
 const AREA_ALIASES: Record<string, RumahlArea> = {
   "~": "home",
   home: "home",
+  user: "home",
   files: "home",
   store: "home",
   apps: "apps",
   "app-data": "apps",
   system: "system",
+  shared: "shared",
   desktop: "desktop"
 };
+
+function userPath(username: string | undefined, area: "home" | "desktop", relative: string, internal: boolean): RumahlPath {
+  if (area === "desktop") {
+    return {
+      canonical: username ? userDesktopPath(username) : "rumahl://desktop",
+      area,
+      relative: "",
+      internal
+    };
+  }
+  return {
+    canonical: username ? userHomePath(username, relative) : (relative ? `rumahl://home/${relative}` : "rumahl://home"),
+    area,
+    relative,
+    internal
+  };
+}
 
 /**
  * Parses what a user typed into the Files address bar into a canonical path.
  *
- * Two forms are accepted:
- * * `rumahl://home/Documents` — the client-neutral address shown in the bar.
- * * `/home/<username>/Documents`, `/apps/...`, `/system/...` — the internal
- *   absolute form the rest of the OS resolves. The service checks that the
- *   account name is the caller's; the client never guesses another home.
+ * The canonical form is the real absolute OS path:
+ * * `/` — the OS root (its user, apps and system trees).
+ * * `/user/` — the user tree; `/user/<username>` is one home;
+ *   `/user/shared/` is the shared directory linked as `Shared`.
+ * * `/user/<username>/Desktop` — the desktop.
+ * * `/user/<username>/Documents` — the user's home.
+ * * `/apps/...`, `/system/...` — device roots.
+ *
+ * `rumahl://` URIs, `~`, `home`/`files`/`desktop` aliases and legacy
+ * `/home/<username>/...` paths remain accepted as input and resolve to the
+ * same real locations. The service still checks that the account name is the
+ * caller's; the client never guesses another home.
  *
  * This is deliberately not a POSIX interpreter: there is no arbitrary host
  * path, no drive letter and no `..`. Backslashes are treated as separators so
  * a path pasted from Windows still lands where it points.
  */
-export function parseRumahlPath(input: string): RumahlPath | null {
+export function parseRumahlPath(input: string, username?: string): RumahlPath | null {
   let value = input.trim();
   if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
     value = value.slice(1, -1).trim();
@@ -191,16 +295,32 @@ export function parseRumahlPath(input: string): RumahlPath | null {
   value = value.replace(/\\/g, "/");
   if (!value) return null;
   const lower = value.toLowerCase();
+  if (/^\/+$/.test(value)) return { canonical: "/", area: "root", relative: "", internal: true };
   if (value.startsWith("/")) {
     const segments = validSegments(value);
     if (!segments || segments.length === 0) return null;
     const area = segments[0]?.toLowerCase();
-    if (area === "home") {
-      const username = segments[1];
-      if (!username) return null;
-      const relative = segments.slice(2).join("/");
-      const canonical = `/home/${username}${relative ? `/${relative}` : ""}`;
-      return { canonical, area: "home", relative, internal: true };
+    if (area === "user" || area === "home") {
+      if (area === "user" && segments[1]?.toLowerCase() === "shared") {
+        const rest = segments.slice(2);
+        const relative = rest.join("/");
+        return { canonical: relative ? `/user/shared/${relative}` : "/user/shared/", area: "shared", relative, internal: true };
+      }
+      if (area === "user" && segments.length === 1) {
+        return { canonical: "/user/", area: "users", relative: "", internal: true };
+      }
+      const account = segments[1];
+      if (!account) return null;
+      const rest = segments.slice(2);
+      if (rest.length === 1 && rest[0]?.toLowerCase() === "desktop") {
+        return { canonical: userDesktopPath(account), area: "desktop", relative: "", internal: true };
+      }
+      if (rest[0]?.toLowerCase() === "desktop") {
+        const normalized = ["Desktop", ...rest.slice(1)].join("/");
+        return { canonical: userHomePath(account, normalized), area: "home", relative: normalized, internal: true };
+      }
+      const relative = rest.join("/");
+      return { canonical: userHomePath(account, relative), area: "home", relative, internal: true };
     }
     if (area === "apps" || area === "system") {
       const relative = segments.slice(1).join("/");
@@ -219,7 +339,18 @@ export function parseRumahlPath(input: string): RumahlPath | null {
   const relative = segments.slice(1).join("/");
   if (area === "desktop" && relative) return null;
   if (relative.length > 4096) return null;
-  return { canonical: relative ? `rumahl://${area}/${relative}` : `rumahl://${area}`, area, relative, internal: false };
+  if (area === "apps" || area === "system") {
+    return { canonical: `/${area}${relative ? `/${relative}` : ""}`, area, relative, internal: false };
+  }
+  if (area === "shared") {
+    return { canonical: relative ? `/user/shared/${relative}` : "/user/shared/", area, relative, internal: false };
+  }
+  if (area === "root" || area === "users") return null;
+  if (area === "home") {
+    const normalized = normalizeHomeRelative(relative);
+    return userPath(username, area, normalized, false);
+  }
+  return userPath(username, area, relative, false);
 }
 
 export interface PathTrailEntry {
@@ -229,9 +360,9 @@ export interface PathTrailEntry {
 }
 
 export interface ResolvedRumahlPath extends RumahlPath {
-  /** Internal absolute path (`/home/alice/Documents`) or the desktop URI. */
+  /** Absolute OS path (`/user/alice/Documents` or `/user/alice/Desktop`). */
   path: string;
-  /** Client-neutral URI shown in the address bar. */
+  /** Canonical OS path shown in the address bar. */
   uri: string;
   name: string;
   directory: boolean;
@@ -255,9 +386,9 @@ export class PathResolutionError extends Error {
 }
 
 /**
- * Asks the service to resolve a canonical rumahl path. The service applies the
- * same area gates as browsing (home always, apps/system in advanced mode), so
- * the client never decides whether a path is reachable.
+ * Asks the service to resolve a canonical OS path. The service applies the
+ * same area gates as browsing (root, users and home always; apps and system
+ * in advanced mode), so the client never decides whether a path is reachable.
  */
 export async function resolveRumahlPath(
   request: ShellRequest,
@@ -279,7 +410,7 @@ export async function resolveRumahlPath(
   }
   const value = record(await response.json());
   if (value.fsVersion !== 1 ||
-      (value.area !== "home" && value.area !== "apps" && value.area !== "system" && value.area !== "desktop") ||
+      (value.area !== "root" && value.area !== "users" && value.area !== "home" && value.area !== "apps" && value.area !== "system" && value.area !== "shared" && value.area !== "desktop") ||
       typeof value.path !== "string" || value.path.length > 4096 ||
       typeof value.uri !== "string" || value.uri.length > 4096 ||
       typeof value.relative !== "string" || value.relative.length > 4096 ||

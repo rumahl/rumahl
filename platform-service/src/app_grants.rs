@@ -27,7 +27,7 @@ use rumahl_core::{
     InMemoryGrantStore, OperationContext, OsPermissionCatalogError, PermissionGrant, PermissionId,
     PermissionScope, PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, ResourceKey,
     ResourceKind, ResourceNamespace, ResourceRef, UnixTimestamp, UserId, UserIdentity, UserRole,
-    os_permission_catalog_validate,
+    is_files_permission, os_permission_catalog_validate,
 };
 use rumahl_persistence_sqlite::SqliteAccountRoles;
 use rumahl_platform_web::{
@@ -120,7 +120,10 @@ impl SessionGrantStore {
 /// The home-relative part of an internal channel path, or `None` when the
 /// path names another account or is not a home path at all.
 fn home_relative<'a>(path: &'a str, username: &str) -> Option<&'a str> {
-    if let Some(rest) = path.strip_prefix("/home/") {
+    if let Some(rest) = path
+        .strip_prefix("/user/")
+        .or_else(|| path.strip_prefix("/home/"))
+    {
         let (name, relative) = rest.split_once('/').unwrap_or((rest, ""));
         return (name == username).then_some(relative);
     }
@@ -221,6 +224,54 @@ fn issuer_role(
 }
 
 impl PersistentApps {
+    /// Whether this user currently holds an active grant for one permission
+    /// of the installation (durable or bound to this login session).
+    pub(crate) fn permission_granted(
+        &self,
+        identity: ShellIdentity,
+        installation: rumahl_core::InstallationId,
+        permission: &str,
+    ) -> bool {
+        let Ok(Some(snapshot)) = self.platform.load() else {
+            return false;
+        };
+        let Some(app) = installed_app(Some(snapshot.clone()), installation) else {
+            return false;
+        };
+        let Some((_, durable)) = recovered(Some(snapshot)) else {
+            return false;
+        };
+        let now = UnixTimestamp::now().map_or(0, |value| value.as_seconds());
+        let active = |grant: &PermissionGrant| {
+            grant.subject() == &Identity::App(app.identity().clone())
+                && grant.permission().as_str() == permission
+                && matches!(grant.granted_by(), Identity::User(issuer) if issuer.id() == &identity.user_id)
+                && match grant.validity() {
+                    GrantValidity::Durable {
+                        expires_at: Some(expires),
+                    } => expires.as_seconds() > now,
+                    GrantValidity::Durable { expires_at: None } => true,
+                    GrantValidity::Session { session } => *session == identity.session_id,
+                }
+        };
+        durable.grants().iter().any(active)
+            || self
+                .session_grants
+                .grants_for(identity.session_id)
+                .iter()
+                .any(active)
+    }
+
+    /// Whether this user currently holds an active `com.rumahl.os.background`
+    /// grant for the installation (durable or bound to this login session).
+    pub(crate) fn background_granted(
+        &self,
+        identity: ShellIdentity,
+        installation: rumahl_core::InstallationId,
+    ) -> bool {
+        self.permission_granted(identity, installation, rumahl_core::BACKGROUND_PERMISSION)
+    }
+
     /// The consent state of one installed app as the calling user sees it.
     pub fn app_grant_state(
         &self,
@@ -290,28 +341,53 @@ impl PersistentApps {
                 return Err(AppAccessError::Denied);
             }
         }
-        if requested.requested_scope() != PermissionScope::UserSelected
+        if issue.resources.len() > MAX_GRANT_RESOURCES {
+            return Err(AppAccessError::Denied);
+        }
+        let files_grant = is_files_permission(&issue.permission);
+        if files_grant
+            && requested.requested_scope() != PermissionScope::UserSelected
             && requested.requested_scope() != PermissionScope::Explicit
         {
             // The app asked for a scope the consent flow cannot materialize.
             return Err(AppAccessError::Denied);
         }
 
-        // Consent is explicit: it names the exact files. Each key must exist
-        // in the consenting user's personal files, so ids cannot be guessed
-        // into a future file.
-        if issue.resources.is_empty() || issue.resources.len() > MAX_GRANT_RESOURCES {
-            return Err(AppAccessError::Denied);
-        }
-        let files = self.files.as_ref().ok_or(AppAccessError::Unavailable)?;
-        let mut resources = Vec::with_capacity(issue.resources.len());
-        for key in &issue.resources {
-            let resource = file_resource(key).ok_or(AppAccessError::Denied)?;
-            files
-                .read(identity.user_id, key)
-                .map_err(|_| AppAccessError::Denied)?;
-            resources.push(resource);
-        }
+        let (resources, grant_scope) = if files_grant {
+            // Consent is explicit: it names the exact files. Each key must
+            // exist in the consenting user's personal files, so ids cannot be
+            // guessed into a future file.
+            if issue.resources.is_empty() {
+                return Err(AppAccessError::Denied);
+            }
+            let files = self.files.as_ref().ok_or(AppAccessError::Unavailable)?;
+            let mut resources = Vec::with_capacity(issue.resources.len());
+            for key in &issue.resources {
+                let resource = file_resource(key).ok_or(AppAccessError::Denied)?;
+                files
+                    .read(identity.user_id, key)
+                    .map_err(|_| AppAccessError::Denied)?;
+                resources.push(resource);
+            }
+            (resources, PermissionScope::Explicit)
+        } else {
+            // Other OS permissions are installation-wide app capabilities. They
+            // cannot smuggle resource keys and must not request a system scope
+            // the user cannot consent to.
+            if !issue.resources.is_empty() {
+                return Err(AppAccessError::Denied);
+            }
+            let scope = match requested.requested_scope() {
+                PermissionScope::UserOwn | PermissionScope::UserSelected => {
+                    requested.requested_scope()
+                }
+                PermissionScope::Explicit | PermissionScope::AppPrivate => PermissionScope::UserOwn,
+                PermissionScope::FamilyShared | PermissionScope::System => {
+                    return Err(AppAccessError::Denied);
+                }
+            };
+            (Vec::new(), scope)
+        };
 
         let role = issuer_role(&self.roles, identity.user_id)?;
         let mut policy = GrantIssuerPolicy::new();
@@ -338,7 +414,7 @@ impl PersistentApps {
                 Identity::User(UserIdentity::new(identity.user_id)),
                 Identity::App(app.identity().clone()),
                 permission,
-                PermissionScope::Explicit,
+                grant_scope,
                 resources,
                 validity,
             )
@@ -362,7 +438,12 @@ impl PersistentApps {
             }
         }
 
-        Ok(grant_info(&grant))
+        let info = grant_info(&grant);
+        if issue.permission == rumahl_core::BACKGROUND_PERMISSION {
+            let enabled = self.background_granted(identity, installation);
+            self.set_stream_background(identity, installation, enabled);
+        }
+        Ok(info)
     }
 
     /// Drops the session's memory-only grants when the browser session ends.
@@ -388,6 +469,8 @@ impl PersistentApps {
         // Session grants live in this session only; revoking one never
         // touches the snapshot.
         if self.session_grants.remove(identity.session_id, &id) {
+            let enabled = self.background_granted(identity, installation);
+            self.set_stream_background(identity, installation, enabled);
             return Ok(());
         }
 
@@ -400,12 +483,15 @@ impl PersistentApps {
         self.platform
             .store(&PlatformSnapshot::capture(&state, &durable))
             .map_err(|_| AppAccessError::Unavailable)?;
+        let enabled = self.background_granted(identity, installation);
+        self.set_stream_background(identity, installation, enabled);
         Ok(())
     }
 
     /// Resolves an internal path for a channel app to the caller's personal
-    /// store id. Only `/home/<caller>/...` and `rumahl://home/...` are
-    /// accepted; the grant on the returned id still decides the access.
+    /// store id. Only `/user/<caller>/...` (with legacy `/home/...` and
+    /// `rumahl://home/...` aliases) is accepted; the grant on the returned id
+    /// still decides the access.
     pub(crate) fn resolve_channel_file(
         &self,
         identity: ShellIdentity,

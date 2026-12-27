@@ -1239,9 +1239,11 @@ dependencies = [
  "rumahl-core",
  "rumahl-oidc-provider",
  "rumahl-persistence-sqlite",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "uuid",
  "zeroize",
 ]
 
@@ -1250,8 +1252,10 @@ name = "rumahl-platform-service"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "http-body-util",
  "libc",
+ "rand 0.9.5",
  "rumahl-account-auth",
  "rumahl-app-operations",
  "rumahl-app-packages",
@@ -1285,6 +1289,7 @@ dependencies = [
  "hyper-util",
  "rand 0.10.3",
  "reqwest",
+ "rumahl-account-auth",
  "rumahl-core",
  "rumahl-oidc-provider",
  "rumahl-persistence-sqlite",

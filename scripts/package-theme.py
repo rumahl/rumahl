@@ -5,7 +5,6 @@ A theme package is a ZIP whose root contains `theme.json` plus the files it
 references (`styles.css`, `code.js`, optional preview image).
 
 Usage:
-    scripts/package-theme.py                        # Hallows -> examples/themes/hallows.zip
     scripts/package-theme.py <source-dir> <out.zip>
 """
 
@@ -15,14 +14,12 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOURCE = ROOT / "examples/themes/hallows"
-DEFAULT_OUTPUT = ROOT / "examples/themes/hallows.zip"
-
-
 def main() -> int:
-    source = Path(sys.argv[1]).expanduser().resolve() if len(sys.argv) > 1 else DEFAULT_SOURCE
-    output = Path(sys.argv[2]).expanduser().resolve() if len(sys.argv) > 2 else DEFAULT_OUTPUT
+    if len(sys.argv) != 3:
+        print("usage: scripts/package-theme.py <source-dir> <out.zip>", file=sys.stderr)
+        return 2
+    source = Path(sys.argv[1]).expanduser().resolve()
+    output = Path(sys.argv[2]).expanduser().resolve()
     if not (source / "theme.json").is_file():
         print(f"no theme.json in {source}", file=sys.stderr)
         return 1

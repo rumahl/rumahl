@@ -16,7 +16,7 @@ describe("workspace persistence",()=>{
   const base={version:1,windows:[],folders:[]};
   expect(parseWorkspace(base).fullscreenChrome.dockClearance).toBe(false);
   expect(parseWorkspace({...base,fullscreenChrome:{hideTopbar:true,hideDock:false,dockClearance:true}}).fullscreenChrome)
-    .toEqual({hideTopbar:true,hideDock:false,dockClearance:true});
+    .toEqual({hideTopbar:true,hideDock:false,dockClearance:true,streamWindowButton:"menu"});
  });
  it("restores a saved window while preserving an explicit deep link",async()=>{
   localStorage.setItem("rumahl.demo.workspace",JSON.stringify({version:1,windows:[{location:"/app/files",rect:{x:20,y:30,width:600,height:400},placement:"left",minimized:false}],folders:[]}));
@@ -24,15 +24,16 @@ describe("workspace persistence",()=>{
   expect(await screen.findByRole("region",{name:"Files"})).toBeInTheDocument();
   expect(screen.getByRole("region",{name:"Store"})).toBeInTheDocument();
  });
- it("creates a folder without importing app code and retains it across a reload",async()=>{
-  const rendered=render(<App snapshot={demoSnapshot} initialLocation="/settings/workspace"/>);
-  fireEvent.change(screen.getByLabelText("Folder name"),{target:{value:"Tools"}});
-  fireEvent.click(screen.getByRole("checkbox",{name:"Files"}));
-  fireEvent.click(screen.getByRole("button",{name:"Save folder"}));
-  await waitFor(()=>expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].name).toBe("Tools"));
-  rendered.unmount();render(<App snapshot={demoSnapshot}/>);
-  fireEvent.click(await screen.findByRole("button",{name:"Tools"}));
-  expect(screen.getByRole("link",{name:"Files"})).toBeInTheDocument();
+ it("creates a folder from the launcher and retains it across a reload",async()=>{
+  localStorage.setItem("rumahl.demo.shell-mode","launcher");
+  const rendered=render(<App snapshot={demoSnapshot} initialLocation="/"/>);
+  fireEvent.contextMenu(await waitFor(()=>{const element=document.querySelector<HTMLElement>(".launcher-board");expect(element).not.toBeNull();return element!;}));
+  fireEvent.click(await screen.findByRole("menuitem",{name:"New folder"}));
+  await waitFor(()=>expect(JSON.parse(localStorage.getItem("rumahl.demo.workspace")!).folders[0].name).toBe("New folder"));
+  rendered.unmount();
+  render(<App snapshot={demoSnapshot} initialLocation="/"/>);
+  expect(await screen.findByRole("button",{name:"New folder"})).toBeInTheDocument();
+  localStorage.removeItem("rumahl.demo.shell-mode");
  });
 });
 

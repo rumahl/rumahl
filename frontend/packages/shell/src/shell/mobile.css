@@ -407,6 +407,13 @@
     align-items: stretch;
     gap: 10px;
   }
+  /* Row flex-basis values are widths on desktop. Once the row stacks they
+     become heights, so let stacked copy/visual blocks size to their content. */
+  .shell .settings-content .setting > .copy,
+  .shell .settings-content .setting > .visual {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
   .shell .settings-content .setting .visual {
     width: 100%;
   }
@@ -722,8 +729,6 @@
 .shell[data-mobile="true"][data-launcher="app"] .shell-window__content { padding: 0; }
 .shell[data-mobile="true"][data-launcher="app"] .settings-content { padding: 0 18px 28px; }
 .shell[data-mobile="true"][data-launcher="app"] .settings-page-heading { margin: 0 -18px 18px; padding: 22px 18px 12px; }
-.shell[data-mobile="true"][data-launcher="app"] .settings-page-heading[data-stuck] { padding-block: 8px; }
-.shell[data-mobile="true"][data-launcher="app"] .settings-page-heading[data-stuck] h1 { margin-block: 0; }
 .window-launcher-controls { display: none; }
 .shell[data-mobile="true"][data-launcher="app"] .window-launcher-controls {
   position: absolute;
@@ -1284,14 +1289,11 @@
   }
   .shell[data-mobile="true"] .topbar__island--right { gap: 2px; }
   .shell[data-mobile="true"] .topbar__mode { display: none; }
-  .shell[data-mobile="true"] .menubar__menus > .menubar__menu:first-child > .menubar__item {
-    display: grid;
-    place-items: center;
+  .shell[data-mobile="true"] .topbar__island--left .menubar__system-trigger {
     width: 44px;
     height: 44px;
-    padding: 0;
   }
-  .shell[data-mobile="true"] .menubar__brand svg { height: 18px; }
+  .shell[data-mobile="true"] .menubar__system-trigger svg { width: 18px; height: 18px; }
   /* Keep the compact desktop avatar inside a full 44px touch target. */
   .shell[data-mobile="true"] .menubar__user {
     padding: 0;
@@ -1301,8 +1303,6 @@
   }
   .shell[data-mobile="true"] .topbar__button svg { width: 18px; height: 18px; }
 }
-
-.menubar__wordmark { display: none; }
 
 /* Overview cards share the app window material; native dialog owns focus and
    background inertness. Previews contain only inert first-party DOM copies. */
@@ -1370,13 +1370,13 @@ dialog.app-switcher-overlay::backdrop {
 .app-switcher__snapshot > .shell-window__content { transform-origin: top left; position: absolute; inset: 0 auto auto 0; }
 .app-switcher__snapshot * { animation: none !important; transition: none !important; caret-color: transparent; }
 .app-switcher__fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; height: 100%; padding: 20px; text-align: center; }
-.app-switcher__fallback .app-switcher__icon { width: 72px; height: 72px; border-radius: 22px; }
+.app-switcher__fallback .app-switcher__icon { width: 72px; height: 72px; border-radius: var(--app-icon-radius); }
 .app-switcher__fallback .app-switcher__icon svg { width: 36px; height: 36px; }
 .app-switcher__open { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 12px; }
 .app-switcher__open::after { content: ""; position: absolute; inset: 0; }
 .app-switcher__open:focus-visible { outline: none; }
 .app-switcher__card:has(.app-switcher__open:focus-visible) { outline: 2px solid var(--rumahl-ui-color-accent, #28694c); outline-offset: 2px; }
-.app-switcher__icon { width: 38px; height: 38px; flex: none; border-radius: 12px; overflow: hidden; }
+.app-switcher__icon { width: 38px; height: 38px; flex: none; border-radius: var(--app-icon-radius); overflow: hidden; }
 .app-switcher__icon > img { width: 100%; height: 100%; object-fit: cover; }
 .app-switcher__icon .app-icon-glyph { width: 100%; height: 100%; display: grid; place-items: center; }
 .app-switcher__remove { width: 44px; height: 44px; z-index: 1; background: var(--rumahl-ui-color-panel-background, #263238); box-shadow: 0 2px 10px #0003; }

@@ -1,0 +1,21 @@
+[Unit]
+Description=Prepare rumahl OS A/B update and rollback state
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+DefaultDependencies=no
+After=var.mount rumahl-data-dirs.service
+Requires=var.mount
+Before=local-fs.target rumahl-linux-auth.service rumahl-first-boot.service rumahl-platform.service
+ConditionPathExists=/usr/lib/rumahl/system-update
+ConditionPathExists=/dev/disk/by-partlabel/root_a
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Partition labels appear via udev; wait briefly so the boot helper can write
+# the GRUB environment even on a slow boot.
+ExecStartPre=/usr/libexec/rumahl-update-wait
+ExecStart=/usr/lib/rumahl/system-update boot-prepare
+TimeoutStartSec=120s
+
+[Install]
+WantedBy=local-fs.target

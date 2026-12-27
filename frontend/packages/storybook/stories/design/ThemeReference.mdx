@@ -1,0 +1,228 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Design System/Theme reference" />
+
+# Theme reference
+
+A theme is **data**, not code. It can change colour, type, shape, material and
+component presentation, from a single accent to a full restyle. Themes are
+installed at runtime (a JSON file via the OS installer) and applied by the
+shell. Visual presentation is open; shell semantics, accessibility and
+security-sensitive interactions remain binding and are validated before install.
+
+## Layers
+
+1. **Primitive tokens** — raw values. `shape.*`, `material.*`, `motion.*`,
+   spacing, font stacks and the accent seed.
+2. **Semantic tokens** — meaning. `color.text.primary`, `.muted`,
+   `color.surface*`, `color.outline`, `color.on.accent`, `color.on.wallpaper`,
+   feedback roles and `color.shadow`.
+3. **Derived semantic roles** — computed by the shell: window background,
+   sidebar/row/divider, accent ink. Themes normally inherit these.
+4. **Component recipes** — component families via CSS variables (below),
+   including `--type-*`, `--motion-*`, `--window-*`, `--menu-*`, `--dock-*`,
+   `--widget-*`, `--group-*`, `--toolbar-*`.
+5. **Plain CSS** — full overrides. `theme.css` is applied as a stylesheet, so any
+   documented part can be restyled. No restrictions beyond the safety contract.
+6. **Variants** — structure: `shellLayout` (`dock` / `taskbar`),
+   `launcherLayout` (`springboard` / `drawer`), `windowChrome` (`standard` /
+   `compact`).
+7. **Slots** — safe markup for `dock`, `menubar`, `window`, `desktop`,
+   `launcher` (validated data, no arbitrary JS).
+
+## Token ownership
+
+Themes set tokens; the base supplies missing roles. Geometry recipes are read on
+`.shell`; portal material variables (menus, dialogs, popovers) may also be set
+on `:root` so body portals inherit them. A theme that sets a value only on
+`.shell` should not expect a body portal to see it.
+
+`tokensForBase` resolves Iris/Ground defaults; `mergeTokens` ignores absent
+values and keeps custom tokens. The shell projects tokens onto `<html>`, so
+portals receive colours, type and material roles automatically.
+
+## Bases: Iris and Ground
+
+A theme declares which base it builds on:
+
+- `base: "iris"` (default) — the native Iris look and component language; override only what you need.
+- `base: "ground"` — the neutral, open foundation. It supplies functional
+  fallbacks (system fonts, neutral colour roles, square geometry, solid
+  materials) without imposing Iris branding. You supply the visual language.
+
+Omitting `base` means Iris. Legacy `rumahl` and `clean` manifests normalize to
+Iris and Ground at load time. Structural replacement (e.g. a dashboard instead
+of the desktop, or a TUI shell) is done with **variants** and **slots**
+(`desktop`, `launcher`, `dock`, `menubar`, `window`).
+
+Sample themes in `packages/shell/themes/` show the range: `reference.json`
+(maximal restyle), `terminal.json` (`ground` base, TUI in the browser),
+`dashboard.json` (replaces the desktop with a dashboard).
+
+## Slots: replace a region
+
+A theme can replace a shell region with **validated markup** (safe data, no
+arbitrary JS): `menubar`, `dock`, `desktop`, `launcher`, `window`. The shell
+provides the data (`apps`, `windows`, `time`, `user`), actions (`open-app`,
+`focus-window`, `toggle-command`, `open-settings`, `set-mode`, `navigate`, …) and
+components (`app-icon`, `clock`, `icon`, `brand`, `command-button`, …).
+
+`dashboard.json` demonstrates it: instead of the desktop it renders a dashboard
+(app grid, running windows, quick actions) via the `desktop` slot — no shell code
+changes. Slots support `repeat` over data and `{{…}}` interpolation (text, action
+args and component arguments).
+
+## Safety and compatibility
+
+- Primary text: 4.5:1 error; muted text: 4.5:1 warning, 3:1 hard error.
+- Accent/focus: 3:1 error; on-accent text: 4.5:1 warning, 3:1 hard error.
+- Translucent surfaces are composited over the canvas before checking.
+- CSS that hides critical chrome, unsafe code, undeclared capabilities and
+  external resources are errors.
+- Custom tokens and legacy base names are warnings, not blockers.
+- Adaptive wallpaper labels are checked in the rendered shell: photos/videos are
+  sampled locally, CSS gradients use their stops, and the halo strengthens when
+  the critical contrast cannot be met.
+- Portable packages use schema v1. `schemaVersion: 2+` is warned about and
+  validated with v1 rules; the signed UI contract keeps its own manifest
+  version. Additive roles are compatible; removing or changing a token needs a
+  migration.
+- **Icon packs:** `icons` maps names from the fixed `ICON_NAMES` vocabulary to
+  validated shape data (`path`, `circle`, `rect`, `line`, `polygon`, `g`, …).
+  Packs cannot contain HTML, scripts, images or links; unknown names warn and
+  invalid markup blocks the install. Shell icons keep size, placement and
+  `currentColor`; app icons stay app data.
+
+- `paletteTuning: false` keeps a Ground theme's authored light/dark tokens
+  instead of generating a scheme palette from the accent. Default is `true` for
+  compatibility. Core opts in explicitly; Dashboard and Terminal opt out.
+
+## Recipe variables
+
+Each group is defined in `@rumahl/ui/recipes.css` (controls/surfaces live in
+`materials.css` / `controls.css`). Override any of them from a theme.
+
+**Typography** — `--type-chrome-size/weight`, `--type-body-size/weight`,
+`--type-label-size/weight`, `--type-compact-size/weight`,
+`--type-title-size/weight`, `--type-window-title-size/weight`. The 12px floor is
+binding; themes may replace the scale but not the floor.
+
+**Motion** — `--motion-feedback-duration`, `--motion-surface-duration`,
+`--motion-hover-duration`, `--motion-easing-standard`,
+`--motion-easing-spring`, `--motion-spring-bouncy`, `--motion-spring-soft`,
+`--motion-spring-snap`. Reduced motion and animations-off remain authoritative.
+
+**Controls** — `--control-fill`, `--control-hover`, `--control-raised`,
+`--control-border`, `--control-border-hover`, `--control-inset`,
+`--control-button-shadow`, `--control-pressed-shadow`,
+`--control-popup-shadow`, `--control-recess`, `--control-filter`,
+`--control-thumb`, `--control-tint`, `--control-tint-ink`.
+
+**Surfaces** — `--surface-base`, `--surface-fill`, `--surface-sheen`,
+`--surface-rim`, `--surface-filter`, `--surface-edge`, `--surface-elevation`.
+
+**Menus** — `--menu-background`, `--menu-border`, `--menu-radius`,
+`--menu-shadow`, `--menu-backdrop`, `--menu-padding`, `--menu-font-size`,
+`--menu-item-height`, `--menu-item-radius`, `--menu-item-hover`. Menus are
+portalled to the body; set these on `:root` for portal coverage.
+
+**Widgets** — `--widget-background`, `--widget-border`, `--widget-shadow`,
+`--widget-ink`, `--widget-muted`, `--widget-radius`. Ground widgets are solid,
+so their ink is explicit rather than wallpaper-derived.
+
+**Groups** — `--group-background`, `--group-border`, `--group-radius`,
+`--group-shadow`, `--group-row-height`, `--group-row-gap`,
+`--group-row-padding`, `--group-divider`.
+
+**Window chrome** — `--window-titlebar-height`, `--window-titlebar-padding`,
+`--window-titlebar-border`, `--window-title-size`, `--window-title-weight`,
+`--window-subtitle-size`, `--window-control-width`, `--window-control-height`,
+`--window-control-radius`.
+
+**Top bar / menubar** — `--topbar-island-height`, `--topbar-island-radius`,
+`--topbar-island-background`, `--topbar-island-border`,
+`--topbar-island-shadow`, `--topbar-island-backdrop`, `--topbar-mode-radius`,
+`--topbar-button-size`, `--topbar-button-radius`; and `--menubar-island-*`,
+`--menubar-item-*`, `--menubar-font-size`.
+
+**Toolbar** — `--toolbar-min-height`, `--toolbar-padding`, `--toolbar-radius`,
+`--toolbar-background`, `--toolbar-border`, `--toolbar-shadow`,
+`--toolbar-backdrop`.
+
+**Chips / badges / notices / trays** — `--chip-*`, `--badge-*`, `--notice-*`,
+`--tray-*` (background, border, radius, shadow, padding, font-size).
+
+**Lists / tables / accordion / toast / skeleton / tipseen** — `--list-item-*`,
+`--table-font-size`, `--accordion-divider`, `--accordion-trigger-radius`,
+`--toast-*`, `--skeleton-*`, `--tipseen-*`.
+
+**Steps / breadcrumbs / command palette / phone** — `--step-gap`,
+`--breadcrumbs-gap`, `--breadcrumbs-font-size`, `--command-palette-*`
+(padding, radius, border, background, shadow, backdrop), `--phone-*`
+(radius, border, background, shadow).
+
+**Switch / choice** — `--switch-radius`, `--switch-border`,
+`--switch-background`, `--switch-background-checked`,
+`--switch-border-checked`, `--switch-thumb`, `--switch-thumb-radius`,
+`--switch-thumb-shadow`; `--choice-size`, `--choice-radius`,
+`--choice-border`, `--choice-background`, `--choice-shadow`,
+`--choice-checked-background`, `--choice-checked-border`, `--choice-mark`.
+
+## Glass is opt-in
+
+The clean/basic base ships **no** glass — a theme enables it exactly where it
+wants it:
+
+- Add `class="rumahl-glass"` to an element (a card, panel, menu, dock, hero …).
+  It takes the current theme's glass and falls back to an opaque surface in
+  Solid / reduced transparency.
+- Tune it per element by setting the `--surface-*` recipe on that element
+  (`--surface-base`, `--surface-opacity` / `--morphism`, `--surface-sheen`,
+  `--surface-rim`, `--surface-filter`), or globally via the `material.*` tokens
+  (`morphism`, `opacity`, `blur`, `saturation`).
+
+Nothing is forced: glass on one surface, several, or none — the theme developer
+decides.
+
+## Custom settings in Personalization
+
+Everything in the SDK is **opt-in**. A theme may also add its own settings; the
+shell renders one control per `kind` under **Personalization → Customize** and
+writes the value into the user's appearance tuning:
+
+- `choice` — a fixed list of token values (JSON-friendly), e.g. window corners.
+- `color` — a colour, optionally `seed: true` to re-derive the palette from it.
+- `range` — needs `format`/`parse` functions, so it is only available to code
+  themes / first-party themes.
+
+Use **tokens** (not hard-coded values) in your theme CSS so a parameter actually
+changes the result. The base/clean theme turns off the SDK extras (glass, motion,
+effects) — re-enable only what you want, where you want it.
+
+## Security & capabilities
+
+Declarative themes (tokens, recipes, variants, slots, CSS) are **data** and safe
+by construction. A theme may also ship **code** (`code`), which runs with the
+theme's trust level. The safety engine scans everything before install:
+
+- **Blocked**: `eval`/`new Function`, `document.write`, `document.cookie`,
+  dynamic `<script>` injection, `iframe srcdoc`, and CSS that hides/disables a
+  critical shell region.
+- **External resources are blocked**: the OS CSP allows same-origin only
+  (`connect-src 'self'`, `img-src 'self'`, `default-src 'none'`). Bundle assets
+  (data: URIs or same-origin) — external URLs in CSS or code are rejected.
+- **Capabilities** — restricted APIs must be declared in `capabilities`:
+  `network` (fetch / XHR / WebSocket), `storage` (localStorage / sessionStorage /
+  indexedDB), `clipboard`, `notifications`, `navigation` (window.open / location).
+  Using an undeclared capability is an error.
+- **Warnings**: executable code, unknown capabilities, full-screen fixed layers.
+
+Code runs in the OS origin (full freedom for dashboards/TUIs), so the scan is a
+**safety net, not a sandbox** — only install code themes from authors you trust,
+and keep the emergency/safe mode available.
+
+## Installing a theme (rumahl OS)
+
+Preferences → Appearance → Theme → **Install theme…** → pick a `.json` with
+`{ id, name, modes, variants?, tokens, css? }`. It is registered and persisted on
+the device. The sample themes live in `packages/shell/themes/`.

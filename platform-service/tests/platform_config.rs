@@ -17,6 +17,7 @@ fn gateway(root: &std::path::Path, config: Option<PlatformConfig>) -> axum::Rout
     let accounts = root.join("accounts.sqlite");
     let platform = root.join("platform.sqlite");
     router(GatewayState {
+        recovery_auth: None,
         host_files: None,
         weather_warnings: None,
         config: GatewayConfig::new(ORIGIN, root.join("ssr.sock")).unwrap(),
@@ -27,6 +28,9 @@ fn gateway(root: &std::path::Path, config: Option<PlatformConfig>) -> axum::Rout
         audit: None,
         state_dir: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,
@@ -39,6 +43,7 @@ fn gateway(root: &std::path::Path, config: Option<PlatformConfig>) -> axum::Rout
         )),
         policies: None,
         platform_config: config.map(Arc::new),
+        device_setup: None,
     })
 }
 

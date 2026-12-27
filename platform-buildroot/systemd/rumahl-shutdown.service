@@ -1,0 +1,15 @@
+[Unit]
+Description=rumahl OS external shutdown and reboot handover
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+After=basic.target var.mount docker.service rumahl-runtime-supervisor.service rumahl-platform.service nginx.service rumahl-host-config.service rumahl-hosts.service
+RequiresMountsFor=/var
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/libexec/rumahl-shutdown-hook.sh
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,7 @@ fn gateway(
     let accounts = root.join("accounts.sqlite");
     let platform = root.join("platform.sqlite");
     router(GatewayState {
+        recovery_auth: None,
         host_files: Some(host),
         weather_warnings: None,
         config: GatewayConfig::new(ORIGIN, root.join("ssr.sock")).unwrap(),
@@ -34,6 +35,9 @@ fn gateway(
         audit: None,
         state_dir: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,
@@ -46,6 +50,7 @@ fn gateway(
         )),
         policies: None,
         platform_config: None,
+        device_setup: None,
     })
 }
 
@@ -91,6 +96,8 @@ async fn host_browsing_and_home_writes_respect_advanced_mode_and_the_home_area()
     let home_root = root.join("home");
     std::fs::create_dir_all(home_root.join("alice/Documents")).unwrap();
     std::fs::write(home_root.join("alice/Documents/notes.txt"), b"mine").unwrap();
+    std::fs::create_dir_all(home_root.join("shared")).unwrap();
+    std::os::unix::fs::symlink("../shared", home_root.join("alice/Shared")).unwrap();
     std::fs::create_dir_all(root.join("apps/com.example.notes")).unwrap();
     let host: Arc<dyn HostFiles> = Arc::new(
         LocalHostFiles::new(root.join("apps"), root.join("system"))
@@ -147,26 +154,67 @@ async fn host_browsing_and_home_writes_respect_advanced_mode_and_the_home_area()
             .body(axum::body::Body::empty())
             .unwrap()
     };
+    let response = app.clone().oneshot(resolve(&alice, "%2F")).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let value = json(response).await;
+    assert_eq!(value["area"], "root");
+    assert_eq!(value["path"], "/");
+    assert_eq!(value["directory"], true);
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "rumahl%3A%2F%2Fhome%2FDocuments"))
+        .oneshot(resolve(&alice, "%2Fuser%2Fshared%2F"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let value = json(response).await;
-    // The internal absolute form and the client-neutral URI name one target.
-    assert_eq!(value["path"], "/home/alice/Documents");
-    assert_eq!(value["uri"], "rumahl://home/Documents");
+    assert_eq!(value["area"], "shared");
+    assert_eq!(value["path"], "/user/shared/");
+    assert_eq!(value["directory"], true);
+    for path in ["%2Fuser", "%2Fuser%2F"] {
+        let response = app.clone().oneshot(resolve(&alice, path)).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let value = json(response).await;
+        assert_eq!(value["area"], "users");
+        assert_eq!(value["path"], "/user/");
+        assert_eq!(value["directory"], true);
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/api/v1/shell/fs?area=root&path=&device={DEVICE}"))
+                .header("cookie", format!("__Host-rumahl_session={}", &*alice))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let value = json(response).await;
+    assert!(
+        value["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "user" && entry["directory"] == true)
+    );
+    let response = app
+        .clone()
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2FDocuments"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let value = json(response).await;
+    // The path and URI both name the real OS path.
+    assert_eq!(value["path"], "/user/alice/Documents");
+    assert_eq!(value["uri"], "/user/alice/Documents");
     assert_eq!(value["area"], "home");
     assert_eq!(value["name"], "Documents");
     assert_eq!(value["directory"], true);
     assert_eq!(value["writable"], true);
     let response = app
         .clone()
-        .oneshot(resolve(
-            &alice,
-            "rumahl%3A%2F%2Fhome%2FDocuments%2Fnotes.txt",
-        ))
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2FDocuments%2Fnotes.txt"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
@@ -175,40 +223,50 @@ async fn host_browsing_and_home_writes_respect_advanced_mode_and_the_home_area()
     assert_eq!(value["directory"], false);
     let response = app
         .clone()
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2Fdesktop"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let value = json(response).await;
+    assert_eq!(value["area"], "desktop");
+    assert_eq!(value["path"], "/user/alice/Desktop");
+    assert_eq!(value["uri"], "/user/alice/Desktop");
+    // The legacy URI still resolves to the same real desktop path.
+    let response = app
+        .clone()
         .oneshot(resolve(&alice, "rumahl%3A%2F%2Fdesktop"))
         .await
         .unwrap();
-    assert_eq!(response.status(), axum::http::StatusCode::OK);
-    assert_eq!(json(response).await["area"], "desktop");
+    assert_eq!(json(response).await["path"], "/user/alice/Desktop");
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "rumahl%3A%2F%2Fapps"))
+        .oneshot(resolve(&alice, "%2Fapps"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "%2Fhome%2Falice%2FDocuments"))
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2FDocuments"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
-    assert_eq!(json(response).await["path"], "/home/alice/Documents");
+    assert_eq!(json(response).await["path"], "/user/alice/Documents");
     // Another account's home is never resolvable, even with the exact path.
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "%2Fhome%2Fbob%2FDocuments"))
+        .oneshot(resolve(&alice, "%2Fuser%2Fbob%2FDocuments"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "rumahl%3A%2F%2Fhome%2Fmissing.txt"))
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2Fmissing.txt"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "rumahl%3A%2F%2Fhome%2F..%2F..%2Fetc"))
+        .oneshot(resolve(&alice, "%2Fuser%2Falice%2F..%2F..%2Fetc"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
@@ -234,21 +292,36 @@ async fn host_browsing_and_home_writes_respect_advanced_mode_and_the_home_area()
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let value = json(response).await;
     assert_eq!(value["area"], "home");
-    assert_eq!(value["entries"][0]["name"], "Documents");
+    let documents = value["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "Documents")
+        .unwrap();
+    assert_eq!(documents["directory"], true);
+    assert_eq!(documents["link"], false);
+    let shared = value["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "Shared")
+        .unwrap();
+    assert_eq!(shared["directory"], true);
+    assert_eq!(shared["link"], true);
     let response = app.clone().oneshot(listing(&alice, "apps")).await.unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let value = json(response).await;
     assert_eq!(value["entries"][0]["name"], "com.example.notes");
     let response = app
         .clone()
-        .oneshot(resolve(&alice, "rumahl%3A%2F%2Fapps"))
+        .oneshot(resolve(&alice, "%2Fapps"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let value = json(response).await;
     assert_eq!(value["area"], "apps");
     assert_eq!(value["path"], "/apps");
-    assert_eq!(value["uri"], "rumahl://apps");
+    assert_eq!(value["uri"], "/apps");
     assert_eq!(value["writable"], false);
 
     // Home writes need the origin and land contained in the home directory.
@@ -274,6 +347,31 @@ async fn host_browsing_and_home_writes_respect_advanced_mode_and_the_home_area()
         std::fs::read(home_root.join("alice/Documents/notes.txt")).unwrap(),
         b"rewritten"
     );
+
+    // Permission bits can be edited in the home area.
+    let permissions = axum::http::Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/shell/fs/permissions?area=home&path=Documents/notes.txt&mode=416&device={DEVICE}"
+        ))
+        .header("cookie", format!("__Host-rumahl_session={}", &*alice))
+        .header("origin", ORIGIN)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(permissions).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(home_root.join("alice/Documents/notes.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
+    }
 
     // The apps area stays read-only even in advanced mode.
     let apps_write = axum::http::Request::builder()
@@ -392,12 +490,12 @@ async fn a_home_path_resolves_to_the_personal_store_trail() {
     };
     let response = app
         .clone()
-        .oneshot(request("%2Fhome%2Falice%2FDocuments%2Fnotes.txt"))
+        .oneshot(request("%2Fuser%2Falice%2FDocuments%2Fnotes.txt"))
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let value = json(response).await;
-    assert_eq!(value["uri"], "rumahl://home/Documents/notes.txt");
+    assert_eq!(value["uri"], "/user/alice/Documents/notes.txt");
     assert_eq!(value["id"], expected.0);
     assert_eq!(value["trail"][0]["name"], "Documents");
     assert_eq!(value["trail"][0]["directory"], true);
@@ -408,11 +506,11 @@ async fn a_home_path_resolves_to_the_personal_store_trail() {
     // The home root is the store root, not a fabricated ancestor.
     let response = app
         .clone()
-        .oneshot(request("rumahl%3A%2F%2Fhome"))
+        .oneshot(request("%2Fuser%2Falice"))
         .await
         .unwrap();
     let value = json(response).await;
-    assert_eq!(value["path"], "/home/alice");
+    assert_eq!(value["path"], "/user/alice");
     assert_eq!(value["id"], "root");
     assert_eq!(value["trail"].as_array().unwrap().len(), 0);
 }

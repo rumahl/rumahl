@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::{CapabilityId, RuntimeEntrypointId};
+use crate::{AppVersion, CapabilityId, RuntimeEntrypointId};
 
 /// An engine implementation provides this capability; apps depend on the API,
 /// not on the Selkies fork or a particular transport implementation.
@@ -18,6 +18,7 @@ pub struct StreamPresentation {
     app_entrypoint: RuntimeEntrypointId,
     preferred_size: Option<PreferredStreamSize>,
     preferred_frame_rate: Option<u8>,
+    min_engine_version: Option<AppVersion>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +57,19 @@ impl StreamPresentation {
             app_entrypoint,
             preferred_size,
             preferred_frame_rate,
+            min_engine_version: None,
         })
+    }
+
+    /// The engine version the app needs. The installer checks it against the
+    /// installed providers before the app is activated.
+    pub fn with_min_engine_version(mut self, version: Option<AppVersion>) -> Self {
+        self.min_engine_version = version;
+        self
+    }
+
+    pub fn min_engine_version(&self) -> Option<&AppVersion> {
+        self.min_engine_version.as_ref()
     }
 
     pub fn app_entrypoint(&self) -> &RuntimeEntrypointId {

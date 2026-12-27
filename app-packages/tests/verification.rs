@@ -191,3 +191,61 @@ fn rejects_unsupported_format_version() {
         rumahl_app_packages::PackageManifestError::UnsupportedFormatVersion(2)
     ));
 }
+
+#[test]
+fn unsigned_package_requires_explicit_permission_and_still_checks_payload() {
+    let package = build_package(&[("frontend/index.html", b"<html>notes</html>")]);
+    fs::remove_file(package.root().join("package.sig.json")).unwrap();
+
+    let error = package.verify().unwrap_err();
+    assert!(matches!(
+        error,
+        PackageVerificationError::DocumentRead {
+            file: "package.sig.json",
+            ..
+        }
+    ));
+
+    let verified = PackageVerifier::new(package.trust_store())
+        .with_allow_unsigned(true)
+        .verify(package.root())
+        .unwrap();
+    assert_eq!(verified.signing_key_id(), "");
+    assert_eq!(verified.files().len(), 1);
+
+    fs::write(
+        package.root().join("frontend/index.html"),
+        b"<html>evil</html>",
+    )
+    .unwrap();
+    assert!(matches!(
+        PackageVerifier::new(package.trust_store())
+            .with_allow_unsigned(true)
+            .verify(package.root())
+            .unwrap_err(),
+        PackageVerificationError::FileSizeMismatch { .. }
+            | PackageVerificationError::FileDigestMismatch(_)
+    ));
+}
+
+#[test]
+fn unsigned_permission_never_allows_system_packages() {
+    let package = build_package(&[("frontend/index.html", b"<html>notes</html>")]);
+    fs::remove_file(package.root().join("package.sig.json")).unwrap();
+    let manifest_path = package.root().join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["app"]["system"] = json!("app");
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    assert!(matches!(
+        PackageVerifier::new(package.trust_store())
+            .with_allow_unsigned(true)
+            .verify(package.root())
+            .unwrap_err(),
+        PackageVerificationError::DocumentRead {
+            file: "package.sig.json",
+            ..
+        }
+    ));
+}

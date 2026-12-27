@@ -23,7 +23,7 @@
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 30%;
+  border-radius: var(--app-icon-radius);
   background: none;
 }
 :is(.launcher-home, .desktop-home, .launcher-folder) .folder-preview .app-icon-glyph {
@@ -46,28 +46,14 @@
   padding: 7px;
   gap: 4px;
 }
-.shell .folder-preview > :only-child {
-  grid-area: 1 / 1 / -1 / -1;
-  place-self: center;
-  width: 76%;
-  height: 76%;
-}
-.shell .folder-preview > :only-child .app-icon-glyph[data-glyph] { font-size: 16px; }
 .shell .folder-preview > span :is(img, .app-icon-folder__art) {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 
-/* Opened folder: the springboard behind blurs and scales (iOS-style depth) and
-   the panel adds a frosted tint. Blurring the launcher directly is robust: a
-   portaled overlay's `backdrop-filter` does not sample `.scene`'s backdrop. */
-.launcher-home.is-folder-open,
-.desktop-home.is-folder-open {
-  filter: blur(26px);
-  transform: scale(1.05);
-  transition: filter 0.35s ease, transform 0.35s ease;
-}
+/* The portaled overlay already blurs the whole backdrop, so the home surface
+   stays static instead of compositing and scaling the wallpaper a second time. */
 .launcher-folder-overlay {
   background: rgba(6, 8, 13, 0.5);
   backdrop-filter: blur(40px) saturate(1.5);
@@ -122,5 +108,350 @@
   width: 54px;
   height: 54px;
   object-fit: contain;
-  color: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-accent-strong, var(--rumahl-ui-color-accent));
+}
+
+
+/* Desktop app runtime status dot (mirrors the launcher tile indicator). */
+.desktop-icon__art { position: relative; }
+.desktop-icon__status {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  z-index: 1;
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border: 2px solid rgba(16, 22, 20, 0.7);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.desktop-icon__status--running { background: #3fbf7f; }
+.desktop-icon__status--stopped { background: #9aa5ad; }
+.desktop-icon__status--unknown { background: #d6a445; }
+.desktop-rename {
+  width: 88px;
+  padding: 4px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.48);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.desktop-rename:hover {
+  border-color: rgba(255, 255, 255, 0.72);
+  background: rgba(0, 0, 0, 0.58);
+}
+.desktop-rename:focus-visible {
+  border-color: #fff;
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+
+/* App folders and file folders use the exact same icon footprint as apps;
+   only their artwork inside that box differs. */
+.shell .desktop-grid .desktop-icon__art.is-file .folder-artwork > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Folder drag cues: no boxes, no scaling and no glow. App folders react by
+   making room inside their preview; file folders open their artwork; the tile
+   caption becomes a compact action pill. */
+:is(.desktop-grid, .launcher-home) .folder-preview > span {
+  position: relative;
+  z-index: 1;
+}
+.shell .desktop-grid .desktop-icon.is-drop-target,
+.shell .launcher-home .springboard-cell .app-tile.is-drop-target {
+  position: relative;
+  z-index: 12 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+/* Existing preview apps shrink in place; Motion drives their layout/scale so
+   the grid can reflow without jumping. The incoming app stays distinguishable. */
+.folder-preview > .folder-preview__incoming {
+  border-radius: var(--app-icon-radius);
+  outline: 1px dashed rgba(255, 255, 255, 0.7);
+  outline-offset: 1px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
+}
+.folder-preview > .folder-preview__incoming > * {
+  filter: saturate(0.62) brightness(1.04);
+}
+.shell .desktop-grid .desktop-icon.is-drop-target .desktop-icon__label,
+.shell .launcher-home .springboard-cell .app-tile.is-drop-target .folder-tile__label {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.shell .desktop-grid .desktop-icon.is-drop-target::after,
+.shell .launcher-home .springboard-cell .app-tile.is-drop-target::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  z-index: 4;
+  max-width: calc(100% - 6px);
+  box-sizing: border-box;
+  padding: 3px 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 92%, #ffffff);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: folder-drop-label-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes folder-drop-label-in {
+  from { opacity: 0; transform: translate(-50%, 4px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   Folder motion: smooth pointer-to-folder flights, calm opening states and
+   apps returning from a folder. No outer icon/folder size changes.
+   -------------------------------------------------------------------------- */
+.folder-drop-ghost {
+  position: fixed;
+  z-index: 96;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.folder-drop-ghost__art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--app-icon-radius);
+  color: #fff;
+  background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c));
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.38),
+    inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+.folder-drop-ghost--app .folder-drop-ghost__art > :is(img, span, svg) {
+  width: 100%;
+  height: 100%;
+}
+.folder-drop-ghost__art img,
+.folder-drop-ghost__art svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.folder-drop-ghost--file .folder-drop-ghost__art,
+.folder-drop-ghost--directory .folder-drop-ghost__art {
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--rumahl-ui-color-accent, #28694c);
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.34));
+}
+.folder-drop-ghost__art .folder-artwork {
+  width: 100%;
+  height: 100%;
+}
+.folder-drop-ghost__art .folder-artwork > svg,
+.folder-drop-ghost__art .folder-drop-ghost__file-art {
+  width: 100%;
+  height: 100%;
+}
+/* Keep the dragged item above folder targets and move it on the compositor
+   (the base desktop rule forces transform:none on resting icons). */
+.shell .desktop-grid [data-dragging],
+.shell .launcher-board [data-dragging] {
+  z-index: 25 !important;
+  will-change: transform;
+}
+.shell .desktop-grid .desktop-icon[data-dragging] {
+  transform: var(--drag-transform, none) !important;
+  transition: none !important;
+}
+.shell .desktop-grid .desktop-icon[data-settling] {
+  transform: var(--drag-transform, none) !important;
+  transition: transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1) !important;
+}
+.shell .launcher-board .springboard-cell[data-dragging] {
+  transform: var(--launcher-drag-transform, none) !important;
+  transition: none !important;
+}
+.shell .launcher-board .springboard-cell[data-settling] {
+  transform: var(--launcher-drag-transform, none) !important;
+  transition: transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1) !important;
+}
+
+/* Source tiles disappear under the flight clone instead of flashing back. */
+.shell .desktop-grid .desktop-icon.is-filing,
+.shell .launcher-home .springboard-cell.is-filing {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.shell .desktop-grid .desktop-icon.is-returning .desktop-icon__art,
+.shell .launcher-home .springboard-cell.is-returning .app-tile__icon {
+  animation: folder-return-pop 260ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes folder-return-pop {
+  0% { opacity: 0; transform: translateY(5px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* Dragging an app out of an opened folder: the card dims instead of resizing. */
+.launcher-folder-overlay.is-out-dragging .launcher-folder {
+  opacity: 0.4;
+  transition: opacity 160ms ease;
+}
+.springboard-float.launcher-folder-drag {
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+.springboard-float.is-over-desktop {
+  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.48));
+}
+.launcher-folder__drop-hint {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(28px, 7vh, 64px);
+  z-index: 66;
+  margin: 0;
+  padding: 9px 17px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(20, 27, 30, 0.78);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: launcher-folder-hint-in 180ms ease-out both;
+}
+@keyframes launcher-folder-hint-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Real file folders are the same FolderArtwork as in Files: a fixed-size stack
+   cross-fades from the closed artwork to the open variant with papers inside. */
+.desktop-icon[data-file-folder-id] .desktop-icon__art.is-file {
+  position: relative;
+  overflow: visible;
+}
+.file-folder-stack {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.folder-preview > .file-folder-stack {
+  grid-area: 1 / 1 / -1 / -1;
+  width: 100% !important;
+  height: 100% !important;
+  transform: none !important;
+}
+.file-folder-layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.file-folder-layer .folder-artwork {
+  width: 100% !important;
+  height: 100% !important;
+}
+.file-folder-layer--open {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-folder-layer,
+  .file-folder-layer--open,
+  .launcher-folder-overlay.is-out-dragging .launcher-folder,
+  .launcher-folder__drop-hint {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+
+/* View Transitions: the grid folder tile morphs into the opened folder card. */
+.launcher-folder { view-transition-name: folder-card; }
+.shell .desktop-grid .desktop-icon[data-folder-vt],
+.shell .launcher-home .springboard-cell[data-folder-vt] { view-transition-name: folder-card; }
+html[data-folder-transition]::view-transition-group(root) {
+  animation-duration: 300ms;
+  animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+html[data-folder-transition]::view-transition-group(folder-card) {
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.22, 0.78, 0.24, 1);
+}
+html[data-folder-transition]::view-transition-old(folder-card),
+html[data-folder-transition]::view-transition-new(folder-card) {
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.22, 0.78, 0.24, 1);
+}
+html[data-folder-transition] .launcher-folder-overlay,
+html[data-folder-transition] .launcher-folder {
+  animation: none !important;
+}
+
+
+/* View Transitions: switching between desktop and launcher morphs the home
+   surface without crossfading the persistent wallpaper/topbar/dock. */
+html[data-mode-transition] .desktop-home,
+html[data-mode-transition] .launcher-home { view-transition-name: home-surface; }
+html[data-mode-transition]::view-transition-group(root),
+html[data-mode-transition]::view-transition-old(root),
+html[data-mode-transition]::view-transition-new(root) {
+  animation: none !important;
+  animation-duration: 0s !important;
+}
+html[data-mode-transition]::view-transition-group(home-surface) {
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.22, 0.78, 0.24, 1);
+}
+html[data-mode-transition]::view-transition-old(home-surface) {
+  animation: mode-home-out 260ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+html[data-mode-transition]::view-transition-new(home-surface) {
+  animation: mode-home-in 420ms cubic-bezier(0.22, 0.78, 0.24, 1) both;
+}
+@keyframes mode-home-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(0.985); }
+}
+@keyframes mode-home-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.985); }
+  to { opacity: 1; transform: none; }
 }

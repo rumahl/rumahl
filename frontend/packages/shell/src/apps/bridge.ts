@@ -16,6 +16,7 @@ import {
   type BridgeFilesRequestResult,
   type BridgeFilesWriteResult,
   type BridgeMessage,
+  type BridgeBadgeResult,
   type BridgeNetworkRequest,
   type BridgeNetworkResponse,
   type BridgeSettings,
@@ -25,6 +26,7 @@ import {
   type BridgePetActionRegistration,
   type BridgePetIcon,
   type BridgePetState,
+  type BridgePermissionResult,
   type BridgeRequest,
   type BridgeResponse,
   type BridgeTheme,
@@ -48,7 +50,10 @@ export interface AppBridgeHandlers {
   capabilities: readonly string[];
   theme(): BridgeTheme;
   notify(notification: BridgeNotification): void;
+  /** Sets the app icon badge counter; 0 clears it. */
+  badgeSet?: (count: number) => void;
   windowControl(action: BridgeWindowAction): void;
+  report?: (event: "background-error" | "app-activity" | "bridge-allowed" | "bridge-denied" | "bridge-failed", action: string) => void;
   /** Invokes a capability provided by another installed app, on behalf of the user. */
   invokeCapability(capability: string, resource?: BridgeCapabilityResource): Promise<BridgeCapabilityResult>;
   /** Active pet state for apps with the `rumahl.pets.interact` capability. */
@@ -73,6 +78,8 @@ export interface AppBridgeHandlers {
   settings?: () => Promise<BridgeSettings>;
   /** Writes the app's own settings; secret values are write-only. */
   setSettings?: (input: BridgeSettingsWrite) => Promise<BridgeSettings>;
+  /** Asks the user to grant one manifest-declared permission from the OS. */
+  permissionRequest?: (permission: string, reason?: string) => Promise<BridgePermissionResult>;
   /** Performs a brokered HTTP(S) request to a user-approved origin. */
   netRequest?: (input: BridgeNetworkRequest) => Promise<BridgeNetworkResponse>;
   /** Registers this installed app as an OS weather-warning source. */
@@ -111,6 +118,23 @@ export function handleBridgeRequest(message: BridgeRequest, handlers: AppBridgeH
         });
       case "os.theme.get":
         return respond(true, { result: handlers.theme() });
+      case "os.diagnostics": {
+        const params = message.params;
+        if (!params || typeof params !== "object" || !("event" in params) || !("action" in params) ||
+            typeof params.action !== "string" || !/^[a-z][a-z0-9._-]{0,63}$/.test(params.action) ||
+            (params.event !== "background-error" && params.event !== "app-activity")) {
+          return respond(false, { error: { code: "invalid-params", message: "valid diagnostic event required" } });
+        }
+        handlers.report?.(params.event, params.action);
+        return respond(true, { result: null });
+      }
+      case "os.badge.set": {
+        const count = normalizeBadgeCount(message.params);
+        if (count === null) return respond(false, { error: { code: "invalid-params", message: "a badge count between 0 and 9999 is required" } });
+        if (!handlers.badgeSet) return respond(false, { error: { code: "denied", message: "app badges unavailable" } });
+        handlers.badgeSet(count);
+        return respond(true, { result: { count } satisfies BridgeBadgeResult });
+      }
       case "os.notification": {
         const notification = normalizeNotification(message.params);
         if (!notification) return respond(false, { error: { code: "invalid-params", message: "a valid notification is required" } });
@@ -155,6 +179,15 @@ export function handleBridgeRequest(message: BridgeRequest, handlers: AppBridgeH
   } catch (error) {
     return respond(false, { error: { code: "failed", message: error instanceof Error ? error.message : String(error) } });
   }
+}
+
+function normalizeBadgeCount(value: unknown): number | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "count")) return null;
+  const count = record.count;
+  if (typeof count !== "number" || !Number.isFinite(count) || !Number.isInteger(count) || count < 0 || count > 9999) return null;
+  return count;
 }
 
 function normalizeNotification(value: unknown): BridgeNotification | null {
@@ -322,7 +355,8 @@ const ASYNC_METHODS: ReadonlySet<string> = new Set([
   "os.warnings.clear",
   "os.files.request",
   "os.files.read",
-  "os.files.write"
+  "os.files.write",
+  "os.permissions.request"
 ]);
 
 export async function handleBridgeRequestAsync(message: BridgeRequest, handlers: AppBridgeHandlers): Promise<BridgeResponse> {
@@ -335,6 +369,20 @@ export async function handleBridgeRequestAsync(message: BridgeRequest, handlers:
     ...extra
   });
   try {
+    // Permission prompts may ask for any permission the app declared in its
+    // manifest. The prompt itself is the OS consent surface; the app cannot
+    // request an undeclared permission.
+    if (message.method === "os.permissions.request") {
+      const request = normalizePermissionRequest(message.params);
+      if (!request) return respond(false, { error: { code: "invalid-params", message: "a valid permission id is required" } });
+      if (!handlers.capabilities.includes(request.permission)) {
+        return respond(false, { error: { code: "denied", message: `permission not declared: ${request.permission}` } });
+      }
+      if (!handlers.permissionRequest) return respond(false, { error: { code: "denied", message: "permission prompts unavailable" } });
+      const granted = await handlers.permissionRequest(request.permission, request.reason);
+      if (!granted.granted) return respond(false, { error: { code: "denied", message: "the user declined this permission" } });
+      return respond(true, { result: granted });
+    }
     // The picker is the consent surface: it is available to any app that
     // declared a filesystem permission, and it never grants more than the
     // user picked. The generic single-capability gate cannot express
@@ -530,6 +578,18 @@ const FILES_KEY = /^[0-9a-f]{32}$/;
 const MAX_FILES_CONTENT_BYTES = 12 * 1024 * 1024;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+function normalizePermissionRequest(value: unknown): { permission: string; reason?: string } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "permission" && key !== "reason")) return null;
+  if (typeof record.permission !== "string" || !/^[A-Za-z0-9._:-]{1,255}$/.test(record.permission)) return null;
+  if (record.reason !== undefined) {
+    if (typeof record.reason !== "string" || record.reason.trim().length === 0 || record.reason.length > 512) return null;
+    return { permission: record.permission, reason: record.reason.trim() };
+  }
+  return { permission: record.permission };
+}
+
 function normalizeFilesAccess(value: unknown): BridgeFilesAccess | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -604,7 +664,15 @@ export function attachAppBridge(iframe: HTMLIFrameElement, handlers: AppBridgeHa
       return;
     }
     if (message.kind !== "request") return;
-    void Promise.resolve(handleBridgeRequestAsync(message, handlers)).then((response) => post(response)).catch(() => undefined);
+    void Promise.resolve(handleBridgeRequestAsync(message, handlers)).then(response => {
+      post(response);
+      if (!BRIDGE_METHODS.some(method => method === message.method) ||
+          ["os.info", "os.theme.get", "os.diagnostics", "os.net.request", "pets.state"].includes(message.method)) return;
+      const declinedFiles = message.method === "os.files.request" && response.ok && response.result === null;
+      const outcome = declinedFiles || response.error?.code === "denied" ? "bridge-denied" :
+        response.ok ? "bridge-allowed" : "bridge-failed";
+      handlers.report?.(outcome, message.method);
+    }).catch(() => undefined);
   };
   window.addEventListener("message", onMessage);
   return { dispose: () => window.removeEventListener("message", onMessage), ready };

@@ -3,11 +3,13 @@ import { ProfileEditor } from "../preferences/AccountProfile";
 import { isInternalTarget, shellLocation } from "../routing/internal";
 import { readInternalWindows, writeInternalWindows } from "./internal-windows";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { MotionConfig } from "motion/react";
 import { useLocation, useNavigate } from "react-router";
 import type { ShellSnapshotV1 } from "@rumahl/contracts";
 import { useTheme } from "@rumahl/ui";
 import type { ShellLiveSource } from "../live-updates";
 import { useAppCatalog } from "../apps/AppCatalog";
+import { subappLaunchTarget, useInstalledRuntimeSubapps, useRuntimeSubapps } from "../apps/runtime-subapps";
 import { findFirstPartyApp } from "../apps/registry";
 import { rememberRecent } from "../apps/recents";
 import { DesktopLayout } from "./desktop/DesktopLayout";
@@ -18,11 +20,13 @@ import { Taskbar } from "./Taskbar";
 import { useI18n } from "../i18n";
 import { initialShellState, shellReducer, type ShellWindow } from "../shell-state";
 import { describeRoute, ShellRoutes } from "../routing/routes";
+import { closedWindowLocation, primaryWindowLocation } from "../routing/window-location";
 import { HomePage } from "../pages/HomePage";
 import { featureReady, useFeatures } from "../features/ShellFeatures";
 import { localPath, type ShellMode } from "../routing/paths";
 import { RouteBoundary } from "../routing/RouteBoundary";
-import { ShellContext } from "./ShellContext";
+import { ShellContext, WINDOW_CLOSE_REQUEST, type WindowCloseRequest } from "./ShellContext";
+import { fetchStreamWindows, sendStreamWindowAction } from "../stream-client";
 import { MenuBar } from "./MenuBar";
 import { CommandPalette } from "./CommandPalette";
 import { AppSwitcher } from "./AppSwitcher";
@@ -31,7 +35,6 @@ import { EmergencyShell } from "./EmergencyShell";
 import { KeyPalette } from "./KeyPalette";
 import { installShortcuts, useKeyPaletteOpen } from "./keyboard";
 import { useEmergencyOpen } from "./emergency";
-import { reportActivity } from "../apps/recovery-client";
 import { DesktopWindows } from "./DesktopWindows";
 import { shellSurfaces } from "../apps/shell-surfaces";
 import { InstalledSurfaces } from "./InstalledSurfaces";
@@ -51,7 +54,53 @@ function WallpaperVideo({ src }: { src: string }) {
   }, [src]);
   return <video ref={ref} className="wallpaper-video" src={src} autoPlay muted loop playsInline />;
 }
-import { resolveWallpaper } from "../wallpapers";
+
+/** Reactive pixel long edge of the viewport, including the display pixel ratio. */
+function useWallpaperTargetLongEdge(): number {
+  const [longEdge, setLongEdge] = useState(1920);
+  useEffect(() => {
+    const update = () => {
+      setLongEdge(wallpaperTargetLongEdge(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1));
+    };
+    let resolution: MediaQueryList | null = null;
+    const onResolutionChange = () => {
+      update();
+      watchResolution();
+    };
+    const watchResolution = () => {
+      resolution?.removeEventListener?.("change", onResolutionChange);
+      resolution = typeof window.matchMedia === "function"
+        ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+        : null;
+      resolution?.addEventListener?.("change", onResolutionChange);
+    };
+    update();
+    watchResolution();
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    window.visualViewport?.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+      window.visualViewport?.removeEventListener("resize", update);
+      resolution?.removeEventListener?.("change", onResolutionChange);
+    };
+  }, []);
+  return longEdge;
+}
+import {
+  bundledWallpaperSource,
+  customWallpaperMediaKey,
+  ensureBundledWallpaperVariants,
+  ensureCustomWallpaperVariants,
+  isCustomWallpaperValue,
+  loadBestWallpaperVariant,
+  loadCustomWallpaperVideo,
+  readCustomWallpaper,
+  resolveWallpaper,
+  wallpaperTargetLongEdge,
+  type CustomWallpaper
+} from "../wallpapers";
 import { configureGlass, svgRefractionSupported, subscribeGlassMetrics } from "../glass-engine/useGlassEngine";
 import { useGlassHosts } from "../glass-engine/useGlassHosts";
 import { useAdaptiveContrast } from "./adaptive-contrast";
@@ -61,14 +110,18 @@ import { MobileOrientationHint } from "./MobileOrientationHint";
 import { FrontendUpdateNotice } from "./FrontendUpdateNotice";
 import { isDebug, setDebug, useDebug } from "./debug";
 import { useSystemMode } from "./system-scheme";
+import { useAccessibilityPreferences } from "../preferences/accessibility";
 import { usePrefersReducedMotion } from "./use-reduced-motion";
 import { resolveThemeScheme } from "../preferences/theme-tuning";
 import { useThemeCode } from "./theme-runtime";
 import { useFullAccessThemes } from "../preferences/theme-policy";
 import { SHELL_VERSION } from "../version";
-import { getToasts, installToastApi, setToastAnimations, showToast, ToastStack } from "./toasts";
+import { dismissToast, getToasts, installToastApi, setToastAnimations, showToast, ToastStack } from "./toasts";
 import { publishTestWarning, type WeatherWarningLevel } from "../apps/warnings-client";
+import { NativeTooltipLayer } from "./NativeTooltipLayer";
 import { browserProfile } from "../preferences/storage";
+import { fetchSystemInfo } from "../system-info";
+import { formatBytes } from "../pages/system-settings-parts";
 
 export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot: ShellSnapshotV1; live: ShellLiveSource | undefined; warningsRevision?: number }) {
   const location = useLocation();
@@ -78,7 +131,7 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   // engine's real refraction glass. CSS in @rumahl/ui/glass.css is the fallback.
   useGlassHosts();
   useAdaptiveContrast();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const path = shellLocation(location.pathname + location.search + location.hash);
   const preferences = useShellPreferences();
   const osMode = useOsMode();
@@ -103,16 +156,78 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   // slides away and the window keeps the space the bar occupied.
   const launcherWindow = (mode === "launcher" || mode === "mobile") && route.presentation === "window";
   const catalog = useAppCatalog();
+  const runtimeSubapps = useRuntimeSubapps();
+  useInstalledRuntimeSubapps(live?.request, catalog.apps);
   const installedTitle = catalog.apps.find((app) => app.id === route.appId)?.title;
+  const routeSubapp = route.appId ? subappLaunchTarget(path) : null;
   const routedWindow = useMemo<Omit<ShellWindow, "minimized">>(() => {
     const preferredSize = route.appId ? findFirstPartyApp(route.appId)?.preferredSize : undefined;
+    const subappTitle = route.appId && routeSubapp
+      ? runtimeSubapps.inventory[route.appId]?.find(item => item.id === routeSubapp)?.title
+      : undefined;
     return {
-      id: route.id, title: route.streamTitle ?? installedTitle ?? t(route.title), subtitle: "",
+      id: route.id, title: route.streamTitle ?? subappTitle ?? installedTitle ?? t(route.title), subtitle: "",
       location: path, ...(route.stream ? { streamId: route.id.slice(7) } : {}),
       ...(preferredSize ? { preferredSize } : {})
     };
-  }, [installedTitle, route.appId, route.id, route.title, route.streamTitle, route.stream, path, t]);
+  }, [installedTitle, route.appId, route.id, route.title, route.streamTitle, route.stream, path, t, routeSubapp, runtimeSubapps.inventory]);
   const workspace = useWorkspace();
+  // Critical low-storage notice. Warnings below the critical threshold stay in
+  // Settings and the Activity overview instead of interrupting the user, and
+  // one critical level is announced at most once until storage recovers.
+  useEffect(() => {
+    if (!live) return;
+    let stopped = false;
+    let shown: "error" | null = null;
+    const noticeKey = "rumahl.storage-notice.level";
+    const readNotice = () => {
+      try { return window.localStorage.getItem(noticeKey); } catch { return null; }
+    };
+    const writeNotice = (value: string | null) => {
+      try {
+        if (value) window.localStorage.setItem(noticeKey, value);
+        else window.localStorage.removeItem(noticeKey);
+      } catch { /* Private mode or disabled storage still shows the indicator. */ }
+    };
+    const check = () => {
+      fetchSystemInfo(live.request)
+        .then((data) => {
+          if (stopped) return;
+          const storage = data.system.storage;
+          if (storage.level !== "error") {
+            if (shown !== null) { dismissToast("rumahl-storage-low"); shown = null; }
+            if (readNotice() !== null) writeNotice(null);
+            return;
+          }
+          if (shown === "error" || readNotice() === "error") return;
+          shown = "error";
+          writeNotice("error");
+          showToast({
+            id: "rumahl-storage-low",
+            title: t("storage.low.errorTitle"),
+            message: t("storage.low.errorMessage", {
+              percent: Math.round(typeof storage.percent === "number" ? storage.percent : 0),
+              available: formatBytes(locale, storage.available),
+            }),
+            variant: "error",
+            duration: 15_000,
+            buttons: [
+              { label: t("storage.low.manage"), variant: "primary", onClick: () => { dismissToast("rumahl-storage-low", true, true); shown = null; navigate("/settings/system/storage"); } },
+              { label: t("storage.low.later"), onClick: () => { dismissToast("rumahl-storage-low", true, true); shown = null; } }
+            ]
+          });
+        })
+        .catch(() => undefined);
+    };
+    void check();
+    const timer = window.setInterval(check, 30_000);
+    window.addEventListener("rumahl:state-changed", check);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener("rumahl:state-changed", check);
+    };
+  }, [live, locale, navigate, t]);
   const [sessionSnapshotReady, setSessionSnapshotReady] = useState(false);
   const sessionRestored = useRef(false);
   const currentPath = useRef(path);
@@ -121,6 +236,27 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   currentPath.current = path;
   currentRoutePresentation.current = route.presentation;
   currentRoutedWindow.current = routedWindow;
+  // A streamed app's extra guest outputs restore as companions under the same
+  // app icon. A companion without its primary window cannot be owned or closed
+  // through the app, so drop such stale entries instead of showing a stream
+  // with no app window behind it. Older snapshots also predate display ids in
+  // the window identity; a window whose id and location disagree is stale and
+  // is dropped rather than letting a companion spawn companions.
+  const dropOrphanedCompanions = (windows: ShellWindow[]) => {
+    const ids = new Set(windows.map((window) => window.id));
+    const displayOf = (location?: string) => {
+      const display = Number(new URLSearchParams(location?.split("?")[1]?.split("#")[0] ?? "").get("display") ?? "0");
+      return Number.isInteger(display) && display >= 2 ? display : 0;
+    };
+    return windows.filter((window) => {
+      const separator = window.id.indexOf("#display");
+      const idDisplay = separator < 0 ? 0 : Number(window.id.slice(separator + "#display".length));
+      const locationDisplay = displayOf(window.location);
+      if (separator < 0 && locationDisplay === 0) return true;
+      if (idDisplay < 2 || locationDisplay < 2 || idDisplay !== locationDisplay) return false;
+      return ids.has(window.id.slice(0, separator));
+    });
+  };
   // Restores the device workspace windows. Available synchronously from the
   // snapshot so windows are server-rendered, not added after a client fetch.
   const restoredWindows = (includeInternal = true) => {
@@ -135,18 +271,63 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       const description = describeRoute(saved.location!);
       windows.push({ ...saved, id: description.id, title: t(description.title), subtitle: "" });
     }
-    return windows;
+    return dropOrphanedCompanions(windows);
   };
   const [state, dispatch] = useReducer(shellReducer, initialShellState, (initial) => {
     const seeded = restoredWindows(false);
     const next = seeded.length ? shellReducer(initial, { type: "restore-workspace", windows: seeded }) : initial;
     return route.presentation === "window" ? shellReducer(next, { type: "open-window", window: routedWindow }) : next;
   });
+  const terminalOpen = state.windows.some(window => window.id === "app:terminal");
+  const windowsRef = useRef(state.windows);
+  windowsRef.current = state.windows;
   useEffect(() => {
-    if (route.presentation === "window") {
-      dispatch({ type: "open-window", window: routedWindow });
+    if (!osMode.ready || osMode.terminalAvailable) return;
+    if (terminalOpen) dispatch({ type: "close-window", id: "app:terminal" });
+    if (route.id === "app:terminal") void navigate("/", { replace: true });
+  }, [navigate, osMode.ready, osMode.terminalAvailable, route.id, terminalOpen]);
+  useEffect(() => {
+    if (!(route.presentation === "window" && (route.id !== "app:terminal" || osMode.terminalAvailable))) return;
+    if (routeSubapp && route.appId) {
+      const parentId = `app:${route.appId}`;
+      const existing = windowsRef.current.find(window =>
+        window.id.split("#")[0] === parentId && window.streamId && window.runtimeSubappId === routeSubapp);
+      if (existing) {
+        dispatch({ type: "focus-window", id: existing.id });
+        if (existing.id === parentId) {
+          if (existing.location !== path) {
+            dispatch({ type: "set-window-location", id: existing.id, location: path });
+          }
+        } else if (existing.location) {
+          const target = primaryWindowLocation(existing.location);
+          if (target && localPath(target) !== path) {
+            void navigate(localPath(target), { replace: true });
+          }
+        }
+        return;
+      }
     }
-  }, [mode, routedWindow, route.presentation]);
+    dispatch({ type: "open-window", window: routedWindow });
+  }, [mode, routedWindow, route.id, route.presentation, osMode.terminalAvailable, routeSubapp, route.appId, navigate]);
+  // The address bar follows the focused window, including a stream
+  // companion's display route. If that window closes (guest close or host
+  // close), return to its primary window instead of leaving a dead route.
+  // Track the route that actually owned a window: a newly opened window is
+  // absent for a render or two, and must not be mistaken for a closed one.
+  const activeWindowRoute = useRef<string | null>(null);
+  useEffect(() => {
+    if (route.presentation !== "window") {
+      activeWindowRoute.current = null;
+      return;
+    }
+    if (state.windows.some((window) => window.id === route.id)) {
+      activeWindowRoute.current = route.id;
+      return;
+    }
+    if (activeWindowRoute.current !== route.id) return;
+    activeWindowRoute.current = null;
+    void navigate(closedWindowLocation(route.id, state.windows), { replace: true });
+  }, [navigate, route.id, route.presentation, state.windows]);
   // The encrypted browser snapshot is the last live desktop, not the older
   // server workspace. Renaming a profile must not restore windows again.
   const initialDisplayName = useRef(snapshot.user.displayName);
@@ -156,7 +337,7 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       if (cancelled) return;
       if (saved) {
         sessionRestored.current = true;
-        let windows = saved.windows.map((window) => ({ ...window }));
+        let windows = dropOrphanedCompanions(saved.windows.map((window) => ({ ...window })));
         let active: ShellWindow | undefined;
         if (currentRoutePresentation.current === "window") {
           const routed = currentRoutedWindow.current;
@@ -240,7 +421,48 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
     } else {
       setDesktopHint(false);
     }
-    preferences.save("device", next);
+    const commit = () => preferences.save("device", next);
+    if (next === mode) { commit(); return; }
+    const start = typeof document !== "undefined" ? document.startViewTransition?.bind(document) : undefined;
+    const shellEl = document.querySelector<HTMLElement>(".shell");
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    if (!start || reduced || shellEl?.dataset.perf === "ultra" || shellEl?.dataset.animations === "off" || document.body.classList.contains("animations-off")) {
+      commit();
+      return;
+    }
+    const root = document.documentElement;
+    if (root.dataset.modeTransition) { commit(); return; }
+    root.dataset.modeTransition = "true";
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      delete root.dataset.modeTransition;
+    };
+    const waitForMode = () => new Promise<void>((resolve) => {
+      if (!shellEl || shellEl.dataset.shellMode === next) { resolve(); return; }
+      const observer = new MutationObserver(() => {
+        if (shellEl.dataset.shellMode === next) {
+          window.clearTimeout(timeout);
+          observer.disconnect();
+          resolve();
+        }
+      });
+      const timeout = window.setTimeout(() => { observer.disconnect(); resolve(); }, 1400);
+      observer.observe(shellEl, { attributes: true, attributeFilter: ["data-shell-mode"] });
+    });
+    try {
+      const transition = start(async () => {
+        commit();
+        await waitForMode();
+      });
+      window.setTimeout(finish, 2000);
+      void transition.ready.catch(() => {});
+      void transition.finished.catch(() => {}).finally(finish);
+    } catch {
+      finish();
+      commit();
+    }
   };
   const glassEngine = workspace.effective.appearance.glassEngine ?? "canvas";
   const ultra = workspace.effective.appearance.ultraPerformance === true;
@@ -248,22 +470,107 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   // A dark-only theme stays dark regardless of the system preference; a
   // light-only theme behaves the same way in reverse.
   const scheme = resolveThemeScheme(theme, workspace.effective.appearance.mode, systemMode);
-  const wallpaper = resolveWallpaper(tokens["texture.wallpaper"]);
+  const rawWallpaper = workspace.effective.appearance.tokens["texture.wallpaper"] ?? tokens["texture.wallpaper"];
+  const wallpaperTargetEdge = useWallpaperTargetLongEdge();
+  const [customWallpaper, setCustomWallpaper] = useState<CustomWallpaper | null | undefined>(undefined);
+  const [customVideoUrl, setCustomVideoUrl] = useState<string | null>(null);
+  const [wallpaperVariantRevision, setWallpaperVariantRevision] = useState(0);
+  useEffect(() => {
+    const sync = () => {
+      const entry = readCustomWallpaper(rawWallpaper)
+        ?? (rawWallpaper.startsWith('url("data:image/') ? readCustomWallpaper() : null);
+      setCustomWallpaper(entry);
+    };
+    sync();
+    window.addEventListener("rumahl:wallpaper-custom", sync);
+    return () => window.removeEventListener("rumahl:wallpaper-custom", sync);
+  }, [rawWallpaper]);
+  useEffect(() => {
+    const bump = () => setWallpaperVariantRevision((value) => value + 1);
+    window.addEventListener("rumahl:wallpaper-variants", bump);
+    return () => window.removeEventListener("rumahl:wallpaper-variants", bump);
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setCustomVideoUrl(null);
+    if (!customWallpaper || customWallpaper.kind !== "video") return;
+    void loadCustomWallpaperVideo(customWallpaper.id).then((blob) => {
+      if (cancelled || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      setCustomVideoUrl(objectUrl);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [customWallpaper?.id, customWallpaper?.kind]);
+  const customWallpaperToken = isCustomWallpaperValue(rawWallpaper) || rawWallpaper.startsWith('url("data:image/');
+  const bundledSource = customWallpaperToken ? null : bundledWallpaperSource(rawWallpaper);
+  const wallpaperMediaKey = customWallpaperToken
+    ? customWallpaper?.kind === "image" ? customWallpaperMediaKey(customWallpaper.id) : null
+    : bundledSource?.mediaKey ?? null;
+  const [wallpaperVariant, setWallpaperVariant] = useState<{ mediaKey: string; tier: number; url: string } | null>(null);
+  useEffect(() => {
+    if (!wallpaperMediaKey) return;
+    if (customWallpaperToken) {
+      if (customWallpaper?.kind === "image") {
+        void ensureCustomWallpaperVariants(customWallpaper.id, wallpaperTargetEdge);
+      }
+    } else if (bundledSource) {
+      void ensureBundledWallpaperVariants(rawWallpaper, wallpaperTargetEdge);
+    }
+  }, [wallpaperMediaKey, customWallpaperToken, customWallpaper?.id, customWallpaper?.kind, rawWallpaper, bundledSource?.token, wallpaperTargetEdge]);
+  useEffect(() => {
+    if (!wallpaperMediaKey) return;
+    let cancelled = false;
+    void loadBestWallpaperVariant(wallpaperMediaKey, wallpaperTargetEdge).then((best) => {
+      if (cancelled || !best) return;
+      setWallpaperVariant((previous) => previous
+        && previous.mediaKey === wallpaperMediaKey
+        && previous.tier === best.tier
+        && previous.url === best.url
+        ? previous
+        : { mediaKey: wallpaperMediaKey, tier: best.tier, url: best.url });
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [wallpaperMediaKey, wallpaperTargetEdge, wallpaperVariantRevision]);
+  const wallpaperVariantUrl = wallpaperVariant?.mediaKey === wallpaperMediaKey ? wallpaperVariant.url : null;
+  const wallpaper = customWallpaperToken
+    ? customWallpaper?.image
+      ? wallpaperVariantUrl && customWallpaper.kind === "image"
+        ? `url("${wallpaperVariantUrl}")`
+        : `url("${customWallpaper.image}")`
+      : resolveWallpaper("default")
+    : wallpaperVariantUrl
+      ? `url("${wallpaperVariantUrl}")`
+      : resolveWallpaper(rawWallpaper);
   const wallpaperUrl = /^url\((.*)\)$/.exec(wallpaper)?.[1]?.replace(/^["']|["']$/g, "") ?? null;
   const media = useTestMedia();
-  const showVideo = media.video !== null && !ultra;
-  const mediaSrc = ultra ? null : showVideo ? media.video : media.image ?? wallpaperUrl;
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    // The reference stylesheet keys its light theme off `body.light`.
-    document.body.classList.toggle("light", scheme === "light");
-  }, [scheme]);
+  const customVideoSrc = customWallpaper?.kind === "video" ? customVideoUrl : null;
+  const videoSrc = media.video ?? customVideoSrc;
   const appearance = workspace.effective.appearance;
   const performanceMode = appearance.performanceMode === true || ultra;
   // The appearance setting, the performance mode and the operating system's
   // preference all feed the same switch, so JS and CSS never disagree.
   const systemReducedMotion = usePrefersReducedMotion();
   const animations = appearance.animations !== false && !performanceMode && !systemReducedMotion;
+  const accessibility = useAccessibilityPreferences();
+  const stillWallpaper = appearance.wallpaperMotion === false || systemReducedMotion || performanceMode;
+  useEffect(() => {
+    const body = document.body;
+    body.classList.toggle("accessibility-strong-focus", accessibility.strongFocus);
+    body.classList.toggle("accessibility-underline-links", accessibility.underlineLinks);
+    body.classList.toggle("accessibility-strong-text", accessibility.strongText);
+    return () => body.classList.remove("accessibility-strong-focus", "accessibility-underline-links", "accessibility-strong-text");
+  }, [accessibility]);
+  const showVideo = videoSrc !== null && !stillWallpaper;
+  const mediaSrc = ultra ? null : showVideo ? videoSrc : media.image ?? wallpaperUrl;
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    // The reference stylesheet keys its light theme off `body.light`.
+    document.body.classList.toggle("light", scheme === "light");
+  }, [scheme]);
   // Theme code gets its own layers and nothing else. The bundled Hallows theme
   // uses this exactly like an installed package would.
   const [shellElement, setShellElement] = useState<HTMLDivElement | null>(null);
@@ -464,7 +771,6 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
   const features = useFeatures();
   // Hidden keyboard commands (leader `r`); the emergency chord goes to /recovery.
   useEffect(() => installShortcuts({ recovery: featureReady(features.recovery) }), [features.recovery.state]);
-  // Report shell activity (navigation, mode) into the central audit log.
   // Safari changes its visual viewport when the browser toolbar collapses. Use
   // that height instead of the layout viewport so the dock never sits behind it.
   useEffect(() => {
@@ -487,8 +793,6 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       window.removeEventListener("orientationchange", sync);
     };
   }, []);
-  useEffect(() => { if (live) reportActivity(live.request, `navigate ${path}`); }, [path, live]);
-  useEffect(() => { if (live) reportActivity(live.request, `mode ${mode}`); }, [mode, live]);
   // Mirror the base on <html> so portals (menus, context menus) can style themselves.
   useEffect(() => {
     const root = document.documentElement;
@@ -502,19 +806,65 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
     };
   }, [theme.base, theme.id, material]);
 
-  return <ShellContext value={{ snapshot, live, state, dispatch, mode, setMode, open }}>
-    <div ref={setShellElement} className={`scene shell${showVideo ? "" : " image-mode"}${appearance.wallpaperMotion === false || svgActive || performanceMode ? " no-motion" : ""}`} data-theme={theme.id} data-theme-base={theme.base ?? "iris"} data-material={material} data-app-inputs={appInputs} data-glass={glassEngine} data-scheme={scheme} data-perf={ultra ? "ultra" : undefined} data-maximized={windowMaximized ? "true" : undefined} data-fullscreen={fullscreenWindow ? "true" : undefined} data-launcher={launcherWindow ? "app" : undefined} data-inactive={inactive ? "true" : undefined} data-debug={debug ? "true" : undefined} data-animations={animations ? undefined : "off"} data-shell-build={snapshot.shellBuildId} data-shell-version={SHELL_VERSION} data-demo={live?.demo ? "true" : undefined} data-shell-mode={mode} data-os-mode={osMode.mode} data-mobile={viewport.mobile ? "true" : undefined} data-orientation={viewport.mobile ? (viewport.landscape ? "landscape" : "portrait") : undefined} data-preferences-revision={preferences.preferences?.revision} data-switcher-open={state.appSwitcherOpen ? "true" : undefined} data-session-ready={sessionSnapshotReady ? "true" : undefined} data-topbar-auto-hide={topbarAutoHide ? "true" : undefined} data-dock-auto-hide={dockAutoHide ? "true" : undefined} data-dock-clearance={dockClearance ? "true" : undefined}
+  // Closing a companion window is a user action on the guest's toplevel: tell
+  // the guest to close it. Programmatic closes (the guest closed its window, the
+  // session ended) dispatch directly and must not send a second close.
+  const closingWindows = useRef(new Set<string>());
+  const closeWindow = (id: string) => {
+    if (closingWindows.current.has(id)) return false;
+    const window = state.windows.find((item) => item.id === id);
+    const confirm = () => dispatch({ type: "close-window", id });
+    if (window && !globalThis.dispatchEvent(new CustomEvent<WindowCloseRequest>(WINDOW_CLOSE_REQUEST, {
+      cancelable: true, detail: { id, confirm }
+    }))) return false;
+    if (window?.streamId && live?.request) {
+      // Ask the guest to close the toplevel this OS window represents. The
+      // guest snapshot then removes the window; if this was the last window,
+      // the supervisor can end the session (unless the app holds the
+      // background permission). Only fall back to dropping the OS surface
+      // when the host action channel is unavailable.
+      const { streamId } = window;
+      const { request } = live;
+      closingWindows.current.add(id);
+      void (async () => {
+        let sent = false;
+        try {
+          const guests = await fetchStreamWindows(request, streamId);
+          const guest = window.guestWindowId
+            ? guests.find(item => item.id === window.guestWindowId)
+            : guests.find(item => item.display === 0 && !item.dialog) ?? guests.find(item => !item.dialog);
+          if (guest) {
+            await sendStreamWindowAction(request, streamId, "close", guest.id);
+            sent = true;
+          }
+        } catch { /* fall back to closing the shell surface below */ }
+        if (!sent) {
+          globalThis.setTimeout(() => dispatch({ type: "close-window", id }), 160);
+        }
+        closingWindows.current.delete(id);
+      })();
+      return true;
+    }
+    confirm();
+    return true;
+  };
+
+  return <MotionConfig reducedMotion={animations ? "user" : "always"}>
+  <ShellContext value={{ snapshot, live, state, dispatch, mode, glassActive: effectiveGlass, setMode, open, closeWindow }}>
+    <div ref={setShellElement} className={`scene shell${showVideo ? "" : " image-mode"}${stillWallpaper || svgActive ? " no-motion" : ""}`} data-theme={theme.id} data-theme-base={theme.base ?? "iris"} data-material={material} data-app-inputs={appInputs} data-glass={glassEngine} data-scheme={scheme} data-perf={ultra ? "ultra" : undefined} data-maximized={windowMaximized ? "true" : undefined} data-fullscreen={fullscreenWindow ? "true" : undefined} data-launcher={launcherWindow ? "app" : undefined} data-inactive={inactive ? "true" : undefined} data-debug={debug ? "true" : undefined} data-animations={animations ? undefined : "off"} data-shell-build={snapshot.shellBuildId} data-shell-version={SHELL_VERSION} data-demo={live?.demo ? "true" : undefined} data-shell-mode={mode} data-os-mode={osMode.mode} data-mobile={viewport.mobile ? "true" : undefined} data-orientation={viewport.mobile ? (viewport.landscape ? "landscape" : "portrait") : undefined} data-preferences-revision={preferences.preferences?.revision} data-switcher-open={state.appSwitcherOpen ? "true" : undefined} data-session-ready={sessionSnapshotReady ? "true" : undefined} data-topbar-auto-hide={topbarAutoHide ? "true" : undefined} data-dock-auto-hide={dockAutoHide ? "true" : undefined} data-dock-clearance={dockClearance ? "true" : undefined}
       data-iris-controls={tokens["iris.controls"] === "soft" ? "soft" : "glass"}>
       <div className="wallpaper media-wall" aria-hidden="true">
         {showVideo
-          ? media.video ? <WallpaperVideo key={media.video} src={media.video} />
+          ? videoSrc ? <WallpaperVideo key={videoSrc} src={videoSrc} />
             : null
-          : mediaSrc ? <img key={mediaSrc} className="wallpaper-image" src={mediaSrc} alt="" />
+          : mediaSrc ? <img key={mediaSrc} className="wallpaper-image" src={mediaSrc} alt=""
+              data-variant={wallpaperVariantUrl ? String(wallpaperVariant?.tier) : customWallpaperToken ? "preview" : "original"} />
             : null}
         <div ref={setThemeBackground} className="theme-layer theme-layer--background" aria-hidden="true" />
       </div>
       {debug ? <div className="debug-badge" aria-hidden="true">debug · {glassBackend} · {glassQuality} · {glassOff ? "glass off" : "glass on"}</div> : null}
       <ToastStack />
+      <NativeTooltipLayer />
       <MobileOrientationHint open={desktopHint} onDismiss={() => { setDesktopHint(false); setHintDismissed(true); }} />
       <FrontendUpdateNotice />
       <div className="shell__workspace">
@@ -553,5 +903,6 @@ export function ShellLayout({ snapshot, live, warningsRevision = 0 }: { snapshot
       {paletteOpen ? <KeyPalette /> : null}
       <div ref={setThemeOverlay} className="theme-layer theme-layer--overlay" aria-hidden="true" />
     </div>
-  </ShellContext>;
+  </ShellContext>
+  </MotionConfig>;
 }

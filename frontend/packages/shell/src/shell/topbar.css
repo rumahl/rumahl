@@ -87,8 +87,25 @@
   aspect-ratio: auto;
   border-radius: var(--topbar-island-radius);
 }
-.topbar__island--left:not([data-quick]) .menubar__wordmark {
-  display: none;
+.shell .topbar__island--left .menubar__system-trigger {
+  display: grid;
+  place-items: center;
+  width: var(--topbar-button-size);
+  height: var(--topbar-button-size);
+  padding: 0 !important; /* Keep typography scaling from shifting the mark. */
+  border-radius: 50%;
+  color: var(--rumahl-ui-color-accent);
+}
+.shell .topbar__island--left .menubar__system-trigger:hover:not(:disabled) {
+  transform: none;
+}
+.shell .topbar__island--left .menubar__system-trigger:active:not(:disabled) {
+  transform: scale(0.93);
+}
+.menubar__system-trigger svg {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 /* Ground themes force their island radius with !important; out-specify them so
    the logo-only island keeps its circle there too. */
@@ -106,20 +123,9 @@
   gap: 0;
   border-radius: inherit;
 }
-.shell .topbar__island--left:not([data-quick]) .menubar__item {
-  display: grid;
-  place-items: center;
+.shell .topbar__island--left:not([data-quick]) .menubar__system-trigger {
   width: 100%;
   height: 100%;
-  padding: 0 !important; /* Override typography-scale's menu padding. */
-  border-radius: inherit;
-}
-.shell .topbar__island--left:not([data-quick]) .menubar__brand {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  gap: 0;
 }
 .menubar__quick {
   max-width: 22ch;
@@ -140,16 +146,53 @@
 }
 
 /* Right-island controls */
+.shell:not([data-shell-mode="mobile"]) .topbar .menubar__user,
+.shell:not([data-shell-mode="mobile"]) .topbar .menubar__user:hover,
+.shell:not([data-shell-mode="mobile"]) .topbar .menubar__user[aria-expanded="true"] {
+  border-radius: 50%;
+}
 .topbar__anchor,
 .topbar__mode {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-}
-.topbar__mode {
   gap: 2px;
   padding: 2px;
   border-radius: var(--topbar-mode-radius);
   background: color-mix(in srgb, currentColor 10%, transparent);
+  touch-action: pan-y;
+  user-select: none;
+}
+.topbar__mode[data-has-selection="true"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: var(--selection-left, 2px);
+  width: var(--selection-width, var(--topbar-button-size));
+  z-index: 0;
+  border-radius: var(--topbar-button-radius);
+  background: var(--rumahl-ui-color-accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, #000 28%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent);
+  pointer-events: none;
+  transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1), width 180ms ease;
+}
+.topbar__mode[data-dragging="true"]::before { transition: none; }
+.topbar__mode > .topbar__button {
+  position: relative;
+  z-index: 1;
+  cursor: grab;
+}
+.topbar__mode[data-dragging="true"] > .topbar__button { cursor: grabbing; }
+.topbar__mode[data-draggable="true"]:has(.topbar__button:disabled) > .topbar__button { cursor: default; }
+.topbar__mode .topbar__button[aria-pressed="true"] {
+  background: transparent;
+  color: inherit;
+}
+.topbar__mode[data-selection="desktop"] .topbar__button[data-mode="desktop"],
+.topbar__mode[data-selection="launcher"] .topbar__button[data-mode="launcher"] {
+  color: var(--rumahl-ui-color-on-accent, #fff);
 }
 .topbar__button {
   display: grid;
@@ -174,10 +217,6 @@
 .topbar__button:hover {
   background: color-mix(in srgb, currentColor 15%, transparent);
 }
-.topbar__mode .topbar__button[aria-pressed="true"] {
-  background: var(--rumahl-ui-color-accent);
-  color: var(--rumahl-ui-color-on-accent, #fff);
-}
 .topbar__button:disabled {
   opacity: 0.45;
 }
@@ -190,6 +229,10 @@
 }
 
 .menubar__dropdown[data-align="right"] { --menu-origin: top right; }
+.menubar__dropdown--app {
+  max-block-size: min(60vh, 30rem);
+  overflow: auto;
+}
 
 /* Control center popover */
 .menubar__dropdown--control {
@@ -208,6 +251,148 @@
 }
 .control-center__grid .rumahl-toggle-tile { min-width: 0; overflow-wrap: anywhere; }
 .control-center__grid .rumahl-toggle-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* The Control Center is portaled to <body>, so control tokens come from the
+   root fallbacks as well as the shell when it is mounted inside one. */
+.control-center .rumahl-toggle-tile {
+  border-color: var(--control-border, color-mix(in srgb, var(--rumahl-ui-color-text-primary, #f5f7f6) 12%, transparent));
+  background:
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    var(--control-fill, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 88%, transparent));
+  color: var(--rumahl-ui-color-text-primary, #f5f7f6);
+}
+/* Active quick settings stay pressed-in with a light primary wash and
+   primary-coloured icon and label. */
+.control-center .rumahl-toggle-tile[data-active="true"] {
+  --control-tint: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 9%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--rumahl-ui-color-accent, #28694c) 24%,
+    var(--control-border, var(--rumahl-ui-color-outline, rgba(255, 255, 255, 0.14)))
+  );
+  background:
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    linear-gradient(var(--control-tint), var(--control-tint)),
+    var(--control-fill, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 88%, transparent));
+  color: var(--rumahl-ui-color-accent, #28694c);
+  box-shadow:
+    inset 0 3px 7px #00000030,
+    inset 0 1px 2px #00000024,
+    inset 0 -1px 0 #ffffff28;
+}
+.control-center .rumahl-toggle-tile[data-active="true"]:hover {
+  --control-tint: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 12%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--rumahl-ui-color-accent, #28694c) 32%,
+    var(--control-border-hover, var(--rumahl-ui-color-outline, rgba(255, 255, 255, 0.2)))
+  );
+  background:
+    var(--control-recess, linear-gradient(180deg, #0000000d, transparent 65%)),
+    linear-gradient(var(--control-tint), var(--control-tint)),
+    var(--control-hover, color-mix(in srgb, var(--rumahl-ui-color-surface-strong, #363842) 92%, transparent));
+  color: var(--rumahl-ui-color-accent, #28694c);
+}
+.control-center .rumahl-toggle-tile[data-active="true"] .rumahl-toggle-tile__icon {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 14%, transparent);
+  color: inherit;
+}
+.control-center__split {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.control-center__split > .rumahl-toggle-tile {
+  width: 100%;
+  height: 100%;
+}
+.control-center__split:has(.control-center__split-more) > .rumahl-toggle-tile {
+  padding-right: 34px;
+}
+.control-center__split-more {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background 150ms ease, color 150ms ease;
+}
+.control-center__split-more:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.control-center__split-more[aria-expanded="true"] {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.control-center__split-more:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.control-center__split-more svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.82;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 150ms ease;
+}
+.control-center__split-more:hover:not(:disabled) svg,
+.control-center__split-more[aria-expanded="true"] svg { opacity: 1; }
+.control-center__split-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.menubar__dropdown.control-center__transparency-menu {
+  width: min(268px, calc(100vw - 16px)) !important;
+  min-width: 0;
+  padding: 6px;
+}
+.transparency-menu { display: grid; gap: 3px; }
+.transparency-menu__title {
+  margin: 5px 8px 3px;
+  color: var(--rumahl-ui-color-text-muted, #999);
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.menubar__dropdown .transparency-menu__item {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+}
+.menubar__dropdown .transparency-menu__item[aria-checked="true"] {
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 12%, transparent);
+}
+.transparency-menu__icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.transparency-menu__icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.transparency-menu__copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.transparency-menu__label { font-weight: 600; }
+.transparency-menu__copy small { color: var(--rumahl-ui-color-text-muted, #999); font-size: 11px; line-height: 1.35; }
+.transparency-menu__notice {
+  margin: 4px 4px 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent, #28694c) 12%, transparent);
+  color: var(--rumahl-ui-color-text-muted, #999);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .control-center__status {
   display: flex;
   align-items: center;
@@ -240,6 +425,13 @@
     -webkit-backdrop-filter: none;
   }
 }
+.menubar__compact-app-actions { display: none; }
+.menubar__dropdown button[role="menuitemcheckbox"][aria-checked="true"]::after {
+  margin-inline-start: 12px;
+  color: var(--rumahl-ui-color-accent);
+  content: "✓";
+}
+
 @media (max-width: 640px) {
   .shell .menubar.topbar {
     gap: 6px;
@@ -250,6 +442,11 @@
   }
   .menubar__menus > .menubar__menu:not(:first-child) {
     display: none;
+  }
+  .menubar__compact-app-actions { display: block; }
+  .menubar__dropdown:has(.menubar__compact-app-actions) {
+    max-block-size: calc(100dvh - 74px);
+    overflow-y: auto;
   }
 }
 
@@ -311,6 +508,6 @@
   outline-offset: -2px;
 }
 .control-center .rumahl-toggle-tile[data-active="true"]:focus-visible {
-  outline-color: var(--rumahl-ui-color-on-accent);
-  outline-offset: -4px;
+  outline-color: var(--rumahl-ui-color-accent);
+  outline-offset: -2px;
 }

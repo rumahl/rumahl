@@ -1,4 +1,4 @@
-export type EditorTool = "bold" | "italic" | "strike" | "code" | "link" | "list" | "numbered" | "task" | "rule" | "undo" | "redo";
+export type EditorTool = "bold" | "italic" | "strike" | "code" | "link" | "list" | "numbered" | "task" | "rule" | "table" | "image" | "codeblock" | "undo" | "redo";
 const paths: Record<EditorTool, string> = {
   bold: "M7 4h6a4 4 0 0 1 0 8H7zm0 8h7a4 4 0 0 1 0 8H7z",
   italic: "M10 4h8M6 20h8M14 4l-4 16",
@@ -9,6 +9,9 @@ const paths: Record<EditorTool, string> = {
   numbered: "M10 6h11M10 12h11M10 18h11M3 4h1v5M2 14c0-3 4-3 4 0 0 1-4 3-4 5h4",
   task: "M10 5h11M10 12h11M10 19h11M2 4l2 2 3-3M2 11h4v4H2z",
   rule: "M3 12h18",
+  table: "M3 4h18v16H3zM3 9h18M3 14h18M9 4v16M15 4v16",
+  image: "M4 5h16v14H4zM4 16l4-4 3 3 3-3 6 6M9.5 9.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
+  codeblock: "M4 4h16v16H4zM9 10l-2 2 2 2m6-4 2 2-2 2",
   undo: "M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12",
   redo: "m16 4 5 5-5 5m5-5H10a6 6 0 0 0 0 12"
 };

@@ -11,15 +11,19 @@
 @import "./pages/settings.css" layer(presentation);
 @import "./components/controls.css";
 @import "./components/scrollbars.css";
+@import "./components/stream.css";
 @import "./shell/command-palette.css";
 @import "./shell/dock-indicators.css";
+@import "./shell/app-windows-menu.css";
 @import "./shell/glass-surfaces.css";
 @import "./shell/launcher/launcher.css";
+@import "./shell/launcher/start-menu.css";
 @import "./shell/folders.css";
 @import "./shell/performance.css";
 @import "./shell/desktop/desktop-widgets.css";
 @import "./shell/desktop/free-grid.css";
 @import "./shell/topbar.css";
+@import "./shell/notification-center.css";
 @import "@rumahl/ui/chrome.css";
 @import "@rumahl/ui/base.css";
 @import "@rumahl/ui/primitives.css";
@@ -33,10 +37,22 @@
 @import "./pages/settings-overview.css";
 @import "./shell/font-scale.css";
 @import "./apps/store.css";
+@import "./apps/app-details.css";
+@import "./apps/app-icon.css";
 @import "./shell/mobile-system.css";
 @import "./shell/weather-warnings.css";
 @import "./shell/kinetics.css";
 @import "./shell/phone-layout.css";
+@import "./shell/workspace-placement.css";
+@import "./shell/launcher/launcher-controls.css";
+@import "./pages/settings-layout.css";
+@import "./pages/system-settings.css";
+@import "./pages/accessibility.css";
+@import "./pages/updates-settings.css";
+@import "./components/install-progress.css";
+@import "./pages/wallpaper.css";
+@import "./shell/press-feedback.css";
+@import "./shell/tooltip.css";
 /* Keep last: the motion switch has to win over every component animation. */
 @import "./shell/motion.css";
 
@@ -981,6 +997,18 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   font: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.app-setting__control input:is([type="text"], [type="number"], [type="password"]):hover:not(:disabled),
+.app-setting__control select:hover:not(:disabled) {
+  border-color: var(--control-border-hover, var(--line));
+  background: var(--control-hover, var(--surface));
+}
+.app-setting__control input:is([type="text"], [type="number"], [type="password"]):focus-visible,
+.app-setting__control select:focus-visible {
+  border-color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+  outline: 2px solid var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+  outline-offset: -2px;
 }
 .app-setting__clear {
   min-height: 36px;
@@ -1038,6 +1066,22 @@
   color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
   font-size: 0.8rem;
   line-height: 1.4;
+}
+.permission-consent__reason-title {
+  margin: 0 0 3px;
+  color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.permission-consent__reason {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)) 5%, transparent);
+  font-size: 13px;
+  line-height: 1.45;
 }
 .app-settings__path {
   margin: 8px 0;
@@ -1223,55 +1267,121 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
   }
 }
 
-/* Popovers, menus and dialogs use the same material as the OS windows: the
-   translucent window surface, its sheen, border, radius, shadow and blur. */
-.shell
-  :is(
-    .menubar__dropdown,
-    .desktop-menu,
-    .files-menu,
-    .rumahl-menu,
-    .rumahl-select__menu,
-    .rumahl-color-picker__popover,
-    .rumahl-calendar-popover,
-    .rumahl-modal
-  ),
-:is(
+/* Root tokens keep portaled menus consistent with menus inside a window. */
+:is(:root, .shell) {
+  --shell-popup-fill: var(--window-background, var(--rumahl-ui-color-window-background, var(--surface-fill)));
+  --shell-popup-filter: var(--window-backdrop, blur(32px) saturate(1.45));
+}
+
+:is(:root, .shell)[data-material="translucent"] {
+  --shell-popup-fill: color-mix(in srgb, var(--rumahl-ui-color-window-background-solid) 76%, transparent);
+}
+
+:is(:root, .shell)[data-material="solid"] {
+  --shell-popup-fill: var(--window-background-solid, var(--rumahl-ui-color-window-background-solid));
+  --shell-popup-filter: none;
+}
+
+:is(:root, .shell) :is(
   .menubar__dropdown,
+  .topbar__dropdown,
   .desktop-menu,
   .files-menu,
+  .files-item-menu,
+  .window-state-menu,
   .rumahl-menu,
   .rumahl-select__menu,
   .rumahl-color-picker__popover,
   .rumahl-calendar-popover,
   .rumahl-modal
 ) {
-  background:
-    var(--window-sheen, linear-gradient(transparent, transparent)),
-    var(--window-background, var(--rumahl-ui-color-window-background, var(--surface-fill)));
+  background: var(--shell-popup-fill);
   color: var(--rumahl-ui-color-text-primary);
   border: var(--window-border, 1px solid var(--rumahl-ui-color-outline));
   border-radius: var(--window-radius, 18px);
   box-shadow: var(--window-shadow, 0 30px 85px var(--rumahl-ui-color-shadow));
-  backdrop-filter: var(--window-backdrop, blur(45px) saturate(1.65));
-  -webkit-backdrop-filter: var(--window-backdrop, blur(45px) saturate(1.65));
-}
-:root[data-material="solid"]
-  :is(
-    .menubar__dropdown,
-    .desktop-menu,
-    .files-menu,
-    .rumahl-menu,
-    .rumahl-select__menu,
-    .rumahl-color-picker__popover,
-    .rumahl-calendar-popover,
-    .rumahl-modal
-  ) {
-  background: var(--window-background-solid, var(--rumahl-ui-color-window-background-solid));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  backdrop-filter: var(--shell-popup-filter);
+  -webkit-backdrop-filter: var(--shell-popup-filter);
 }
 
+/* Nested menu items follow the outer popup curve concentrically. */
+:is(:root, .shell) :is(.desktop-menu, .menubar__dropdown, .files-menu, .rumahl-menu, .window-state-menu) {
+  --popup-item-radius: max(0px, calc(var(--window-radius, 18px) - var(--popup-padding, 6px)));
+}
+:is(:root, .shell) .desktop-menu { --popup-padding: calc(7px * var(--rumahl-ui-typography-scale, 1)); }
+:is(:root, .shell) .menubar__dropdown { --popup-padding: calc(6px * var(--rumahl-ui-typography-scale, 1)); }
+:is(:root, .shell) .menubar__dropdown.menubar__dropdown--control,
+:is(:root, .shell) .menubar__dropdown.menubar__dropdown--account { --popup-padding: clamp(8px, 0.8vw, 12px); }
+:is(:root, .shell) .menubar__dropdown.control-center__transparency-menu { --popup-padding: 6px; }
+:is(:root, .shell) .files-menu { --popup-padding: calc(6px * var(--rumahl-ui-typography-scale, 1)); }
+:is(:root, .shell) .rumahl-menu { --popup-padding: var(--menu-padding, 5px); }
+:is(:root, .shell) .window-state-menu { --popup-padding: 4px; }
+:is(:root, .shell) :is(.desktop-menu, .menubar__dropdown, .files-menu, .window-state-menu) :is(button, [role="menuitem"], [role="menuitemradio"]),
+:is(:root, .shell) .rumahl-menu :is(.rumahl-menu-item, button, [role="menuitem"], [role="menuitemradio"]) {
+  border-radius: var(--popup-item-radius, 10px);
+}
+.shell .rumahl-select__menu { border-radius: 12px; }
+.shell .rumahl-select__menu[data-placement="above"] { transform-origin: bottom; }
+.shell .rumahl-select__menu[data-placement="below"] { transform-origin: top; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .shell:not([data-animations="off"]) .rumahl-select__menu:popover-open {
+    animation-duration: 150ms;
+  }
+}
+
+.shell[data-material="translucent"] :is(.installed-app-frame, .stream-frame) {
+  background: transparent;
+  opacity: .88;
+}
+
+.shell[data-material="translucent"] .stream-surface:not(.stream-surface--loading, .stream-surface--state),
+.shell[data-material="translucent"] .store-content {
+  background: color-mix(in srgb, var(--rumahl-ui-color-window-background-solid) 22%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :is(:root, .shell)[data-material] {
+    --shell-popup-fill: var(--window-background-solid, var(--rumahl-ui-color-window-background-solid));
+    --shell-popup-filter: none;
+  }
+  .shell[data-material="translucent"] :is(.installed-app-frame, .stream-frame) {
+    opacity: 1;
+  }
+  .shell[data-material="translucent"] .stream-surface:not(.stream-surface--loading, .stream-surface--state),
+  .shell[data-material="translucent"] .store-content {
+    background: var(--window-background-solid, var(--rumahl-ui-color-window-background-solid));
+  }
+}
+
+/* Style the native picker when the browser exposes it. It still owns focus,
+   keyboard interaction, selection, and touch behaviour. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .shell select:not([multiple], [size]:not([size="1"])),
+  .shell select:not([multiple], [size]:not([size="1"]))::picker(select) {
+    appearance: base-select;
+  }
+
+  .shell select:not([multiple], [size]:not([size="1"]))::picker(select) {
+    padding: 4px;
+    margin-block: 4px;
+    border: var(--window-border, 1px solid var(--rumahl-ui-color-outline));
+    border-radius: 12px;
+    color: var(--rumahl-ui-color-text-primary);
+    background: var(--shell-popup-fill);
+    backdrop-filter: var(--shell-popup-filter);
+    box-shadow: var(--menu-shadow);
+  }
+
+  .shell select:not([multiple], [size]:not([size="1"])) option {
+    padding: 7px 10px;
+    border-radius: 7px;
+  }
+
+  .shell select:not([multiple], [size]:not([size="1"])) option:is(:hover, :focus-visible):not(:disabled) {
+    background: color-mix(in srgb, var(--rumahl-ui-color-accent) 15%, transparent);
+  }
+}
 
 /* The desktop selection surface reaches the bottom edge. The icon grid keeps
    its dock reserve in DesktopHome, so shortcuts still stay above the dock. */
@@ -1512,4 +1622,82 @@ html[data-settings-transition] .settings-content { view-transition-name: setting
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Dock labels are shell chrome, not the browser's white native tooltip. */
+.os-dock .dock-item { position: relative; }
+.os-dock .dock-item[data-dock-label]::after {
+  content: attr(data-dock-label);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 60;
+  padding: 5px 10px;
+  border: 1px solid var(--rumahl-ui-color-outline, rgba(255, 255, 255, 0.14));
+  border-radius: 8px;
+  background: var(--rumahl-ui-color-panel-background, #1b1e1d);
+  color: var(--rumahl-ui-color-text-primary, #eef3ef);
+  box-shadow: 0 10px 28px #0007;
+  font: 500 12px/1.2 var(--rumahl-ui-typography-family, system-ui, sans-serif);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 120ms ease, transform 160ms ease;
+}
+.os-dock .dock-item[data-dock-label]:is(:hover, :focus-visible)::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Open apps show the window menu on hover; never fall back to the old
+   aria-label tooltip, which is the browser/native white label. */
+.os-dock .dock-item:not([data-dock-label])::after {
+  content: none;
+}
+
+.app-memory {
+  margin: 0 0 24px;
+}
+.app-memory h2 {
+  margin: 0 0 6px;
+}
+.app-memory > p {
+  max-width: 46rem;
+  margin: 0 0 12px;
+  color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted));
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.app-memory__usage {
+  color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)) !important;
+  font-variant-numeric: tabular-nums;
+}
+.app-memory__reserve {
+  margin-top: -6px;
+  font-size: 0.85rem;
+}
+.app-memory__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.app-memory__controls label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.app-memory__controls .rumahl-input-group {
+  width: 10rem;
+}
+.app-memory__note,
+.app-memory__message {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+}
+.app-memory__message[data-tone="success"] {
+  color: var(--rumahl-ui-color-accent-ink, var(--rumahl-ui-color-accent));
+}
+.app-memory__message[data-tone="error"] {
+  color: #b53a2f;
 }

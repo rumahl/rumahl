@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg width="200mm" height="200mm" viewBox="0 0 200 200" version="1.1" id="svg1" xml:space="preserve" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
+<svg width="200" height="200" viewBox="0 0 200 200" version="1.1" id="svg1" xml:space="preserve" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
   <defs id="defs1">
     <linearGradient id="linearGradient7">
       <stop style="stop-color:#ffffff;stop-opacity:1;" offset="0" id="stop7" />
@@ -10,13 +9,14 @@
       <stop style="stop-color:#000000;stop-opacity:0;" offset="0.70657623" id="stop5" />
     </linearGradient>
     <linearGradient id="linearGradient4">
-      <stop style="stop-color:#6f7dff;stop-opacity:1;" offset="0.31746033" id="stop3" />
+      <stop style="stop-color:#81b9a2;stop-opacity:1;" offset="0.31746033" id="stop3" />
       <stop style="stop-color:#000000;stop-opacity:1;" offset="1" id="stop4" />
     </linearGradient>
     <linearGradient xlink:href="#linearGradient28" id="linearGradient66" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450488,0,0,0.84450488,-19.363689,-63.351803)" x1="118.19273" y1="0.19656999" x2="154.95485" y2="232.30339" />
     <linearGradient id="linearGradient28">
-      <stop style="stop-color:#6f7dff;stop-opacity:1;" offset="0.19805194" id="stop27" />
-      <stop style="stop-color:#000000;stop-opacity:1;" offset="1" id="stop28" />
+      <stop style="stop-color:#81b9a2;stop-opacity:1;" offset="0.19805194" id="stop27" />
+      <stop style="stop-color:#609d88;stop-opacity:1;" offset="0.62" id="stop27b" />
+      <stop style="stop-color:#487f71;stop-opacity:1;" offset="1" id="stop28" />
     </linearGradient>
     <linearGradient xlink:href="#linearGradient64" id="linearGradient67" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450487,0,0,0.84450487,664.24988,416.55249)" x1="-777.69049" y1="-436.75699" x2="-557.25745" y2="-436.75699" />
     <linearGradient id="linearGradient64">
@@ -25,42 +25,228 @@
     </linearGradient>
     <linearGradient xlink:href="#linearGradient26" id="linearGradient68" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450488,0,0,0.78353104,-19.363689,-25.816893)" x1="132.21159" y1="69.270546" x2="132.11992" y2="249.67091" />
     <linearGradient id="linearGradient26">
-      <stop style="stop-color:#6f7dff;stop-opacity:1;" offset="0" id="stop25" />
-      <stop style="stop-color:#ff5555;stop-opacity:1;" offset="1" id="stop26" />
+      <stop style="stop-color:#c8efd7;stop-opacity:1;" offset="0" id="stop25" />
+      <stop style="stop-color:#a0e0bb;stop-opacity:1;" offset="0.27" id="stop25a" />
+      <stop style="stop-color:#79cfa2;stop-opacity:1;" offset="0.53" id="stop25b" />
+      <stop style="stop-color:#63c09a;stop-opacity:1;" offset="0.78" id="stop25c" />
+      <stop style="stop-color:#56b49c;stop-opacity:1;" offset="1" id="stop26" />
     </linearGradient>
-    <linearGradient xlink:href="#linearGradient4" id="linearGradient1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450488,0,0,0.84450488,-19.363689,-63.351803)" x1="118.19273" y1="0.19656999" x2="154.95485" y2="232.30339" />
+    <linearGradient xlink:href="#linearGradient28" id="linearGradient1" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450488,0,0,0.84450488,-19.363689,-63.351803)" x1="118.19273" y1="0.19656999" x2="154.95485" y2="232.30339" />
     <linearGradient xlink:href="#linearGradient64" id="linearGradient2" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450487,0,0,0.84450487,665.61344,428.53285)" x1="-777.69049" y1="-436.75699" x2="-557.25745" y2="-436.75699" />
     <linearGradient xlink:href="#linearGradient26" id="linearGradient3" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0.84450488,0,0,0.72259817,-19.363689,-11.131484)" x1="132.21159" y1="69.270546" x2="132.11992" y2="249.67091" />
     <linearGradient xlink:href="#linearGradient7" id="linearGradient8" x1="95.803757" y1="98.006119" x2="95.803757" y2="185.23833" gradientUnits="userSpaceOnUse" />
     <linearGradient id="frontGloss" x1="0" y1="0" x2="0" y2="1">
-      <stop style="stop-color:#ffffff;stop-opacity:.32" offset="0" />
+      <stop style="stop-color:#ffffff;stop-opacity:.14" offset="0" />
       <stop style="stop-color:#ffffff;stop-opacity:0" offset="1" />
     </linearGradient>
-    <clipPath id="frontClip"><path d="M 26.720149,41.078993 H 165.41715 a 29.881,27.557244 0 0 1 29.881,27.557244 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 V 68.636237 A 29.881,27.557244 0 0 1 26.720149,41.078993 Z" /></clipPath>
-    <filter id="frontShadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.3" />
+    <clipPath id="frontClip"><path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" /></clipPath>
+    <filter id="leather-front" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.78 0.88" numOctaves="2" seed="7" result="grain"/>
+      <feGaussianBlur in="grain" stdDeviation="0.22" result="softGrain"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.34 0.42" numOctaves="2" seed="21" result="nap"/>
+      <feBlend in="softGrain" in2="nap" mode="soft-light" result="suedeNoise"/>
+      <feDiffuseLighting in="suedeNoise" surfaceScale="0.6" diffuseConstant="1" lighting-color="#ffffff" result="leatherLight">
+        <feDistantLight azimuth="48" elevation="58"/>
+      </feDiffuseLighting>
+      <feComponentTransfer in="leatherLight" result="grainMid">
+        <feFuncR type="linear" slope="0.26" intercept="0.286"/>
+        <feFuncG type="linear" slope="0.26" intercept="0.286"/>
+        <feFuncB type="linear" slope="0.26" intercept="0.286"/>
+      </feComponentTransfer>
+      <feComposite in="grainMid" in2="SourceAlpha" operator="in" result="lightClip"/>
+      <feBlend in="SourceGraphic" in2="lightClip" mode="soft-light" result="blended"/>
+      <feComposite in="blended" in2="SourceAlpha" operator="in"/>
     </filter>
+    <filter id="leather-back" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.78 0.88" numOctaves="2" seed="12" result="grain"/>
+      <feGaussianBlur in="grain" stdDeviation="0.22" result="softGrain"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.34 0.42" numOctaves="2" seed="18" result="nap"/>
+      <feBlend in="softGrain" in2="nap" mode="soft-light" result="suedeNoise"/>
+      <feDiffuseLighting in="suedeNoise" surfaceScale="0.42" diffuseConstant="1" lighting-color="#ffffff" result="leatherLight">
+        <feDistantLight azimuth="48" elevation="58"/>
+      </feDiffuseLighting>
+      <feComponentTransfer in="leatherLight" result="grainMid">
+        <feFuncR type="linear" slope="0.19" intercept="0.325"/>
+        <feFuncG type="linear" slope="0.19" intercept="0.325"/>
+        <feFuncB type="linear" slope="0.19" intercept="0.325"/>
+      </feComponentTransfer>
+      <feComposite in="grainMid" in2="SourceAlpha" operator="in" result="lightClip"/>
+      <feBlend in="SourceGraphic" in2="lightClip" mode="soft-light" result="blended"/>
+      <feComposite in="blended" in2="SourceAlpha" operator="in"/>
+    </filter>
+    <linearGradient id="paperBackFill" x1="0" y1="0" x2="0.18" y2="1">
+      <stop style="stop-color:#fffefb;stop-opacity:1" offset="0" />
+      <stop style="stop-color:#fdfaf4;stop-opacity:1" offset="0.55" />
+      <stop style="stop-color:#f5efe5;stop-opacity:1" offset="1" />
+    </linearGradient>
+    <linearGradient id="paperAmberFill" x1="0" y1="0" x2="0.2" y2="1">
+      <stop style="stop-color:#ffefd0;stop-opacity:1" offset="0" />
+      <stop style="stop-color:#fce4b9;stop-opacity:1" offset="0.55" />
+      <stop style="stop-color:#f4d49d;stop-opacity:1" offset="1" />
+    </linearGradient>
+    <linearGradient id="paperCreamFill" x1="0" y1="0" x2="0.14" y2="1">
+      <stop style="stop-color:#fffdf9;stop-opacity:1" offset="0" />
+      <stop style="stop-color:#fef9f1;stop-opacity:1" offset="0.45" />
+      <stop style="stop-color:#f8eee0;stop-opacity:1" offset="1" />
+    </linearGradient>
+    <linearGradient id="paperEdge" x1="0" y1="0" x2="1" y2="1">
+      <stop style="stop-color:#fffefa;stop-opacity:0.9" offset="0" />
+      <stop style="stop-color:#f7efe2;stop-opacity:0.5" offset="0.42" />
+      <stop style="stop-color:#b99f7d;stop-opacity:0.62" offset="1" />
+    </linearGradient>
+    <filter id="paper-back" x="-8%" y="-8%" width="118%" height="124%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.92 1.08" numOctaves="3" seed="5" result="tooth"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.11 0.15" numOctaves="2" seed="14" result="fiber"/>
+      <feColorMatrix in="tooth" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="toothGray"/>
+      <feColorMatrix in="fiber" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="fiberGray"/>
+      <feBlend in="fiberGray" in2="toothGray" mode="soft-light" result="paperNoise"/>
+      <feComponentTransfer in="paperNoise" result="grain">
+        <feFuncR type="linear" slope="0.12" intercept="0.895"/>
+        <feFuncG type="linear" slope="0.12" intercept="0.895"/>
+        <feFuncB type="linear" slope="0.12" intercept="0.895"/>
+      </feComponentTransfer>
+      <feComposite in="grain" in2="SourceAlpha" operator="in" result="grainClip"/>
+      <feBlend in="grainClip" in2="SourceGraphic" mode="multiply" result="textured"/>
+      <feComposite in="textured" in2="SourceAlpha" operator="in" result="paper"/>
+      <feGaussianBlur in="paper" stdDeviation="0.55" result="tightBlur"/>
+      <feOffset in="tightBlur" dx="0.25" dy="0.9" result="tightOff"/>
+      <feColorMatrix in="tightOff" type="matrix" values="0 0 0 0 0.10  0 0 0 0 0.17  0 0 0 0 0.15  0 0 0 0.26 0" result="tightShadow"/>
+      <feGaussianBlur in="paper" stdDeviation="2.3" result="softBlur"/>
+      <feOffset in="softBlur" dx="0.38" dy="2.3" result="softOff"/>
+      <feColorMatrix in="softOff" type="matrix" values="0 0 0 0 0.11  0 0 0 0 0.18  0 0 0 0 0.16  0 0 0 0.18 0" result="softShadow"/>
+      <feMerge>
+        <feMergeNode in="softShadow"/>
+        <feMergeNode in="tightShadow"/>
+        <feMergeNode in="paper"/>
+      </feMerge>
+    </filter>
+    <filter id="paper-amber" x="-8%" y="-8%" width="118%" height="124%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.92 1.08" numOctaves="3" seed="9" result="tooth"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.11 0.15" numOctaves="2" seed="19" result="fiber"/>
+      <feColorMatrix in="tooth" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="toothGray"/>
+      <feColorMatrix in="fiber" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="fiberGray"/>
+      <feBlend in="fiberGray" in2="toothGray" mode="soft-light" result="paperNoise"/>
+      <feComponentTransfer in="paperNoise" result="grain">
+        <feFuncR type="linear" slope="0.13" intercept="0.885"/>
+        <feFuncG type="linear" slope="0.13" intercept="0.885"/>
+        <feFuncB type="linear" slope="0.13" intercept="0.885"/>
+      </feComponentTransfer>
+      <feComposite in="grain" in2="SourceAlpha" operator="in" result="grainClip"/>
+      <feBlend in="grainClip" in2="SourceGraphic" mode="multiply" result="textured"/>
+      <feComposite in="textured" in2="SourceAlpha" operator="in" result="paper"/>
+      <feGaussianBlur in="paper" stdDeviation="0.55" result="tightBlur"/>
+      <feOffset in="tightBlur" dx="0.35" dy="1.0" result="tightOff"/>
+      <feColorMatrix in="tightOff" type="matrix" values="0 0 0 0 0.33  0 0 0 0 0.25  0 0 0 0 0.16  0 0 0 0.27 0" result="tightShadow"/>
+      <feGaussianBlur in="paper" stdDeviation="2.3" result="softBlur"/>
+      <feOffset in="softBlur" dx="0.52" dy="2.5" result="softOff"/>
+      <feColorMatrix in="softOff" type="matrix" values="0 0 0 0 0.34  0 0 0 0 0.26  0 0 0 0 0.17  0 0 0 0.19 0" result="softShadow"/>
+      <feMerge>
+        <feMergeNode in="softShadow"/>
+        <feMergeNode in="tightShadow"/>
+        <feMergeNode in="paper"/>
+      </feMerge>
+    </filter>
+    <filter id="paper-cream" x="-8%" y="-8%" width="118%" height="124%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.92 1.08" numOctaves="3" seed="13" result="tooth"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.11 0.15" numOctaves="2" seed="24" result="fiber"/>
+      <feColorMatrix in="tooth" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="toothGray"/>
+      <feColorMatrix in="fiber" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="fiberGray"/>
+      <feBlend in="fiberGray" in2="toothGray" mode="soft-light" result="paperNoise"/>
+      <feComponentTransfer in="paperNoise" result="grain">
+        <feFuncR type="linear" slope="0.135" intercept="0.88"/>
+        <feFuncG type="linear" slope="0.135" intercept="0.88"/>
+        <feFuncB type="linear" slope="0.135" intercept="0.88"/>
+      </feComponentTransfer>
+      <feComposite in="grain" in2="SourceAlpha" operator="in" result="grainClip"/>
+      <feBlend in="grainClip" in2="SourceGraphic" mode="multiply" result="textured"/>
+      <feComposite in="textured" in2="SourceAlpha" operator="in" result="paper"/>
+      <feGaussianBlur in="paper" stdDeviation="0.55" result="tightBlur"/>
+      <feOffset in="tightBlur" dx="0.4" dy="1.05" result="tightOff"/>
+      <feColorMatrix in="tightOff" type="matrix" values="0 0 0 0 0.3  0 0 0 0 0.21  0 0 0 0 0.13  0 0 0 0.31 0" result="tightShadow"/>
+      <feGaussianBlur in="paper" stdDeviation="2.3" result="softBlur"/>
+      <feOffset in="softBlur" dx="0.60" dy="2.7" result="softOff"/>
+      <feColorMatrix in="softOff" type="matrix" values="0 0 0 0 0.31  0 0 0 0 0.22  0 0 0 0 0.14  0 0 0 0.21 0" result="softShadow"/>
+      <feMerge>
+        <feMergeNode in="softShadow"/>
+        <feMergeNode in="tightShadow"/>
+        <feMergeNode in="paper"/>
+      </feMerge>
+    </filter>
+    <filter id="ink-print" x="-6%" y="-12%" width="112%" height="124%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9 1.02" numOctaves="2" seed="7" result="inkTooth"/>
+      <feColorMatrix in="inkTooth" type="matrix" values="0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0.333 0.333 0.333 0 0  0 0 0 0 1" result="inkToothGray"/>
+      <feComponentTransfer in="inkToothGray" result="inkGrain">
+        <feFuncR type="linear" slope="0.15" intercept="0.875"/>
+        <feFuncG type="linear" slope="0.15" intercept="0.875"/>
+        <feFuncB type="linear" slope="0.15" intercept="0.875"/>
+      </feComponentTransfer>
+      <feBlend in="inkGrain" in2="SourceGraphic" mode="multiply" result="inked"/>
+      <feComposite in="inked" in2="SourceAlpha" operator="in"/>
+    </filter>
+    <filter id="frontShadow" x="-25%" y="-25%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="2.4" stdDeviation="2.4" flood-color="#1d3b33" flood-opacity="0.18" />
+    </filter>
+    <path id="seam-front" d="M 0.744226,51 H 191.203 V 116.5446 a 46.30105,42.477038 0 0 1 -46.30105,42.47704 H 47.235349 a 46.49112,42.477038 0 0 1 -46.49112,-42.47704 Z M 0.744226,51 V -4.132 M 191.203,29.838 V 51" />
+    <path id="seam-back" d="M 29.05,-32.44 L 28.07,-32.42 L 27.10,-32.37 L 26.14,-32.29 L 25.19,-32.18 L 24.25,-32.04 L 23.32,-31.86 L 22.40,-31.66 L 21.50,-31.43 L 20.60,-31.17 L 19.72,-30.88 L 18.86,-30.56 L 18.00,-30.22 L 17.17,-29.85 L 16.34,-29.45 L 15.53,-29.03 L 14.74,-28.58 L 13.96,-28.11 L 13.20,-27.62 L 12.46,-27.10 L 11.73,-26.56 L 11.02,-25.99 L 10.33,-25.40 L 9.66,-24.80 L 9.01,-24.17 L 8.38,-23.52 L 7.78,-22.85 L 7.19,-22.16 L 6.62,-21.45 L 6.08,-20.72 L 5.56,-19.98 L 5.07,-19.22 L 4.60,-18.44 L 4.15,-17.65 L 3.73,-16.84 L 3.33,-16.01 L 2.96,-15.18 L 2.62,-14.32 L 2.30,-13.46 L 2.01,-12.58 L 1.75,-11.68 L 1.52,-10.78 L 1.32,-9.86 L 1.14,-8.93 L 1.00,-7.99 L 0.89,-7.04 L 0.81,-6.08 L 0.76,-5.11 L 0.74,-4.13 L 0.74,-0.89 L 0.74,2.36 L 0.74,5.61 L 0.74,8.85 L 0.74,12.10 L 0.74,15.35 L 0.74,18.59 L 0.74,21.84 L 0.74,25.08 L 0.74,28.33 L 0.74,31.58 L 0.74,34.82 L 0.74,38.07 L 0.74,41.31 L 0.74,44.56 L 0.74,47.81 L 0.74,51.05 L 0.74,54.30 L 0.74,57.54 L 0.74,60.79 L 0.74,64.04 L 0.74,67.28 L 0.74,70.53 L 0.74,73.78 L 0.76,74.76 L 0.81,75.73 L 0.89,76.69 L 1.00,77.64 L 1.14,78.58 L 1.32,79.50 L 1.52,80.42 L 1.75,81.33 L 2.01,82.22 L 2.30,83.10 L 2.62,83.97 L 2.96,84.82 L 3.33,85.66 L 3.73,86.48 L 4.15,87.29 L 4.60,88.09 L 5.07,88.86 L 5.56,89.62 L 6.08,90.37 L 6.62,91.09 L 7.19,91.80 L 7.78,92.49 L 8.38,93.16 L 9.01,93.81 L 9.66,94.44 L 10.33,95.05 L 11.02,95.63 L 11.73,96.20 L 12.46,96.74 L 13.20,97.26 L 13.96,97.76 L 14.74,98.23 L 15.53,98.67 L 16.34,99.10 L 17.17,99.49 L 18.00,99.86 L 18.86,100.21 L 19.72,100.52 L 20.60,100.81 L 21.50,101.07 L 22.40,101.30 L 23.32,101.51 L 24.25,101.68 L 25.19,101.82 L 26.14,101.93 L 27.10,102.01 L 28.07,102.06 L 29.05,102.08 L 34.62,102.08 L 40.20,102.08 L 45.78,102.08 L 51.36,102.08 L 56.93,102.08 L 62.51,102.08 L 68.09,102.08 L 73.66,102.08 L 79.24,102.08 L 84.82,102.08 L 90.40,102.08 L 95.97,102.08 L 101.55,102.08 L 107.13,102.08 L 112.71,102.08 L 118.28,102.08 L 123.86,102.08 L 129.44,102.08 L 135.01,102.08 L 140.59,102.08 L 146.17,102.08 L 151.75,102.08 L 157.32,102.08 L 162.90,102.08 L 163.88,102.06 L 164.85,102.01 L 165.81,101.93 L 166.76,101.82 L 167.70,101.68 L 168.63,101.51 L 169.54,101.30 L 170.45,101.07 L 171.34,100.81 L 172.22,100.52 L 173.09,100.21 L 173.94,99.86 L 174.78,99.49 L 175.61,99.10 L 176.42,98.67 L 177.21,98.23 L 177.99,97.76 L 178.75,97.26 L 179.49,96.74 L 180.22,96.20 L 180.93,95.63 L 181.61,95.05 L 182.28,94.44 L 182.93,93.81 L 183.56,93.16 L 184.17,92.49 L 184.76,91.80 L 185.32,91.09 L 185.87,90.37 L 186.38,89.62 L 186.88,88.86 L 187.35,88.09 L 187.80,87.29 L 188.22,86.48 L 188.62,85.66 L 188.99,84.82 L 189.33,83.97 L 189.65,83.10 L 189.93,82.22 L 190.19,81.33 L 190.43,80.42 L 190.63,79.50 L 190.80,78.58 L 190.95,77.64 L 191.06,76.69 L 191.14,75.73 L 191.19,74.76 L 191.20,73.78 L 191.20,71.94 L 191.20,70.11 L 191.20,68.28 L 191.20,66.45 L 191.20,64.62 L 191.20,62.79 L 191.20,60.96 L 191.20,59.13 L 191.20,57.30 L 191.20,55.47 L 191.20,53.64 L 191.20,51.81 L 191.20,49.98 L 191.20,48.15 L 191.20,46.31 L 191.20,44.48 L 191.20,42.65 L 191.20,40.82 L 191.20,38.99 L 191.20,37.16 L 191.20,35.33 L 191.20,33.50 L 191.20,31.67 L 191.20,29.86 L 191.18,28.88 L 191.13,27.92 L 191.05,26.96 L 190.93,26.02 L 190.79,25.08 L 190.61,24.16 L 190.41,23.25 L 190.18,22.35 L 189.92,21.46 L 189.63,20.58 L 189.32,19.72 L 188.98,18.87 L 188.61,18.04 L 188.22,17.22 L 187.80,16.42 L 187.36,15.63 L 186.90,14.85 L 186.41,14.10 L 185.90,13.36 L 185.36,12.64 L 184.80,11.93 L 184.23,11.25 L 183.63,10.59 L 183.01,9.94 L 182.37,9.31 L 181.71,8.71 L 181.03,8.13 L 180.34,7.57 L 179.62,7.03 L 178.89,6.51 L 178.15,6.02 L 177.38,5.55 L 176.60,5.10 L 175.81,4.69 L 175.00,4.29 L 174.17,3.92 L 173.34,3.58 L 172.49,3.26 L 171.62,2.98 L 170.75,2.72 L 169.86,2.48 L 168.96,2.28 L 168.05,2.11 L 167.13,1.96 L 166.20,1.85 L 165.25,1.76 L 164.30,1.71 L 163.36,1.69 L 161.38,1.69 L 159.41,1.69 L 157.43,1.69 L 155.45,1.69 L 153.48,1.69 L 151.50,1.69 L 149.53,1.69 L 147.55,1.69 L 145.57,1.69 L 143.60,1.69 L 141.62,1.69 L 139.64,1.69 L 137.67,1.69 L 135.69,1.69 L 133.72,1.69 L 131.74,1.69 L 129.76,1.69 L 127.79,1.69 L 125.81,1.69 L 123.84,1.69 L 121.86,1.69 L 119.88,1.69 L 117.91,1.69 L 115.93,1.69 L 115.16,1.68 L 114.39,1.64 L 113.62,1.58 L 112.86,1.49 L 112.11,1.39 L 111.37,1.25 L 110.63,1.10 L 109.90,0.92 L 109.19,0.72 L 108.47,0.49 L 107.77,0.25 L 107.08,-0.02 L 106.40,-0.30 L 105.73,-0.61 L 105.08,-0.93 L 104.43,-1.28 L 103.80,-1.64 L 103.18,-2.03 L 102.57,-2.43 L 101.97,-2.85 L 101.39,-3.29 L 100.83,-3.74 L 100.27,-4.21 L 99.74,-4.70 L 99.22,-5.21 L 98.71,-5.73 L 98.22,-6.27 L 97.75,-6.82 L 97.30,-7.39 L 96.86,-7.97 L 96.44,-8.56 L 96.04,-9.17 L 95.66,-9.80 L 95.30,-10.43 L 94.96,-11.08 L 94.65,-11.75 L 94.35,-12.42 L 94.07,-13.11 L 93.82,-13.80 L 93.59,-14.51 L 93.38,-15.23 L 93.20,-15.96 L 93.04,-16.69 L 92.90,-17.44 L 92.79,-18.19 L 92.71,-18.96 L 92.65,-19.72 L 92.62,-20.44 L 92.61,-20.60 L 92.61,-20.76 L 92.60,-20.92 L 92.60,-21.01 L 92.57,-21.39 L 92.53,-21.77 L 92.49,-22.14 L 92.43,-22.51 L 92.35,-22.87 L 92.27,-23.23 L 92.18,-23.59 L 92.08,-23.94 L 91.97,-24.29 L 91.85,-24.63 L 91.72,-24.96 L 91.57,-25.30 L 91.42,-25.62 L 91.26,-25.94 L 91.09,-26.26 L 90.92,-26.57 L 90.73,-26.87 L 90.53,-27.17 L 90.33,-27.46 L 90.12,-27.75 L 89.90,-28.03 L 89.67,-28.30 L 89.43,-28.56 L 89.19,-28.82 L 88.94,-29.07 L 88.68,-29.32 L 88.41,-29.55 L 88.14,-29.78 L 87.86,-30.00 L 87.57,-30.21 L 87.28,-30.42 L 86.98,-30.61 L 86.68,-30.80 L 86.37,-30.98 L 86.05,-31.15 L 85.73,-31.31 L 85.41,-31.46 L 85.07,-31.60 L 84.74,-31.73 L 84.40,-31.85 L 84.05,-31.96 L 83.70,-32.06 L 83.34,-32.15 L 82.98,-32.23 L 82.62,-32.30 L 82.25,-32.36 L 81.88,-32.41 L 81.84,-32.44 L 79.64,-32.44 L 77.44,-32.44 L 75.24,-32.44 L 73.04,-32.44 L 70.84,-32.44 L 68.64,-32.44 L 66.44,-32.44 L 64.24,-32.44 L 62.04,-32.44 L 59.84,-32.44 L 57.64,-32.44 L 55.44,-32.44 L 53.24,-32.44 L 51.04,-32.44 L 48.84,-32.44 L 46.64,-32.44 L 44.44,-32.44 L 42.24,-32.44 L 40.05,-32.44 L 37.85,-32.44 L 35.65,-32.44 L 33.45,-32.44 L 31.25,-32.44 Z" />
+
+    <radialGradient id="folder-leather-light" cx="31%" cy="24%" r="80%">
+      <stop offset="0" stop-color="#fff5d5" stop-opacity=".42"/>
+      <stop offset=".47" stop-color="#e8ffef" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#123f35" stop-opacity=".28"/>
+    </radialGradient>
+    <linearGradient id="folder-edge-light" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0" stop-color="#fbffdf" stop-opacity=".75"/>
+      <stop offset=".42" stop-color="#ddfff0" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#185044" stop-opacity=".58"/>
+    </linearGradient>
   </defs>
-  <g id="g3" transform="translate(-266.93033,24.896007)">
-    <path id="rect1-1-7-8-2-6-8" style="fill:url(#linearGradient66);fill-opacity:1;stroke-width:0.223441" d="m 29.04772,-36.435777 c -17.896198,0 -32.3034937,14.407735 -32.3034937,32.3039329 V 73.775638 c 0,17.896198 14.4072957,32.303952 32.3034937,32.303952 h 133.85176 c 17.8962,0 32.30349,-14.407754 32.30349,-32.303952 V 29.837883 C 195.11945,12.059036 180.96025,-2.2367243 163.35858,-2.3072153 h -47.4273 c -10.36082,0 -18.768816,-8.0643537 -19.315067,-18.2842647 v 0.250497 c 0,-0.101451 -8.44e-4,-0.202749 -0.0034,-0.303743 -0.0099,-0.194008 -0.01681,-0.388844 -0.02094,-0.584347 -0.433459,-8.076085 -6.746124,-14.539266 -14.755856,-15.206704 z" />
-    <rect style="fill:#f8f8f8;fill-opacity:1;stroke-width:0.194786" id="rect16-0-5-9-2" width="185.96201" height="120.01376" x="2.6854274" y="-15.617011" ry="20.420744" />
-    <rect style="fill:#f7d59c;fill-opacity:1;stroke:none;stroke-width:0.195081;stroke-dasharray:none" id="rect16-0-5-9-5-5" width="185.96201" height="120.01376" x="-1.645262" y="-0.071710475" ry="20.420744" transform="rotate(-4.4631988)" />
-    <rect style="fill:#feefe2;fill-opacity:1;stroke:url(#linearGradient67);stroke-width:1.79964;stroke-dasharray:none" id="rect16-0-5-9-5-4-3" width="185.96201" height="120.01376" x="7.5838728" y="-12.297797" ry="20.420744" transform="rotate(6.4935066)" />
-    <rect style="fill:url(#linearGradient68);stroke:none;stroke-width:3.815;stroke-linecap:butt;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1;paint-order:normal" id="rect1-1-8-7-3-1-0-3-6" width="198.45863" height="132.22542" x="-3.1608515" y="30.796217" ry="29.881407" />
-  </g>
+  <g transform="translate(1.75 2.55) scale(0.977)">
   <g id="g3-4" transform="translate(3.3705416,36.435777)">
     <path id="rect1-1-7-8-2-6-8-1" style="fill:url(#linearGradient1);fill-opacity:1;stroke-width:0.223441" d="m 29.04772,-36.435777 c -17.896198,0 -32.3034937,14.407735 -32.3034937,32.3039329 V 73.775638 c 0,17.896198 14.4072957,32.303952 32.3034937,32.303952 h 133.85176 c 17.8962,0 32.30349,-14.407754 32.30349,-32.303952 V 29.837883 C 195.11945,12.059036 180.96025,-2.2367243 163.35858,-2.3072153 h -47.4273 c -10.36082,0 -18.768816,-8.0643537 -19.315067,-18.2842647 v 0.250497 c 0,-0.101451 -8.44e-4,-0.202749 -0.0034,-0.303743 -0.0099,-0.194008 -0.01681,-0.388844 -0.02094,-0.584347 -0.433459,-8.076085 -6.746124,-14.539266 -14.755856,-15.206704 z" />
-    <rect style="fill:#fdfff1;fill-opacity:1;stroke-width:0.174171" id="rect16-0-5-9-2-2" width="149.3317" height="119.49268" x="25.574265" y="-24.00255" ry="20.332079" transform="matrix(0.98135951,0.19218094,-0.12362831,0.9923286,0,0)" />
-    <g id="layer1-9" transform="matrix(0.10608954,0.03421426,-0.03421426,0.10608954,26.677914,-14.086909)" style="fill:#e0e0e0;fill-opacity:0.501961;stroke:none;stroke-width:9.34129;stroke-dasharray:none;stroke-opacity:1">
-      <g fill="#282b32" id="g6" transform="matrix(0.26458333,0,0,0.26458333,22.867997,56.27441)" style="fill:#e0e0e0;fill-opacity:0.501961;stroke:none;stroke-width:35.3057;stroke-dasharray:none;stroke-opacity:1">
-        <path d="m 554.97258,432.10671 q -9.47163,0 -9.47163,-9.47163 V 164.53325 c 0,-123.131149 80.50883,-203.639964 201.27207,-203.639964 h 40.25442 q 9.47162,0 9.47162,9.471627 v 85.244628 q 0,9.47163 -9.47162,9.47163 h -30.78279 c -66.30139,0 -108.92371,40.254409 -108.92371,106.555799 v 250.99811 q 0,9.47163 -9.47163,9.47163 z" id="path1" style="fill:#e0e0e0;fill-opacity:0.501961;stroke:none;stroke-width:35.3057;stroke-dasharray:none;stroke-opacity:1" />
-      </g>
+    <path d="m 29.04772,-36.435777 c -17.896198,0 -32.3034937,14.407735 -32.3034937,32.3039329 V 73.775638 c 0,17.896198 14.4072957,32.303952 32.3034937,32.303952 h 133.85176 c 17.8962,0 32.30349,-14.407754 32.30349,-32.303952 V 29.837883 C 195.11945,12.059036 180.96025,-2.2367243 163.35858,-2.3072153 h -47.4273 c -10.36082,0 -18.768816,-8.0643537 -19.315067,-18.2842647 v 0.250497 c 0,-0.101451 -8.44e-4,-0.202749 -0.0034,-0.303743 -0.0099,-0.194008 -0.01681,-0.388844 -0.02094,-0.584347 -0.433459,-8.076085 -6.746124,-14.539266 -14.755856,-15.206704 z" fill="url(#linearGradient1)" filter="url(#leather-back)" opacity="0.58"/>
+    <!-- matching hand-stitched seam on the back folder -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <use href="#seam-back" stroke="#143d31" stroke-opacity="0.13" stroke-width="2.5"/>
+      <use href="#seam-back" stroke="#0d2f26" stroke-opacity="0.28" stroke-width="1.95" stroke-dasharray="3.7 4.2" stroke-dashoffset="0.8"/>
+      <use href="#seam-back" stroke="#fff4dd" stroke-opacity="0.82" stroke-width="1.45" stroke-dasharray="3.7 4.2" stroke-dashoffset="0"/>
+      <use href="#seam-back" stroke="#ffffff" stroke-opacity="0.32" stroke-width="0.65" stroke-dasharray="1.8 6.1" stroke-dashoffset="0"/>
     </g>
-    <rect style="fill:#f7d59c;fill-opacity:1;stroke-width:0.195081;stroke-dasharray:none" id="rect16-0-5-9-5-5-0" width="185.96201" height="120.01376" x="-2.5835812" y="11.949471" ry="20.420744" transform="rotate(-4.4631988)" />
-    <rect style="mix-blend-mode:normal;fill:#feefe2;fill-opacity:1;stroke:url(#linearGradient2);stroke-width:1.79964;stroke-dasharray:none" id="rect16-0-5-9-5-4-3-0" width="185.96201" height="120.01376" x="8.9474945" y="-0.31740332" ry="20.420744" transform="rotate(6.4935066)" />
-    <path style="fill:url(#linearGradient3);stroke:none;stroke-width:1.93506;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke" filter="url(#frontShadow)" id="rect1-1-8-7-3-1-0-3-6-1" width="198.459" height="132.22542" x="-3.1608515" y="30.796217" d="M 26.720149,41.078993 H 165.41715 a 29.881,27.557244 0 0 1 29.881,27.557244 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 V 68.636237 A 29.881,27.557244 0 0 1 26.720149,41.078993 Z" />
-    <path d="M 26.720149,41.078993 H 165.41715 a 29.881,27.557244 0 0 1 29.881,27.557244 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 V 68.636237 A 29.881,27.557244 0 0 1 26.720149,41.078993 Z" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="1.15" />
+    <rect style="fill:url(#paperBackFill);fill-opacity:1;stroke:url(#paperEdge);stroke-opacity:0.75;stroke-width:0.55" id="rect16-0-5-9-2-2" width="149.3317" height="119.49268" x="25.574265" y="-24.00255" ry="20.332079" transform="matrix(0.98135951,0.19218094,-0.12362831,0.9923286,0,0)" filter="url(#paper-back)" />
+    <!-- subtle document detailing on the back sheet -->
+    <g transform="matrix(0.98135951,0.19218094,-0.12362831,0.9923286,0,0)" opacity="0.62" filter="url(#ink-print)">
+      <rect x="52" y="-15" width="28" height="4.6" rx="2.3" fill="#e5c4a1"/>
+      <rect x="52" y="-6.5" width="18" height="4.6" rx="2.3" fill="#e5c4a1" fill-opacity="0.7"/>
+    </g>
+    <rect style="fill:url(#paperAmberFill);fill-opacity:1;stroke:url(#paperEdge);stroke-opacity:0.7;stroke-width:0.55;stroke-dasharray:none" id="rect16-0-5-9-5-5-0" width="185.96201" height="120.01376" x="-2.5835812" y="11.949471" ry="20.420744" transform="rotate(-4.4631988)" filter="url(#paper-amber)" />
+    <rect style="mix-blend-mode:normal;fill:url(#paperCreamFill);fill-opacity:1;stroke:url(#paperEdge);stroke-opacity:0.82;stroke-width:0.6;stroke-dasharray:none" id="rect16-0-5-9-5-4-3-0" width="185.96201" height="120.01376" x="8.9474945" y="-0.31740332" ry="20.420744" transform="rotate(6.4935066)" filter="url(#paper-cream)" />
+    <!-- clean document rows and accent dot on the cream sheet -->
+    <g transform="rotate(6.4935066)" opacity="0.72" filter="url(#ink-print)">
+      <rect x="23" y="7.5" width="8" height="8" rx="2.4" fill="#e9aa8d"/>
+      <rect x="35" y="8" width="24" height="4.6" rx="2.3" fill="#e5c4a1"/>
+      <rect x="35" y="16.2" width="16" height="4.6" rx="2.3" fill="#e5c4a1" fill-opacity="0.68"/>
+      <rect x="23" y="16.2" width="6.5" height="4.6" rx="2.3" fill="#f1dec7" fill-opacity="0.7"/>
+    </g>
+    <path style="fill:url(#linearGradient3);stroke:none;stroke-width:1.93506;stroke-dasharray:none;stroke-opacity:1;paint-order:markers fill stroke" filter="url(#frontShadow)" id="rect1-1-8-7-3-1-0-3-6-1" width="198.459" height="132.22542" x="-3.1608515" y="30.796217" d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" />
+    <path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" fill="url(#linearGradient3)" filter="url(#leather-front)" opacity="0.82"/>
+    <g clip-path="url(#frontClip)">
+      <path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" fill="none" stroke="#245346" stroke-opacity="0.09" stroke-width="7"/>
+      <path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.4" transform="translate(-1.4 -1.4)"/>
+    </g>
+    <path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="1.15" />
     <rect x="-4" y="30" width="203" height="62" fill="url(#frontGloss)" clip-path="url(#frontClip)" />
-    <path d="m 554.97258,432.10671 q -9.47163,0 -9.47163,-9.47163 V 164.53325 c 0,-123.131149 80.50883,-203.639964 201.27207,-203.639964 h 40.25442 q 9.47162,0 9.47162,9.471627 v 85.244628 q 0,9.47163 -9.47162,9.47163 h -30.78279 c -66.30139,0 -108.92371,40.254409 -108.92371,106.555799 v 250.99811 q 0,9.47163 -9.47163,9.47163 z" transform="translate(91 112) scale(0.068)" fill="#ffffff" fill-opacity=".2" />
+    <g clip-path="url(#frontClip)">
+      <rect x="-4" y="46" width="201" height="118" fill="url(#folder-leather-light)"/>
+      <path d="M -3.1608515,47 H 195.29815 V 116.5446 a 50.3962,46.477038 0 0 1 -50.3962,46.47704 H 47.235349 A 50.3962,46.477038 0 0 1 -3.1608515,116.5446 Z"
+        fill="none" stroke="url(#folder-edge-light)" stroke-width="4"/>
+    </g>
+    <!-- hand-stitched seam: recessed groove, stitch shadows and waxed thread -->
+    <g clip-path="url(#frontClip)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <use href="#seam-front" stroke="#143d31" stroke-opacity="0.14" stroke-width="2.5"/>
+      <use href="#seam-front" stroke="#0d2f26" stroke-opacity="0.3" stroke-width="1.95" stroke-dasharray="3.7 4.2" stroke-dashoffset="0.8"/>
+      <use href="#seam-front" stroke="#fff4dd" stroke-opacity="0.86" stroke-width="1.45" stroke-dasharray="3.7 4.2" stroke-dashoffset="0"/>
+      <use href="#seam-front" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.65" stroke-dasharray="1.8 6.1" stroke-dashoffset="0"/>
+    </g>
+
+  </g>
   </g>
 </svg>

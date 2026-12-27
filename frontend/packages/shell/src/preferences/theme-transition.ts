@@ -6,7 +6,7 @@
  * `.scene.shell[data-scheme]` attribute actually changes (or a short timeout),
  * so the "after" snapshot captures the fully re-themed UI.
  */
-interface ViewTransitionLike { finished: Promise<void> }
+interface ViewTransitionLike { ready?: Promise<void>; finished: Promise<void> }
 type StartViewTransition = (callback: () => void | Promise<void>) => ViewTransitionLike;
 
 function startViewTransition(): StartViewTransition | null {
@@ -37,9 +37,14 @@ export function withThemeTransition(update: () => void): void {
     return;
   }
   const before = scheme();
-  const transition = start(async () => {
+  try {
+    const transition = start(async () => {
+      update();
+      await waitForSchemeChange(before, 1500);
+    });
+    transition.ready?.catch(() => {});
+    transition.finished.catch(() => {});
+  } catch {
     update();
-    await waitForSchemeChange(before, 1500);
-  });
-  transition.finished.catch(() => {});
+  }
 }

@@ -23,7 +23,7 @@ if [ -n "${RUMAHL_QEMU_APP_PORTS:-}" ]; then
 fi
 set -- qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -nographic \
     -kernel "$output/images/bzImage" \
-    -append "root=/dev/vda ro rootwait console=ttyS0" \
+    -append "root=/dev/vda ro rootwait console=ttyS0 systemd.tpm2_wait=0" \
     -drive "file=$output/images/rootfs.ext2,format=raw,if=virtio,readonly=on" \
     -drive "file=$data,format=raw,if=virtio" \
     -netdev "$netdev" \

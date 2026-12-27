@@ -3,3 +3,18 @@ Name=eth* en*
 
 [Network]
 DHCP=yes
+
+# Keep IPv6 privacy addresses and link-local identity stable across boots.
+IPv6PrivacyExtensions=false
+IPv6LinkLocalAddressGenerationMode=eui64
+
+# rumahl-network-config pins a persistent DHCPv4 client identifier and requests
+# the previous IPv4 lease before systemd-networkd starts, so leases keep the
+# same IP across boots, setup restarts and reinstalling the OS.
+[DHCPv4]
+ClientIdentifier=mac
+SendHostname=no
+
+[DHCPv6]
+DUIDType=link-layer
+SendHostname=no

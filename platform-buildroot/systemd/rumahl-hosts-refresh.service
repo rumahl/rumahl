@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh rumahl shell host allowlist and device addresses
+Documentation=file:/usr/share/doc/rumahl/platform-buildroot.md
+ConditionPathExists=/usr/libexec/rumahl-hosts.sh
+RequiresMountsFor=/var
+After=var.mount rumahl-hosts.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rumahl-hosts.sh
+Nice=10
+TimeoutStartSec=30s

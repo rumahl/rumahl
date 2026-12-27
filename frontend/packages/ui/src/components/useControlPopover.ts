@@ -32,14 +32,24 @@ export function useControlPopover<T extends HTMLElement = HTMLButtonElement>(
       const above = Math.max(0, rect.top - gap - 12);
       const height = Math.min(popup.scrollHeight + 2, 420);
       const upwards = below < height && above > below;
+      popup.dataset.placement = upwards ? "above" : "below";
       popup.style.maxHeight = `${Math.min(420, upwards ? above : below)}px`;
-      popup.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
+      const inlineStart = getComputedStyle(trigger).direction === "rtl" ? rect.right - width : rect.left;
+      popup.style.left = `${Math.max(12, Math.min(inlineStart, window.innerWidth - width - 12))}px`;
       popup.style.top = `${upwards ? Math.max(12, rect.top - gap - popup.getBoundingClientRect().height) : rect.bottom + gap}px`;
     };
     const onToggle = (event: Event) => {
       if ((event as ToggleEvent).newState === "closed") setOpen(false);
     };
     popup.addEventListener("toggle", onToggle);
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.focus();
+    };
+    window.addEventListener("keydown", onEscape);
     // ResizeObserver and the Popover API are absent in some test/embedded environments.
     const popoverSupported = typeof popup.showPopover === "function";
     if (popoverSupported) popup.showPopover();
@@ -58,6 +68,7 @@ export function useControlPopover<T extends HTMLElement = HTMLButtonElement>(
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
       popup.removeEventListener("toggle", onToggle);
+      window.removeEventListener("keydown", onEscape);
       try {
         if (
           typeof popup.hidePopover === "function" &&

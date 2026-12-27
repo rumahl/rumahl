@@ -61,11 +61,15 @@ describe("demo backend", () => {
   test("resolves folder links into personal store IDs and reports missing paths", async () => {
     const backend = new DemoBackend({ widgetOrigin });
     const folder = await json(await backend.request("/api/v1/files?parent=root&name=Projects&directory=true", { method: "POST" }));
-    const path = "/api/v1/shell/fs/resolve?path=rumahl://home/Projects";
+    const path = "/api/v1/shell/fs/resolve?path=/user/demo/Projects";
     expect(await json(await backend.request(path))).toMatchObject({
-      area: "home", directory: true, id: folder.id, trail: [{ name: "Projects", id: folder.id }]
+      area: "home", directory: true, id: folder.id, trail: [{ name: "Projects", id: folder.id }],
+      path: "/user/demo/Projects", uri: "/user/demo/Projects"
     });
-    expect((await backend.request(path + "/missing")).status).toBe(404);
+    const desktop = await json(await backend.request("/api/v1/shell/fs/resolve?path=/user/demo/Desktop"));
+    expect(desktop).toMatchObject({ area: "desktop", path: "/user/demo/Desktop", directory: true });
+    expect((await backend.request("/api/v1/shell/fs/resolve?path=/user/bob/Projects")).status).toBe(403);
+    expect((await backend.request("/api/v1/shell/fs/resolve?path=/user/demo/missing")).status).toBe(404);
   });
 
   test("empty documents can be found, reopened and cleared", async () => {
@@ -131,12 +135,12 @@ describe("demo backend", () => {
       body: JSON.stringify({ installationId: demoApps[0]!.installationId })
     }));
     const parsed = parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com", { frameOrigin: widgetOrigin });
-    expect(parsed.frameUrl).toBe(`${widgetOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/`);
+    expect(parsed).toMatchObject({ kind: "web", frameUrl: `${widgetOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
     expect(() => parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com")).toThrow();
     const sameOrigin = "https://demo.rumahl.com";
     const sameOriginLaunch = { ...launch, frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` };
-    expect(parseLaunch(sameOriginLaunch, demoApps[0]!, sameOrigin, { frameOrigin: sameOrigin }).frameUrl)
-      .toBe(`${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/`);
+    expect(parseLaunch(sameOriginLaunch, demoApps[0]!, sameOrigin, { frameOrigin: sameOrigin }))
+      .toMatchObject({ kind: "web", frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
     const widget = await json(await backend.request("/api/v1/shell/widgets/com.example.home.dashboard/frame"));
     expect(widget.frameUrl).toBe(`${widgetOrigin}/widgets/home/`);
   });

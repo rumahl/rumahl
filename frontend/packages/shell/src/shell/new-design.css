@@ -143,7 +143,8 @@
   background: linear-gradient(150deg, #b0a9d7, #6469a5);
   color: #fff;
 }
-.shell .os-dock .dock-item[data-dock-app="activity"] {
+.shell .os-dock .dock-item[data-dock-app="activity"],
+.shell .os-dock .dock-item[data-dock-app="tasks"] {
   background: linear-gradient(145deg, #71a9d7, #457dc1);
   color: #fff;
 }
@@ -155,7 +156,6 @@
   background: linear-gradient(140deg, #b59aff, #7153c5);
   color: #fff;
 }
-.shell .os-dock .dock-item.is-running::after,
 .shell .os-dock .dock-dot {
   background: var(--nd-ink);
 }
@@ -393,14 +393,7 @@
   font-size: 12px;
 }
 
-/* Content scrollbars */
-.shell .shell-window__content::-webkit-scrollbar {
-  width: 6px;
-}
-.shell .shell-window__content::-webkit-scrollbar-thumb {
-  background: rgba(145, 155, 172, 0.3);
-  border-radius: 20px;
-}
+/* Content scrollbars use the shared rumahl OS scrollbar material. */
 
 /* Settings composition → design window-body (sidebar + content). */
 .shell .settings-layout {
@@ -868,7 +861,7 @@
 .shell .desktop-icon__art {
   width: 57px;
   height: 57px;
-  border-radius: 17px;
+  border-radius: var(--app-icon-radius);
   box-shadow:
     inset 0 1px 1px #ffffff82,
     0 8px 17px #0003;

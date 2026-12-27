@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { nameToEmoji } from "gemoji";
 
 /**
@@ -24,6 +24,86 @@ function safeUrl(raw: string): string | null {
   return SAFE_URL.test(url) ? url : null;
 }
 
+const SAFE_COLOR = /^(?:#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\))$/i;
+const NAMED_FONT_SIZES: Record<string, string> = {
+  "xx-small": "10px", "x-small": "11px", small: "13px", medium: "16px",
+  large: "18px", "x-large": "24px", "xx-large": "32px", "xxx-large": "48px"
+};
+const FONT_TAG_SIZES: Record<string, string> = {
+  "1": "12px", "2": "14px", "3": "16px", "4": "18px", "5": "24px", "6": "32px", "7": "48px"
+};
+
+/** Only the inline styles the editor itself writes survive a markdown round trip. */
+export function safeInlineColor(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || value === "transparent") return null;
+  return SAFE_COLOR.test(value) ? value : null;
+}
+
+export function inlineFontSize(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (NAMED_FONT_SIZES[value]) return NAMED_FONT_SIZES[value]!;
+  if (FONT_TAG_SIZES[value]) return FONT_TAG_SIZES[value]!;
+  if (/^\d{1,2}px$/.test(value)) {
+    const size = Number.parseInt(value, 10);
+    return size >= 8 && size <= 96 ? `${size}px` : null;
+  }
+  return null;
+}
+
+export function inlineFontToken(raw: string | null | undefined): MarkdownFont | null {
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (value === "sans" || value === "serif" || value === "mono" || value === "display") return value;
+  if (value.includes("sans")) return "sans";
+  if (value.includes("serif") || value.includes("georgia") || value.includes("times")) return "serif";
+  if (value.includes("mono") || value.includes("menlo") || value.includes("consolas") || value.includes("courier")) return "mono";
+  if (value.includes("display")) return "display";
+  return null;
+}
+
+function parseInlineStyles(raw: string): InlineStyles {
+  const styles: InlineStyles = {};
+  for (const declaration of raw.split(";")) {
+    const split = declaration.indexOf(":");
+    if (split < 0) continue;
+    const property = declaration.slice(0, split).trim().toLowerCase();
+    const value = declaration.slice(split + 1).trim();
+    if (property === "color") {
+      const color = safeInlineColor(value);
+      if (color) styles.color = color;
+    } else if (property === "background-color") {
+      const color = safeInlineColor(value);
+      if (color) styles.backgroundColor = color;
+    } else if (property === "font-size") {
+      const size = inlineFontSize(value);
+      if (size) styles.fontSize = size;
+    } else if (property === "font-family") {
+      const font = inlineFontToken(value);
+      if (font) styles.font = font;
+    }
+  }
+  return styles;
+}
+
+function parseSpanStyles(attributes: string): InlineStyles {
+  const styles = parseInlineStyles(/\bstyle="([^"]*)"/i.exec(attributes)?.[1] ?? "");
+  const font = inlineFontToken(/\bdata-font="([^"]*)"/i.exec(attributes)?.[1]);
+  if (font) styles.font = font;
+  return styles;
+}
+
+function inlineStyleAttributes(styles: InlineStyles): string {
+  const declarations: string[] = [];
+  if (styles.color) declarations.push(`color:${styles.color}`);
+  if (styles.backgroundColor) declarations.push(`background-color:${styles.backgroundColor}`);
+  if (styles.fontSize) declarations.push(`font-size:${styles.fontSize}`);
+  const font = styles.font ? ` data-font="${styles.font}"` : "";
+  const style = declarations.length ? ` style="${escapeHtml(declarations.join(";"))}"` : "";
+  return `${style}${font}`;
+}
+
 type Inline =
   | { type: "text"; value: string }
   | { type: "strong"; children: Inline[] }
@@ -31,18 +111,34 @@ type Inline =
   | { type: "del"; children: Inline[] }
   | { type: "code"; value: string }
   | { type: "link"; href: string; children: Inline[] }
-  | { type: "image"; src: string; alt: string };
+  | { type: "image"; src: string; alt: string }
+  | { type: "styled"; styles: InlineStyles; children: Inline[] };
+
+export type MarkdownFont = "sans" | "serif" | "mono" | "display";
+export interface InlineStyles {
+  color?: string;
+  backgroundColor?: string;
+  fontSize?: string;
+  font?: MarkdownFont;
+}
+
+interface MarkdownList {
+  type: "list";
+  ordered: boolean;
+  start: number;
+  items: { children: Inline[]; checked: boolean | null; lists: MarkdownList[] }[];
+}
 
 type Block =
   | { type: "heading"; level: number; children: Inline[] }
   | { type: "paragraph"; lines: Inline[][] }
   | { type: "code"; language: string; value: string }
-  | { type: "list"; ordered: boolean; items: { children: Inline[]; checked: boolean | null }[] }
+  | MarkdownList
   | { type: "quote"; children: Block[] }
   | { type: "hr" }
   | { type: "table"; header: Inline[][]; rows: Inline[][][] };
 
-const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9|:([a-z0-9_+-]+):/g;
+const INLINE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(`[^`]+`)|(\*\*|__)(.+?)\6|~~(.+?)~~|(\*|_)(.+?)\9|:([a-z0-9_+-]+):|\\([\\`*_~[\]<>#!.+:|()-])/g;
 const EMOJI = /:([a-z0-9_+-]+):/gi;
 
 /** GitHub release notes use :shortcode: aliases; render the Unicode emoji. */
@@ -54,12 +150,61 @@ function text(value: string): Inline {
   return { type: "text", value: emojiText(value) };
 }
 
+function parseSpanAt(source: string, start: number): { node: Inline; end: number } | null {
+  const lower = source.toLocaleLowerCase();
+  if (lower.slice(start, start + 5) !== "<span") return null;
+  const openEnd = source.indexOf(">", start);
+  if (openEnd < 0) return null;
+  const attributes = source.slice(start + 5, openEnd);
+  const contentStart = openEnd + 1;
+  let depth = 1;
+  let index = contentStart;
+  while (index < source.length) {
+    const nextOpen = lower.indexOf("<span", index);
+    const nextClose = lower.indexOf("</span>", index);
+    if (nextClose < 0) return null;
+    if (nextOpen !== -1 && nextOpen < nextClose) {
+      depth += 1;
+      index = nextOpen + 5;
+      continue;
+    }
+    depth -= 1;
+    if (depth === 0) {
+      return {
+        node: { type: "styled", styles: parseSpanStyles(attributes), children: parseInline(source.slice(contentStart, nextClose)) },
+        end: nextClose + 7
+      };
+    }
+    index = nextClose + 7;
+  }
+  return null;
+}
+
 function parseInline(source: string): Inline[] {
   const nodes: Inline[] = [];
-  let last = 0;
-  for (const match of source.matchAll(INLINE)) {
-    const at = match.index ?? 0;
-    if (at > last) nodes.push(text(source.slice(last, at)));
+  let cursor = 0;
+  const pattern = new RegExp(INLINE.source, "g");
+  while (cursor < source.length) {
+    const spanAt = source.toLocaleLowerCase().indexOf("<span", cursor);
+    pattern.lastIndex = cursor;
+    const match = pattern.exec(source);
+    if (spanAt !== -1 && (!match || spanAt < match.index)) {
+      if (spanAt > cursor) nodes.push(text(source.slice(cursor, spanAt)));
+      const parsed = parseSpanAt(source, spanAt);
+      if (!parsed) {
+        nodes.push(text(source.slice(spanAt, spanAt + 5)));
+        cursor = spanAt + 5;
+      } else {
+        nodes.push(parsed.node);
+        cursor = parsed.end;
+      }
+      continue;
+    }
+    if (!match) {
+      if (cursor < source.length) nodes.push(text(source.slice(cursor)));
+      break;
+    }
+    if (match.index > cursor) nodes.push(text(source.slice(cursor, match.index)));
     if (match[1] !== undefined) {
       const src = safeUrl(match[2] ?? "");
       if (src) nodes.push({ type: "image", src, alt: match[1] });
@@ -78,15 +223,54 @@ function parseInline(source: string): Inline[] {
       nodes.push({ type: "em", children: parseInline(match[10] ?? "") });
     } else if (match[11] !== undefined) {
       nodes.push({ type: "text", value: nameToEmoji[match[11].toLowerCase()] ?? match[0] });
+    } else if (match[12] !== undefined) {
+      nodes.push({ type: "text", value: match[12] });
     }
-    last = at + match[0].length;
+    cursor = match.index + match[0].length;
   }
-  if (last < source.length) nodes.push(text(source.slice(last)));
   return nodes;
 }
 
 const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TASK_ITEM = /^\[([ xX])\]\s+(.*)$/;
+
+function listMarker(line: string) {
+  const match = LIST_ITEM.exec(line);
+  if (!match) return null;
+  const marker = match[2]!;
+  return {
+    indent: match[1]!.replace(/\t/g, "    ").length,
+    ordered: /^\d/.test(marker),
+    start: Number.parseInt(marker, 10) || 1,
+    content: match[3]!,
+  };
+}
+
+function readMarkdownList(lines: string[], start: number, depth = 0): { block: MarkdownList; end: number } {
+  const first = listMarker(lines[start]!)!;
+  const block: MarkdownList = { type: "list", ordered: first.ordered, start: first.start, items: [] };
+  let end = start;
+  while (end < lines.length) {
+    const marker = listMarker(lines[end]!);
+    if (!marker || marker.ordered !== block.ordered || marker.indent !== first.indent) break;
+    const task = TASK_ITEM.exec(marker.content);
+    const item: MarkdownList["items"][number] = {
+      children: parseInline(task ? task[2]! : marker.content),
+      checked: task ? task[1]!.toLowerCase() === "x" : null,
+      lists: [],
+    };
+    block.items.push(item);
+    end += 1;
+    while (depth < 24 && end < lines.length) {
+      const nested = listMarker(lines[end]!);
+      if (!nested || nested.indent <= first.indent) break;
+      const result = readMarkdownList(lines, end, depth + 1);
+      item.lists.push(result.block);
+      end = result.end;
+    }
+  }
+  return { block, end };
+}
 
 function splitRow(line: string): string[] {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
@@ -110,12 +294,17 @@ export function parseMarkdown(source: string): Block[] {
     const line = lines[index]!;
     if (!line.trim()) { index += 1; continue; }
 
-    const fence = /^\s{0,3}(```|~~~)\s*([\w-]*)\s*$/.exec(line);
+    const fence = /^\s{0,3}(`{3,}|~{3,})\s*([\w-]*)\s*$/.exec(line);
     if (fence) {
       const marker = fence[1]!;
       const body: string[] = [];
       index += 1;
-      while (index < lines.length && !lines[index]!.trimStart().startsWith(marker)) { body.push(lines[index]!); index += 1; }
+      while (index < lines.length) {
+        const closing = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(lines[index]!);
+        if (closing?.[1]?.startsWith(marker)) break;
+        body.push(lines[index]!);
+        index += 1;
+      }
       index += 1;
       blocks.push({ type: "code", language: fence[2] ?? "", value: body.join("\n") });
       continue;
@@ -157,17 +346,9 @@ export function parseMarkdown(source: string): Block[] {
     }
 
     if (LIST_ITEM.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const items: { children: Inline[]; checked: boolean | null }[] = [];
-      while (index < lines.length && LIST_ITEM.test(lines[index]!)) {
-        const raw = LIST_ITEM.exec(lines[index]!)![3] ?? "";
-        const task = TASK_ITEM.exec(raw);
-        items.push(task
-          ? { children: parseInline(task[2] ?? ""), checked: task[1]!.toLowerCase() === "x" }
-          : { children: parseInline(raw), checked: null });
-        index += 1;
-      }
-      blocks.push({ type: "list", ordered, items });
+      const list = readMarkdownList(lines, index);
+      blocks.push(list.block);
+      index = list.end;
       continue;
     }
 
@@ -196,6 +377,7 @@ function inlineToHtml(nodes: Inline[]): string {
       case "code": return `<code>${escapeHtml(node.value)}</code>`;
       case "link": return `<a href="${escapeHtml(node.href)}" rel="noreferrer noopener">${inlineToHtml(node.children)}</a>`;
       case "image": return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
+      case "styled": return `<span${inlineStyleAttributes(node.styles)}>${inlineToHtml(node.children)}</span>`;
     }
   }).join("");
 }
@@ -208,9 +390,9 @@ function blocksToHtml(blocks: Block[]): string {
       case "code": return `<pre><code${block.language ? ` class="language-${escapeHtml(block.language)}"` : ""}>${escapeHtml(block.value)}</code></pre>`;
       case "list": {
         const items = block.items.map((item) => item.checked === null
-          ? `<li>${inlineToHtml(item.children)}</li>`
-          : `<li data-task="true"><input type="checkbox"${item.checked ? " checked" : ""}> ${inlineToHtml(item.children)}</li>`).join("");
-        return block.ordered ? `<ol>${items}</ol>` : `<ul${block.items.some((item) => item.checked !== null) ? ' class="md-tasks"' : ""}>${items}</ul>`;
+          ? `<li>${inlineToHtml(item.children)}${blocksToHtml(item.lists)}</li>`
+          : `<li data-task="true"><input type="checkbox"${item.checked ? " checked" : ""}> ${inlineToHtml(item.children)}${blocksToHtml(item.lists)}</li>`).join("");
+        return block.ordered ? `<ol${block.start !== 1 ? ` start="${block.start}"` : ""}>${items}</ol>` : `<ul${block.items.some((item) => item.checked !== null) ? ' class="md-tasks"' : ""}>${items}</ul>`;
       }
       case "quote": return `<blockquote>${blocksToHtml(block.children)}</blockquote>`;
       case "hr": return "<hr>";
@@ -235,6 +417,13 @@ function inlineToReact(nodes: Inline[], key: string): ReactNode[] {
       case "code": return <code key={keyFor}>{node.value}</code>;
       case "link": return <a key={keyFor} href={node.href} target="_blank" rel="noreferrer noopener">{inlineToReact(node.children, keyFor)}</a>;
       case "image": return <img key={keyFor} src={node.src} alt={node.alt} loading="lazy" />;
+      case "styled": {
+        const style: CSSProperties = {};
+        if (node.styles.color) style.color = node.styles.color;
+        if (node.styles.backgroundColor) style.backgroundColor = node.styles.backgroundColor;
+        if (node.styles.fontSize) style.fontSize = node.styles.fontSize;
+        return <span key={keyFor} data-font={node.styles.font} style={style}>{inlineToReact(node.children, keyFor)}</span>;
+      }
     }
   });
 }
@@ -253,10 +442,11 @@ function blocksToReact(blocks: Block[], key = "md"): ReactNode[] {
       case "code": return <pre key={keyFor}><code className={block.language ? `language-${block.language}` : undefined}>{block.value}</code></pre>;
       case "list": {
         const ListTag = block.ordered ? "ol" : "ul";
-        return <ListTag key={keyFor} className={block.items.some((item) => item.checked !== null) ? "md-tasks" : undefined}>
+        return <ListTag key={keyFor} start={block.ordered ? block.start : undefined} className={block.items.some((item) => item.checked !== null) ? "md-tasks" : undefined}>
           {block.items.map((item, itemIndex) => <li key={itemIndex} className={item.checked !== null ? "md-task" : undefined}>
             {item.checked !== null ? <input type="checkbox" checked={item.checked} readOnly tabIndex={-1} aria-label={item.checked ? "Done" : "Open"} /> : null}
             {inlineToReact(item.children, `${keyFor}.${itemIndex}`)}
+            {blocksToReact(item.lists, `${keyFor}.${itemIndex}.nested`)}
           </li>)}
         </ListTag>;
       }
@@ -280,7 +470,11 @@ export function MarkdownDocument({ source, className }: { source: string; classN
 /* ------------------------------------------------------------------------- */
 
 function inlineFromDom(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(/\u00a0/g, " ");
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.textContent ?? "").replace(/\u00a0/g, " ")
+      .replace(/[\\`*_~[\]<>]/g, "\\$&")
+      .replace(/:([a-z0-9_+-]+):/gi, "\\:$1:");
+  }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as HTMLElement;
   const tag = element.tagName.toLowerCase();
@@ -293,7 +487,7 @@ function inlineFromDom(node: Node): string {
     case "del":
     case "s":
     case "strike": return `~~${inner()}~~`;
-    case "code": return `\`${inner()}\``;
+    case "code": return `\`${element.textContent ?? ""}\``;
     case "a": {
       const href = safeUrl(element.getAttribute("href") ?? "");
       const text = inner();
@@ -306,16 +500,41 @@ function inlineFromDom(node: Node): string {
     case "br": return "  \n";
     case "input": return "";
     case "span": {
-      const text = inner();
       const style = element.style;
       const bold = /bold|[6-9]00/.test(style.fontWeight);
       const italic = style.fontStyle === "italic";
       const strike = style.textDecoration.includes("line-through");
-      let value = text;
+      let value = inner();
       if (italic) value = `_${value}_`;
       if (bold) value = `**${value}**`;
       if (strike) value = `~~${value}~~`;
-      return value;
+      const background = style.backgroundColor && style.backgroundColor !== "rgba(0, 0, 0, 0)"
+        ? safeInlineColor(style.backgroundColor)
+        : null;
+      const custom: InlineStyles = {};
+      const color = safeInlineColor(style.color);
+      const size = inlineFontSize(style.fontSize);
+      const font = inlineFontToken(element.dataset.font) ?? inlineFontToken(style.fontFamily);
+      if (color) custom.color = color;
+      if (background) custom.backgroundColor = background;
+      if (size) custom.fontSize = size;
+      if (font) custom.font = font;
+      return custom.color || custom.backgroundColor || custom.fontSize || custom.font
+        ? `<span${inlineStyleAttributes(custom)}>${value}</span>`
+        : value;
+    }
+    case "font": {
+      const custom: InlineStyles = {};
+      const color = safeInlineColor(element.getAttribute("color"));
+      const size = inlineFontSize(element.getAttribute("size"));
+      const font = inlineFontToken(element.getAttribute("face"));
+      if (color) custom.color = color;
+      if (size) custom.fontSize = size;
+      if (font) custom.font = font;
+      const value = inner();
+      return custom.color || custom.fontSize || custom.font
+        ? `<span${inlineStyleAttributes(custom)}>${value}</span>`
+        : value;
     }
     default: return inner();
   }
@@ -324,11 +543,11 @@ function inlineFromDom(node: Node): string {
 function listFromDom(element: HTMLElement, depth: number): string {
   const ordered = element.tagName.toLowerCase() === "ol";
   const lines: string[] = [];
-  let index = 1;
+  let index = ordered ? (element as HTMLOListElement).start : 1;
   for (const child of Array.from(element.children)) {
     if (child.tagName.toLowerCase() !== "li") continue;
     const item = child as HTMLElement;
-    const checkbox = item.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const checkbox = item.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
     const nested = Array.from(item.children).filter((entry) => ["ul", "ol"].includes(entry.tagName.toLowerCase())) as HTMLElement[];
     const content = Array.from(item.childNodes)
       .filter((entry) => !(entry.nodeType === Node.ELEMENT_NODE && ["ul", "ol"].includes((entry as Element).tagName.toLowerCase())))
@@ -346,7 +565,9 @@ function listFromDom(element: HTMLElement, depth: number): string {
 function tableFromDom(element: HTMLElement): string {
   const rows = Array.from(element.querySelectorAll("tr"));
   if (!rows.length) return "";
-  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").trim());
+  // inlineFromDom already escapes backslashes in text nodes, so only raw pipes
+  // need the table-cell escape; split/join avoids re-escaping those backslashes.
+  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).split("|").join("\\|").trim());
   const header = cells(rows[0]!);
   const lines = [
     `| ${header.join(" | ")} |`,
@@ -354,6 +575,13 @@ function tableFromDom(element: HTMLElement): string {
     ...rows.slice(1).map((row) => `| ${cells(row).join(" | ")} |`)
   ];
   return lines.join("\n");
+}
+
+function literalParagraph(value: string) {
+  return value.trim()
+    .replace(/^(#{1,6}|[-+])(?=\s)/gm, "\\$1")
+    .replace(/^(\d+)([.)])(?=\s)/gm, "$1\\$2")
+    .replace(/^(?=[-|])(?:(?:-\s*){3,}|\|.*\|)$/gm, "\\$&");
 }
 
 function blockFromDom(node: Node): string | null {
@@ -368,12 +596,12 @@ function blockFromDom(node: Node): string | null {
   switch (tag) {
     case "h1": case "h2": case "h3": case "h4": case "h5": case "h6":
       return `${"#".repeat(Number(tag.slice(1)))} ${inlineFromDom(element).trim()}`;
-    case "p": return inlineFromDom(element).trim();
+    case "p": return literalParagraph(inlineFromDom(element));
     case "div": {
       if (element.querySelector("ul,ol,table,blockquote,pre,h1,h2,h3,h4,h5,h6")) {
         return Array.from(element.childNodes).map(blockFromDom).filter((value): value is string => value !== null).join("\n\n");
       }
-      return inlineFromDom(element).trim();
+      return literalParagraph(inlineFromDom(element));
     }
     case "ul": case "ol": return listFromDom(element, 0);
     case "blockquote": {
@@ -383,7 +611,10 @@ function blockFromDom(node: Node): string | null {
     case "pre": {
       const code = element.querySelector("code");
       const language = /language-([\w-]+)/.exec(code?.className ?? "")?.[1] ?? "";
-      return `\`\`\`${language}\n${code?.textContent ?? element.textContent ?? ""}\n\`\`\``;
+      const value = (code ?? element).innerText ?? element.textContent ?? "";
+      const longest = (value.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 2);
+      const fence = "`".repeat(longest + 1);
+      return `${fence}${language}\n${value}\n${fence}`;
     }
     case "hr": return "---";
     case "table": return tableFromDom(element);
@@ -394,8 +625,24 @@ function blockFromDom(node: Node): string | null {
 
 /** Serializes the rich editor DOM back to Markdown. */
 export function htmlToMarkdown(root: HTMLElement): string {
-  const blocks = Array.from(root.childNodes)
-    .map(blockFromDom)
-    .filter((value): value is string => value !== null && value.trim().length > 0);
-  return blocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  const blockTags = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE", "PRE", "HR", "TABLE"]);
+  const blocks: string[] = [];
+  let inlineRun = "";
+  function flushInline() {
+    if (inlineRun.trim()) blocks.push(literalParagraph(inlineRun));
+    inlineRun = "";
+  }
+
+  for (const node of root.childNodes) {
+    // Browsers can create bare text and inline siblings before the first Enter.
+    if (node instanceof HTMLElement && blockTags.has(node.tagName)) {
+      flushInline();
+      const block = blockFromDom(node);
+      if (block?.trim()) blocks.push(block);
+    } else {
+      inlineRun += inlineFromDom(node);
+    }
+  }
+  flushInline();
+  return blocks.join("\n\n");
 }

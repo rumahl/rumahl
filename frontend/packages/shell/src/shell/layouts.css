@@ -1,5 +1,5 @@
 /* First-party layout mechanics. Theme tokens continue to own colors and chrome. */
-.shell { display: block; height: 100dvh; min-height: 320px; background: #0c1720; }
+.shell { display: block; height: 100dvh; min-height: 320px; overflow: hidden; background: #0c1720; }
 .shell__workspace { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .shell .menubar { position: relative; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 34px; padding: 0 10px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)) 78%, transparent); border-bottom: 1px solid var(--line); backdrop-filter: blur(24px) saturate(160%); z-index: 70; font-size: 13px; }
 .menubar__menus, .menubar__status { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -7,11 +7,11 @@
 .menubar__menu { position: relative; }
 .menubar__item { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 7px; color: inherit; background: transparent; font-size: 13px; line-height: 1; white-space: nowrap; }
 .menubar__item:hover, .menubar__item[aria-expanded="true"] { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 16%, transparent); }
-.menubar__brand { display: grid; place-items: center; width: 16px; height: 26px; color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
-.menubar__brand svg { width: auto; height: 15px; }
 .menubar__dropdown { position: absolute; top: calc(100% + 5px); left: 0; z-index: 90; min-width: 232px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)) 98%, transparent); box-shadow: 0 18px 50px #0004; backdrop-filter: blur(24px); }
 .menubar__dropdown--right { left: auto; right: 0; }
 .menubar__dropdown button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; color: inherit; background: transparent; font-size: 13px; text-align: left; }
+.menubar__action { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.menubar__app-icon { width: 16px; height: 16px; flex: none; border-radius: var(--app-icon-radius); object-fit: contain; }
 .menubar__dropdown button:hover:not(:disabled) { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 14%, transparent); }
 .menubar__dropdown button:disabled { opacity: .45; cursor: default; }
 .menubar__dropdown button[role="menuitemradio"][aria-checked="true"]::after { margin-left: 12px; color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); content: "✓"; }
@@ -30,27 +30,28 @@
 .menubar__user:hover { filter: brightness(1.08); }
 .menubar__error { color: #a64335; font-size: 12px; }
 .workspace-surfaces { position: relative; flex: 1; min-height: 0; margin: 12px 16px 94px; isolation: isolate; }
-.desktop-workspace, .launcher-workspace { position: absolute; inset: 0; overflow: auto; min-height: 0; padding: 0; }
-.desktop-workspace { background: radial-gradient(ellipse at 65% 70%, #42666e66, transparent 60%); }
+.desktop-workspace, .launcher-workspace { position: absolute; inset: 0; min-height: 0; padding: 0; }
+.launcher-workspace { overflow: auto; }
+.desktop-workspace { overflow: hidden; overscroll-behavior: none; background: radial-gradient(ellipse at 65% 70%, #42666e66, transparent 60%); }
 /* Keeps the home surface (and its widget iframes) alive while a page or app
    window covers it. `display: contents` avoids changing the desktop layout. */
 .desktop-surface { display: contents; }
 .desktop-surface[data-hidden] { display: none; }
 .desktop-orbit { pointer-events: none; position: absolute; width: 75%; height: 85%; right: -8%; top: 7%; border: 1px solid #afced230; border-radius: 50%; transform: rotate(-26deg); }
 .desktop-orbit::after { content: ""; position: absolute; inset: 12% -15%; border: 1px solid #afced230; border-radius: 50%; transform: rotate(40deg); }
-.desktop-home { min-height: 100%; position: relative; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
-.desktop-shortcuts { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; touch-action: pan-y; }
+.desktop-home { min-height: 100%; position: relative; overflow: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.desktop-shortcuts { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: hidden; overscroll-behavior: none; touch-action: none; }
 .desktop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; align-content: start; }
 .desktop-icon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 4px; border: 1px solid transparent; border-radius: 14px; color: var(--rumahl-ui-color-on-wallpaper, #eef5f6); text-decoration: none; text-align: center; font-size: 12px; line-height: 1.25; cursor: default; }
 .desktop-icon:hover { background: #ffffff14; border-color: #ffffff1f; }
 .desktop-icon.is-selected { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 30%, transparent); border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 55%, transparent); }
 .desktop-icon.is-dragging { opacity: .45; }
 .desktop-icon:focus-visible { outline: 3px solid #ffffff66; outline-offset: 2px; }
-.desktop-icon__art { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 16px; color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0003; }
+.desktop-icon__art { width: 54px; height: 54px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0003; }
 .desktop-icon__art.is-system { background: linear-gradient(140deg, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)), #488887); }
 .desktop-icon__art svg { width: 26px; height: 26px; stroke: currentColor; stroke-width: 1.5; }
 .desktop-icon__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; max-height: 2.4em !important; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2 !important; white-space: normal; }
-.desktop-marquee { position: absolute; z-index: 3; border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 70%, transparent); background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 18%, transparent); border-radius: 6px; pointer-events: none; }
+.desktop-marquee { position: fixed; z-index: 5; border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 70%, transparent); background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 18%, transparent); border-radius: 6px; pointer-events: none; }
 .desktop-search { align-self: flex-start; display: flex; align-items: center; gap: 10px; width: min(340px, 100%); padding: 10px 14px; border: 1px solid #ffffff26; border-radius: 12px; color: #dbe8ea; background: #0d1c2299; backdrop-filter: blur(12px); text-align: left; }
 .desktop-search span { flex: 1; }
 .desktop-search svg { stroke: currentColor; stroke-width: 1.7; }
@@ -61,11 +62,16 @@
 .desktop-widget__time { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .desktop-widget strong { display: block; font-size: 16px; }
 .desktop-widget > span { display: block; margin-top: 3px; color: #b9cdd2; font-size: 12px; }
-.desktop-menu { position: fixed; z-index: 90; min-width: 224px; max-width: min(280px, calc(100vw - 16px)); padding: 7px; border: 1px solid var(--line); border-radius: 14px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 22px 60px #0006; }
+.desktop-menu { position: fixed; z-index: 90; min-width: 224px; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 7px; border: 1px solid var(--line); border-radius: 14px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 22px 60px #0006; }
 .desktop-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; background: transparent; text-align: left; font-size: 13px; }
 .desktop-menu button svg { width: 14px; height: 14px; flex: none; }
 .desktop-menu button:disabled { opacity: .45; }
 .desktop-menu button:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 12%, transparent); }
+.desktop-menu button.is-danger { color: var(--rumahl-ui-color-danger, #d34a4a); }
+.desktop-menu button.is-danger:hover {
+  color: var(--rumahl-ui-color-danger, #d34a4a);
+  background: color-mix(in srgb, var(--rumahl-ui-color-danger, #d34a4a) 15%, transparent);
+}
 .desktop-menu__title { margin: 4px 6px; padding-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)); font-size: 12px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; }
 .desktop-menu__separator { height: 1px; margin: 6px 4px; background: var(--line); }
 .desktop-wordmark { position: absolute; right: 9%; bottom: 16%; display: grid; gap: 10px; text-align: right; color: #dfedf0; pointer-events: none; }
@@ -102,7 +108,7 @@
 .launcher-deck-list h2 { margin: 0 0 6px; font: 500 19px/1.2 Georgia, serif; }
 .launcher-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); text-align: left; }
 .launcher-row:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 7%, var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background))); }
-.launcher-row__art, .launcher-card__art { flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; color: #fff; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); }
+.launcher-row__art, .launcher-card__art { flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: #fff; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); }
 .launcher-row__art.is-system, .launcher-card__art.is-system { background: linear-gradient(140deg, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)), #488887); }
 .launcher-row__art svg, .launcher-card__art svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.5; }
 .launcher-row__text { display: grid; gap: 2px; flex: 1; min-width: 0; }
@@ -111,7 +117,7 @@
 .launcher-view--canvas .launcher-canvas { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 14px; scroll-snap-type: x mandatory; }
 .launcher-card { flex: 0 0 auto; display: grid; gap: 8px; width: min(300px, 72vw); padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); text-align: left; scroll-snap-align: center; }
 .launcher-card:hover { border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 40%, var(--line)); }
-.launcher-card__art { width: 64px; height: 64px; border-radius: 19px; }
+.launcher-card__art { width: 64px; height: 64px; border-radius: var(--app-icon-radius); }
 .launcher-card__art svg { width: 30px; height: 30px; }
 .launcher-card strong { margin-top: 10px; font-size: 19px; }
 .launcher-card small { color: var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)); }
@@ -120,7 +126,7 @@
 .app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 18px; }
 .app-grid .app-tile { display: flex; align-items: center; flex-direction: column; gap: 12px; padding: 16px 8px; background: transparent; border: 1px solid transparent; border-radius: 14px; text-decoration: none; text-align: center; overflow-wrap: anywhere; font-size: 13px; }
 .app-grid .app-tile:hover { background: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 9%, transparent); border-color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 20%, transparent); }
-.app-tile__icon { position: relative; width: 62px; height: 62px; display: grid; place-items: center; border-radius: 18px; color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0002; }
+.app-tile__icon { position: relative; width: 62px; height: 62px; display: grid; place-items: center; border-radius: var(--app-icon-radius); color: white; background: var(--rumahl-ui-icon-gradient, linear-gradient(140deg, #3f9e74, #28694c)); box-shadow: 0 6px 18px #0002; }
 .app-tile__status { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--rumahl-ui-color-panel-background) 68%, transparent); }
 .app-tile__status--running { background: #3fbf7f; }
 .app-tile__status--stopped { background: #9aa5ad; }
@@ -139,6 +145,7 @@
 .dock-windows i { position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
 .dock-windows .is-minimized { opacity: .6; }
 .start-menu { display: flex; flex-direction: column; width: min(720px, calc(100vw - 32px)); max-height: min(80dvh, 720px); margin: auto auto 100px; padding: 22px 26px 18px; border: 1px solid var(--line); border-radius: 24px; color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); box-shadow: 0 24px 80px #0005; }
+.start-menu:has(.rumahl-context-menu) { overflow: visible; }
 .start-menu::backdrop { background: #06101880; backdrop-filter: blur(6px); }
 .start-menu > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .start-menu header button { border: 0; border-radius: 50%; width: 40px; height: 40px; font-size: 24px; background: var(--rumahl-ui-color-canvas-background, var(--rumahl-color-canvas-background)); }
@@ -173,7 +180,118 @@
 .shell-window__content .dashboard { padding: 0; }
 .shell .shell-window__controls .window-maximize-icon { height: 10px; width: 10px; background: transparent; border: 1.5px solid currentColor; border-radius: 2px; }
 .window-resize { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; padding: 0; background: linear-gradient(135deg, transparent 65%, var(--rumahl-ui-color-text-muted, var(--rumahl-color-text-muted)) 66%, transparent 70%); border: 0; cursor: nwse-resize; touch-action: none; }
-.window-position.is-moving iframe, .shell-window:not(.is-focused) iframe { pointer-events: none; }
+/* Every edge and corner of a floating window resizes it, so a frameless
+   stream behaves like a native window instead of only having a bottom-right
+   grip. */
+.window-resize-edges { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.window-resize-edge { position: absolute; display: block; pointer-events: auto; touch-action: none; }
+.window-resize-edge--n { top: 0; left: 12px; right: 12px; height: 6px; cursor: n-resize; }
+.window-resize-edge--s { bottom: 0; left: 12px; right: 12px; height: 6px; cursor: s-resize; }
+.window-resize-edge--e { top: 12px; right: 0; bottom: 12px; width: 6px; cursor: e-resize; }
+.window-resize-edge--w { top: 12px; left: 0; bottom: 12px; width: 6px; cursor: w-resize; }
+.window-resize-edge--ne { top: 0; right: 0; width: 14px; height: 14px; cursor: ne-resize; }
+.window-resize-edge--nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nw-resize; }
+.window-resize-edge--se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: se-resize; }
+.window-resize-edge--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: sw-resize; }
+/* Corner arcs are decorative; only the two narrow border strips catch a drag. */
+.window-resize-edge[data-corner] {
+  pointer-events: none;
+}
+.window-resize-edge[data-corner]::before,
+.window-resize-edge[data-corner]::after {
+  content: "";
+  position: absolute;
+  pointer-events: auto;
+}
+.window-resize-edge[data-corner]::before {
+  inset-inline: 0;
+  height: 6px;
+}
+.window-resize-edge[data-corner]::after {
+  inset-block: 0;
+  width: 6px;
+}
+.window-resize-edge:is(.window-resize-edge--nw, .window-resize-edge--ne)::before { top: 0; }
+.window-resize-edge:is(.window-resize-edge--sw, .window-resize-edge--se)::before { bottom: 0; }
+.window-resize-edge:is(.window-resize-edge--nw, .window-resize-edge--sw)::after { left: 0; }
+.window-resize-edge:is(.window-resize-edge--ne, .window-resize-edge--se)::after { right: 0; }
+/* Desktop windows, including streamed runtime apps, advertise their resize
+   corners with a thicker iOS-style arc that follows the window border and its
+   exact corner radius. */
+/* Let the corner handles sit on the border and protrude slightly outside the
+   window like an iOS edit handle, while the inner titlebar/content keep the
+   window's rounded clipping. */
+.shell[data-shell-mode="desktop"] .shell-window { overflow: visible !important; }
+.shell[data-shell-mode="desktop"] .shell-window::before { border-radius: inherit; }
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__titlebar {
+  border-top-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-top-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__content {
+  border-bottom-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-bottom-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .shell-window__titlebar[hidden] + .shell-window__content {
+  border-top-left-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+  border-top-right-radius: calc(var(--rumahl-ui-shape-radius-window, 12px) - 1px);
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--n { left: 28px; right: 28px; height: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--s { left: 28px; right: 28px; height: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--e { top: 28px; bottom: 28px; width: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--w { top: 28px; bottom: 28px; width: 8px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw {
+  width: 28px;
+  height: 28px;
+}
+.resize-corner-stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-corner {
+  position: absolute;
+  width: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  height: calc(var(--rumahl-ui-shape-radius-window, 12px) * 2);
+  overflow: visible;
+  color: color-mix(in srgb, var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)) 58%, var(--rumahl-ui-color-text-muted, #8a93a8));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw > .window-resize-corner { top: -1px; left: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne > .window-resize-corner { top: -1px; right: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw > .window-resize-corner { bottom: -1px; left: -1px; }
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se > .window-resize-corner { bottom: -1px; right: -1px; }
+/* Reveal all four corner grips only while the pointer is on an edge or corner. */
+.shell[data-shell-mode="desktop"] .shell-window:has(.window-resize-edge:hover) .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window:has(.window-resize-edge:active) .window-resize-corner {
+  opacity: .9;
+  color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+}
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se:hover > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--nw:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--ne:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--sw:active > .window-resize-corner,
+.shell[data-shell-mode="desktop"] .shell-window .window-resize-edge--se:active > .window-resize-corner {
+  opacity: 1;
+  color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary));
+}
+/* Keep titlebar controls above the corner resize hit zones. */
+.shell .shell-window__controls { position: relative; z-index: 8; cursor: default; }
+/* A streamed app keeps its own input: clicking an unfocused stream window must
+   reach the guest and focus the OS window in the same press. Non-stream frames
+   still wait for the first press to focus their window, so their content can
+   never interact while the window is behind another one. */
+.window-position.is-moving iframe,
+.shell-window:not(.is-focused):not(.shell-window--stream) iframe { pointer-events: none; }
 .shell .section-placeholder { padding-top: 24px; }
 .shell-window__content .installed-app-frame { height: 100%; min-height: 260px; }
 .shell:is([data-shell-mode="launcher"], [data-shell-mode="mobile"]) .window-resize { display: none !important; }
@@ -203,7 +321,9 @@
 .shell .shell-window--stream { resize: none; }
 .workspace-settings fieldset { border: 1px solid var(--line); border-radius: 12px; margin-block: 16px; padding: 14px; }
 .workspace-settings button { padding: 8px 12px; margin: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--rumahl-ui-color-panel-background, var(--rumahl-color-panel-background)); color: var(--rumahl-ui-color-text-primary, var(--rumahl-color-text-primary)); }
-.workspace-settings input:not([type="checkbox"]) { padding: 8px; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; }
+.workspace-settings input:not([type="checkbox"]) { padding: 8px; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; transition: border-color 0.15s ease, background 0.15s ease; }
+.workspace-settings input:not([type="checkbox"]):hover:not(:disabled) { border-color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); }
+.workspace-settings input:not([type="checkbox"]):focus-visible { border-color: var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); outline: 2px solid var(--rumahl-ui-color-accent, var(--rumahl-color-accent-primary)); outline-offset: -2px; }
 .folder-members { display: grid; gap: 8px; margin-block: 16px; }
 .workspace-settings li, .file-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .file-list { padding: 0; list-style: none; }
@@ -228,7 +348,7 @@
   width: 1em;
   height: 1em;
   flex: none;
-  color: var(--rumahl-ui-color-accent);
+  color: var(--rumahl-ui-color-accent-strong, var(--rumahl-ui-color-accent));
 }
 .folder-artwork > svg {
   display: block;
@@ -236,8 +356,8 @@
   height: 100%;
 }
 .app-icon-folder__art {
-  width: 76%;
-  height: 76%;
+  width: 100%;
+  height: 100%;
   flex: none;
   object-fit: contain;
   color: currentColor;
@@ -245,10 +365,146 @@
 }
 .app-tile__icon .app-icon-folder__art,
 .desktop-icon__art .app-icon-folder__art {
-  width: 42px;
-  height: 42px;
+  width: 100%;
+  height: 100%;
 }
 
 /* Text size also reaches launcher and desktop labels. */
 .shell .app-tile { font-size: calc(13px * var(--rumahl-ui-typography-scale, 1)); }
 .shell .desktop-icon { font-size: calc(12px * var(--rumahl-ui-typography-scale, 1)); }
+
+.app-tile__icon.is-installing,
+.desktop-icon__art.is-installing { position: relative; overflow: visible; }
+.app-tile__icon.is-installing > :not(.app-install-progress),
+.desktop-icon__art.is-installing > :not(.app-install-progress) {
+  filter: brightness(0.58) saturate(0.82);
+  opacity: 0.9;
+  transition: filter 180ms ease, opacity 180ms ease;
+}
+.app-install-progress { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.app-install-progress svg {
+  position: static; display: block; width: 66%; height: 66%;
+  transform: rotate(-90deg); overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.45));
+}
+.app-install-progress circle { fill: none; stroke-width: 6; }
+.app-install-progress__track { stroke: rgba(255,255,255,0.34); }
+.app-install-progress__value {
+  stroke: #fff;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 240ms ease;
+  filter: drop-shadow(0 0 2px rgba(0,0,0,0.25));
+}
+.app-install-progress__label { position: absolute; left: 50%; bottom: -1px; transform: translateX(-50%); padding: 1px 5px; border-radius: 999px; background: rgba(10,14,18,0.88); color: #fff; font-size: 10px; font-weight: 650; line-height: 1.35; letter-spacing: 0.01em; border: 1px solid rgba(255,255,255,0.28); white-space: nowrap; }
+.app-tile.is-installing .app-tile__title,
+.desktop-app.is-installing .desktop-icon__label { opacity: 0.95; }
+.app-tile__title--installing,
+.desktop-icon__label--installing {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  max-height: none !important;
+  -webkit-line-clamp: unset !important;
+  overflow: visible !important;
+  white-space: normal;
+  line-height: 1.15;
+}
+.app-tile__install-name,
+.desktop-icon__install-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  line-height: 1.15;
+  opacity: 0.95;
+}
+.app-tile__install-status,
+.desktop-icon__install-status {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.15;
+  font-weight: 650;
+  color: var(--rumahl-ui-color-accent-strong, var(--rumahl-ui-color-accent, #5ee6a8));
+}
+/* Completion animation: a short pop on the icon plus a check badge. */
+.app-install-complete {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: app-install-complete-pop 1500ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.app-install-complete > span {
+  display: grid;
+  place-items: center;
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  color: #0b2a1d;
+  background: #7ce6aa;
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.88),
+    0 6px 16px rgba(0, 0, 0, 0.35);
+  animation: app-install-complete-badge 1500ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.app-install-complete svg {
+  display: block;
+  width: 68%;
+  height: 68%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: app-install-complete-check 420ms ease-out 180ms forwards;
+}
+.is-install-complete > .app-tile__icon > :not(.app-install-complete),
+.desktop-icon__art.is-install-complete > :not(.app-install-complete) {
+  animation: app-install-complete-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+@keyframes app-install-complete-pop {
+  0% { opacity: 0; transform: scale(0.45); }
+  38% { opacity: 1; transform: scale(1.12); }
+  65% { transform: scale(0.97); }
+  100% { opacity: 0; transform: scale(1.04); }
+}
+@keyframes app-install-complete-badge {
+  0% { opacity: 0; transform: scale(0.4); }
+  35% { opacity: 1; transform: scale(1.16); }
+  55% { transform: scale(1); }
+  82% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.92); }
+}
+@keyframes app-install-complete-check {
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-install-complete,
+  .app-install-complete > span,
+  .app-install-complete svg,
+  .is-install-complete > .app-tile__icon > :not(.app-install-complete),
+  .desktop-icon__art.is-install-complete > :not(.app-install-complete) {
+    animation: none;
+  }
+  .app-install-complete { opacity: 1; }
+  .app-install-complete svg { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-install-progress svg { animation: app-install-rotate 1.4s linear infinite; }
+}
+@keyframes app-install-rotate { to { rotate: 1turn; } }

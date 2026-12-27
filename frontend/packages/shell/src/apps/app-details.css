@@ -1,0 +1,95 @@
+/* Shared AI marker and developer info box for Store and app details. */
+.app-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 4px;
+  min-height: 18px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--rumahl-ui-color-accent) 14%, transparent);
+  color: var(--rumahl-ui-color-accent-ink, var(--rumahl-ui-color-accent));
+  font-size: 10.5px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.app-ai-badge svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  stroke-width: 2;
+}
+.app-ai-badge[data-compact="true"] {
+  min-height: 16px;
+  padding: 0 6px;
+  font-size: 9.5px;
+}
+
+.app-info-box {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 15px 17px;
+  border: 1px solid color-mix(in srgb, var(--rumahl-ui-color-accent) 30%, transparent);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--rumahl-ui-color-accent) 9%, transparent), color-mix(in srgb, var(--rumahl-ui-color-accent) 4%, transparent));
+  color: var(--rumahl-ui-color-text-primary);
+}
+.app-info-box[data-tone="warning"] {
+  border-color: color-mix(in srgb, #d18b2c 42%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, #d18b2c 11%, transparent), color-mix(in srgb, #d18b2c 5%, transparent));
+}
+.app-info-box__icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--rumahl-ui-color-accent-ink, var(--rumahl-ui-color-accent));
+}
+.app-info-box[data-tone="warning"] .app-info-box__icon { color: #b9771e; }
+.app-info-box__icon svg { width: 16px; height: 16px; }
+.app-info-box__copy { display: grid; gap: 5px; min-width: 0; }
+.app-info-box__eyebrow {
+  color: var(--rumahl-ui-color-text-muted, color-mix(in srgb, currentColor 68%, transparent));
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.app-info-box__copy h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.app-info-box__body { min-width: 0; overflow-wrap: anywhere; }
+.app-info-box__body > :last-child { margin-bottom: 0; }
+
+.store-grid-card__meta .app-ai-badge,
+.store-app-list-card__badges .app-ai-badge { flex: none; }
+.store-promo-card__copy > .app-ai-badge { align-self: flex-start; margin-bottom: 2px; }
+.store-app-head__eyebrow .app-ai-badge {
+  min-height: 18px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+.store-app-body__main > .app-info-box { margin: 0; }
+.app-management__ai-fact {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.app-management .app-info-box { margin: 0 0 4px; }

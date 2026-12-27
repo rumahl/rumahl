@@ -1,5 +1,7 @@
 use std::error::Error;
 use std::fmt;
+use std::io::Write as _;
+use std::process::{Command, Stdio};
 
 use argon2::password_hash::{
     Error as PasswordHashingError, PasswordHasher, PasswordVerifier, phc::PasswordHash,
@@ -56,6 +58,7 @@ pub struct Argon2idPasswordEngine;
 pub enum PasswordEngineError {
     Hashing(PasswordHashingError),
     InvalidStoredHash(PasswordHashRecordError),
+    VerifierUnavailable,
 }
 
 impl Password {
@@ -182,8 +185,31 @@ impl Default for PasswordPolicy {
     }
 }
 
+fn valid_sha512_crypt(encoded: &str) -> bool {
+    let Some(rest) = encoded.strip_prefix("$6$") else {
+        return false;
+    };
+    let Some((salt, hash)) = rest.split_once('$') else {
+        return false;
+    };
+    !salt.is_empty()
+        && salt.len() <= 16
+        && salt
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
+        && hash.len() == 86
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
+}
+
 impl PasswordHashRecord {
     pub fn parse(encoded: String) -> Result<Self, PasswordHashRecordError> {
+        if encoded.starts_with("$6$") {
+            return valid_sha512_crypt(&encoded)
+                .then_some(Self(encoded))
+                .ok_or(PasswordHashRecordError::InvalidPhcString);
+        }
         let parsed =
             PasswordHash::new(&encoded).map_err(|_| PasswordHashRecordError::InvalidPhcString)?;
 
@@ -248,6 +274,9 @@ impl Argon2idPasswordEngine {
         password: &Password,
         record: &PasswordHashRecord,
     ) -> Result<bool, PasswordEngineError> {
+        if record.as_str().starts_with("$6$") {
+            return verify_sha512_crypt(password, record.as_str());
+        }
         let parsed = PasswordHash::new(record.as_str()).map_err(|_| {
             PasswordEngineError::InvalidStoredHash(PasswordHashRecordError::InvalidPhcString)
         })?;
@@ -265,6 +294,52 @@ impl Argon2idPasswordEngine {
     fn engine(&self) -> Argon2<'static> {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::DEFAULT)
     }
+}
+
+fn verify_sha512_crypt(password: &Password, encoded: &str) -> Result<bool, PasswordEngineError> {
+    let Some(rest) = encoded.strip_prefix("$6$") else {
+        return Ok(false);
+    };
+    let Some((salt, _hash)) = rest.split_once('$') else {
+        return Ok(false);
+    };
+    if salt.is_empty() || salt.len() > 16 {
+        return Ok(false);
+    }
+    let mut child = Command::new("/usr/bin/openssl")
+        .args(["passwd", "-6", "-salt", salt, "-stdin"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| PasswordEngineError::VerifierUnavailable)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(password.expose().as_bytes())
+            .and_then(|()| stdin.write_all(b"\n"))
+            .map_err(|_| PasswordEngineError::VerifierUnavailable)?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|_| PasswordEngineError::VerifierUnavailable)?;
+    if !output.status.success() {
+        return Err(PasswordEngineError::VerifierUnavailable);
+    }
+    let computed =
+        String::from_utf8(output.stdout).map_err(|_| PasswordEngineError::VerifierUnavailable)?;
+    let computed = computed.trim();
+    let left = computed.as_bytes();
+    let right = encoded.as_bytes();
+    let mut difference = left.len() ^ right.len();
+    let length = left.len().max(right.len());
+    for index in 0..length {
+        difference |= usize::from(
+            left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0),
+        );
+    }
+    Ok(difference == 0)
 }
 
 impl fmt::Display for PasswordPolicyError {
@@ -325,6 +400,7 @@ impl fmt::Display for PasswordEngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Hashing(_) => write!(f, "Argon2id password operation failed"),
+            Self::VerifierUnavailable => write!(f, "SHA-512 password verifier is unavailable"),
             Self::InvalidStoredHash(_) => write!(f, "stored password verifier is invalid"),
         }
     }
@@ -335,6 +411,7 @@ impl Error for PasswordEngineError {
         match self {
             Self::Hashing(error) => Some(error),
             Self::InvalidStoredHash(error) => Some(error),
+            Self::VerifierUnavailable => None,
         }
     }
 }
@@ -402,6 +479,20 @@ mod tests {
         );
         assert_ne!(first.as_str(), second.as_str());
         assert!(engine.verify(&password, &first).unwrap());
+    }
+
+    #[test]
+    fn verifies_linux_sha512_crypt_verifiers() {
+        let password = Password::prepare("correct horse battery staple".to_owned()).unwrap();
+        let record = PasswordHashRecord::parse(
+            "$6$testsalt$9tU5NQYcLeuboDag230loFJanksj75jFIlucSo9r47CyTiNMgjx5cylpNvPe97bG2u8Bq2FzQ/lxF6iIPXKB90"
+                .to_owned(),
+        )
+        .unwrap();
+        let engine = Argon2idPasswordEngine::new();
+        assert!(engine.verify(&password, &record).unwrap());
+        let wrong = Password::prepare("another long password".to_owned()).unwrap();
+        assert!(!engine.verify(&wrong, &record).unwrap());
     }
 
     #[test]

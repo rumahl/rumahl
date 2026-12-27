@@ -76,7 +76,9 @@ def run(browser=False):
         try:
             process, info = launch()
             origin = info["origin"]
-            port = urllib.parse.urlsplit(origin).port
+            origin_url = urllib.parse.urlsplit(origin)
+            hostname = origin_url.hostname
+            port = origin_url.port
             context = ssl.create_default_context(cafile=info["certificate"])
             credentials = json.loads((state / "credentials.json").read_text())
             assert (state / "credentials.json").stat().st_mode & 0o777 == 0o600
@@ -88,11 +90,16 @@ def run(browser=False):
                 if body is not None:
                     body = urllib.parse.urlencode(body)
                     headers["Content-Type"] = "application/x-www-form-urlencoded"
-                connection = http.client.HTTPSConnection("localhost", port, context=context, timeout=20)
+                connection = http.client.HTTPSConnection(hostname, port, context=context, timeout=20)
                 try:
                     connection.request(method, path, body, headers)
                     response = connection.getresponse()
-                    return response.status, dict(response.getheaders()), response.read()
+                    raw_headers = response.getheaders()
+                    response_headers = {key.lower(): value for key, value in raw_headers}
+                    set_cookies = [value for key, value in raw_headers if key.lower() == "set-cookie"]
+                    if set_cookies:
+                        response_headers["set-cookie"] = set_cookies
+                    return response.status, response_headers, response.read()
                 finally:
                     connection.close()
 
@@ -102,15 +109,22 @@ def run(browser=False):
             assert request("/login", "POST", credentials, extra={"Origin": "https://foreign.test"})[0] == 403
             code, headers, _ = request("/login", "POST", credentials, extra={"Origin": origin})
             assert code == 303
-            cookie = headers["set-cookie"].split(";", 1)[0]
-            assert "Secure" in headers["set-cookie"] and "HttpOnly" in headers["set-cookie"]
+            set_cookies = headers["set-cookie"]
+            active_cookie = next(
+                value for value in set_cookies
+                if not value.startswith(("rumahl_session=;", "__Host-rumahl_session=;"))
+            )
+            cookie = active_cookie.split(";", 1)[0]
+            assert "Secure" in active_cookie and "HttpOnly" in active_cookie
             code, headers, body = request("/", cookie=cookie)
             assert code == 200, code
             assert b'data-shell-ssr="1"' in body and b'/@vite/client' in body and b'/@react-refresh' in body
             assert info["buildId"].encode() in body
             assert credentials["password"].encode() not in body and cookie.encode() not in body
             assert b'RUMAHL_DEV_NONCE_PLACEHOLDER' not in body
-            assert "'unsafe-inline'" not in headers["content-security-policy"]
+            csp = headers["content-security-policy"]
+            script_src = next(directive.strip() for directive in csp.split(";") if directive.strip().startswith("script-src "))
+            assert "'nonce-" in script_src and "'unsafe-inline'" not in script_src
             code, _, deep_html = request("/app/app-manager?mode=launcher", cookie=cookie)
             assert code == 200 and b'data-shell-mode="desktop"' in deep_html
             assert b'data-window-id="app:app-manager"' in deep_html
@@ -129,11 +143,11 @@ def run(browser=False):
             assert request("/src/shell/ShellLayout.tsx")[0] == 200
             client = request("/@vite/client")[2].decode()
             token = re.search(r'const wsToken = "([^"]+)"', client).group(1)
-            ws = context.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="localhost")
+            ws = context.wrap_socket(socket.create_connection((hostname, port)), server_hostname=hostname)
             stack.callback(ws.close)
             ws.settimeout(20)
             key = base64.b64encode(secrets.token_bytes(16)).decode()
-            ws.sendall((f"GET /__dev/hmr?token={token} HTTP/1.1\r\nHost: localhost:{port}\r\n"
+            ws.sendall((f"GET /__dev/hmr?token={token} HTTP/1.1\r\nHost: {hostname}:{port}\r\n"
                         f"Origin: {origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n").encode())
             handshake = b""
@@ -185,7 +199,9 @@ def run(browser=False):
             assert not (state / "runner.lock").exists()
             process, info = launch()
             origin = info["origin"]
-            port = urllib.parse.urlsplit(origin).port
+            origin_url = urllib.parse.urlsplit(origin)
+            hostname = origin_url.hostname
+            port = origin_url.port
             assert request("/", cookie=cookie)[0] == 200
             assert request("/logout", "POST", cookie=cookie, extra={"Origin": origin})[0] == 303
             assert request("/api/v1/shell/snapshot", cookie=cookie)[0] == 401
