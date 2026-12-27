@@ -120,6 +120,19 @@ function fileKey(target: EditorTarget | null) {
   return target?.host ? `host:${target.host.area}:${target.host.path}` : target?.id;
 }
 
+/** Only http(s) and inline raster image URLs are accepted; the result is URI-normalized. */
+function safeImageUrl(raw: string): string | null {
+  const url = raw.trim();
+  if (!url || url.length > 4096 || Array.from(url).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return null;
+  if (!/^(?:https?:\/\/|data:image\/)/i.test(url)) return null;
+  try {
+    const normalized = encodeURI(decodeURI(url));
+    return /^(?:https?:\/\/|data:image\/)/i.test(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
 export function EditorApp() {
   const location = useWindowLocation() ?? "";
   const { t } = useI18n();
@@ -952,10 +965,9 @@ function EditorDocument({ id, initialTarget, active, updateTab, openTab, newWind
 
   const applyImage = () => {
     if (!imageOpen) return;
-    const url = imageValue.trim();
-    const valid = /^(?:https?:\/\/|data:image\/)/i.test(url);
+    const url = safeImageUrl(imageValue);
     rich.current?.focus();
-    if (valid) {
+    if (url) {
       const selection = window.getSelection();
       if (savedRange.current && selection) {
         selection.removeAllRanges();

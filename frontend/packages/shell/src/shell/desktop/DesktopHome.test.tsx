@@ -5,9 +5,9 @@ import { App } from "../../App";
 import { demoSnapshot } from "../../demo/snapshot";
 
 const desktopActions = vi.hoisted(() => ({
-  createFolder: vi.fn(async (_name: string) => true),
-  createFile: vi.fn(async (_name: string) => true),
-  upload: vi.fn(async (_file: File) => true),
+  createFolder: vi.fn(async (_name: string) => { void _name; return true; }),
+  createFile: vi.fn(async (_name: string) => { void _name; return true; }),
+  upload: vi.fn(async (_file: File) => { void _file; return true; }),
 }));
 
 vi.mock("../desktop-files", async importOriginal => ({
@@ -45,7 +45,7 @@ describe("desktop shell", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
     }
     const dock = await screen.findByRole("button", { name: "Text Editor" });
-    expect(dock.querySelector('[data-glyph="editor"] svg')).toBeInTheDocument();
+    expect(dock.querySelector('img.app-icon-editor')).toBeInTheDocument();
   });
 
   test("an unknown desktop file reports a missing app without downloading it", async () => {
@@ -61,7 +61,9 @@ describe("desktop shell", () => {
     render(<App snapshot={demoSnapshot} initialLocation="/" />);
     const shortcuts = screen.getByRole("group", { name: "Desktop shortcuts" });
     for (const id of ["editor", "store", "settings"]) {
-      expect(shortcuts.querySelector(`[data-app-id="${id}"] [data-glyph="${id}"] svg`)).toBeInTheDocument();
+      const image = shortcuts.querySelector<HTMLImageElement>(`[data-app-id="${id}"] img.app-icon-${id}`);
+      expect(image).toBeInTheDocument();
+      expect(image?.getAttribute("src")).toContain(`${id}-icon.svg`);
     }
   });
 

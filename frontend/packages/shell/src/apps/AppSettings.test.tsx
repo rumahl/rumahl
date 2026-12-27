@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("./AppCatalog", () => ({
+  useStoreAppIcons: () => ({}),
+  storeAppIconSrc: () => undefined,
   useAppCatalog: () => ({
     status: "ready",
     apps: [{ id: "com.rumahl.notes", installationId: "01990000-0000-7000-8000-000000000001", title: "Notes", version: "1.0.0", launchable: true, runtime: state.runtime }],

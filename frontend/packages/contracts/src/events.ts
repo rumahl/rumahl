@@ -61,8 +61,10 @@ export function parseShellEvent(data: string): ShellEventV1 {
         (value.state !== "running" && value.state !== "succeeded" && value.state !== "failed") ||
         typeof value.stage !== "string" || !TOKEN.test(value.stage) ||
         (value.progress !== undefined && (typeof value.progress !== "number" || !Number.isInteger(value.progress) || value.progress < 0 || value.progress > 100)) ||
+        // eslint-disable-next-line no-control-regex -- reject terminal control characters
         (value.detail !== undefined && (typeof value.detail !== "string" || value.detail.length > 200 || /[\x00-\x1f\x7f]/.test(value.detail))) ||
         (value.errorCode !== undefined && (typeof value.errorCode !== "string" || !TOKEN.test(value.errorCode))) ||
+        // eslint-disable-next-line no-control-regex -- reject terminal control characters
         (value.errorDetail !== undefined && (typeof value.errorDetail !== "string" || value.errorDetail.length > 300 || /[\x00-\x1f\x7f]/.test(value.errorDetail)))) {
       throw new Error("invalid shell event");
     }

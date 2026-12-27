@@ -163,6 +163,7 @@ export function parseAppOperation(value: unknown): AppOperation {
     throw new Error("invalid app operation progress");
   }
   const detail = object.detail === undefined || object.detail === null ? null : object.detail;
+  // eslint-disable-next-line no-control-regex -- reject terminal control characters
   if (detail !== null && (typeof detail !== "string" || detail.length > 200 || /[\x00-\x1f\x7f]/.test(detail))) {
     throw new Error("invalid app operation detail");
   }
@@ -176,6 +177,7 @@ export function parseAppOperation(value: unknown): AppOperation {
       throw new Error("invalid app operation log entry");
     }
     const itemDetail = item.detail === undefined || item.detail === null ? null : item.detail;
+    // eslint-disable-next-line no-control-regex -- reject terminal control characters
     if (itemDetail !== null && (typeof itemDetail !== "string" || itemDetail.length > 200 || /[\x00-\x1f\x7f]/.test(itemDetail))) {
       throw new Error("invalid app operation log entry detail");
     }
@@ -1156,6 +1158,7 @@ export function parseAppEnvironment(value: unknown, app: AppRuntimeTarget): AppE
     const item = record(entry);
     if (typeof item.name !== "string" || !ENVIRONMENT_NAME.test(item.name) || names.has(item.name) ||
         typeof item.value !== "string" || item.value.length > 4096 ||
+        // eslint-disable-next-line no-control-regex -- environment values cannot contain NUL or newlines
         /[\u0000\r\n]/.test(item.value))
       throw new Error("invalid app environment entry");
     names.add(item.name);

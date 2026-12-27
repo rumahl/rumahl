@@ -565,7 +565,9 @@ function listFromDom(element: HTMLElement, depth: number): string {
 function tableFromDom(element: HTMLElement): string {
   const rows = Array.from(element.querySelectorAll("tr"));
   if (!rows.length) return "";
-  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).replace(/\|/g, "\\|").trim());
+  // inlineFromDom already escapes backslashes in text nodes, so only raw pipes
+  // need the table-cell escape; split/join avoids re-escaping those backslashes.
+  const cells = (row: Element) => Array.from(row.querySelectorAll("th,td")).map((cell) => inlineFromDom(cell).split("|").join("\\|").trim());
   const header = cells(rows[0]!);
   const lines = [
     `| ${header.join(" | ")} |`,

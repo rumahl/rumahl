@@ -112,10 +112,9 @@ test("administration navigation is only shown to administrators", async () => {
 });
 
 test("administrator user management loads accounts", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }] })
-  })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }]
+  }), { status: 200, headers: { "Content-Type": "application/json" } })));
   try {
     render(<App snapshot={demoSnapshot} initialLocation="/settings/admin/users" />);
     expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
@@ -140,10 +139,9 @@ test("overview search links to subpages and never reveals administrator links to
 });
 
 test("selecting a user opens a focused account detail view", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }] })
-  })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    users: [{ id: "20000000-0000-4000-8000-000000000001", username: "ada", displayName: "Ada Example", status: "active", role: "administrator" }]
+  }), { status: 200, headers: { "Content-Type": "application/json" } })));
   try {
     render(<App snapshot={demoSnapshot} initialLocation="/settings/admin/users/20000000-0000-4000-8000-000000000001" />);
     expect(await screen.findByRole("heading", { level: 1, name: "Ada Example" })).toBeInTheDocument();

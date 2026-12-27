@@ -133,6 +133,16 @@ describe("rich editor projections", () => {
     expect(source).toContain("| A | B |");
   });
 
+  test("round-trips table cells containing pipes and backslashes", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<table><thead><tr><th>A | B</th><th>C\\D</th></tr></thead><tbody><tr><td>x|y</td><td>z</td></tr></tbody></table>";
+    const source = htmlToMarkdown(root);
+    expect(source).toContain("A \\| B");
+    expect(source).toContain("C\\\\D");
+    const cells = [...rootOf(source).querySelectorAll("th,td")].map((cell) => cell.textContent);
+    expect(cells).toEqual(["A | B", "C\\D", "x|y", "z"]);
+  });
+
   test("round-trips a document through the rich surface", () => {
     const source = "# Title\n\nIntro with **bold** and _italic_.\n\n## List\n\n- item\n- [x] task";
     expect(htmlToMarkdown(rootOf(source))).toBe(source);

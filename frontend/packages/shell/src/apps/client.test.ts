@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { AppActionError, controlAppRuntime, fetchAppLogs, fetchAppRuntime, fetchAppServicePorts, importPackage, invokeCapability, launchApp, parseAppData, parseAppLogs, parseAppServicePorts, parseAppSettings, parseCapabilityInvocation, parseCatalog, parseImport, parseLaunch, parseSurfaceFrame, requestSurfaceFrame, SafeModeError, uninstallApp, updateAppServicePorts } from "./client";
+import type { AppActionError } from "./client";
+import { controlAppRuntime, fetchAppLogs, fetchAppRuntime, fetchAppServicePorts, importPackage, invokeCapability, launchApp, parseAppData, parseAppLogs, parseAppServicePorts, parseAppSettings, parseCapabilityInvocation, parseCatalog, parseImport, parseLaunch, parseSurfaceFrame, requestSurfaceFrame, SafeModeError, uninstallApp, updateAppServicePorts } from "./client";
 import { CustomPackageError, readCustomPackageZip } from "./customPackage";
 const app = { id: "com.rumahl.notes", installationId: "01990000-0000-7000-8000-000000000001", title: "Notes", version: "1.0.0", launchable: true };
 const lease = "a".repeat(64);

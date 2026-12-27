@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock("../../shell/ShellContext", () => ({ useShell: () => ({ live: state.live, open: state.open }) }));
-vi.mock("../../routing/window-location", () => ({ useWindowLocation: () => state.location }));
+vi.mock("../../routing/window-location", () => ({ useWindowLocation: () => state.location, useWindowId: () => null }));
 vi.mock("../../preferences/storage", () => ({ browserProfile: () => ({ id: "test-device" }) }));
 vi.mock("../../components/ProtectedWindow", () => ({ useAppTopbarHost: () => state.host }));
 import { EditorApp } from "./EditorApp";
@@ -19,6 +19,9 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.removeItem("rumahl.editor.options");
+  Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn().mockReturnValue(true) });
+  Object.defineProperty(document, "queryCommandState", { configurable: true, value: () => false });
+  Object.defineProperty(document, "queryCommandValue", { configurable: true, value: () => "p" });
   state.open.mockClear();
   state.host?.remove(); state.host = null;
   state.location = "/app/editor?id=notes&name=notes.txt";
@@ -152,6 +155,31 @@ test("Markdown links and inline code are inserted as nodes with the editor comma
   expect(rich.textContent).toContain("https://example.com/docs");
 });
 
+test("Markdown images normalize their source and never execute unsafe URLs", async () => {
+  state.location = "/app/editor?id=notes&name=notes.md";
+  state.live.request.mockImplementation(async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("# Notes").buffer }));
+  render(<EditorApp />);
+  await screen.findByRole("heading", { name: "Notes" });
+  const rich = screen.getByRole("textbox", { name: "editor.textArea" });
+  const range = document.createRange();
+  range.selectNodeContents(rich);
+  range.collapse(false);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.click(screen.getByRole("button", { name: "editor.format.more" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "editor.format.image" }));
+  const field = screen.getByLabelText("editor.imageUrl");
+  fireEvent.change(field, { target: { value: "javascript:alert(1)" } });
+  fireEvent.submit(field.closest("form")!);
+  expect(rich.querySelector("img")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "editor.format.more" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "editor.format.image" }));
+  fireEvent.change(screen.getByLabelText("editor.imageUrl"), { target: { value: "https://example.com/a b.png" } });
+  fireEvent.submit(screen.getByLabelText("editor.imageUrl").closest("form")!);
+  expect(rich.querySelector("img")?.getAttribute("src")).toBe("https://example.com/a%20b.png");
+});
+
 test("Markdown format commands go through the editor command API", async () => {
   state.location = "/app/editor?id=notes&name=notes.md";
   state.live.request.mockImplementation(async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("# Notes\n\nHello").buffer }));
@@ -184,7 +212,7 @@ test("opening the editor starts with an editable draft and first save creates th
     .mockResolvedValueOnce(Response.json([{ id: "file-1", name: "Draft.txt", directory: false, size: 5 }]));
   fireEvent.keyDown(area, { ctrlKey: true, key: "s" });
   const dialog = await screen.findByRole("dialog");
-  fireEvent.doubleClick(await within(dialog).findByRole("row", { name: /Documents/ }));
+  fireEvent.doubleClick(await within(dialog).findByRole("row", { name: /files\.folder\.documents/ }));
   await within(dialog).findByText("files.empty");
   fireEvent.change(within(dialog).getByLabelText("files.name"), { target: { value: "Draft.txt" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "files.save" }));

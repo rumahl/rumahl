@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   topbarHost: null as HTMLElement | null,
   live: { request: vi.fn(async (url: string, init?: RequestInit): Promise<{ ok: boolean; status?: number; headers?: Headers; json: () => Promise<unknown> }> => { void url; void init; return { ok: true, headers: new Headers(), json: async () => [] }; }) },
   open: vi.fn(),
-  fetchHostList: vi.fn(async (_request: unknown, _area: string) => [] as { name: string; directory: boolean; size: number; modified: number }[]),
+  fetchHostList: vi.fn(async (_request: unknown, _area: string) => { void _request; void _area; return [] as { name: string; directory: boolean; size: number; modified: number }[]; }),
 }));
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -158,18 +158,19 @@ test("browses host roots in advanced mode", async () => {
   expect(await screen.findByText("files.empty")).toBeInTheDocument();
 });
 
-test.each([1006, 1050, 1060])("keeps the titlebar command visible at %ipx", async (width) => {
+test.each([861, 1006, 1050, 1060])("keeps the titlebar command visible at %ipx", async (width) => {
   titlebarAt(width);
   render(<FilesApp />);
   await waitFor(() => expect(document.querySelector(".files-topbar__command")).toBeInTheDocument());
+  expect(document.querySelector(".files-topbar--compact")).toBeNull();
   expect(document.querySelector(".files-toolbar")).toBeNull();
 });
 
-test("falls back to the toolbar exactly when the titlebar command is hidden", async () => {
-  titlebarAt(980);
+test("falls back to the toolbar exactly when the titlebar command is compact", async () => {
+  titlebarAt(860);
   render(<FilesApp />);
   await waitFor(() => expect(document.querySelector(".files-toolbar")).toBeInTheDocument());
-  expect(document.querySelector(".files-topbar__command")).toBeNull();
+  expect(document.querySelector(".files-topbar--compact")).toBeInTheDocument();
 });
 
 test("creates a new file and immediately renames it inline", async () => {

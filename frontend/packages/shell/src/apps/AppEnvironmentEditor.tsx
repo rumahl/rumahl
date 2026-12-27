@@ -85,6 +85,7 @@ export function AppEnvironmentEditor({ app }: { app: InstalledApp }) {
         setMessage({ tone: "error", text: t("appEnvironment.duplicateName", { name }) });
         return;
       }
+      // eslint-disable-next-line no-control-regex -- environment values cannot contain NUL or newlines
       if (row.value.length > 4096 || /[\u0000\r\n]/.test(row.value)) {
         setMessage({ tone: "error", text: t("appEnvironment.invalidValue", { name }) });
         return;

@@ -299,7 +299,7 @@ export function ExplorerDialog(props: PickerProps) {
       if (ownerContent) ownerContent.inert = previousInert;
       if (previous?.isConnected) previous.focus();
     };
-  }, []);
+  }, [portalHost]);
 
   const focusedWindowId = shellContext.state?.focusedWindowId;
   useEffect(() => {
@@ -377,7 +377,7 @@ export function ExplorerDialog(props: PickerProps) {
   async function submitAddress(input: string) {
     const parsed = parseRumahlPath(input, username);
     if (!parsed || !live) return;
-    let device = "";
+    let device: string;
     try { device = browserProfile().id; } catch { device = ""; }
     try {
       const target = await resolveRumahlPath(live.request, parsed, device, new AbortController().signal);

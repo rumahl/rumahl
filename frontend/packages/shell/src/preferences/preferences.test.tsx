@@ -63,17 +63,19 @@ describe("synchronized preferences", () => {
     await act(async () => staleRead(new Response(JSON.stringify(defaults))));
     expect(screen.getByText("launcher")).toBeInTheDocument();
   });
-  it("automatically applies remote changes and stops polling after unmount", async () => {
-    vi.useFakeTimers();
+  it("automatically applies remote changes from live updates and stops listening after unmount", async () => {
     const request = vi.fn().mockImplementation(async () => new Response(JSON.stringify(defaults)));
     const view = render(<ShellPreferencesProvider live={source(request)}><Probe /></ShellPreferencesProvider>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await waitFor(() => expect(screen.getByRole("button")).toBeEnabled());
     request.mockImplementation(async () => new Response(JSON.stringify({ ...defaults, revision: 1, device: { shellMode: "launcher", shellTheme: null }, effective: { shellMode: "launcher", shellTheme } })));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
-    expect(screen.getByText("launcher")).toBeInTheDocument();
+    await act(async () => { window.dispatchEvent(new Event("rumahl:state-changed")); });
+    expect(await screen.findByText("launcher")).toBeInTheDocument();
     view.unmount();
     const count = request.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(10_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("rumahl:state-changed"));
+      window.dispatchEvent(new Event("rumahl:live-connected"));
+    });
     expect(request).toHaveBeenCalledTimes(count);
   });
 });

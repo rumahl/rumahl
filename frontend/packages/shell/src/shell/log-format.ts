@@ -82,6 +82,7 @@ function levelFromJson(value: unknown): LogLevel | null {
 }
 
 function cleanContext(value: string | null | undefined): string | null {
+  // eslint-disable-next-line no-control-regex -- strip terminal control characters from log context
   const trimmed = value?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!trimmed) return null;
   return trimmed.length > 72 ? `${trimmed.slice(0, 69)}…` : trimmed;
@@ -167,15 +168,12 @@ export function parseLogLine(raw: string, options: LogParseOptions = {}): Parsed
     }
   }
 
-  const prefix = /^\[?(ERROR|ERR|FATAL|CRITICAL|PANIC|SEVERE|WARN|WARNING|INFO|INFORMATION|LOG|DEBUG|TRACE|VERBOSE)\]?\s*[:\-]?\s+/i.exec(message);
+  const prefix = /^\[?(ERROR|ERR|FATAL|CRITICAL|PANIC|SEVERE|WARN|WARNING|INFO|INFORMATION|LOG|DEBUG|TRACE|VERBOSE)\]?\s*[:-]?\s+/i.exec(message);
   if (prefix && !options.level) {
     level = levelFromToken(prefix[1] ?? "INFO");
     levelExplicit = true;
     const rest = message.slice(prefix[0].length).trimStart();
-    if (rest) {
-      message = rest;
-      text = rest;
-    }
+    if (rest) text = rest;
   }
 
   const lines = text.split("\n");

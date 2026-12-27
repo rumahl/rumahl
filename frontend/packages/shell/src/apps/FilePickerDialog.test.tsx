@@ -99,6 +99,7 @@ test("switching the view keeps the selection and changing a search clears consen
   expect(screen.getByRole("checkbox", { name: "notes.txt" })).toBeChecked();
   fireEvent.doubleClick(screen.getByRole("button", { name: /notes.txt/ }));
   expect(issueAppGrant).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "files.search" }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "notes" } });
   expect(await screen.findByRole("checkbox", { name: "notes.txt" })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "filesBridge.grant" })).toBeDisabled();

@@ -14,7 +14,7 @@ export async function writeClipboardText(text: string): Promise<boolean> {
     fallback.style.pointerEvents = "none";
     document.body.append(fallback);
     fallback.select();
-    let copied = false;
+    let copied: boolean;
     try {
       copied = document.execCommand("copy");
     } catch {

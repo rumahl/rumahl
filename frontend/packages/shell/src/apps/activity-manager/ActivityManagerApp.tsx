@@ -432,7 +432,7 @@ export function ActivityManagerApp() {
   const searchPage = page === "processes" || page === "programs" || page === "services" ? page : null;
   const toggleSidebar = () => setSidebarCollapsed((previous) => {
     const next = !previous;
-    try { localStorage.setItem("rumahl.tasks.sidebarCollapsed", next ? "1" : "0"); } catch {}
+    try { localStorage.setItem("rumahl.tasks.sidebarCollapsed", next ? "1" : "0"); } catch { /* storage can be disabled */ }
     return next;
   });
   const topbarWidth = useElementWidth(topbarHost);

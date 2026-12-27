@@ -50,6 +50,7 @@ const EMPTY_ICONS: AppIconMap = {};
 
 function validIconUrl(url: string): boolean {
   if (!url || url.length > 2048) return false;
+  // eslint-disable-next-line no-control-regex -- reject control characters in stored icon URLs
   if (/[\x00-\x1f\x7f]/.test(url)) return false;
   const lower = url.toLowerCase();
   return lower.startsWith("https://") || lower.startsWith("http://") ||
@@ -61,6 +62,7 @@ function sanitizeIcons(value: unknown): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [id, url] of Object.entries(value as Record<string, unknown>)) {
     if (Object.keys(result).length >= MAX_CACHED_ICONS) break;
+    // eslint-disable-next-line no-control-regex -- reject control characters in stored app ids
     if (typeof id === "string" && id.length > 0 && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id) &&
         typeof url === "string" && validIconUrl(url)) {
       result[id] = url;
@@ -168,7 +170,13 @@ export async function syncStoreAppIcons(request: ShellRequest, signal?: AbortSig
 export function useStoreAppIcons(): AppIconMap {
   const [icons, setIcons] = useState<AppIconMap>(EMPTY_ICONS);
   useEffect(() => {
-    const refresh = () => setIcons(readAppIcons());
+    const refresh = () => setIcons((current) => {
+      const next = readAppIcons();
+      const keys = Object.keys(next);
+      return keys.length === Object.keys(current).length && keys.every((key) => current[key] === next[key])
+        ? current
+        : next;
+    });
     refresh();
     window.addEventListener(APP_ICONS_EVENT, refresh);
     window.addEventListener("storage", refresh);

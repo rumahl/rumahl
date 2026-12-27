@@ -26,6 +26,20 @@ export default tseslint.config(
     }
   },
   {
+    // Node scripts inside packages (such as preview generators) use Node and browser globals.
+    files: ["packages/*/scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        console: "readonly",
+        setTimeout: "readonly",
+        fetch: "readonly",
+        WebSocket: "readonly",
+        Buffer: "readonly"
+      }
+    }
+  },
+  {
     // Browser acceptance audits use Node in the runner and browser globals
     // inside page.evaluate() callbacks.
     files: ["tests/**/*.mjs"],
