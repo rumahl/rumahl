@@ -2413,9 +2413,21 @@ impl AppAccess {
         };
         let mut response = Response::new(Body::from(bytes));
         let origin = format!("{scheme}://{host}");
+        // CSP frame-ancestors cannot express bracketed IPv6 literals; keep all
+        // expressible shell origins and fall back to 'self' if none remain.
+        let frame_ancestors: Vec<&str> = self
+            .shell_origins
+            .iter()
+            .map(String::as_str)
+            .filter(|candidate| !candidate.contains("://["))
+            .collect();
+        let frame_ancestors = if frame_ancestors.is_empty() {
+            "'self'".to_owned()
+        } else {
+            frame_ancestors.join(" ")
+        };
         let csp = format!(
-            "sandbox allow-scripts; default-src 'none'; script-src {origin} 'unsafe-inline'; style-src {origin} 'unsafe-inline'; img-src {origin} data:; font-src {origin}; connect-src {origin}; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors {}",
-            self.shell_origins.join(" ")
+            "sandbox allow-scripts; default-src 'none'; script-src {origin} 'unsafe-inline'; style-src {origin} 'unsafe-inline'; img-src {origin} data:; font-src {origin}; connect-src {origin}; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors {frame_ancestors}"
         );
         let headers = response.headers_mut();
         headers.insert("content-type", HeaderValue::from_static(asset.content_type));
