@@ -403,19 +403,31 @@ fn installs_runs_and_uninstalls_real_container_app() {
         .unwrap(),
         "running"
     );
+    let network_mode = docker_output(
+        &docker,
+        &[
+            "container",
+            "inspect",
+            "--format",
+            "{{.HostConfig.NetworkMode}}",
+            &container_name,
+        ],
+    )
+    .unwrap();
+    assert_eq!(network_mode, format!("none-{installation_id}"));
     assert_eq!(
         docker_output(
             &docker,
             &[
-                "container",
+                "network",
                 "inspect",
                 "--format",
-                "{{json .HostConfig.Dns}}",
-                &container_name,
+                "{{.Internal}}",
+                &network_mode,
             ],
         )
         .unwrap(),
-        "[\"127.0.0.1\"]"
+        "true"
     );
 
     // Simulate the service manager replacing only the runtime supervisor. The

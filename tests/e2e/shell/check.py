@@ -92,6 +92,7 @@ def run():
         # Adapt only deployment paths, hostname and loopback port in the shipped config.
         site = (REPO / "platform-buildroot/nginx/rumahl.conf").read_text()
         replacements = {
+            "listen 80;\n": "",
             "listen 443 ssl;": f"listen 127.0.0.1:{port} ssl;",
             "rumahl.home.arpa": "localhost",
             r"rumahl\.home\.arpa": "localhost",
@@ -100,10 +101,12 @@ def run():
             "/etc/rumahl/tls/key.pem": str(key),
             "/usr/share/rumahl/frontend/packages/shell/dist": str(staged / "usr/share/rumahl/frontend/packages/shell/dist"),
             "/etc/nginx/rumahl-proxy.inc": str(root / "proxy.inc"),
+            "/run/nginx/rumahl-http-redirect.inc": str(root / "rumahl-http-redirect.inc"),
         }
         for old, new in replacements.items():
             site = site.replace(old, new)
         (root / "proxy.inc").write_text((REPO / "platform-buildroot/nginx/rumahl-proxy.inc").read_text())
+        (root / "rumahl-http-redirect.inc").write_text("# HTTP stays available on port 80.\n")
         # The image generates this map at boot (rumahl-hosts.sh) and includes it
         # before rumahl.conf; mirror that so the shipped config validates.
         (root / "rumahl-hosts.inc").write_text(
