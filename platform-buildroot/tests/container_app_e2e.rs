@@ -436,6 +436,7 @@ fn installs_runs_and_uninstalls_real_container_app() {
     fs::remove_file(&control_socket).unwrap();
     fs::remove_file(&secret_socket).unwrap();
     fs::remove_file(&image_socket).unwrap();
+    fs::remove_file(&native_socket).unwrap();
     let _restarted_supervisor = start_supervisor(
         &docker,
         &runtime_root,

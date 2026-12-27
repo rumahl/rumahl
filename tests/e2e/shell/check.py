@@ -154,7 +154,12 @@ http {{
                 headers["Origin"] = request_origin
             connection.request(method, path, body, headers)
             response = connection.getresponse()
-            result = response.status, {key.lower(): value for key, value in response.getheaders()}, response.read()
+            raw_headers = response.getheaders()
+            response_headers = {key.lower(): value for key, value in raw_headers}
+            set_cookies = [value for key, value in raw_headers if key.lower() == "set-cookie"]
+            if set_cookies:
+                response_headers["set-cookie"] = set_cookies
+            result = response.status, response_headers, response.read()
             connection.close()
             return result
 
@@ -170,7 +175,11 @@ http {{
             for name in passwords:
                 status, headers, _ = request("/login", "POST", {"username": name, "password": passwords[name]}, request_origin=origin)
                 assert status == 303
-                cookie = headers["set-cookie"]
+                set_cookies = headers["set-cookie"]
+                cookie = next(
+                    value for value in set_cookies
+                    if not value.startswith(("rumahl_session=;", "__Host-rumahl_session=;"))
+                )
                 assert all(flag in cookie for flag in ["Secure", "HttpOnly", "SameSite=Lax", "Path=/"])
                 cookies[name] = cookie.split(";", 1)[0]
                 status, headers, body = request("/", cookie=cookies[name])
