@@ -377,9 +377,22 @@ function AppFrame({ app }: { app: InstalledApp }) {
           return;
         }
         if (presented) {
-          // A renewal hiccup must not tear down a running app or stream; the
-          // lease/session is still valid, so try again before showing failure.
-          timer = setTimeout(() => { void renew(); }, 15_000);
+          // A transient renewal hiccup must not tear down a running app or
+          // stream. A revoked installation/grant is terminal, though: drop the
+          // frame immediately instead of keeping a revoked app on screen.
+          const terminal = failure instanceof AppActionError && (failure.status === 404 || failure.status === 403);
+          if (!terminal) {
+            timer = setTimeout(() => { void renew(); }, 15_000);
+            return;
+          }
+          const detail = launchFailureDetail(failure);
+          cancel.current();
+          postReport(request, app.id, "launch-failed", app.installationId, detail);
+          setFailureDetail(detail ?? null);
+          setFrame(null);
+          setStream(null);
+          setFailed(true);
+          window.dispatchEvent(new Event(CATALOG_REFRESH_EVENT));
           return;
         }
         const detail = launchFailureDetail(failure);

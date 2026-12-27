@@ -168,7 +168,8 @@ export async function startGateway({ repo, runtime, state, cert, key, port, host
       edge.once("error", reject);
       edge.listen(port, host, resolve);
     });
-    origin ??= `https://${host}:${edge.address().port}`;
+    const loopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+    origin ??= `https://${loopback ? "localhost" : host}:${edge.address().port}`;
     const publicUrl = new URL(origin);
     vite = await createViteServer({
       root: join(repo, "frontend/packages/shell"),
