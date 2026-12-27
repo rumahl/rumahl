@@ -72,7 +72,9 @@ function browserEntry(browser: AlphaBrowser): StoreAppEntry {
     rating: null,
     downloads: null,
     featured: browser.featured === true,
-    permissions: ["com.rumahl.os.network", "com.rumahl.os.network.private", "com.rumahl.os.network.internal", "com.rumahl.os.files", "com.rumahl.os.clipboard", "com.rumahl.os.notification", "com.rumahl.os.background"]
+    permissions: ["com.rumahl.os.network", "com.rumahl.os.network.private", "com.rumahl.os.network.internal", "com.rumahl.os.files", "com.rumahl.os.clipboard", "com.rumahl.os.notification", "com.rumahl.os.background"],
+    searchTags: [],
+    fullAccess: false
   };
 }
 
@@ -179,6 +181,8 @@ export const LINUX_RUNTIME_ALPHA_APPS: readonly StoreAppEntry[] = [
     downloads: null,
     featured: false,
     permissions: [],
+    searchTags: [],
+    fullAccess: false,
     system: "app"
   },
   {
@@ -208,6 +212,8 @@ export const LINUX_RUNTIME_ALPHA_APPS: readonly StoreAppEntry[] = [
     downloads: null,
     featured: false,
     permissions: [],
+    searchTags: [],
+    fullAccess: false,
     system: "service"
   }
 ];

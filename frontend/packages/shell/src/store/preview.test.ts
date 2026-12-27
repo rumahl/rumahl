@@ -20,6 +20,8 @@ function entry(id: string, title: string, extra: Partial<StoreAppEntry> = {}): S
     downloads: null,
     featured: false,
     permissions: [],
+    searchTags: [],
+    fullAccess: false,
     ...extra,
   };
 }

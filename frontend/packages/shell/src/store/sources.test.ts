@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { ShellRequest } from "../snapshot-client";
-import { fetchStoreDocument, formatCertificateFingerprint, isLocalDeveloperStore, OFFICIAL_STORE_INDEX_URL, parseStoreIndex, parseStorePackage, storeImageUrl, storeSourceKind, UntrustedCertificateError } from "./sources";
+import { fetchStoreAppDetail, fetchStoreDocument, formatCertificateFingerprint, isLocalDeveloperStore, OFFICIAL_STORE_INDEX_URL, parseStoreIndex, parseStorePackage, storeImageUrl, storeSourceKind, UntrustedCertificateError } from "./sources";
 
 const source = { id: "https://store.example/index.json", name: "Example", url: "https://store.example/index.json", enabled: true };
 
@@ -171,6 +172,25 @@ describe("store source protocol", () => {
     expect(isLocalDeveloperStore(local)).toBe(true);
     expect(isLocalDeveloperStore("https://127.0.0.1:8787/other.json")).toBe(false);
     expect(parseStoreIndex(index, local).apps[0]?.system).toBe("service");
+  });
+
+  test("loads an immutable app detail file and checks its hash", async () => {
+    const detail = {
+      id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/packages/1.0.0.json",
+      versionHistory: [{ version: "1.0.0", releaseNotes: "fixed", packageUrl: "https://store.example/packages/1.0.0.json" }],
+    };
+    const body = JSON.stringify(detail);
+    const sha = createHash("sha256").update(body).digest("hex");
+    const index = parseStoreIndex({
+      storeVersion: 1, name: "Example Store", apps: [{
+        id: "com.example.notes", title: "Notes", version: "1.0.0", packageUrl: "https://store.example/packages/1.0.0.json",
+        detailUrl: `https://store.example/catalog/apps/com.example.notes/${sha}.json`, detailSha256: sha, detailBytes: Buffer.byteLength(body),
+      }],
+    }, source);
+    const request = (async () => new Response(body, { status: 200 })) as ShellRequest;
+    const loaded = await fetchStoreAppDetail(request, source, index.apps[0]!, new AbortController().signal);
+    expect(loaded.versionHistory).toHaveLength(1);
+    await expect(fetchStoreAppDetail((async () => new Response(body.replace("fixed", "tampered"), { status: 200 })) as ShellRequest, source, index.apps[0]!, new AbortController().signal)).rejects.toThrow(/hash/);
   });
 
   test("rejects insecure package URLs and duplicate app ids", () => {

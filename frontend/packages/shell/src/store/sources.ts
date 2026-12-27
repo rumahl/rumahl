@@ -289,6 +289,8 @@ export interface StoreAppEntry {
   dependencies?: readonly string[];
   integrations?: readonly string[];
   categories: readonly string[];
+  /** Optional curation/search tags declared by the listing. */
+  searchTags: readonly string[];
   iconUrl: string | null;
   screenshots: readonly string[];
   rating: number | null;
@@ -296,6 +298,12 @@ export interface StoreAppEntry {
   featured: boolean;
   /** Human-readable permissions declared by the source metadata. */
   permissions: readonly string[];
+  /** Source metadata asks for broad/full system access; show a liability notice. */
+  fullAccess: boolean;
+  /** Split catalog: immutable detail file with version history and advisories. */
+  detailUrl?: string;
+  detailSha256?: string;
+  detailBytes?: number;
   /** Apps and system components the app uses when it runs. */
   requires?: readonly StoreAppRequirement[];
   /**
@@ -610,7 +618,7 @@ function parseAdvisories(value: unknown): StoreAppAdvisory[] {
   if (!Array.isArray(value)) return [];
   const advisories: StoreAppAdvisory[] = [];
   const seen = new Set<string>();
-  for (const item of value.slice(0, 32)) {
+  for (const item of value.slice(0, 128)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const record = item as Record<string, unknown>;
     const id = optionalText(record.id, 128);
@@ -749,6 +757,15 @@ export function setStoreImageDemoMode(enabled: boolean): void {
   directStoreImages = enabled;
 }
 
+function searchTagList(app: Record<string, unknown>): string[] {
+  if (!Array.isArray(app.searchTags)) return [];
+  return Array.from(new Set(app.searchTags
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0 && value.length <= 48)))
+    .slice(0, 16);
+}
+
 export function storeImageUrl(url: string): string {
   // Built-in catalogue artwork is a Vite asset URL (same origin); only source
   // metadata is fetched through the image bridge. A same-origin source (the
@@ -811,6 +828,13 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
     const version = text(app.version, 128);
     const releaseNotes = typeof app.releaseNotes === "string" ? app.releaseNotes.slice(0, 6000).trim() : "";
     const signed = app.signed === true;
+    const detailUrl = storePackageUrl(app.detailUrl, source.url);
+    const detailSha256 = typeof app.detailSha256 === "string" && /^[0-9a-f]{64}$/.test(app.detailSha256)
+      ? app.detailSha256
+      : undefined;
+    const detailBytes = typeof app.detailBytes === "number" && Number.isSafeInteger(app.detailBytes) && app.detailBytes > 0
+      ? app.detailBytes
+      : undefined;
     if (app.system !== undefined && app.system !== "app" && app.system !== "service")
       throw new Error("invalid system kind");
     const system = app.system as "app" | "service" | undefined;
@@ -864,12 +888,15 @@ export function parseStoreIndex(value: unknown, source: StoreSource): ParsedStor
       ...(dependencyNames.length ? { dependencies: dependencyNames } : {}),
       ...(integrations.length ? { integrations } : {}),
       categories: categories(app),
+      searchTags: searchTagList(app),
       iconUrl: mediaUrl(app.iconUrl, source.url),
       screenshots,
       rating,
       downloads,
       featured: app.featured === true,
       permissions,
+      fullAccess: app.fullAccess === true,
+      ...(detailUrl && detailSha256 && detailBytes ? { detailUrl, detailSha256, detailBytes } : {}),
       ...(requires.length ? { requires } : {}),
       ...(system ? { system } : {})
     }];
@@ -968,8 +995,9 @@ async function readStoreDownload(response: Response, maximum: number, onProgress
 }
 
 export async function fetchStoreDocument(
-  request: ShellRequest, url: string, signal: AbortSignal, maximum = 2 * 1024 * 1024,
+  request: ShellRequest, url: string, signal: AbortSignal, maximum = 4 * 1024 * 1024,
   onProgress?: (progress: StoreDownloadProgress) => void,
+  expectedSha256 = "",
 ): Promise<unknown> {
   const absolute = typeof location === "undefined" ? url : new URL(url, location.origin).href;
   const sameOrigin = typeof location !== "undefined" && new URL(absolute).origin === location.origin;
@@ -1000,6 +1028,11 @@ export async function fetchStoreDocument(
   }
   if (!response.ok) throw new Error("store source unavailable");
   if (body.length > maximum) throw new Error("store response too large");
+  if (expectedSha256) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+    const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (hex !== expectedSha256) throw new Error("store document hash mismatch");
+  }
   try { return JSON.parse(body); } catch { throw new Error("store returned invalid JSON"); }
 }
 
@@ -1013,6 +1046,15 @@ export async function trustStoreCertificate(request: ShellRequest, host: string,
     signal
   });
   if (!response.ok) throw new Error("store certificate could not be trusted");
+}
+
+/** Loads the immutable per-app detail file that carries history and advisories. */
+export async function fetchStoreAppDetail(request: ShellRequest, source: StoreSource, entry: StoreAppEntry, signal: AbortSignal): Promise<StoreAppEntry> {
+  if (!entry.detailUrl || !entry.detailSha256) return entry;
+  const value = await fetchStoreDocument(request, entry.detailUrl, signal, 8 * 1024 * 1024, undefined, entry.detailSha256);
+  const detail = parseStoreIndex({storeVersion: 1, name: source.name, apps: [value]}, source).apps[0];
+  if (!detail || detail.id !== entry.id) throw new Error("store detail does not match the app");
+  return {...detail, detailUrl: entry.detailUrl, detailSha256: entry.detailSha256, ...(entry.detailBytes !== undefined ? {detailBytes: entry.detailBytes} : {})};
 }
 
 export async function fetchStoreIndex(request: ShellRequest, source: StoreSource, signal: AbortSignal): Promise<ParsedStoreIndex> {

@@ -17,7 +17,8 @@ import { useThemeTuning } from "../preferences/theme-tuning";
 import { AppActionError, appOperationActionLabel, fetchAppDependents, formatAppActionError, importPackage, isTechnicalDetail, operationStageLabel, operationStatusLabel, SystemComponentRequiredError, uninstallApp, type AppDependency, type AppOperation, type InstalledApp } from "./client";
 import { CustomPackageError, readCustomPackageZip, type CustomPackageZip } from "./customPackage";
 import { useFeature } from "../features/ShellFeatures";
-import { OFFICIAL_STORE_INDEX_URL, fetchStoreIndex, formatCertificateFingerprint, isLocalDeveloperStore, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreAppRequirement, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
+import { OFFICIAL_STORE_INDEX_URL, fetchStoreAppDetail, fetchStoreIndex, formatCertificateFingerprint, isLocalDeveloperStore, storeImageUrl, storeSourceKind, trustStoreCertificate, UntrustedCertificateError, useStoreSources, type StoreAppEntry, type StoreAppRelease, type StoreAppRequirement, type StoreEditorial, type StoreEditorialCollection, type StoreEditorialFeature, type StoreSource, type StoreThemeEntry } from "../store/sources";
+import { searchStoreApps } from "../store/search";
 import { LINUX_RUNTIME_ALPHA_APPS, LINUX_RUNTIME_ALPHA_SOURCE } from "../store/linux-runtime-alpha";
 import { previewMatches } from "../store/preview";
 import { SourceKindTag } from "../store/SourceKindTag";
@@ -598,7 +599,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionQuery, setVersionQuery] = useState("");
   const [versionLineFilter, setVersionLineFilter] = useState("all");
-  const [versionKindFilter, setVersionKindFilter] = useState<"all" | "security" | "current">("all");
+  const [versionKindFilter, setVersionKindFilter] = useState<"all" | "security" | "affected" | "current">("all");
   const shotOpener = useRef<HTMLButtonElement | null>(null);
   const shotsTrack = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -707,6 +708,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
     const line = release.line || versionLine(release.version);
     if (versionLineFilter !== "all" && line !== versionLineFilter) return false;
     if (versionKindFilter === "security" && !release.security) return false;
+    if (versionKindFilter === "affected" && !release.vulnerable) return false;
     if (versionKindFilter === "current" && release.version !== entry.version) return false;
     if (!versionNeedle) return true;
     const haystack = `${release.version} ${line} ${release.channel ?? ""} ${release.security?.advisory ?? ""} ${release.security?.summary ?? ""} ${release.releaseNotes}`.toLocaleLowerCase();
@@ -753,7 +755,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
           <span data-severity={advisory.severity ?? "medium"}>{advisory.severity ?? t("store.versionAdvisory")}</span>{" "}
           <code>{advisory.id}</code>
           {advisory.summary ? <> · {advisory.summary}</> : null}
-          {advisory.fixed ? <> · {t("store.versionAdvisoryFixed", { version: advisory.fixed })}</> : null}
+          {advisory.fixed ? <> · {t("store.versionAdvisoryFixed", { version: advisory.fixed })}</> : <> · {t("store.versionNoFixYet")}</>}
           {advisory.url ? <> · <a href={advisory.url} target="_blank" rel="noreferrer">{t("store.versionAdvisoryLink")} ↗</a></> : null}
         </p>)}
       </div> : null}
@@ -806,7 +808,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
               {entry.ai ? <><span>·</span><AiBadge /></> : null}
               {entry.developerVerified ? <><span>·</span><span>{t("store.verified")}</span></> : null}
             </div>
-            <h1>{entry.title}</h1>
+            <h1>{entry.title}{entry.fullAccess ? <span className="store-pill store-pill--danger">{t("store.fullAccessBadge")}</span> : null}</h1>
             <p className="store-app-head__tagline">{entry.summary || t("store.noDescription")}</p>
           </div>
           <div className="store-app-head__actions">
@@ -829,6 +831,11 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
       {entry.alpha ? <p className="store-community-note store-community-note--warning" role="note">
         <ShieldIcon aria-hidden="true" />
         <span><strong>{t("store.alphaBadge")}.</strong> {t("store.alphaNotice", { title: entry.title })}</span>
+      </p> : null}
+      {entry.fullAccess ? <p className="store-full-access-warning">
+        <strong>{t("store.fullAccessTitle")}</strong>
+        {" "}{t("store.fullAccessWarning", { title: entry.title })}{" "}
+        {t("store.fullAccessLiability")}
       </p> : null}
 
       <dl className="store-app-metadata" aria-label={t("store.appDetails")}>
@@ -1049,6 +1056,7 @@ function StoreDetail({ entry, app, source, more, catalog, installing, busy, back
                   <select value={versionKindFilter} onChange={(event) => setVersionKindFilter(event.target.value as typeof versionKindFilter)}>
                     <option value="all">{t("store.versionAll")}</option>
                     <option value="security">{t("store.versionSecurityOnly")}</option>
+                    <option value="affected">{t("store.versionAffectedOnly")}</option>
                     <option value="current">{t("store.versionCurrentOnly")}</option>
                   </select>
                 </label>
@@ -1355,6 +1363,7 @@ export function StoreApp() {
   const [currentOperation, setCurrentOperation] = useState<AppOperation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, StoreAppEntry>>({});
   const [focusVersion, setFocusVersion] = useState<string | null>(null);
   const [developerKey, setDeveloperKey] = useState<string | null>(null);
   const [developerOriginKey, setDeveloperOriginKey] = useState<string | null>(null);
@@ -1362,6 +1371,7 @@ export function StoreApp() {
   const [trusting, setTrusting] = useState(false);
   const [trustError, setTrustError] = useState(false);
   const [systemPrompt, setSystemPrompt] = useState<{ entry: StoreAppEntry; release?: StoreAppRelease; then?: () => void | Promise<void> } | null>(null);
+  const [fullAccessPrompt, setFullAccessPrompt] = useState<{ entry: StoreAppEntry; release?: StoreAppRelease; then?: () => void | Promise<void> } | null>(null);
   const [distributionPrompt, setDistributionPrompt] = useState<{ entry: StoreAppEntry; release?: StoreAppRelease; installable: boolean } | null>(null);
   const [componentPrompt, setComponentPrompt] = useState<{ entry: StoreAppEntry; release?: StoreAppRelease; system: boolean; required: SystemComponentRequiredError } | null>(null);
   const [uninstallPrompt, setUninstallPrompt] = useState<InstalledApp | null>(null);
@@ -1547,7 +1557,20 @@ export function StoreApp() {
     launchHandled.current = key;
     openDetails(entry, launchRequest.version || null);
   }, [launchRequest, allEntries, loading, selectedKey, windowLocation]);
-  const selected = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
+  const selectedSummary = selectedKey ? allEntries.find((entry) => entryKey(entry) === selectedKey) ?? null : null;
+  const selected = selectedSummary ? details[selectedKey!] ?? selectedSummary : null;
+  useEffect(() => {
+    if (!live || !selectedKey || !selectedSummary || details[selectedKey] || !selectedSummary.detailUrl) return;
+    const source = enabledSources.find((item) => item.id === selectedSummary.sourceId);
+    if (!source) return;
+    const controller = new AbortController();
+    void fetchStoreAppDetail(live.request, source, selectedSummary, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) setDetails((current) => ({...current, [selectedKey]: detail}));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [live, selectedKey, selectedSummary, details, enabledSources]);
   const selectedApp = selected ? installed(selected) : undefined;
   const selectedActiveOperation = selected
     ? catalog.operations.find((operation) => operation.appId === selected.id && (operation.action === "install" || operation.action === "update"))
@@ -1612,10 +1635,10 @@ export function StoreApp() {
   }, [allEntries]);
   const sourceEntries = useMemo(() => sourceFilter === "all" ? allEntries : allEntries.filter((entry) => entry.sourceId === sourceFilter), [allEntries, sourceFilter]);
   const entries = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
-    return sourceEntries
-      .filter((entry) => categoryFilter === null || entry.categories.includes(categoryFilter))
-      .filter((entry) => !normalized || `${entry.title} ${entry.id} ${entry.publisher} ${entry.sourceName} ${entry.categories.join(" ")}`.toLocaleLowerCase().includes(normalized))
+    const base = sourceEntries.filter((entry) => categoryFilter === null || entry.categories.includes(categoryFilter));
+    const matched = query.trim() ? new Set(searchStoreApps(base, query).map((entry) => entryKey(entry))) : null;
+    return base
+      .filter((entry) => !matched || matched.has(entryKey(entry)))
       .sort((left, right) => left.title.localeCompare(right.title));
   }, [sourceEntries, categoryFilter, query]);
   const catalogEntries = useMemo(() => entries
@@ -1690,6 +1713,8 @@ export function StoreApp() {
     downloads: null,
     featured: false,
     permissions: [],
+    searchTags: [],
+    fullAccess: false,
     signed: false,
     ...(app.runtime ? { runtime: app.runtime } : {}),
     ...(app.lifecycle ? { lifecycle: app.lifecycle } : {}),
@@ -1914,6 +1939,14 @@ export function StoreApp() {
   };
 
   const install = async (entry: StoreAppEntry, release?: StoreAppRelease, then?: () => void | Promise<void>) => {
+    if (entry.fullAccess) {
+      setFullAccessPrompt({ entry, ...(release ? { release } : {}), ...(then ? { then } : {}) });
+      return;
+    }
+    await installApproved(entry, release, then);
+  };
+
+  const installApproved = async (entry: StoreAppEntry, release?: StoreAppRelease, then?: () => void | Promise<void>) => {
     if (entry.alpha || entry.distribution?.type === "external") {
       setDistributionPrompt({ entry, ...(release ? { release } : {}), installable: false });
       return;
@@ -1936,6 +1969,12 @@ export function StoreApp() {
       return;
     }
     if (await runInstall(entry, release, false)) await then?.();
+  };
+
+  const confirmFullAccess = () => {
+    const pending = fullAccessPrompt;
+    setFullAccessPrompt(null);
+    if (pending) void installApproved(pending.entry, pending.release, pending.then);
   };
 
   const confirmSystemInstall = async () => {
@@ -2413,6 +2452,15 @@ export function StoreApp() {
           <Button variant="primary" disabled={trusting} onClick={() => void confirmCertificate()}>{trusting ? t("store.certificate.trusting") : t("store.certificate.trust")}</Button>
         </div>
       </div></RumahlModal> : null}
+      {fullAccessPrompt ? <RumahlModal open kind="alert" onClose={() => setFullAccessPrompt(null)} title={t("store.fullAccessTitle")} description={t("store.fullAccessWarning", { title: fullAccessPrompt.entry.title })} application={t("store.brandName")} closeLabel={t("store.fullAccessCancel")}>
+        <div className="store-full-access">
+          <p className="store-full-access__liability">{t("store.fullAccessLiability")}</p>
+          <div className="store-certificate__actions">
+            <Button variant="secondary" onClick={() => setFullAccessPrompt(null)}>{t("store.fullAccessCancel")}</Button>
+            <Button variant="danger" onClick={confirmFullAccess}>{t("store.fullAccessAccept")}</Button>
+          </div>
+        </div>
+      </RumahlModal> : null}
     </main>
   </>;
 }
