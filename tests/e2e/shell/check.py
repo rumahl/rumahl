@@ -100,12 +100,16 @@ def run():
             "/etc/rumahl/tls/fullchain.pem": str(cert),
             "/etc/rumahl/tls/key.pem": str(key),
             "/usr/share/rumahl/frontend/packages/shell/dist": str(staged / "usr/share/rumahl/frontend/packages/shell/dist"),
+            "/usr/share/rumahl/boot.html": str(staged / "usr/share/rumahl/boot.html"),
+            "/usr/share/rumahl/error.html": str(staged / "usr/share/rumahl/error.html"),
             "/etc/nginx/rumahl-proxy.inc": str(root / "proxy.inc"),
+            "/etc/nginx/rumahl-host-check.inc": str(root / "host-check.inc"),
             "/run/nginx/rumahl-http-redirect.inc": str(root / "rumahl-http-redirect.inc"),
         }
         for old, new in replacements.items():
             site = site.replace(old, new)
         (root / "proxy.inc").write_text((REPO / "platform-buildroot/nginx/rumahl-proxy.inc").read_text())
+        (root / "host-check.inc").write_text((REPO / "platform-buildroot/nginx/rumahl-host-check.inc").read_text())
         (root / "rumahl-http-redirect.inc").write_text("# HTTP stays available on port 80.\n")
         # The image generates this map at boot (rumahl-hosts.sh) and includes it
         # before rumahl.conf; mirror that so the shipped config validates.
@@ -136,9 +140,11 @@ http {{
         subprocess.run([NGINX, "-t", "-p", str(root), "-c", str(config)], check=True, stdout=log, stderr=log)
         edge = launch([NGINX, "-p", str(root), "-c", str(config)])
 
-        def request(path, method="GET", body=None, cookie=None, request_origin=None, json_body=None, binary_body=None):
+        def request(path, method="GET", body=None, cookie=None, request_origin=None, json_body=None, binary_body=None, host=None):
             connection = http.client.HTTPSConnection("localhost", port, context=context, timeout=10)
             headers = {}
+            if host:
+                headers["Host"] = host
             if body is not None:
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
                 body = urllib.parse.urlencode(body)
@@ -164,7 +170,23 @@ http {{
             return result
 
         try:
-            wait_for(lambda: request("/login")[0] == 200, edge)
+            def login_ready():
+                status, _, page = request("/login")
+                return status == 200 and b"login-screen" in page
+            wait_for(login_ready, edge)
+            # Switching accounts or checking the sign-in page must not consume
+            # the credential rate limit (the setup restart check polls too).
+            for _ in range(16):
+                assert request("/login")[0] == 200
+            status, headers, body = request("/assets/missing.js")
+            assert status == 404 and headers["content-type"].startswith("text/html")
+            assert b"data-rumahl-error" in body and b"rumahl OS" in body
+            assert headers["cache-control"] == "no-store"
+            assert "default-src 'none'" in headers["content-security-policy"]
+            status, _, body = request("/", "POST", binary_body=b"x" * 20000, request_origin=origin)
+            assert status == 413 and b"data-rumahl-error" in body
+            status, _, body = request("/", host="foreign.test")
+            assert status == 421 and b"data-rumahl-error" in body
             assert request("/")[0] == 303
             assert request("/api/v1/shell/snapshot")[0] == 401
             deep_redirect = request("/app/app-manager?mode=launcher")
@@ -200,6 +222,19 @@ http {{
             code, _, deep_html = request("/app/app-manager", cookie=cookies["alice"])
             assert code == 200 and b'data-window-id="app:app-manager"' in deep_html
             print("PASS: trusted HTTPS, login, isolated SQLite users, SSR and immutable assets", flush=True)
+            # Credential submissions still have a per-IP burst guard, and its
+            # 429 response is the branded edge page rather than nginx default.
+            for _ in range(24):
+                status, headers, body = request("/api/v1/setup/complete", "POST", request_origin=origin, json_body={})
+                if status == 429:
+                    assert headers["content-type"].startswith("text/html")
+                    assert b"data-rumahl-error" in body
+                    assert "default-src 'none'" in headers["content-security-policy"]
+                    break
+                assert status == 400, status
+            else:
+                raise AssertionError("nginx credential rate limit did not trigger")
+            print("PASS: edge error pages and credential burst guard", flush=True)
             fixture = REPO / "target/debug/examples/app_host_fixture"
             subprocess.run([str(fixture), "seed", str(root / "state"), "alice"], check=True)
             catalog = json.loads(request("/api/v1/shell/apps", cookie=cookies["alice"])[2])
@@ -256,7 +291,10 @@ http {{
             stop(gateway)
             (root / "gateway/http.sock").unlink()
             gateway = launch([str(BINARY), "serve"])
-            wait_for(lambda: request("/api/v1/shell/snapshot", cookie=cookies["alice"])[0] == 200, gateway)
+            def snapshot_ready():
+                status, headers, _ = request("/api/v1/shell/snapshot", cookie=cookies["alice"])
+                return status == 200 and headers.get("content-type", "").startswith("application/json")
+            wait_for(snapshot_ready, gateway)
             assert json.loads(request(preferences_path, cookie=cookies["alice"])[2])["effective"]["shellMode"] == "launcher"
             assert json.loads(request(preferences_path, cookie=cookies["bob"])[2])["effective"]["shellMode"] == "desktop"
             assert request(content_path, cookie=cookies["alice"])[2] == document
@@ -291,7 +329,10 @@ http {{
             stop(gateway)
             (root / "gateway/http.sock").unlink()
             gateway = launch([str(BINARY), "serve"])
-            wait_for(lambda: request("/api/v1/shell/snapshot", cookie=cookies["bob"])[0] == 200, gateway)
+            def bob_snapshot_ready():
+                status, headers, _ = request("/api/v1/shell/snapshot", cookie=cookies["bob"])
+                return status == 200 and headers.get("content-type", "").startswith("application/json")
+            wait_for(bob_snapshot_ready, gateway)
             assert request("/api/v1/shell/snapshot", cookie=cookies["alice"])[0] == 401
             print("PASS: process restart preserves sessions; logout survives restart and notifies open tabs", flush=True)
             stop(renderer)

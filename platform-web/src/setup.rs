@@ -1390,6 +1390,10 @@ mod tests {
         assert!(text.contains("name=\"strongFocus\""));
         assert!(text.contains("name=\"recoveryPasswordConfirmation\""));
         assert!(text.contains("/setup/setup.js"));
+        assert!(text.contains("html[data-login],\nhtml.setup-document"));
+        assert!(text.contains(
+            "--rumahl-ui-color-canvas-background: var(--rumahl-color-canvas-background)"
+        ));
         assert!(!text.contains("@@"));
         assert!(!text.contains("{{lang}}"));
     }
@@ -1407,6 +1411,7 @@ mod tests {
         let script = include_str!("setup.js");
         assert!(script.contains("/api/v1/setup/complete"));
         assert!(script.contains("/api/v1/setup/restart"));
+        assert!(script.contains("/api/v1/ready"));
         assert!(script.contains("data-setup-done"));
         assert!(script.contains("data-setup-form"));
     }
