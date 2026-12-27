@@ -188,8 +188,7 @@ fn optional_key_provider() -> Option<Arc<dyn rumahl_persistence_sqlite::FieldKey
     // The platform unit runs with PrivateDevices=yes, so the TPM device is
     // normally hidden. Never hand out a provider that cannot unseal: every
     // write would fail with Service Unavailable.
-    if !std::path::Path::new("/dev/tpmrm0").exists()
-        && !std::path::Path::new("/dev/tpm0").exists()
+    if !std::path::Path::new("/dev/tpmrm0").exists() && !std::path::Path::new("/dev/tpm0").exists()
     {
         return None;
     }
@@ -213,8 +212,8 @@ fn optional_key_provider() -> Option<Arc<dyn rumahl_persistence_sqlite::FieldKey
     let sealed =
         rumahl_platform_buildroot::Tpm2SealedKey::new(key_id.clone(), object, authorization)
             .ok()?;
-    let provider = rumahl_platform_buildroot::Tpm2UnsealKeyProvider::new(executable, key_id, [sealed])
-        .ok()?;
+    let provider =
+        rumahl_platform_buildroot::Tpm2UnsealKeyProvider::new(executable, key_id, [sealed]).ok()?;
     // Validate once at startup; an unprovisioned or broken TPM must fall back
     // to the local state key instead of failing every later file write.
     use rumahl_persistence_sqlite::SecretEncryptionKeyProvider;
@@ -232,7 +231,9 @@ fn local_field_key_provider(
     std::fs::create_dir_all(&key_dir)?;
     std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o700))?;
     Ok(Arc::new(
-        rumahl_persistence_sqlite::LocalFieldKeyProvider::open_or_create(key_dir.join("field.key"))?,
+        rumahl_persistence_sqlite::LocalFieldKeyProvider::open_or_create(
+            key_dir.join("field.key"),
+        )?,
     ))
 }
 
@@ -578,9 +579,8 @@ async fn run() -> Result<(), ServiceError> {
         Some(quota) => apps_provider.with_storage_quota(quota),
         None => {
             let policy_engine = policies.clone();
-            apps_provider.with_storage_quota_resolver(Arc::new(move || {
-                policy_engine.app_storage_quota()
-            }))
+            apps_provider
+                .with_storage_quota_resolver(Arc::new(move || policy_engine.app_storage_quota()))
         }
     };
     let apps_provider = match apps_data_root() {
@@ -662,18 +662,17 @@ async fn run() -> Result<(), ServiceError> {
                 let apps = autostart_apps.clone();
                 let state_dir = autostart_state_dir.clone();
                 let outcome = tokio::task::spawn_blocking(move || {
-                    let settings =
-                        rumahl_platform_web::load_recovery_settings(Some(&state_dir));
+                    let settings = rumahl_platform_web::load_recovery_settings(Some(&state_dir));
                     if settings.safe_mode {
                         return Ok::<bool, rumahl_platform_web::AppAccessError>(true);
                     }
-                    let catalog = apps.scoped_catalog(
-                        rumahl_platform_web::AppAccessScope::Recovery,
-                    )?;
+                    let catalog =
+                        apps.scoped_catalog(rumahl_platform_web::AppAccessScope::Recovery)?;
                     let mut pending = false;
-                    for app in catalog.into_iter().filter(|app| {
-                        app.runtime == "container" && app.lifecycle == "always-on"
-                    }) {
+                    for app in catalog
+                        .into_iter()
+                        .filter(|app| app.runtime == "container" && app.lifecycle == "always-on")
+                    {
                         if rumahl_platform_web::recovery_app_disabled(&settings, &app.id) {
                             continue;
                         }
@@ -996,10 +995,7 @@ async fn run() -> Result<(), ServiceError> {
                 return response;
             }
             let path = request.uri().path();
-            if recovery_boot
-                && is_document_navigation(&request)
-                && path != "/recovery"
-            {
+            if recovery_boot && is_document_navigation(&request) && path != "/recovery" {
                 let mut response = Response::new(Body::empty());
                 *response.status_mut() = StatusCode::FOUND;
                 response.headers_mut().insert(

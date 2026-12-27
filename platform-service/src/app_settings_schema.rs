@@ -71,7 +71,13 @@ fn declaration(
     setting
 }
 
-fn text(key: &str, title: &str, description: &str, env: Option<&str>, default: Option<&str>) -> AppSettingDeclaration {
+fn text(
+    key: &str,
+    title: &str,
+    description: &str,
+    env: Option<&str>,
+    default: Option<&str>,
+) -> AppSettingDeclaration {
     declaration(
         key,
         title,
@@ -86,7 +92,13 @@ fn secret(key: &str, title: &str, description: &str, env: Option<&str>) -> AppSe
     declaration(key, title, description, AppSettingKind::Secret, env, None)
 }
 
-fn toggle(key: &str, title: &str, description: &str, env: Option<&str>, default: bool) -> AppSettingDeclaration {
+fn toggle(
+    key: &str,
+    title: &str,
+    description: &str,
+    env: Option<&str>,
+    default: bool,
+) -> AppSettingDeclaration {
     declaration(
         key,
         title,
@@ -107,7 +119,9 @@ fn select(
 ) -> AppSettingDeclaration {
     let options = options
         .iter()
-        .map(|(value, label)| AppSettingOption::new(*value, *label).expect("built-in option is valid"))
+        .map(|(value, label)| {
+            AppSettingOption::new(*value, *label).expect("built-in option is valid")
+        })
         .collect();
     declaration(
         key,

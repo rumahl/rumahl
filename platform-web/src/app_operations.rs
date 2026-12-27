@@ -136,7 +136,11 @@ fn sanitize_detail(detail: &str) -> String {
     let mut cleaned = String::new();
     let mut last_space = false;
     for character in detail.chars() {
-        let character = if character.is_control() { ' ' } else { character };
+        let character = if character.is_control() {
+            ' '
+        } else {
+            character
+        };
         if character.is_whitespace() {
             if !last_space {
                 cleaned.push(' ');
@@ -282,7 +286,12 @@ impl AppOperationManager {
     where
         F: FnOnce(AppOperationReporter) -> Result<Option<Value>, AppAccessError> + Send + 'static,
     {
-        if app_id.is_none() && matches!(kind, AppOperationKind::Uninstall | AppOperationKind::Start | AppOperationKind::Stop) {
+        if app_id.is_none()
+            && matches!(
+                kind,
+                AppOperationKind::Uninstall | AppOperationKind::Start | AppOperationKind::Stop
+            )
+        {
             return Err(AppAccessError::Action {
                 code: "app-id-missing".to_owned(),
                 detail: None,
@@ -362,9 +371,7 @@ impl AppOperationManager {
             .name("rumahl-app-operation".to_owned())
             .spawn(move || match task(reporter) {
                 Ok(result) => manager.complete(&task_id, result),
-                Err(error) => {
-                    manager.fail(&task_id, AppOperationFailure::from_access_error(error))
-                }
+                Err(error) => manager.fail(&task_id, AppOperationFailure::from_access_error(error)),
             })
             .map_err(|_| {
                 self.fail(
@@ -493,20 +500,30 @@ impl AppOperationManager {
                 record.log.drain(..excess);
             }
             record.result = result;
-            record.app_id = record
-                .app_id
-                .clone()
-                .or_else(|| record.result.as_ref().and_then(|value| value.get("id")).and_then(Value::as_str).map(str::to_owned));
-            record.title = record
-                .title
-                .clone()
-                .or_else(|| record.result.as_ref().and_then(|value| value.get("title")).and_then(Value::as_str).map(str::to_owned));
+            record.app_id = record.app_id.clone().or_else(|| {
+                record
+                    .result
+                    .as_ref()
+                    .and_then(|value| value.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+            record.title = record.title.clone().or_else(|| {
+                record
+                    .result
+                    .as_ref()
+                    .and_then(|value| value.get("title"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
             record.snapshot(id)
         };
         self.publish(&snapshot);
-        if !matches!(snapshot.kind, AppOperationKind::Start | AppOperationKind::Stop) {
-            self.events
-                .publish_all(ShellEvent::app_catalog_changed());
+        if !matches!(
+            snapshot.kind,
+            AppOperationKind::Start | AppOperationKind::Stop
+        ) {
+            self.events.publish_all(ShellEvent::app_catalog_changed());
         }
         self.events.publish_all(ShellEvent::state_changed());
     }
@@ -526,8 +543,7 @@ impl AppOperationManager {
                 at: record.finished_at.unwrap_or_else(now_seconds),
                 stage: AppOperationStage::Failed,
                 progress: record.progress,
-                detail: log_detail(error.detail.as_deref())
-                    .or_else(|| Some(error.code.clone())),
+                detail: log_detail(error.detail.as_deref()).or_else(|| Some(error.code.clone())),
             });
             if record.log.len() > 64 {
                 let excess = record.log.len() - 64;
@@ -542,8 +558,16 @@ impl AppOperationManager {
 
     fn publish(&self, snapshot: &AppOperationSnapshot) {
         if snapshot.state.is_terminal() {
-            let code = snapshot.error.as_ref().map(|error| error.code.as_str()).unwrap_or("none");
-            let priority = if snapshot.error.is_some() { "<3>" } else { "<6>" };
+            let code = snapshot
+                .error
+                .as_ref()
+                .map(|error| error.code.as_str())
+                .unwrap_or("none");
+            let priority = if snapshot.error.is_some() {
+                "<3>"
+            } else {
+                "<6>"
+            };
             eprintln!(
                 "{priority}app-operation id={} app={} action={} result={} code={}",
                 snapshot.id,
@@ -608,7 +632,7 @@ impl AppOperationManager {
             .filter(|(_, record)| record.owner == owner)
             .map(|(id, record)| record.snapshot(id))
             .collect();
-        snapshots.sort_by(|left, right| right.started_at.cmp(&left.started_at));
+        snapshots.sort_by_key(|right| std::cmp::Reverse(right.started_at));
         snapshots.truncate(64);
         snapshots
     }

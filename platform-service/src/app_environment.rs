@@ -139,7 +139,9 @@ fn read_map(path: &Path) -> EnvironmentMap {
             let Some(value) = value.as_str() else {
                 continue;
             };
-            if valid_name(name) && valid_value(value) && variables.len() < MAX_APP_ENVIRONMENT_ENTRIES
+            if valid_name(name)
+                && valid_value(value)
+                && variables.len() < MAX_APP_ENVIRONMENT_ENTRIES
             {
                 variables.insert(name.clone(), value.to_owned());
             }
@@ -276,16 +278,14 @@ pub fn declared_environment(
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
                 .and_then(|value| json_to_env(&value))
                 .or_else(|| {
-                    setting
-                        .default_value()
-                        .map(|default| match default {
-                            AppSettingDefault::Text(value)
-                            | AppSettingDefault::Number(value)
-                            | AppSettingDefault::Select(value) => value.clone(),
-                            AppSettingDefault::Boolean(value) => {
-                                if *value { "true" } else { "false" }.to_owned()
-                            }
-                        })
+                    setting.default_value().map(|default| match default {
+                        AppSettingDefault::Text(value)
+                        | AppSettingDefault::Number(value)
+                        | AppSettingDefault::Select(value) => value.clone(),
+                        AppSettingDefault::Boolean(value) => {
+                            if *value { "true" } else { "false" }.to_owned()
+                        }
+                    })
                 }),
         };
         if let Some(value) = value
@@ -355,13 +355,13 @@ fn tailscale_environment(
         }
     };
     let value_of = |key: &str| -> Option<String> {
-        let setting = settings.iter().find(|setting| setting.key().as_str() == key)?;
+        let setting = settings
+            .iter()
+            .find(|setting| setting.key().as_str() == key)?;
         let entry = stored.iter().find(|entry| entry.key == key);
         resolved_setting_text(setting, entry, store, &installation_key)
     };
-    let bool_of = |key: &str| -> Option<bool> {
-        value_of(key).map(|value| value == "true")
-    };
+    let bool_of = |key: &str| -> Option<bool> { value_of(key).map(|value| value == "true") };
     let mut env = BTreeMap::new();
     if let Some(auth_key) = value_of("auth_key")
         && !auth_key.is_empty()
@@ -495,7 +495,9 @@ mod tests {
         assert!(valid_value(""));
         assert!(!valid_value("line\nbreak"));
         assert!(!valid_value("nul\0byte"));
-        assert!(!valid_value(&"x".repeat(MAX_APP_ENVIRONMENT_VALUE_BYTES + 1)));
+        assert!(!valid_value(
+            &"x".repeat(MAX_APP_ENVIRONMENT_VALUE_BYTES + 1)
+        ));
     }
 
     #[test]
@@ -512,8 +514,20 @@ mod tests {
                 ("B".to_owned(), "2".to_owned())
             ]
         );
-        assert!(normalize([("A".to_owned(), "1".to_owned()), ("A".to_owned(), "2".to_owned())]).is_err());
-        assert!(normalize((0..=MAX_APP_ENVIRONMENT_ENTRIES).map(|index| (format!("V{index}"), "1".to_owned()))).is_err());
+        assert!(
+            normalize([
+                ("A".to_owned(), "1".to_owned()),
+                ("A".to_owned(), "2".to_owned())
+            ])
+            .is_err()
+        );
+        assert!(
+            normalize(
+                (0..=MAX_APP_ENVIRONMENT_ENTRIES)
+                    .map(|index| (format!("V{index}"), "1".to_owned()))
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -550,10 +564,18 @@ mod tests {
         assert!(!defaults.iter().any(|(name, _)| name == "TS_AUTHKEY"));
 
         store
-            .set(&key_id, "accept_dns", AppSettingWrite::Plain("false".to_owned()))
+            .set(
+                &key_id,
+                "accept_dns",
+                AppSettingWrite::Plain("false".to_owned()),
+            )
             .unwrap();
         store
-            .set(&key_id, "auth_key", AppSettingWrite::Secret(b"tskey-auth-example".to_vec()))
+            .set(
+                &key_id,
+                "auth_key",
+                AppSettingWrite::Secret(b"tskey-auth-example".to_vec()),
+            )
             .unwrap();
         let configured = declared_environment(&manifest, &installation, &store);
         assert!(configured.contains(&("TS_ACCEPT_DNS".to_owned(), "false".to_owned())));

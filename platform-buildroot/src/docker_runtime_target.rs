@@ -7,8 +7,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::thread;
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rumahl_core::{
@@ -17,11 +17,11 @@ use rumahl_core::{
 };
 use sha2::{Digest, Sha256};
 
+use crate::runtime_provider::RuntimeControlErrorDetails;
 use crate::{
     RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeEndpointAddress,
     RuntimeInstallationSpec,
 };
-use crate::runtime_provider::RuntimeControlErrorDetails;
 
 mod docker_service_stack;
 
@@ -904,10 +904,7 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
     /// `container_state`, a crash-looping (`restarting`) container is not
     /// treated as active so a broken app fails quickly with its logs instead of
     /// waiting the whole five-minute budget.
-    fn readiness_status(
-        &self,
-        name: &str,
-    ) -> Result<String, DockerRuntimeTargetError<R::Error>> {
+    fn readiness_status(&self, name: &str) -> Result<String, DockerRuntimeTargetError<R::Error>> {
         let state = self.run_checked(
             "container state",
             [
@@ -982,8 +979,14 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
         let port = http.port();
         let started = Instant::now();
         let deadline = started + self.config.endpoint_readiness_timeout;
-        let total = self.config.endpoint_readiness_timeout.as_secs_f64().max(1.0);
-        let mut last_report = started.checked_sub(Duration::from_secs(2)).unwrap_or(started);
+        let total = self
+            .config
+            .endpoint_readiness_timeout
+            .as_secs_f64()
+            .max(1.0);
+        let mut last_report = started
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or(started);
         let mut last_detail;
         let mut last_state_check = started;
         let mut host = None;
@@ -1147,10 +1150,7 @@ impl<R: DockerImageResolver> DockerRuntimeTarget<R> {
                     // the per-app network, which broke multi-service stacks.
                     // Recreate them once they have no attached containers.
                     "false" => {
-                        self.run_checked(
-                            "network removal",
-                            ["network", "rm", name.as_str()],
-                        )?;
+                        self.run_checked("network removal", ["network", "rm", name.as_str()])?;
                         self.create_installation_network(&name, installation_id, egress)?;
                         Ok((name, true))
                     }
@@ -1336,12 +1336,16 @@ where
             lines.extend(stderr_lines);
         }
         if let Some(error) = partial_error {
-            if sources_read == 0 { return Err(error); }
+            if sources_read == 0 {
+                return Err(error);
+            }
             truncated = true;
         }
         // Docker emits UTC RFC 3339 timestamps with variable-length fractional seconds.
         lines.sort_by(|left, right| {
-            left.timestamp.trim_end_matches('Z').cmp(right.timestamp.trim_end_matches('Z'))
+            left.timestamp
+                .trim_end_matches('Z')
+                .cmp(right.timestamp.trim_end_matches('Z'))
         });
         if lines.len() > crate::runtime_provider::MAX_LOG_LINES {
             let excess = lines.len() - crate::runtime_provider::MAX_LOG_LINES;
@@ -1393,7 +1397,9 @@ where
     fn error_details(&self, error: &Self::Error) -> RuntimeControlErrorDetails {
         use crate::runtime_provider::error_chain_text;
         match error {
-            DockerRuntimeTargetError::ImageResolution(cause) => self.image_resolver.error_details(cause),
+            DockerRuntimeTargetError::ImageResolution(cause) => {
+                self.image_resolver.error_details(cause)
+            }
             DockerRuntimeTargetError::EndpointNotReady(last) => RuntimeControlErrorDetails::new(
                 "app-endpoint-not-ready",
                 if last.is_empty() {
@@ -1406,15 +1412,24 @@ where
                 "runtime-command-timeout",
                 format!("Docker operation '{operation}' timed out"),
             ),
-            DockerRuntimeTargetError::CommandFailed { operation, status, detail }
-                if detail.to_ascii_lowercase().contains("no space left on device") =>
+            DockerRuntimeTargetError::CommandFailed {
+                operation,
+                status,
+                detail,
+            } if detail
+                .to_ascii_lowercase()
+                .contains("no space left on device") =>
             {
                 RuntimeControlErrorDetails::new(
                     "storage-full",
                     format!("Docker operation '{operation}' ran out of disk space"),
                 )
             }
-            DockerRuntimeTargetError::CommandFailed { operation, status, detail } => {
+            DockerRuntimeTargetError::CommandFailed {
+                operation,
+                status,
+                detail,
+            } => {
                 let code = match *operation {
                     "container create" => "container-create-failed",
                     "container start" => "container-start-failed",
@@ -1422,7 +1437,8 @@ where
                     "image inspection" => "image-inspect-failed",
                     _ => "runtime-command-failed",
                 };
-                let mut message = format!("Docker operation '{operation}' failed with status {status:?}");
+                let mut message =
+                    format!("Docker operation '{operation}' failed with status {status:?}");
                 if !detail.is_empty() {
                     message.push_str(": ");
                     message.push_str(detail);
@@ -1437,10 +1453,9 @@ where
                 "invalid-app-runtime",
                 "the app runtime specification is invalid",
             ),
-            DockerRuntimeTargetError::ServiceStorage(_) => RuntimeControlErrorDetails::new(
-                "app-storage-unavailable",
-                error_chain_text(error),
-            ),
+            DockerRuntimeTargetError::ServiceStorage(_) => {
+                RuntimeControlErrorDetails::new("app-storage-unavailable", error_chain_text(error))
+            }
             DockerRuntimeTargetError::ServiceSecretInvalid => RuntimeControlErrorDetails::new(
                 "app-secret-invalid",
                 "the app's generated service secret is malformed",
@@ -1452,10 +1467,9 @@ where
             DockerRuntimeTargetError::SharedServiceUnavailable(detail) => {
                 RuntimeControlErrorDetails::new("app-shared-service-unavailable", detail)
             }
-            _ => RuntimeControlErrorDetails::new(
-                "runtime-operation-failed",
-                error_chain_text(error),
-            ),
+            _ => {
+                RuntimeControlErrorDetails::new("runtime-operation-failed", error_chain_text(error))
+            }
         }
     }
 
@@ -1874,16 +1888,16 @@ fn parse_docker_log_output(output: &[u8], stream: &str, service: &str) -> Vec<Ru
         if raw.is_empty() {
             continue;
         }
-        if let Some((timestamp, message)) = raw.split_once(' ') {
-            if valid_docker_timestamp(timestamp) {
-                lines.push(RuntimeLogLine {
-                    timestamp: timestamp.to_owned(),
-                    stream: stream.to_owned(),
-                    service: service.to_owned(),
-                    message: message.to_owned(),
-                });
-                continue;
-            }
+        if let Some((timestamp, message)) = raw.split_once(' ')
+            && valid_docker_timestamp(timestamp)
+        {
+            lines.push(RuntimeLogLine {
+                timestamp: timestamp.to_owned(),
+                stream: stream.to_owned(),
+                service: service.to_owned(),
+                message: message.to_owned(),
+            });
+            continue;
         }
         if let Some(previous) = lines.last_mut() {
             previous.message.push('\n');
@@ -2088,11 +2102,7 @@ fn spec_fingerprint_v46(spec: &RuntimeInstallationSpec) -> Option<String> {
         .map(|(fingerprint, _)| fingerprint)
 }
 
-fn fingerprint_matches(
-    label: &str,
-    spec: &RuntimeInstallationSpec,
-    current: &str,
-) -> bool {
+fn fingerprint_matches(label: &str, spec: &RuntimeInstallationSpec, current: &str) -> bool {
     label == current || spec_fingerprint_v46(spec).is_some_and(|legacy| label == legacy)
 }
 
@@ -2205,11 +2215,7 @@ fn hash_endpoint(hasher: &mut Sha256, endpoint: &rumahl_core::ContainerEndpoint)
     }
 }
 
-fn hash_service(
-    hasher: &mut Sha256,
-    service: &rumahl_core::ContainerService,
-    legacy_v46: bool,
-) {
+fn hash_service(hasher: &mut Sha256, service: &rumahl_core::ContainerService, legacy_v46: bool) {
     hash_field(hasher, service.id().as_str());
     hash_field(hasher, service.image().as_str());
     hash_field(hasher, service.network().as_str());
@@ -2449,7 +2455,11 @@ where
             Self::Terminate(_) => write!(f, "failed to terminate Docker CLI"),
             Self::ReaderPanicked => write!(f, "Docker CLI output reader failed"),
             Self::TimedOut(operation) => write!(f, "Docker operation '{operation}' timed out"),
-            Self::CommandFailed { operation, status, detail } => {
+            Self::CommandFailed {
+                operation,
+                status,
+                detail,
+            } => {
                 write!(
                     f,
                     "Docker operation '{operation}' failed with status {status:?}"
@@ -2742,8 +2752,7 @@ mod tests {
     #[test]
     fn legacy_fingerprint_survives_shared_service_metadata_fields() {
         let spec = container_spec(AppVersion::new(1, 0, 0), "runtime/server.oci");
-        let (fingerprint, _) =
-            spec_fingerprint_and_sources::<Infallible>(&spec).unwrap();
+        let (fingerprint, _) = spec_fingerprint_and_sources::<Infallible>(&spec).unwrap();
         // Reproduce the exact pre-shared-service hash sequence.
         let mut hasher = Sha256::new();
         hash_field(&mut hasher, spec.identity().installation_id().to_string());
@@ -2911,7 +2920,10 @@ mod tests {
         let log = root.join("args.log");
         fs::write(
             &executable,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexit 0\n", log.display()),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexit 0\n",
+                log.display()
+            ),
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -2920,7 +2932,9 @@ mod tests {
             UnusedImageResolver,
         );
         let limit = 512 * 1024 * 1024_u64;
-        target.set_container_memory_limit("rumahl-app-test", limit).unwrap();
+        target
+            .set_container_memory_limit("rumahl-app-test", limit)
+            .unwrap();
         let logged = fs::read_to_string(&log).unwrap();
         assert!(logged.contains(&format!("--memory {limit}")));
         assert!(logged.contains(&format!("--memory-swap {}", limit * 2)));
@@ -2931,8 +2945,12 @@ mod tests {
         let original = container_spec(AppVersion::new(1, 0, 0), "runtime/server.oci");
         let limited = original.clone().with_memory_limit(limit);
         assert_eq!(
-            spec_fingerprint_and_sources::<Infallible>(&original).unwrap().0,
-            spec_fingerprint_and_sources::<Infallible>(&limited).unwrap().0
+            spec_fingerprint_and_sources::<Infallible>(&original)
+                .unwrap()
+                .0,
+            spec_fingerprint_and_sources::<Infallible>(&limited)
+                .unwrap()
+                .0
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -3239,7 +3257,9 @@ esac
         assert_eq!(page.lines[1].message, "main line");
         assert_eq!(page.lines[2].service, "db");
         fs::write(root.join("fail-db"), []).unwrap();
-        let partial = target.read_logs(installation, RuntimeLogQuery::tail(50)).unwrap();
+        let partial = target
+            .read_logs(installation, RuntimeLogQuery::tail(50))
+            .unwrap();
         assert!(partial.truncated);
         assert_eq!(partial.lines.len(), 2);
         fs::remove_dir_all(root).unwrap();

@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use rumahl_app_operations::{AppOperationObserver, AppOperationRunner, AppRuntimeServices};
 use rumahl_core::{
     APP_NETWORK_PERMISSION, AccountStateRepository, AppOperationResource,
-    AppRuntimeInstallationState, AppRuntimeProvider, AppVersion, GrantAuthority, GrantIssuerPolicy, Identity, InMemoryGrantStore,
-    InstallationId, InstalledApp, PermissionId, PermissionScope, PlatformRecovery,
-    PlatformSnapshot, PlatformSnapshotRepository, PlatformState, ResourceRef, RuntimeEntrypointId,
-    RuntimeKind, RuntimeLifecycle, RuntimeLogPage, RuntimeLogQuery, RuntimeProgressReporter,
-    UserIdentity, UserRole,
+    AppRuntimeInstallationState, AppRuntimeProvider, AppVersion, GrantAuthority, GrantIssuerPolicy,
+    Identity, InMemoryGrantStore, InstallationId, InstalledApp, PermissionId, PermissionScope,
+    PlatformRecovery, PlatformSnapshot, PlatformSnapshotRepository, PlatformState, ResourceRef,
+    RuntimeEntrypointId, RuntimeKind, RuntimeLifecycle, RuntimeLogPage, RuntimeLogQuery,
+    RuntimeProgressReporter, UserIdentity, UserRole,
 };
 use rumahl_oidc_provider::InstalledAppOriginResolver;
 use rumahl_persistence_sqlite::{
@@ -37,6 +37,7 @@ use rumahl_platform_buildroot::{
 
 /// Routes app runtime operations: container apps use the supervisor, static web
 /// apps have no external runtime and are accepted as a no-op.
+#[allow(clippy::type_complexity)]
 struct PlatformRuntimeProvider {
     supervisor: UnixAppRuntimeProvider,
     storage: Option<(PathBuf, QuotaSource)>,
@@ -293,9 +294,7 @@ impl PlatformRuntimeProvider {
             let mut candidates: Vec<(bool, AppVersion, &InstalledApp, RuntimeEntrypointId)> =
                 Vec::new();
             for provider_app in &apps {
-                if provider_app.identity().installation_id()
-                    == app.identity().installation_id()
-                {
+                if provider_app.identity().installation_id() == app.identity().installation_id() {
                     continue;
                 }
                 let Some(provider) = provider_app.manifest().service_provider() else {
@@ -326,7 +325,7 @@ impl PlatformRuntimeProvider {
                 );
                 candidates.push((
                     active,
-                    provider_app.manifest().version().clone(),
+                    *provider_app.manifest().version(),
                     provider_app,
                     provider_service.id().clone(),
                 ));
@@ -700,11 +699,7 @@ impl AppRuntimeProvider for PlatformRuntimeProvider {
             .map_err(PlatformRuntimeError::Supervisor)
     }
 
-    fn update_memory_limit(
-        &self,
-        app: &InstalledApp,
-        limit_bytes: u64,
-    ) -> Result<(), Self::Error> {
+    fn update_memory_limit(&self, app: &InstalledApp, limit_bytes: u64) -> Result<(), Self::Error> {
         if app.manifest().runtime().kind() != RuntimeKind::Container {
             return Ok(());
         }
@@ -1274,7 +1269,9 @@ fn install_with_progress(
                 };
                 progress_reporter(Update::new(stage, mapped).with_detail(detail));
             });
-        runner.with_observer(observer).with_progress_observer(progress_observer)
+        runner
+            .with_observer(observer)
+            .with_progress_observer(progress_observer)
     } else {
         runner
     };
@@ -1845,10 +1842,7 @@ mod tests {
         // the user forgot about. It proceeds to the supervisor (and fails
         // there only because the test has no supervisor socket).
         let provider = PlatformRuntimeProvider::new(UnixAppRuntimeProvider::new(config))
-            .with_storage_quota_resolver(
-                storage.path().to_path_buf(),
-                std::sync::Arc::new(|| 16),
-            );
+            .with_storage_quota_resolver(storage.path().to_path_buf(), std::sync::Arc::new(|| 16));
         let error = provider.prepare_installation(&app).unwrap_err();
         assert!(matches!(error, PlatformRuntimeError::Supervisor(_)));
     }

@@ -4,8 +4,8 @@ use std::fmt;
 use crate::{CapabilityExecution, EventDelivery, InstalledApp, OperationContext};
 
 use super::{
-    RuntimeCapabilityResult, RuntimeKind, RuntimeLogPage, RuntimeLogQuery,
-    RuntimeProgressReporter, RuntimeStatus,
+    RuntimeCapabilityResult, RuntimeKind, RuntimeLogPage, RuntimeLogQuery, RuntimeProgressReporter,
+    RuntimeStatus,
 };
 
 pub trait RuntimeAdapter: Send + Sync {

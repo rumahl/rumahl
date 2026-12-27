@@ -61,7 +61,9 @@ fn read_memory() -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         match parts.next() {
-            Some("MemTotal:") => total_kb = parts.next().and_then(|value| value.parse::<u64>().ok()),
+            Some("MemTotal:") => {
+                total_kb = parts.next().and_then(|value| value.parse::<u64>().ok())
+            }
             Some("MemAvailable:") => {
                 available_kb = parts.next().and_then(|value| value.parse::<u64>().ok())
             }
@@ -79,11 +81,17 @@ fn read_memory() -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
     };
     let total = total_kb.saturating_mul(1024);
     let available = available_kb.unwrap_or(0).saturating_mul(1024);
-    let swap_total = swap_total_kb.map(|value| value.saturating_mul(1024)).filter(|value| *value > 0);
-    let swap_used = swap_total.map(|total| {
-        total.saturating_sub(swap_free_kb.unwrap_or(0).saturating_mul(1024))
-    });
-    (Some(total), Some(total.saturating_sub(available)), swap_total, swap_used)
+    let swap_total = swap_total_kb
+        .map(|value| value.saturating_mul(1024))
+        .filter(|value| *value > 0);
+    let swap_used = swap_total
+        .map(|total| total.saturating_sub(swap_free_kb.unwrap_or(0).saturating_mul(1024)));
+    (
+        Some(total),
+        Some(total.saturating_sub(available)),
+        swap_total,
+        swap_used,
+    )
 }
 
 fn storage_value() -> Value {
@@ -116,14 +124,35 @@ fn read_trim(path: &Path) -> Option<String> {
 
 fn interface_kind(name: &str, base: &Path) -> &'static str {
     const VIRTUAL_PREFIXES: &[&str] = &[
-        "docker", "br-", "veth", "virbr", "tap", "tun", "tailscale", "wg", "zt", "dummy",
-        "sit", "ip6tnl", "gre", "vxlan", "bond",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "tap",
+        "tun",
+        "tailscale",
+        "wg",
+        "zt",
+        "dummy",
+        "sit",
+        "ip6tnl",
+        "gre",
+        "vxlan",
+        "bond",
     ];
     if base.join("wireless").exists() || base.join("phy80211").exists() || name.starts_with("wl") {
         "wifi"
-    } else if base.join("device").exists() && !VIRTUAL_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) {
+    } else if base.join("device").exists()
+        && !VIRTUAL_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    {
         "ethernet"
-    } else if VIRTUAL_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) || !base.join("device").exists() {
+    } else if VIRTUAL_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || !base.join("device").exists()
+    {
         "virtual"
     } else {
         "network"
@@ -188,11 +217,11 @@ fn network_value() -> Value {
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     let mut value = entry.clone();
-                    if let Some(object) = value.as_object_mut() {
-                        if let Some(details) = interface_details(name).as_object() {
-                            for (key, field) in details {
-                                object.insert(key.clone(), field.clone());
-                            }
+                    if let Some(object) = value.as_object_mut()
+                        && let Some(details) = interface_details(name).as_object()
+                    {
+                        for (key, field) in details {
+                            object.insert(key.clone(), field.clone());
                         }
                     }
                     value
@@ -216,7 +245,10 @@ pub(crate) fn snapshot() -> Value {
     let sensors =
         serde_json::to_value(crate::sensors::read_sensors()).unwrap_or_else(|_| json!({}));
     let system = crate::recovery_tools::read_system();
-    let os_release = system.get("osRelease").cloned().unwrap_or_else(|| json!({}));
+    let os_release = system
+        .get("osRelease")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     let build = system.get("build").cloned().unwrap_or(Value::Null);
     let kernel = system.get("kernel").cloned().unwrap_or(Value::Null);
     let (memory_total, memory_used, swap_total, swap_used) = read_memory();
@@ -357,9 +389,9 @@ async fn network_test(State(state): State<Arc<GatewayState>>, headers: HeaderMap
         .await
         .unwrap_or_else(|_| json!({ "ok": false, "at": now_seconds(), "checks": [] }));
     let data = json!({
-        "ok": result.get("ok").cloned().unwrap_or_else(|| json!(false)),
+        "ok": result.get("ok").cloned().unwrap_or(json!(false)),
         "at": result.get("at").cloned().unwrap_or_else(|| json!(now_seconds())),
-        "checks": result.get("checks").cloned().unwrap_or_else(|| json!([])),
+        "checks": result.get("checks").cloned().unwrap_or(json!([])),
     });
     let mut response = axum::Json(data).into_response();
     crate::server::secure_headers(&mut response);
@@ -477,13 +509,13 @@ async fn power(
         // down, so the transition to the restart/shutdown screen is immediate
         // even if the response or WebSocket is cut off moments later.
         use rumahl_ui_contracts::{ShellEvent, SystemState};
-        state.events.publish_all(ShellEvent::system_lifecycle(
-            if action == "shutdown" {
+        state
+            .events
+            .publish_all(ShellEvent::system_lifecycle(if action == "shutdown" {
                 SystemState::ShuttingDown
             } else {
                 SystemState::Restarting
-            },
-        ));
+            }));
         let mut response = (
             StatusCode::ACCEPTED,
             axum::Json(serde_json::json!({

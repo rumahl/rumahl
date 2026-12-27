@@ -476,7 +476,13 @@ impl AppProgressUpdate {
         let detail: String = detail
             .into()
             .chars()
-            .map(|character| if character.is_control() { ' ' } else { character })
+            .map(|character| {
+                if character.is_control() {
+                    ' '
+                } else {
+                    character
+                }
+            })
             .take(200)
             .collect();
         let detail = detail.trim();
@@ -821,10 +827,7 @@ pub trait AppProvider: Send + Sync + 'static {
     ) -> Result<RuntimeState, AppAccessError> {
         Err(AppAccessError::Unavailable)
     }
-    fn recovery_stop_stream(
-        &self,
-        _installation: InstallationId,
-    ) -> Result<bool, AppAccessError> {
+    fn recovery_stop_stream(&self, _installation: InstallationId) -> Result<bool, AppAccessError> {
         Ok(false)
     }
 
@@ -1319,7 +1322,8 @@ impl AppAccess {
         if app.runtime != "container" {
             return Ok(Vec::new());
         }
-        self.provider.app_service_ports(identity, app.installation_id)
+        self.provider
+            .app_service_ports(identity, app.installation_id)
     }
     /// Applies manual host-port choices for an installed container app.
     pub fn update_app_service_ports(
@@ -1499,7 +1503,10 @@ impl AppAccess {
     }
     fn known_authority_host(&self, host: &str) -> bool {
         self.device_hosts.iter().any(|candidate| candidate == host)
-            || self.host_names.iter().any(|candidate| candidate.eq_ignore_ascii_case(host))
+            || self
+                .host_names
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(host))
     }
     pub fn accepts_host(&self, authority: &str) -> bool {
         if let Some((id, _)) = authority.split_once('.')
@@ -1626,10 +1633,7 @@ impl AppAccess {
     }
     /// Catalog lookup for either a signed-in user or the independent recovery
     /// session.
-    pub fn scoped_catalog(
-        &self,
-        scope: AppAccessScope,
-    ) -> Result<Vec<CatalogApp>, AppAccessError> {
+    pub fn scoped_catalog(&self, scope: AppAccessScope) -> Result<Vec<CatalogApp>, AppAccessError> {
         match scope {
             AppAccessScope::User(identity) => self.catalog(identity),
             AppAccessScope::Recovery => {
@@ -1658,36 +1662,27 @@ impl AppAccess {
             .ok_or(AppAccessError::Denied)?;
         match scope {
             AppAccessScope::User(identity) => match action {
-                RuntimeAction::Status => self
-                    .provider
-                    .runtime_status(identity, app.installation_id),
-                RuntimeAction::Start => self
-                    .provider
-                    .start_runtime(identity, app.installation_id),
-                RuntimeAction::Stop => self
-                    .provider
-                    .stop_runtime(identity, app.installation_id),
+                RuntimeAction::Status => {
+                    self.provider.runtime_status(identity, app.installation_id)
+                }
+                RuntimeAction::Start => self.provider.start_runtime(identity, app.installation_id),
+                RuntimeAction::Stop => self.provider.stop_runtime(identity, app.installation_id),
             },
             AppAccessScope::Recovery => match action {
-                RuntimeAction::Status => self
-                    .provider
-                    .recovery_runtime_status(app.installation_id),
-                RuntimeAction::Start => self
-                    .provider
-                    .recovery_start_runtime(app.installation_id),
-                RuntimeAction::Stop => match self
-                    .provider
-                    .recovery_stop_runtime(app.installation_id)
-                {
-                    Err(AppAccessError::Unavailable) => {
-                        if self.provider.recovery_stop_stream(app.installation_id)? {
-                            Ok(RuntimeState::Stopped)
-                        } else {
-                            Err(AppAccessError::Unavailable)
+                RuntimeAction::Status => self.provider.recovery_runtime_status(app.installation_id),
+                RuntimeAction::Start => self.provider.recovery_start_runtime(app.installation_id),
+                RuntimeAction::Stop => {
+                    match self.provider.recovery_stop_runtime(app.installation_id) {
+                        Err(AppAccessError::Unavailable) => {
+                            if self.provider.recovery_stop_stream(app.installation_id)? {
+                                Ok(RuntimeState::Stopped)
+                            } else {
+                                Err(AppAccessError::Unavailable)
+                            }
                         }
+                        other => other,
                     }
-                    other => other,
-                },
+                }
             },
         }
     }
@@ -1705,13 +1700,8 @@ impl AppAccess {
             .into_iter()
             .find(|app| app.id == id && app.installation_id.to_string() == installation)
             .ok_or(AppAccessError::Denied)?;
-        match self
-            .provider
-            .recovery_stop_runtime(app.installation_id)
-        {
-            Ok(_) => self
-                .provider
-                .recovery_start_runtime(app.installation_id),
+        match self.provider.recovery_stop_runtime(app.installation_id) {
+            Ok(_) => self.provider.recovery_start_runtime(app.installation_id),
             Err(AppAccessError::Unavailable) => {
                 if self.provider.recovery_stop_stream(app.installation_id)? {
                     Ok(RuntimeState::Stopped)
@@ -1946,13 +1936,20 @@ impl AppAccess {
             .find(|app| app.id == id && app.installation_id.to_string() == installation)
             .ok_or(AppAccessError::Denied)?;
         match action {
-            RuntimeAction::Start => self
-                .provider
-                .start_runtime_with_progress(identity, app.installation_id, progress),
+            RuntimeAction::Start => {
+                self.provider
+                    .start_runtime_with_progress(identity, app.installation_id, progress)
+            }
             RuntimeAction::Stop => {
-                progress(AppProgressUpdate::new(AppOperationStage::Stopping, 15).with_detail("Stopping app"));
+                progress(
+                    AppProgressUpdate::new(AppOperationStage::Stopping, 15)
+                        .with_detail("Stopping app"),
+                );
                 let state = self.provider.stop_runtime(identity, app.installation_id)?;
-                progress(AppProgressUpdate::new(AppOperationStage::Stopping, 95).with_detail("App stopped"));
+                progress(
+                    AppProgressUpdate::new(AppOperationStage::Stopping, 95)
+                        .with_detail("App stopped"),
+                );
                 Ok(state)
             }
             RuntimeAction::Status => {
@@ -2014,8 +2011,12 @@ impl AppAccess {
         allow_unsigned: bool,
         progress: Option<AppProgressReporter>,
     ) -> Result<ImportedApp, AppAccessError> {
-        self.provider
-            .import_package_encoded_with_progress(identity, files, allow_unsigned, progress)
+        self.provider.import_package_encoded_with_progress(
+            identity,
+            files,
+            allow_unsigned,
+            progress,
+        )
     }
     pub fn invoke_capability(
         &self,
@@ -2046,6 +2047,7 @@ impl AppAccess {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch_with_folders(
         &self,
         identity: ShellIdentity,
@@ -2140,9 +2142,7 @@ impl AppAccess {
             if !valid_container_path(&endpoint.path) {
                 return Err(AppAccessError::Unavailable);
             }
-            let state = self
-                .provider
-                .start_runtime(identity, app.installation_id)?;
+            let state = self.provider.start_runtime(identity, app.installation_id)?;
             if state != RuntimeState::Running {
                 return Err(AppAccessError::Action {
                     code: "app-runtime-not-running".to_owned(),
@@ -3517,8 +3517,9 @@ mod tests {
         assert!(frame_url.starts_with("http://127.0.0.1:30443/launch/"));
         let url = Url::parse(frame_url).unwrap();
         let authority = url.host_str().unwrap().to_owned() + ":30443";
-        let AppHostResponse::ContainerLaunch { cookie, .. } =
-            access.resource_for_scheme(&authority, url.path(), "http").unwrap()
+        let AppHostResponse::ContainerLaunch { cookie, .. } = access
+            .resource_for_scheme(&authority, url.path(), "http")
+            .unwrap()
         else {
             panic!("expected a container redirect");
         };

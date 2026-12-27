@@ -403,8 +403,13 @@ mod tests {
     fn web_settings_require_an_explicit_boolean() {
         let parsed = serde_json::from_str::<WebSettingsRequest>(r#"{"redirectHttpToHttps":true}"#);
         assert!(parsed.is_ok_and(|request| request.redirect_http_to_https));
-        assert!(serde_json::from_str::<WebSettingsRequest>(r#"{"redirectHttpToHttps":"yes"}"#).is_err());
-        assert!(serde_json::from_str::<WebSettingsRequest>(r#"{"redirectHttpToHttps":true,"extra":1}"#).is_err());
+        assert!(
+            serde_json::from_str::<WebSettingsRequest>(r#"{"redirectHttpToHttps":"yes"}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<WebSettingsRequest>(r#"{"redirectHttpToHttps":true,"extra":1}"#)
+                .is_err()
+        );
         assert!(serde_json::from_str::<WebSettingsRequest>(r#"{}"#).is_err());
     }
 

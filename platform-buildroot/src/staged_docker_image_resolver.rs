@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 
 use rumahl_core::ContainerService;
 
+use crate::runtime_provider::RuntimeControlErrorDetails;
 use crate::{
     ContainerImageSource, DockerImageReference, DockerImageResolver, RuntimeInstallationSpec,
 };
 use rumahl_core::RuntimeProgressReporter;
-use crate::runtime_provider::RuntimeControlErrorDetails;
 
 pub(crate) const METADATA_FILE: &str = "image-reference";
 pub(crate) const FORMAT_VERSION: &str = "RDI1";
@@ -196,7 +196,8 @@ impl StagedDockerImageResolver {
         if output.overflowed {
             return Err(StagedDockerImageResolverError::PullOutputTooLarge);
         }
-        let image = self.local_image(docker, &reference)?
+        let image = self
+            .local_image(docker, &reference)?
             .ok_or(StagedDockerImageResolverError::InspectFailed(None))?;
         progress(100, "App image is ready");
         Ok(image)
@@ -270,7 +271,9 @@ fn summarize_stderr(bytes: &[u8]) -> String {
         .lines()
         .rev()
         .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with("Digest:") && !line.starts_with("Status:"))
+        .find(|line| {
+            !line.is_empty() && !line.starts_with("Digest:") && !line.starts_with("Status:")
+        })
         .unwrap_or("");
     line.chars()
         .filter(|character| !character.is_control())
@@ -294,17 +297,21 @@ impl DockerImageResolver for StagedDockerImageResolver {
                 )
             }
             StagedDockerImageResolverError::PullFailed { status, detail }
-                if detail.to_ascii_lowercase().contains("no space left on device") =>
+                if detail
+                    .to_ascii_lowercase()
+                    .contains("no space left on device") =>
             {
                 RuntimeControlErrorDetails::new(
                     "storage-full",
                     "not enough free storage to download the app image",
                 )
             }
-            StagedDockerImageResolverError::PullFailed { status, detail } => RuntimeControlErrorDetails::new(
-                "image-pull-failed",
-                format!("loading the app image failed ({status:?}): {detail}"),
-            ),
+            StagedDockerImageResolverError::PullFailed { status, detail } => {
+                RuntimeControlErrorDetails::new(
+                    "image-pull-failed",
+                    format!("loading the app image failed ({status:?}): {detail}"),
+                )
+            }
             StagedDockerImageResolverError::DockerNotConfigured => RuntimeControlErrorDetails::new(
                 "docker-unavailable",
                 "the container engine is not configured",
@@ -321,18 +328,18 @@ impl DockerImageResolver for StagedDockerImageResolver {
                 "image-pull-failed",
                 "the container engine returned too much output while pulling the image",
             ),
-            StagedDockerImageResolverError::ArtifactMismatch | StagedDockerImageResolverError::InvalidMetadata => RuntimeControlErrorDetails::new(
+            StagedDockerImageResolverError::ArtifactMismatch
+            | StagedDockerImageResolverError::InvalidMetadata => RuntimeControlErrorDetails::new(
                 "image-import-failed",
                 "the staged image metadata is invalid",
             ),
-            StagedDockerImageResolverError::InvalidImageReference => RuntimeControlErrorDetails::new(
-                "image-import-failed",
-                "the staged image reference is invalid",
-            ),
-            _ => RuntimeControlErrorDetails::new(
-                "image-resolution-failed",
-                error.to_string(),
-            ),
+            StagedDockerImageResolverError::InvalidImageReference => {
+                RuntimeControlErrorDetails::new(
+                    "image-import-failed",
+                    "the staged image reference is invalid",
+                )
+            }
+            _ => RuntimeControlErrorDetails::new("image-resolution-failed", error.to_string()),
         }
     }
 
@@ -480,9 +487,7 @@ fn run_command(
     let (stdout, overflowed) = stdout_reader
         .join()
         .map_err(|_| StagedDockerImageResolverError::PullOutputTooLarge)?;
-    let stderr = stderr_reader
-        .join()
-        .unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
     let stderr = summarize_stderr(&stderr);
     Ok(CommandOutput {
         status,
@@ -557,17 +562,32 @@ impl PullProgressState {
                     layer.status = "pulling";
                 }
                 let count = self.layers.len().max(1) as f64;
-                let average: f64 = self.layers.values().map(|layer| layer.fraction).sum::<f64>() / count;
+                let average: f64 = self
+                    .layers
+                    .values()
+                    .map(|layer| layer.fraction)
+                    .sum::<f64>()
+                    / count;
                 let percent = (average * 100.0).round().clamp(0.0, 99.0) as u8;
-                let done = self.layers.values().filter(|layer| layer.status == "done").count();
-                let extracting = self.layers.values().any(|layer| layer.status == "extracting");
-                let phase = if extracting {
-                    "Extracting app image"
-                } else if self.layers.values().any(|layer| layer.status == "verifying" || layer.status == "download-complete") {
-                    "Verifying app image"
-                } else {
-                    "Downloading app image"
-                };
+                let done = self
+                    .layers
+                    .values()
+                    .filter(|layer| layer.status == "done")
+                    .count();
+                let extracting = self
+                    .layers
+                    .values()
+                    .any(|layer| layer.status == "extracting");
+                let phase =
+                    if extracting {
+                        "Extracting app image"
+                    } else if self.layers.values().any(|layer| {
+                        layer.status == "verifying" || layer.status == "download-complete"
+                    }) {
+                        "Verifying app image"
+                    } else {
+                        "Downloading app image"
+                    };
                 let detail = format!("{phase} ({done}/{} layers)", self.layers.len());
                 self.emit(percent, detail, progress);
                 return;

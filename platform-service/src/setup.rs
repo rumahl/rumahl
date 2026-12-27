@@ -18,8 +18,8 @@ use rumahl_persistence_sqlite::{
     SqliteAccountRoles, SqliteAccountStateRepository, SqliteLocalAccountAdministrationRepository,
 };
 use rumahl_platform_web::{
-    DeviceSetup, SetupAccessibility, SetupError, SetupOutcome, SetupRequest,
-    canonicalize_password, write_password_file,
+    DeviceSetup, SetupAccessibility, SetupError, SetupOutcome, SetupRequest, canonicalize_password,
+    write_password_file,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -267,9 +267,9 @@ fn validate(
         .to_owned();
     if timezone.is_empty()
         || timezone.len() > 64
-        || !timezone.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'+' | b'-')
-        })
+        || !timezone
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'+' | b'-'))
     {
         return Err(SetupError::invalid("timezone", "invalid-timezone"));
     }
@@ -282,18 +282,18 @@ fn validate(
         .to_ascii_lowercase();
     if keyboard.is_empty()
         || keyboard.len() > 32
-        || !keyboard
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+        || !keyboard.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
     {
         return Err(SetupError::invalid("keyboard", "invalid-keyboard"));
     }
-    let accessibility = request
-        .accessibility
-        .clone()
-        .unwrap_or_else(SetupAccessibility::default);
+    let accessibility = request.accessibility.clone().unwrap_or_default();
     if !(100..=150).contains(&accessibility.text_scale) {
-        return Err(SetupError::invalid("accessibility", "invalid-accessibility"));
+        return Err(SetupError::invalid(
+            "accessibility",
+            "invalid-accessibility",
+        ));
     }
     Ok(ValidatedSetup {
         username,

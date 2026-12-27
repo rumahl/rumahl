@@ -157,7 +157,7 @@ fn documents_are_owned_durable_bounded_and_moves_cannot_create_cycles() {
         Err(FileError::Invalid)
     );
     // Personal files are no longer artificially capped at 16 MiB.
-    assert!(rumahl_core::MAX_PERSONAL_FILE_BYTES > 16 * 1024 * 1024);
+    const { assert!(rumahl_core::MAX_PERSONAL_FILE_BYTES > 16 * 1024 * 1024) };
     assert_eq!(repo.delete(a, &folder.id), Err(FileError::Conflict));
     repo.create(a, &folder.id, "Child", None).unwrap();
     let child = repo

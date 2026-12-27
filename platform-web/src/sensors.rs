@@ -386,7 +386,9 @@ fn parse_net_totals(text: &str) -> Option<NetTotals> {
     let mut rx = 0_u64;
     let mut tx = 0_u64;
     for line in text.lines() {
-        let Some((name, values)) = line.split_once(':') else { continue };
+        let Some((name, values)) = line.split_once(':') else {
+            continue;
+        };
         if name.trim() == "lo" {
             continue;
         }
@@ -615,7 +617,11 @@ fn flatten_blockdevices(node: &serde_json::Value, parent: Option<&str>, out: &mu
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty()),
         percent,
-        level: level_for(percent.unwrap_or(0.0), STORAGE_WARNING_PERCENT, STORAGE_ERROR_PERCENT),
+        level: level_for(
+            percent.unwrap_or(0.0),
+            STORAGE_WARNING_PERCENT,
+            STORAGE_ERROR_PERCENT,
+        ),
     });
     if let Some(children) = node.get("children").and_then(|value| value.as_array()) {
         for child in children {
@@ -636,7 +642,9 @@ fn unescape_mount(value: &str) -> String {
             && (b'0'..=b'7').contains(&bytes[index + 3])
         {
             let digit = |byte: u8| (byte - b'0') as u32;
-            let value = digit(bytes[index + 1]) * 64 + digit(bytes[index + 2]) * 8 + digit(bytes[index + 3]);
+            let value = digit(bytes[index + 1]) * 64
+                + digit(bytes[index + 2]) * 8
+                + digit(bytes[index + 3]);
             if let Some(character) = char::from_u32(value) {
                 result.push(character);
                 index += 4;
@@ -657,9 +665,9 @@ fn sysfs_disks() -> Vec<DiskDevice> {
         for line in raw.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
             if fields.len() >= 3 && fields[0].starts_with("/dev/") {
-                mounts.entry(fields[0].to_owned()).or_insert_with(|| {
-                    (unescape_mount(fields[1]), fields[2].to_owned())
-                });
+                mounts
+                    .entry(fields[0].to_owned())
+                    .or_insert_with(|| (unescape_mount(fields[1]), fields[2].to_owned()));
             }
         }
     }
@@ -669,11 +677,19 @@ fn sysfs_disks() -> Vec<DiskDevice> {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") || name.starts_with("fd") {
+        if name.starts_with("loop")
+            || name.starts_with("ram")
+            || name.starts_with("zram")
+            || name.starts_with("fd")
+        {
             continue;
         }
         let path = entry.path();
-        let kind = if path.join("partition").exists() { "part" } else { "disk" };
+        let kind = if path.join("partition").exists() {
+            "part"
+        } else {
+            "disk"
+        };
         let size = std::fs::read_to_string(path.join("size"))
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
@@ -696,9 +712,9 @@ fn sysfs_disks() -> Vec<DiskDevice> {
             .map(|(mount, fstype)| (Some(mount), Some(fstype)))
             .unwrap_or((None, None));
         let parent = if kind == "part" {
-            std::fs::canonicalize(&path).ok().and_then(|resolved| {
-                resolved.parent()?.file_name()?.to_str().map(str::to_owned)
-            })
+            std::fs::canonicalize(&path)
+                .ok()
+                .and_then(|resolved| resolved.parent()?.file_name()?.to_str().map(str::to_owned))
         } else {
             None
         };
@@ -761,7 +777,6 @@ pub fn run_disk_test(name: &str, test: &str) -> bool {
         .map(|status| status.success())
         .unwrap_or(false)
 }
-
 
 #[cfg(test)]
 mod tests {

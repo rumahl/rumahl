@@ -4,22 +4,20 @@ use std::fmt;
 use rumahl_core::{
     AppDatabaseDeclaration, AppDatabaseId, AppId, AppIdentity, AppManifest, AppSettingDeclaration,
     AppSettingDefault, AppSettingKey, AppSettingKind, AppSettingOption, AppVersion, CapabilityId,
-    CommandAction,
-    CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
-    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment, ContainerEnvironmentName,
-    ContainerEnvironmentValue,
-    ContainerHttpEndpoint, ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort,
-    ContainerPortProtocol, ContainerService, ContainerSysctl, ContainerUser, ContainerVolume,
-    ContributionDeclaration, ContributionId, EventName, GrantId, GrantValidity, Identity,
-    InstallationId, InstalledAppSnapshot, NativeArtifact, OidcCallbackPath, OidcClientDeclaration,
-    OidcClientType, OidcScope, PackagePath, PermissionGrantSnapshot, PermissionId,
-    PermissionRequest, PermissionScope, PlatformSnapshot, PreferredStreamSize, PublisherId,
-    ResourceKey, ResourceKind, ResourceNamespace, ResourceRef, RuntimeDescriptor,
-    RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId, RuntimeEntrypointTarget,
-    RuntimeKind, RuntimeLifecycle, ServiceId, ServiceIdentity, ServiceIsolation, ServiceProvider,
-    ServiceSharing, ServiceSharingEnv, StreamPresentation,
-    SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot,
-    SurfaceTone, SystemAppKind, UnixTimestamp, UserId, UserIdentity,
+    CommandAction, CommandContributionDeclaration, ConnectorDeclaration, ConnectorTarget,
+    ContainerCapability, ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
+    ContainerEnvironmentName, ContainerEnvironmentValue, ContainerHttpEndpoint,
+    ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort, ContainerPortProtocol,
+    ContainerService, ContainerSysctl, ContainerUser, ContainerVolume, ContributionDeclaration,
+    ContributionId, EventName, GrantId, GrantValidity, Identity, InstallationId,
+    InstalledAppSnapshot, NativeArtifact, OidcCallbackPath, OidcClientDeclaration, OidcClientType,
+    OidcScope, PackagePath, PermissionGrantSnapshot, PermissionId, PermissionRequest,
+    PermissionScope, PlatformSnapshot, PreferredStreamSize, PublisherId, ResourceKey, ResourceKind,
+    ResourceNamespace, ResourceRef, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
+    RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind, RuntimeLifecycle, ServiceId,
+    ServiceIdentity, ServiceIsolation, ServiceProvider, ServiceSharing, ServiceSharingEnv,
+    StreamPresentation, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
+    SurfaceSize, SurfaceSlot, SurfaceTone, SystemAppKind, UnixTimestamp, UserId, UserIdentity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -234,10 +232,12 @@ impl WireManifest {
                 .stream_presentation()
                 .map(WireStreamPresentation::capture),
             system: manifest.system_kind().map(|kind| kind.as_str().to_owned()),
-            service_provider: manifest.service_provider().map(|provider| WireServiceProvider {
-                kind: provider.kind().as_str().to_owned(),
-                isolation: provider.isolation().as_str().to_owned(),
-            }),
+            service_provider: manifest
+                .service_provider()
+                .map(|provider| WireServiceProvider {
+                    kind: provider.kind().as_str().to_owned(),
+                    isolation: provider.isolation().as_str().to_owned(),
+                }),
         }
     }
 
@@ -355,9 +355,7 @@ impl WireManifest {
                         )
                     })?,
                 ))
-                .map_err(|error| {
-                    WireSnapshotError::invalid("manifest service provider", error)
-                })?;
+                .map_err(|error| WireSnapshotError::invalid("manifest service provider", error))?;
         }
 
         Ok(manifest)
@@ -858,17 +856,17 @@ impl WireService {
             user: Some(service.user().as_str().to_owned()),
             read_only_rootfs: Some(service.read_only_rootfs()),
             command: service.command().to_vec(),
-            service_kind: service
-                .service_kind()
-                .map(|kind| kind.as_str().to_owned()),
+            service_kind: service.service_kind().map(|kind| kind.as_str().to_owned()),
             sharing: Some(service.sharing().as_str().to_owned()),
-            sharing_env: service.sharing_env().map(|environment| WireServiceSharingEnv {
-                host: environment.host().map(|name| name.as_str().to_owned()),
-                port: environment.port().map(|name| name.as_str().to_owned()),
-                database: environment.database().map(|name| name.as_str().to_owned()),
-                user: environment.user().map(|name| name.as_str().to_owned()),
-                password: environment.password().map(|name| name.as_str().to_owned()),
-            }),
+            sharing_env: service
+                .sharing_env()
+                .map(|environment| WireServiceSharingEnv {
+                    host: environment.host().map(|name| name.as_str().to_owned()),
+                    port: environment.port().map(|name| name.as_str().to_owned()),
+                    database: environment.database().map(|name| name.as_str().to_owned()),
+                    user: environment.user().map(|name| name.as_str().to_owned()),
+                    password: environment.password().map(|name| name.as_str().to_owned()),
+                }),
             min_version: service.min_version().map(ToString::to_string),
             fixed_version: service.fixed_version().map(ToString::to_string),
         }
@@ -1006,17 +1004,16 @@ impl WireService {
             )));
         }
         if let Some(version) = self.min_version {
-            service = service.with_min_version(Some(
-                AppVersion::parse(&version)
-                    .map_err(|error| WireSnapshotError::invalid("service min version", error))?,
-            ));
+            service = service
+                .with_min_version(Some(AppVersion::parse(&version).map_err(|error| {
+                    WireSnapshotError::invalid("service min version", error)
+                })?));
         }
         if let Some(version) = self.fixed_version {
-            service = service.with_fixed_version(Some(
-                AppVersion::parse(&version).map_err(|error| {
+            service = service
+                .with_fixed_version(Some(AppVersion::parse(&version).map_err(|error| {
                     WireSnapshotError::invalid("service fixed version", error)
-                })?,
-            ));
+                })?));
         }
         service
             .validate()

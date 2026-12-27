@@ -61,9 +61,7 @@ pub(crate) fn request_scheme(headers: &HeaderMap) -> &'static str {
 
 pub(crate) fn session_cookie_header(token: &str, lifetime: u64, headers: &HeaderMap) -> String {
     if request_scheme(headers) == "http" {
-        format!(
-            "{SESSION_COOKIE_HTTP}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}"
-        )
+        format!("{SESSION_COOKIE_HTTP}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}")
     } else {
         format!(
             "{SESSION_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={lifetime}"
@@ -140,11 +138,7 @@ impl GatewayConfig {
     }
 
     /// Watches the live host/address files published by rumahl-hosts.sh.
-    pub fn set_dynamic_host_sources(
-        &mut self,
-        hosts: impl Into<PathBuf>,
-        ips: impl Into<PathBuf>,
-    ) {
+    pub fn set_dynamic_host_sources(&mut self, hosts: impl Into<PathBuf>, ips: impl Into<PathBuf>) {
         self.dynamic_hosts_file = Some(hosts.into());
         self.dynamic_ips_file = Some(ips.into());
     }
@@ -182,11 +176,15 @@ impl GatewayConfig {
     /// allowlist and the live hosts/address files.
     pub fn accepts_authority(&self, authority: &str) -> bool {
         let host = strip_authority_port(authority).to_ascii_lowercase();
-        if self.allowed_origins.iter().any(|origin| match origin.host() {
-            Some(UrlHost::Ipv6(ip)) => format!("[{ip}]").eq_ignore_ascii_case(&host),
-            Some(allowed_host) => allowed_host.to_string().eq_ignore_ascii_case(&host),
-            None => false,
-        }) {
+        if self
+            .allowed_origins
+            .iter()
+            .any(|origin| match origin.host() {
+                Some(UrlHost::Ipv6(ip)) => format!("[{ip}]").eq_ignore_ascii_case(&host),
+                Some(allowed_host) => allowed_host.to_string().eq_ignore_ascii_case(&host),
+                None => false,
+            })
+        {
             return true;
         }
         self.dynamic_authorities()
@@ -521,9 +519,7 @@ async fn audit_activity(
             } else {
                 rumahl_core::AuditOutcome::Failure
             };
-            if !success
-                && let Some(app_id) = launch_app_id_from_path(&path)
-            {
+            if !success && let Some(app_id) = launch_app_id_from_path(&path) {
                 let reason = match detail.as_deref() {
                     Some(detail) => format!("HTTP {}: {detail}", status.as_u16()),
                     None => format!("HTTP {}", status.as_u16()),
@@ -605,7 +601,10 @@ pub fn router(state: GatewayState) -> Router {
             post(app_import).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/api/v1/shell/apps/operations", get(app_operations_list))
-        .route("/api/v1/shell/apps/operations/{id}", get(app_operation_status))
+        .route(
+            "/api/v1/shell/apps/operations/{id}",
+            get(app_operation_status),
+        )
         .route(
             "/api/v1/shell/capabilities/invoke",
             post(capabilities_invoke).layer(axum::extract::DefaultBodyLimit::max(4096)),
@@ -683,7 +682,10 @@ pub fn router(state: GatewayState) -> Router {
         .route("/api/v1/shell/streams/{id}/{*tail}", get(stream_asset))
         .route("/recovery", get(recovery))
         .route("/recovery.js", get(recovery_script))
-        .route("/api/v1/recovery/terminal/session", get(crate::terminal::recovery_session))
+        .route(
+            "/api/v1/recovery/terminal/session",
+            get(crate::terminal::recovery_session),
+        )
         .route(
             "/api/v1/recovery/auth",
             get(recovery_auth_status).post(recovery_auth_login),
@@ -808,7 +810,11 @@ fn recovery_status_signature(apps: &Arc<crate::AppAccess>) -> Vec<(String, Strin
     for app in catalog.into_iter().take(256) {
         let installation = app.installation_id.to_string();
         let state = if app.runtime == "web" {
-            if app.launchable { "ready".to_owned() } else { "stopped".to_owned() }
+            if app.launchable {
+                "ready".to_owned()
+            } else {
+                "stopped".to_owned()
+            }
         } else {
             match apps.scoped_runtime(
                 crate::AppAccessScope::Recovery,
@@ -1513,15 +1519,12 @@ async fn app_uninstall(
         return error(StatusCode::FORBIDDEN);
     }
     let user = identity.user_id;
-    let title = apps
-        .catalog(identity)
-        .ok()
-        .and_then(|catalog| {
-            catalog
-                .into_iter()
-                .find(|app| app.id == id && app.installation_id.to_string() == installation)
-                .map(|app| app.title)
-        });
+    let title = apps.catalog(identity).ok().and_then(|catalog| {
+        catalog
+            .into_iter()
+            .find(|app| app.id == id && app.installation_id.to_string() == installation)
+            .map(|app| app.title)
+    });
     let state_for_task = state.clone();
     let audit_id = id.clone();
     let operation = state.app_operations.start(
@@ -1693,15 +1696,12 @@ async fn app_runtime_action(
     let Some(apps) = state.apps.clone() else {
         return error(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let title = apps
-        .catalog(identity)
-        .ok()
-        .and_then(|catalog| {
-            catalog
-                .into_iter()
-                .find(|app| app.id == id && app.installation_id.to_string() == installation)
-                .map(|app| app.title)
-        });
+    let title = apps.catalog(identity).ok().and_then(|catalog| {
+        catalog
+            .into_iter()
+            .find(|app| app.id == id && app.installation_id.to_string() == installation)
+            .map(|app| app.title)
+    });
     let state_for_task = state.clone();
     let app_id = id.clone();
     let installation_id = installation.clone();
@@ -1783,7 +1783,9 @@ async fn app_runtime_action(
                 rumahl_core::AuditOutcome::Success,
                 snapshot.app_id.as_deref().or(Some("app")),
             );
-            state.events.publish_all(rumahl_ui_contracts::ShellEvent::state_changed());
+            state
+                .events
+                .publish_all(rumahl_ui_contracts::ShellEvent::state_changed());
             let mut response = axum::Json(snapshot.to_json()).into_response();
             *response.status_mut() = StatusCode::ACCEPTED;
             secure_headers(&mut response);
@@ -1924,7 +1926,7 @@ async fn capabilities_invoke(
 /// on the operation thread.
 fn valid_base64_content(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return false;
     }
     let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
@@ -1973,14 +1975,13 @@ async fn app_import(
         path: String,
         content: String,
     }
-    let request = match tokio::task::spawn_blocking(move || {
-        serde_json::from_slice::<ImportRequest>(&body)
-    })
-    .await
-    {
-        Ok(Ok(request)) => request,
-        _ => return error(StatusCode::BAD_REQUEST),
-    };
+    let request =
+        match tokio::task::spawn_blocking(move || serde_json::from_slice::<ImportRequest>(&body))
+            .await
+        {
+            Ok(Ok(request)) => request,
+            _ => return error(StatusCode::BAD_REQUEST),
+        };
     let operation = match request.operation {
         None => crate::AppOperationKind::Install,
         Some(Some(value)) if value.as_str() == Some("install") => crate::AppOperationKind::Install,
@@ -2010,11 +2011,7 @@ async fn app_import(
     if request.import_version.as_i64() != Some(1) {
         return error(StatusCode::BAD_REQUEST);
     }
-    let Some(device) = request
-        .device
-        .as_str()
-        .and_then(BrowserProfileId::parse)
-    else {
+    let Some(device) = request.device.as_str().and_then(BrowserProfileId::parse) else {
         return error(StatusCode::BAD_REQUEST);
     };
     // Manual package-folder imports require Advanced. Store installs are the
@@ -2141,43 +2138,42 @@ async fn app_import(
     let user = identity.user_id;
     let audit_target = app_id_hint.clone();
     let state_for_task = state.clone();
-    let operation = state
-        .app_operations
-        .start(user, app_id_hint, title_hint, operation, move |reporter| {
-            let progress: crate::AppProgressReporter =
-                Arc::new(move |update| reporter.update(update));
-            match apps.import_package_encoded_with_progress(
-                identity,
-                upload,
-                allow_unsigned,
-                Some(progress),
-            ) {
-                Ok(app) => {
-                    record_audit(
-                        &state_for_task,
-                        rumahl_core::AuditActor::User(user),
-                        rumahl_core::AuditAction::AppInstalled,
-                        rumahl_core::AuditOutcome::Success,
-                        Some(app.id.as_str()),
-                    );
-                    Ok(Some(crate::imported_result(&app)))
+    let operation =
+        state
+            .app_operations
+            .start(user, app_id_hint, title_hint, operation, move |reporter| {
+                let progress: crate::AppProgressReporter =
+                    Arc::new(move |update| reporter.update(update));
+                match apps.import_package_encoded_with_progress(
+                    identity,
+                    upload,
+                    allow_unsigned,
+                    Some(progress),
+                ) {
+                    Ok(app) => {
+                        record_audit(
+                            &state_for_task,
+                            rumahl_core::AuditActor::User(user),
+                            rumahl_core::AuditAction::AppInstalled,
+                            rumahl_core::AuditOutcome::Success,
+                            Some(app.id.as_str()),
+                        );
+                        Ok(Some(crate::imported_result(&app)))
+                    }
+                    Err(error) => {
+                        let target =
+                            app_failure_target(audit_target.as_deref().unwrap_or("app"), &error);
+                        record_audit(
+                            &state_for_task,
+                            rumahl_core::AuditActor::User(user),
+                            rumahl_core::AuditAction::AppInstalled,
+                            rumahl_core::AuditOutcome::Failure,
+                            Some(target.as_str()),
+                        );
+                        Err(error)
+                    }
                 }
-                Err(error) => {
-                    let target = app_failure_target(
-                        audit_target.as_deref().unwrap_or("app"),
-                        &error,
-                    );
-                    record_audit(
-                        &state_for_task,
-                        rumahl_core::AuditActor::User(user),
-                        rumahl_core::AuditAction::AppInstalled,
-                        rumahl_core::AuditOutcome::Failure,
-                        Some(target.as_str()),
-                    );
-                    Err(error)
-                }
-            }
-        });
+            });
     match operation {
         Ok(snapshot) => {
             record_audit(
@@ -2645,6 +2641,7 @@ async fn stream_drag(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn installed_subapps(
     State(state): State<Arc<GatewayState>>,
     UrlPath(id): UrlPath<String>,
@@ -3612,9 +3609,11 @@ async fn recovery_caller_inner(
     if let Some(auth) = &state.recovery_auth {
         if let Some(token) = recovery_cookie(headers) {
             match auth.verify_session(&token) {
-                Ok(true) => return Ok(RecoveryCaller::Password {
-                    token: Zeroizing::new(token),
-                }),
+                Ok(true) => {
+                    return Ok(RecoveryCaller::Password {
+                        token: Zeroizing::new(token),
+                    });
+                }
                 Ok(false) if allow_os_session => {
                     // A stale RRE cookie must not block an active owner/admin
                     // OS session on maintenance routes.
@@ -3669,10 +3668,10 @@ fn recovery_json_error(
 ) -> Response {
     let mut response = axum::Json(serde_json::json!({"error": code})).into_response();
     *response.status_mut() = status;
-    if let Some(seconds) = retry_after {
-        if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
-            response.headers_mut().insert("retry-after", value);
-        }
+    if let Some(seconds) = retry_after
+        && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+    {
+        response.headers_mut().insert("retry-after", value);
     }
     secure_headers(&mut response);
     response
@@ -3802,9 +3801,7 @@ async fn recovery_auth_login(
             );
             let mut response = StatusCode::NO_CONTENT.into_response();
             let cookie = if request_scheme(&headers) == "http" {
-                format!(
-                    "rumahl_rre={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lifetime}"
-                )
+                format!("rumahl_rre={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lifetime}")
             } else {
                 format!(
                     "{}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={lifetime}",
@@ -5246,7 +5243,11 @@ async fn shell_process_action(
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
-    if headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()) != Some("application/json") {
+    if headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/json")
+    {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
     let user = match crate::preferences::user(&state, &headers).await {
@@ -5333,20 +5334,14 @@ async fn shell_process_action(
     response
 }
 
-async fn shell_health(
-    State(state): State<Arc<GatewayState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn shell_health(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
     if let Err(response) = crate::preferences::user(&state, &headers).await {
         return response;
     }
     recovery_status_response(&state)
 }
 
-async fn shell_processes(
-    State(state): State<Arc<GatewayState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn shell_processes(State(state): State<Arc<GatewayState>>, headers: HeaderMap) -> Response {
     if let Err(response) = crate::preferences::user(&state, &headers).await {
         return response;
     }
@@ -5557,9 +5552,9 @@ async fn shell_report(
             ..Default::default()
         };
         if audit.query_system(&query).is_ok_and(|events| {
-            events.iter().any(|event| {
-                matches!(&event.actor, rumahl_core::AuditActor::App(id) if id == &app_id)
-            })
+            events.iter().any(
+                |event| matches!(&event.actor, rumahl_core::AuditActor::App(id) if id == &app_id),
+            )
         }) {
             let mut response = StatusCode::NO_CONTENT.into_response();
             secure_headers(&mut response);
@@ -5584,11 +5579,12 @@ async fn shell_report(
     // Self-healing: only a confirmed crash report can trigger a repair. Browser
     // "unresponsive" reports are advisory: stopping a container that is merely
     // slow to paint its first UI caused restart loops for large apps.
-    if matches!(action, rumahl_core::AuditAction::AppCrashed) && let Some(installation_id) = value
-        .get("installationId")
-        .and_then(|v| v.as_str())
-        .filter(|value| !value.is_empty() && value.len() <= 200)
-        .map(str::to_owned)
+    if matches!(action, rumahl_core::AuditAction::AppCrashed)
+        && let Some(installation_id) = value
+            .get("installationId")
+            .and_then(|v| v.as_str())
+            .filter(|value| !value.is_empty() && value.len() <= 200)
+            .map(str::to_owned)
         && let Some(apps) = state.apps.clone()
         && let Ok(id) = InstallationId::parse(&installation_id)
         && let Some(mut repair) = repairs.begin(id)
@@ -6153,7 +6149,9 @@ mod tests {
                 available,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
-            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(4),
+            ))),
             widgets: Arc::new(TestWidgets(widget_url)),
             streams: None,
             apps: None,
@@ -6509,7 +6507,9 @@ mod tests {
                 available: true,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
-            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(4),
+            ))),
             widgets: Arc::new(TestWidgets("https://weather.apps.rumahl.dev/widget")),
             streams: Some(Arc::new(StreamAccess::new(provider))),
             apps: None,
@@ -6721,7 +6721,9 @@ mod tests {
                 available: true,
             }),
             events: Arc::new(crate::InMemoryShellEvents::new(4)),
-            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(4),
+            ))),
             widgets: Arc::new(TestWidgets("https://weather.apps.rumahl.dev/widget")),
             streams: Some(Arc::new(StreamAccess::new(provider))),
             apps: None,
@@ -6900,25 +6902,42 @@ mod tests {
     struct RecordingAudit(std::sync::Mutex<Vec<rumahl_core::NewAuditEvent>>);
 
     impl rumahl_core::AuditLog for RecordingAudit {
-        fn record(&self, event: rumahl_core::NewAuditEvent) -> Result<u64, rumahl_core::AuditError> {
+        fn record(
+            &self,
+            event: rumahl_core::NewAuditEvent,
+        ) -> Result<u64, rumahl_core::AuditError> {
             let mut events = self.0.lock().unwrap();
             events.push(event);
             Ok(events.len() as u64)
         }
 
-        fn recent(&self, _: UserId, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+        fn recent(
+            &self,
+            _: UserId,
+            _: usize,
+        ) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
             Ok(Vec::new())
         }
 
-        fn recent_system(&self, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+        fn recent_system(
+            &self,
+            _: usize,
+        ) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
             Ok(Vec::new())
         }
 
-        fn recent_target(&self, _: &str, _: usize) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+        fn recent_target(
+            &self,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
             Ok(Vec::new())
         }
 
-        fn query_system(&self, _: &rumahl_core::AuditQuery) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
+        fn query_system(
+            &self,
+            _: &rumahl_core::AuditQuery,
+        ) -> Result<Vec<rumahl_core::AuditEvent>, rumahl_core::AuditError> {
             Ok(Vec::new())
         }
     }
@@ -6927,14 +6946,20 @@ mod tests {
     fn app_failure_targets_keep_the_real_reason_and_stay_bounded() {
         let action = crate::AppAccessError::Action {
             code: "image-pull-failed".to_owned(),
-            detail: Some("failed to register layer: lsetxattr security.capability: operation not supported".to_owned()),
+            detail: Some(
+                "failed to register layer: lsetxattr security.capability: operation not supported"
+                    .to_owned(),
+            ),
             retryable: false,
         };
         assert_eq!(
             app_failure_target("com.adguard.home.server", &action),
             "com.adguard.home.server · image-pull-failed: failed to register layer: lsetxattr security.capability: operation not supported"
         );
-        assert_eq!(app_failure_target("app", &crate::AppAccessError::Denied), "app · permission-denied");
+        assert_eq!(
+            app_failure_target("app", &crate::AppAccessError::Denied),
+            "app · permission-denied"
+        );
         let long = crate::AppAccessError::Action {
             code: "runtime-failed".to_owned(),
             detail: Some("ä".repeat(300)),
@@ -6951,7 +6976,10 @@ mod tests {
             api_error_summary(br#"{"error":"action-failed","code":"runtime-supervisor-unavailable","detail":"not running"}"#).as_deref(),
             Some("runtime-supervisor-unavailable: not running")
         );
-        assert_eq!(api_error_summary(b"<!doctype html><title>Offline</title>"), None);
+        assert_eq!(
+            api_error_summary(b"<!doctype html><title>Offline</title>"),
+            None
+        );
         let audit = Arc::new(RecordingAudit(std::sync::Mutex::new(Vec::new())));
         let mut gateway = state(true, "https://weather.apps.rumahl.dev/widget");
         gateway.audit = Some(audit.clone());
@@ -6962,7 +6990,9 @@ mod tests {
             .header(COOKIE, format!("{SESSION_COOKIE}={TOKEN}"))
             .header(ORIGIN, "https://rumahl.dev")
             .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(r#"{"installationId":"01990000-0000-7000-8000-000000000001"}"#))
+            .body(Body::from(
+                r#"{"installationId":"01990000-0000-7000-8000-000000000001"}"#,
+            ))
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -6970,8 +7000,16 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].action, rumahl_core::AuditAction::AppLaunchFailed);
         assert_eq!(events[0].outcome, rumahl_core::AuditOutcome::Failure);
-        assert_eq!(events[0].actor, rumahl_core::AuditActor::App("app.immich.server".to_owned()));
-        assert!(events[0].target.as_deref().is_some_and(|target| target.starts_with("app.immich.server · HTTP 503")));
+        assert_eq!(
+            events[0].actor,
+            rumahl_core::AuditActor::App("app.immich.server".to_owned())
+        );
+        assert!(
+            events[0]
+                .target
+                .as_deref()
+                .is_some_and(|target| target.starts_with("app.immich.server · HTTP 503"))
+        );
     }
 
     #[tokio::test]
@@ -7085,13 +7123,18 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(
-            app.clone().oneshot(request("/api/v1/shell/activity/journal?channel=system"))
-                .await.unwrap().status(),
+            app.clone()
+                .oneshot(request("/api/v1/shell/activity/journal?channel=system"))
+                .await
+                .unwrap()
+                .status(),
             StatusCode::FORBIDDEN
         );
         assert_eq!(
             app.oneshot(request("/api/v1/recovery/audit?includeApi=true"))
-                .await.unwrap().status(),
+                .await
+                .unwrap()
+                .status(),
             StatusCode::FORBIDDEN
         );
     }
@@ -7287,10 +7330,7 @@ mod tests {
                 r#"{"action":"restart-service","service":"apps"}"#,
                 StatusCode::FORBIDDEN,
             ),
-            (
-                r#"{"action":"restart-services"}"#,
-                StatusCode::FORBIDDEN,
-            ),
+            (r#"{"action":"restart-services"}"#, StatusCode::FORBIDDEN),
             (
                 r#"{"action":"fsck-repair"}"#,
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -7381,7 +7421,7 @@ mod tests {
             .uri("/api/v1/recovery/apps/com.rumahl.weather/runtime")
             .header(ORIGIN, "https://rumahl.dev")
             .header(CONTENT_TYPE, "application/json")
-            .header(COOKIE, format!("__Host-rumahl_rre=invalid"))
+            .header(COOKIE, "__Host-rumahl_rre=invalid")
             .body(Body::from(
                 serde_json::json!({"action":"stop","installationId":installation.to_string()})
                     .to_string(),
@@ -7633,9 +7673,11 @@ mod tests {
         let ips = directory.path().join("ips");
         std::fs::write(&hosts, "rumahl.local\n").unwrap();
         std::fs::write(&ips, "").unwrap();
-        let mut config =
-            GatewayConfig::new("https://rumahl.home.arpa", directory.path().join("ssr.sock"))
-                .unwrap();
+        let mut config = GatewayConfig::new(
+            "https://rumahl.home.arpa",
+            directory.path().join("ssr.sock"),
+        )
+        .unwrap();
         config.set_dynamic_host_sources(&hosts, &ips);
         assert!(config.accepts_authority("rumahl.local"));
         assert!(!config.accepts_authority("10.0.2.15"));
@@ -7653,9 +7695,11 @@ mod tests {
     #[test]
     fn http_origins_and_cookies_follow_the_request_scheme() {
         let directory = tempfile::tempdir().unwrap();
-        let mut config =
-            GatewayConfig::new("https://rumahl.home.arpa", directory.path().join("ssr.sock"))
-                .unwrap();
+        let mut config = GatewayConfig::new(
+            "https://rumahl.home.arpa",
+            directory.path().join("ssr.sock"),
+        )
+        .unwrap();
         config
             .add_allowed_origins([
                 "http://rumahl.home.arpa".to_owned(),
@@ -7682,5 +7726,4 @@ mod tests {
         assert!(!cookie.contains("Secure"));
         assert!(clear_session_cookie_header(&http).starts_with("rumahl_session=;"));
     }
-
 }

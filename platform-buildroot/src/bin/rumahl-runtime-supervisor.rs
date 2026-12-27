@@ -219,9 +219,7 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), SupervisorEr
                     }
                     Err(error) => {
                         if worker == 0 {
-                            eprintln!(
-                                "runtime supervisor rejected one control request: {error}"
-                            );
+                            eprintln!("runtime supervisor rejected one control request: {error}");
                         }
                     }
                 }
@@ -241,9 +239,7 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), SupervisorEr
                     }
                     Err(error) => {
                         if worker == 0 {
-                            eprintln!(
-                                "runtime supervisor rejected one image request: {error}"
-                            );
+                            eprintln!("runtime supervisor rejected one image request: {error}");
                         }
                     }
                 }

@@ -152,10 +152,7 @@ where
     }
 
     /// Reports live progress while one resource step is executing.
-    pub fn with_progress_observer(
-        mut self,
-        observer: AppOperationProgressObserver,
-    ) -> Self {
+    pub fn with_progress_observer(mut self, observer: AppOperationProgressObserver) -> Self {
         self.progress_observer = Some(observer);
         self
     }
@@ -360,7 +357,9 @@ where
                     state
                         .installed_apps()
                         .get_by_app_id(target.identity().app_id())
-                        .is_some_and(|existing| existing.installation_id() != target.installation_id())
+                        .is_some_and(|existing| {
+                            existing.installation_id() != target.installation_id()
+                        })
                 });
                 if superseded {
                     self.compensate_install(operation.id(), state, grant_store)?;
@@ -725,10 +724,7 @@ where
         Ok((staged_state, staged_grants))
     }
 
-    fn resource_progress(
-        &self,
-        resource: AppOperationResource,
-    ) -> RuntimeProgressReporter {
+    fn resource_progress(&self, resource: AppOperationResource) -> RuntimeProgressReporter {
         let observer = self.progress_observer.clone();
         std::sync::Arc::new(move |percent, detail| {
             if let Some(observer) = &observer {
@@ -1661,7 +1657,8 @@ mod tests {
         let runner = runner();
         let mut state = PlatformState::new();
         let mut grants = InMemoryGrantStore::new();
-        let stale = InstalledApp::create(container_manifest(), &AppManifestValidator::new()).unwrap();
+        let stale =
+            InstalledApp::create(container_manifest(), &AppManifestValidator::new()).unwrap();
         let stale_operation = AppOperation::for_app(
             &stale,
             AppOperationKind::Install,
@@ -1685,7 +1682,12 @@ mod tests {
             installed.app().installation_id()
         );
         assert_eq!(
-            runner.journal().find(stale_operation.id()).unwrap().unwrap().phase(),
+            runner
+                .journal()
+                .find(stale_operation.id())
+                .unwrap()
+                .unwrap()
+                .phase(),
             AppOperationPhase::Compensated
         );
     }

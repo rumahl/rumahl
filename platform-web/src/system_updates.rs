@@ -232,9 +232,7 @@ fn is_private_update_ip(address: IpAddr) -> bool {
         }
         IpAddr::V6(ip) => {
             let segments = ip.segments();
-            ip.is_loopback()
-                || (segments[0] & 0xfe00) == 0xfc00
-                || (segments[0] & 0xffc0) == 0xfe80
+            ip.is_loopback() || (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -326,7 +324,9 @@ pub(crate) fn disabled() -> Option<&'static str> {
         if cfg!(debug_assertions) {
             return Some("development");
         }
-        if std::env::var("RUMAHL_OS_CHANNEL").is_ok_and(|channel| channel.eq_ignore_ascii_case("dev")) {
+        if std::env::var("RUMAHL_OS_CHANNEL")
+            .is_ok_and(|channel| channel.eq_ignore_ascii_case("dev"))
+        {
             return Some("development");
         }
         if let Ok(channel) = std::fs::read_to_string("/etc/rumahl/os-channel")
@@ -582,11 +582,7 @@ fn classify_update(installed: &str, candidate: &str) -> &'static str {
 /// minor line, the newest release on the current major line, and the newest
 /// overall release. That keeps current-version patches available even after a
 /// new major release appears, so the administrator can choose.
-fn pick_releases<'a>(
-    releases: &'a [Release],
-    channel: &str,
-    installed: &str,
-) -> Vec<&'a Release> {
+fn pick_releases<'a>(releases: &'a [Release], channel: &str, installed: &str) -> Vec<&'a Release> {
     let mut newer: Vec<&Release> = releases
         .iter()
         .filter(|release| !release.draft && channel_of(release) == channel)
@@ -755,7 +751,10 @@ fn update_client() -> Option<reqwest::Client> {
         .ok()
 }
 
-async fn fetch_releases_from_url(client: &reqwest::Client, url: &str) -> Result<Vec<Release>, String> {
+async fn fetch_releases_from_url(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<Release>, String> {
     let response = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -832,9 +831,7 @@ async fn run_check(state: Arc<GatewayState>, channel: String) {
                 current.error_detail = None;
                 let auto = current
                     .selected()
-                    .filter(|available| {
-                        available.channel == "stable" && available.kind != "major"
-                    })
+                    .filter(|available| available.channel == "stable" && available.kind != "major")
                     .cloned();
                 let downloaded = current.download.as_ref().is_some_and(|download| {
                     current
@@ -896,9 +893,10 @@ fn spawn_download(state: Arc<GatewayState>, version: Option<String>) {
         let Ok(mut current) = STATE.lock() else {
             return;
         };
-        let still_selected = current.download.as_ref().is_some_and(|download| {
-            !download.ready && download.version == version
-        });
+        let still_selected = current
+            .download
+            .as_ref()
+            .is_some_and(|download| !download.ready && download.version == version);
         if !still_selected {
             return;
         }
@@ -1154,10 +1152,7 @@ fn requested_version(body: &[u8]) -> Result<Option<String>, ()> {
     if object.len() != 1 {
         return Err(());
     }
-    let version = object
-        .get("version")
-        .and_then(Value::as_str)
-        .ok_or(())?;
+    let version = object.get("version").and_then(Value::as_str).ok_or(())?;
     if version.is_empty() || version.len() > 64 || !version.chars().all(|c| c.is_ascii_graphic()) {
         return Err(());
     }
@@ -1185,10 +1180,10 @@ async fn download_now(
     };
     let (needed, valid_version) = match STATE.lock() {
         Ok(mut current) => {
-            if let Some(version) = requested.as_deref() {
-                if !current.set_selected(version) {
-                    return error(StatusCode::BAD_REQUEST);
-                }
+            if let Some(version) = requested.as_deref()
+                && !current.set_selected(version)
+            {
+                return error(StatusCode::BAD_REQUEST);
             }
             (
                 current
@@ -1385,7 +1380,10 @@ async fn install_now(
         };
         let target = match requested.clone() {
             Some(version) => Some(version),
-            None => STATE.lock().ok().and_then(|current| current.selected_version.clone()),
+            None => STATE
+                .lock()
+                .ok()
+                .and_then(|current| current.selected_version.clone()),
         };
         let Some(target) = target else {
             return error(StatusCode::CONFLICT);
@@ -1401,7 +1399,7 @@ async fn install_now(
             current.chain_target = Some(target.clone());
             current.installed_version = Some(installed);
             current.error = None;
-                current.error_detail = None;
+            current.error_detail = None;
         }
         tokio::spawn(run_chain_step(state.clone()));
         let settings = load_settings(Some(&state_dir));
@@ -1409,8 +1407,13 @@ async fn install_now(
     }
     if let Some(state_dir) = state.state_dir.as_deref() {
         let artifact_size = STATE.lock().ok().and_then(|current| {
-            let download = current.download.as_ref().filter(|download| download.ready)?;
-            fs::metadata(&download.path).ok().map(|metadata| metadata.len())
+            let download = current
+                .download
+                .as_ref()
+                .filter(|download| download.ready)?;
+            fs::metadata(&download.path)
+                .ok()
+                .map(|metadata| metadata.len())
         });
         if let (Some(needed), Some(free)) = (
             artifact_size.map(|size| size.saturating_add(UPDATE_SPACE_RESERVE)),
@@ -1522,7 +1525,7 @@ async fn run_chain_step(state: Arc<GatewayState>) {
         if let Ok(mut current) = STATE.lock() {
             current.chain_target = None;
             current.error = None;
-                current.error_detail = None;
+            current.error_detail = None;
         }
         return;
     }
@@ -1583,7 +1586,9 @@ async fn run_chain_step(state: Arc<GatewayState>) {
             .map(|download| download.path.clone())
     };
     let (path, bytes) = if let Some(path) = existing {
-        let bytes = fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+        let bytes = fs::metadata(&path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
         (path, bytes)
     } else {
         {
@@ -1635,7 +1640,7 @@ async fn run_chain_step(state: Arc<GatewayState>) {
         });
         current.installing = true;
         current.error = None;
-                current.error_detail = None;
+        current.error_detail = None;
     }
     let artifact = path.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -1837,7 +1842,10 @@ mod tests {
         });
         assert_eq!(recommended_version(&with_minor).as_deref(), Some("1.2.1"));
         let minor_and_major = vec![with_minor[0].clone(), with_minor[2].clone()];
-        assert_eq!(recommended_version(&minor_and_major).as_deref(), Some("1.3.0"));
+        assert_eq!(
+            recommended_version(&minor_and_major).as_deref(),
+            Some("1.3.0")
+        );
         let major_only = &available[..1];
         assert_eq!(recommended_version(major_only).as_deref(), Some("2.0.0"));
     }
@@ -1951,10 +1959,17 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         assert!(read_chain_target(directory.path()).is_none());
         write_chain_target(directory.path(), "v1.2.0").unwrap();
-        assert_eq!(read_chain_target(directory.path()).as_deref(), Some("1.2.0"));
+        assert_eq!(
+            read_chain_target(directory.path()).as_deref(),
+            Some("1.2.0")
+        );
         clear_chain_target(directory.path());
         assert!(read_chain_target(directory.path()).is_none());
-        std::fs::write(directory.path().join(CHAIN_FILE), "{\"formatVersion\":1,\"target\":\"\"}").unwrap();
+        std::fs::write(
+            directory.path().join(CHAIN_FILE),
+            "{\"formatVersion\":1,\"target\":\"\"}",
+        )
+        .unwrap();
         assert!(read_chain_target(directory.path()).is_none());
     }
 

@@ -4,21 +4,20 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::{Arc, Mutex};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rumahl_core::{
     AppId, AppIdentity, AppRuntimeInstallationState, AppRuntimeProvider, AppVersion,
     ContainerCapability, ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
     ContainerEnvironmentName, ContainerEnvironmentValue, ContainerHttpEndpoint,
-    ContainerImageReference, ContainerNetwork,
-    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerSysctl,
-    ContainerUser, ContainerVolume, InstallationId, InstalledApp, NativeArtifact, PackagePath,
-    PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
-    RuntimeEntrypointTarget, RuntimeKind, RuntimeLogLine, RuntimeLogPage, RuntimeLogQuery,
-    RuntimeProgressReporter,
+    ContainerImageReference, ContainerNetwork, ContainerPath, ContainerPort, ContainerPortProtocol,
+    ContainerService, ContainerSysctl, ContainerUser, ContainerVolume, InstallationId,
+    InstalledApp, NativeArtifact, PackagePath, PublisherId, RuntimeDescriptor, RuntimeEndpointId,
+    RuntimeEntrypoint, RuntimeEntrypointId, RuntimeEntrypointTarget, RuntimeKind, RuntimeLogLine,
+    RuntimeLogPage, RuntimeLogQuery, RuntimeProgressReporter,
 };
 
 use crate::runtime_secrets::peer_uid;
@@ -108,10 +107,7 @@ pub enum UnixAppRuntimeProviderError {
     InvalidResponse,
     ConflictingReplay,
     Rejected,
-    RejectedWithReason {
-        code: String,
-        detail: String,
-    },
+    RejectedWithReason { code: String, detail: String },
 }
 
 /// The reachable address of one container endpoint. The host is the
@@ -679,12 +675,9 @@ impl UnixAppRuntimeProvider {
         progress: Option<RuntimeProgressReporter>,
     ) -> Result<(), UnixAppRuntimeProviderError> {
         let response = match progress.as_ref() {
-            Some(reporter) => self.exchange_spec_with_progress(
-                OP_ACTIVATE_PROGRESS,
-                app,
-                flags,
-                Some(reporter),
-            )?,
+            Some(reporter) => {
+                self.exchange_spec_with_progress(OP_ACTIVATE_PROGRESS, app, flags, Some(reporter))?
+            }
             None => self.exchange_spec(OP_ACTIVATE, app, flags)?,
         };
         if response.state != AppRuntimeInstallationState::Active {
@@ -1363,8 +1356,7 @@ fn encode_spec_with_shared(
         })
         .collect::<Vec<_>>();
     fields.push(
-        serde_json::to_vec(&shared)
-            .map_err(|_| UnixAppRuntimeProviderError::InvalidRequest)?,
+        serde_json::to_vec(&shared).map_err(|_| UnixAppRuntimeProviderError::InvalidRequest)?,
     );
     let environment = environment
         .iter()
@@ -1852,11 +1844,7 @@ fn parse_environment_overrides(
         let object = entry
             .as_object()
             .ok_or(UnixRuntimeControlServerError::InvalidRequest)?;
-        if object.len() != 2
-            || object
-                .keys()
-                .any(|key| key != "name" && key != "value")
-        {
+        if object.len() != 2 || object.keys().any(|key| key != "name" && key != "value") {
             return Err(UnixRuntimeControlServerError::InvalidRequest);
         }
         let name = object
@@ -1873,7 +1861,9 @@ fn parse_environment_overrides(
             || value.contains('\0')
             || value.contains('\n')
             || value.contains('\r')
-            || entries.iter().any(|(existing, _)| existing == name.as_str())
+            || entries
+                .iter()
+                .any(|(existing, _)| existing == name.as_str())
         {
             return Err(UnixRuntimeControlServerError::InvalidRequest);
         }
@@ -2371,17 +2361,22 @@ fn progress_reporter(
 fn write_progress_frame(stream: &mut UnixStream, percent: u8, detail: &str) -> io::Result<()> {
     let cleaned: String = detail
         .chars()
-        .map(|character| if character.is_control() { ' ' } else { character })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .collect();
     let detail = cleaned.trim();
     let mut bytes = detail.as_bytes();
-    while bytes.len() > MAX_PROGRESS_DETAIL_LENGTH {
+    if bytes.len() > MAX_PROGRESS_DETAIL_LENGTH {
         let mut boundary = MAX_PROGRESS_DETAIL_LENGTH;
         while boundary > 0 && !detail.is_char_boundary(boundary) {
             boundary -= 1;
         }
         bytes = &bytes[..boundary];
-        break;
     }
     let length = u16::try_from(bytes.len()).unwrap_or(0);
     let mut frame = Vec::with_capacity(8 + bytes.len());
@@ -2756,7 +2751,10 @@ mod tests {
             spec: RuntimeInstallationSpec,
             progress: &RuntimeProgressReporter,
         ) -> Result<RuntimeControlTargetOutcome, Self::Error> {
-            progress(64, "Waiting for the app to respond (2 s): connection refused");
+            progress(
+                64,
+                "Waiting for the app to respond (2 s): connection refused",
+            );
             self.activate(spec)
         }
 
@@ -2921,13 +2919,10 @@ mod tests {
             "b".repeat(64)
         ))
         .unwrap();
-        let service = ContainerService::new(
-            RuntimeEntrypointId::parse("cache").unwrap(),
-            image,
-        )
-        .with_service_kind(Some(RuntimeEntrypointId::parse("valkey").unwrap()))
-        .with_sharing(rumahl_core::ServiceSharing::Optional)
-        .with_min_version(Some(AppVersion::new(7, 0, 0)));
+        let service = ContainerService::new(RuntimeEntrypointId::parse("cache").unwrap(), image)
+            .with_service_kind(Some(RuntimeEntrypointId::parse("valkey").unwrap()))
+            .with_sharing(rumahl_core::ServiceSharing::Optional)
+            .with_min_version(Some(AppVersion::new(7, 0, 0)));
         let mut runtime = RuntimeDescriptor::container();
         runtime.add_service(service).unwrap();
         let manifest = AppManifest::new(
@@ -2951,7 +2946,7 @@ mod tests {
             false,
             true,
             0,
-            &[binding.clone()],
+            std::slice::from_ref(&binding),
             &[],
             &[],
         )
@@ -3049,8 +3044,20 @@ mod tests {
         let spec = parse_spec(&fields).unwrap();
         let ports = spec.runtime().services()[0].ports();
         assert_eq!(ports.len(), 3);
-        assert!(ports.iter().filter(|port| port.container() == 53).all(|port| port.host() == 23_001));
-        assert_eq!(ports.iter().find(|port| port.container() == 3000).unwrap().host(), 23_002);
+        assert!(
+            ports
+                .iter()
+                .filter(|port| port.container() == 53)
+                .all(|port| port.host() == 23_001)
+        );
+        assert_eq!(
+            ports
+                .iter()
+                .find(|port| port.container() == 3000)
+                .unwrap()
+                .host(),
+            23_002
+        );
         assert_eq!(
             ports
                 .iter()
@@ -3257,7 +3264,10 @@ mod tests {
                 &app,
                 RuntimeSpecFlags::default(),
                 Some(Arc::new(move |percent, detail| {
-                    prepare_seen.lock().unwrap().push((percent, detail.to_owned()));
+                    prepare_seen
+                        .lock()
+                        .unwrap()
+                        .push((percent, detail.to_owned()));
                 })),
             )
             .unwrap();
@@ -3274,7 +3284,10 @@ mod tests {
                 &app,
                 RuntimeSpecFlags::default(),
                 Some(Arc::new(move |percent, detail| {
-                    activate_seen.lock().unwrap().push((percent, detail.to_owned()));
+                    activate_seen
+                        .lock()
+                        .unwrap()
+                        .push((percent, detail.to_owned()));
                 })),
             )
             .unwrap();

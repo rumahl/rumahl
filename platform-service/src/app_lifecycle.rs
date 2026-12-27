@@ -115,8 +115,7 @@ pub fn load(state_dir: &Path, installation: &str) -> Option<RuntimeLifecycle> {
     if !valid_installation_key(installation) {
         return None;
     }
-    read_map(&app_lifecycle_path(state_dir))
-        .remove(installation)
+    read_map(&app_lifecycle_path(state_dir)).remove(installation)
 }
 
 /// Effective lifecycle for one installation: user override, else manifest.

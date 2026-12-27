@@ -662,7 +662,9 @@ mod tests {
                 session_id,
             })),
             events: Arc::new(InMemoryShellEvents::new(4)),
-            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(4)))),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(4),
+            ))),
             widgets: Arc::new(NoWidgets),
             streams: None,
             apps: None,

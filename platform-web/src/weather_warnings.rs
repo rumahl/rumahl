@@ -703,7 +703,9 @@ mod tests {
                 session_id: SessionId::new(),
             })),
             events: Arc::new(InMemoryShellEvents::new(8)),
-            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(crate::InMemoryShellEvents::new(8)))),
+            app_operations: Arc::new(crate::AppOperationManager::new(Arc::new(
+                crate::InMemoryShellEvents::new(8),
+            ))),
             widgets: Arc::new(TestWidgets),
             streams: None,
             apps: Some(apps),

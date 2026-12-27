@@ -206,7 +206,9 @@ pub fn restore_state_databases(backup_dir: &Path, state_dir: &Path) -> Result<()
         std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
         if let Err(error) = rumahl_persistence_sqlite::verify_schema(&temporary) {
             let _ = std::fs::remove_file(&temporary);
-            return Err(std::io::Error::other(format!("backup schema check failed: {error}")).into());
+            return Err(
+                std::io::Error::other(format!("backup schema check failed: {error}")).into(),
+            );
         }
         let destination = state_dir.join(name);
         std::fs::rename(&temporary, &destination)?;
@@ -467,8 +469,7 @@ impl LocalBrowserSessions {
                 .checked_add(lifetime)
                 .ok_or(ShellBackendError::Unavailable)?,
         );
-        let mac = client
-            .and_then(|client| resolve_client_mac(client.ip_address.as_deref()));
+        let mac = client.and_then(|client| resolve_client_mac(client.ip_address.as_deref()));
         let created = self.sessions.create_with_client(
             proof,
             expires,
@@ -581,9 +582,7 @@ impl BrowserSessions for LocalBrowserSessions {
                 return Ok(());
             }
             if touches.len() >= 512 {
-                touches.retain(|_, at| {
-                    now_instant.duration_since(*at) < Duration::from_secs(3600)
-                });
+                touches.retain(|_, at| now_instant.duration_since(*at) < Duration::from_secs(3600));
             }
             touches.insert(digest, now_instant);
         }
@@ -1123,11 +1122,11 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 mod app_config;
 pub mod app_environment;
+pub mod app_grants;
 pub mod app_lifecycle;
+mod app_runtime;
 pub mod app_service_ports;
 pub mod app_settings_schema;
-pub mod app_grants;
-mod app_runtime;
 pub mod apps;
 pub mod channel;
 pub mod file_migration;

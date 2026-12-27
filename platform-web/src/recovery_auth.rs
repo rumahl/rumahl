@@ -7,9 +7,7 @@
 
 use base64::Engine as _;
 use rand::{Rng, RngExt};
-use rumahl_account_auth::{
-    Argon2idPasswordEngine, Password, PasswordHashRecord,
-};
+use rumahl_account_auth::{Argon2idPasswordEngine, Password, PasswordHashRecord};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -369,9 +367,7 @@ pub fn write_password_file(path: &Path, password: &str) -> io::Result<()> {
     pending.write_all(&serde_json::to_vec_pretty(&document)?)?;
     pending.as_file().sync_all()?;
     fs::set_permissions(pending.path(), fs::Permissions::from_mode(0o600))?;
-    pending
-        .persist(path)
-        .map_err(|error| error.error)?;
+    pending.persist(path).map_err(|error| error.error)?;
     if let Ok(directory) = fs::File::open(parent) {
         let _ = directory.sync_all();
     }
@@ -415,11 +411,20 @@ mod tests {
         assert!(!contents.contains(&password.replace('-', "")));
         assert!(!contents.contains(&password));
         assert!(contents.contains("$argon2id$"));
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let auth = RecoveryAuth::new(&path);
         assert!(auth.verify_password(&password).is_ok());
-        assert!(auth.verify_password(&password.replace('-', "").to_lowercase()).is_ok());
-        assert!(matches!(auth.verify_password("wrong"), Err(RecoveryAuthError::Invalid)));
+        assert!(
+            auth.verify_password(&password.replace('-', "").to_lowercase())
+                .is_ok()
+        );
+        assert!(matches!(
+            auth.verify_password("wrong"),
+            Err(RecoveryAuthError::Invalid)
+        ));
     }
 
     #[test]
@@ -437,7 +442,8 @@ mod tests {
         let secret = secret_bytes(&document).unwrap();
         let expired = sign_session(&secret, now_seconds().saturating_sub(1)).unwrap();
         assert!(!auth.verify_session(&expired).unwrap());
-        let future = sign_session(&secret, now_seconds() + RECOVERY_SESSION_SECONDS + 3600).unwrap();
+        let future =
+            sign_session(&secret, now_seconds() + RECOVERY_SESSION_SECONDS + 3600).unwrap();
         assert!(!auth.verify_session(&future).unwrap());
     }
 
@@ -447,7 +453,10 @@ mod tests {
         let password = generate_password_file(&path).unwrap();
         let auth = RecoveryAuth::new(&path);
         for _ in 0..MAX_FAILURES - 1 {
-            assert!(matches!(auth.verify_password("wrong"), Err(RecoveryAuthError::Invalid)));
+            assert!(matches!(
+                auth.verify_password("wrong"),
+                Err(RecoveryAuthError::Invalid)
+            ));
         }
         assert!(matches!(
             auth.verify_password("wrong"),
@@ -468,10 +477,16 @@ mod tests {
         let (_dir, path) = temp_auth();
         let auth = RecoveryAuth::new(&path);
         assert!(!auth.is_configured());
-        assert!(matches!(auth.verify_password("anything"), Err(RecoveryAuthError::NotConfigured)));
+        assert!(matches!(
+            auth.verify_password("anything"),
+            Err(RecoveryAuthError::NotConfigured)
+        ));
         fs::write(&path, b"{broken").unwrap();
         assert!(!auth.is_configured());
-        assert!(matches!(auth.verify_session("v1.1.a.b"), Err(RecoveryAuthError::Unavailable)));
+        assert!(matches!(
+            auth.verify_session("v1.1.a.b"),
+            Err(RecoveryAuthError::Unavailable)
+        ));
     }
 
     #[test]

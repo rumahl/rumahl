@@ -45,11 +45,14 @@ fn parse_ss_totals(text: &str) -> HashMap<u32, u64> {
             let mut rest = line;
             while let Some(index) = rest.find("pid=") {
                 rest = &rest[index + 4..];
-                let digits: String = rest.chars().take_while(|character| character.is_ascii_digit()).collect();
-                if let Ok(pid) = digits.parse::<u32>() {
-                    if !current_pids.contains(&pid) {
-                        current_pids.push(pid);
-                    }
+                let digits: String = rest
+                    .chars()
+                    .take_while(|character| character.is_ascii_digit())
+                    .collect();
+                if let Ok(pid) = digits.parse::<u32>()
+                    && !current_pids.contains(&pid)
+                {
+                    current_pids.push(pid);
                 }
             }
         } else if !current_pids.is_empty() {
@@ -167,10 +170,10 @@ fn read_status(pid: u32) -> (u32, u64) {
             if let Some(real) = value.split_whitespace().next() {
                 uid = real.parse().unwrap_or(0);
             }
-        } else if let Some(value) = line.strip_prefix("VmRSS:") {
-            if let Some(kib) = value.split_whitespace().next() {
-                memory = kib.parse::<u64>().unwrap_or(0).saturating_mul(1024);
-            }
+        } else if let Some(value) = line.strip_prefix("VmRSS:")
+            && let Some(kib) = value.split_whitespace().next()
+        {
+            memory = kib.parse::<u64>().unwrap_or(0).saturating_mul(1024);
         }
     }
     (uid, memory)
@@ -344,15 +347,13 @@ fn read_entries(
             display_name,
             command,
             name: stat.name,
-            user: users
-                .get(&uid)
-                .cloned()
-                .unwrap_or_else(|| uid.to_string()),
+            user: users.get(&uid).cloned().unwrap_or_else(|| uid.to_string()),
             state: stat.state,
             cpu_percent: cpu_share(previous, current, pid, stat.ticks),
             memory_bytes,
             threads: stat.threads,
-            network_bytes_per_sec: network_rates.map(|rates| rates.get(&pid).copied().unwrap_or(0.0)),
+            network_bytes_per_sec: network_rates
+                .map(|rates| rates.get(&pid).copied().unwrap_or(0.0)),
             protected,
         });
     }

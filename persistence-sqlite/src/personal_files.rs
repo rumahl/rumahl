@@ -194,7 +194,10 @@ impl PersonalFiles for SqlitePersonalFiles {
         if !name_valid(n) {
             return Err(E::Invalid);
         }
-        if data.as_ref().is_some_and(|v| v.len() > rumahl_core::MAX_PERSONAL_FILE_BYTES as usize) {
+        if data
+            .as_ref()
+            .is_some_and(|v| v.len() > rumahl_core::MAX_PERSONAL_FILE_BYTES as usize)
+        {
             return Err(E::Limit);
         }
         let is_directory = data.is_none();

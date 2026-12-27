@@ -67,12 +67,12 @@ fn prune_drops(shares: &mut Shares) {
         .map(|(key, _)| key.clone())
         .collect();
     for key in expired {
-        if let Some(drop) = shares.drops.remove(&key) {
-            if shares.manual_shares.values().all(|share| {
+        if let Some(drop) = shares.drops.remove(&key)
+            && shares.manual_shares.values().all(|share| {
                 share.get("grant").and_then(Value::as_str) != Some(drop.grant.as_str())
-            }) {
-                shares.grants.remove(&drop.grant);
-            }
+            })
+        {
+            shares.grants.remove(&drop.grant);
         }
     }
 }

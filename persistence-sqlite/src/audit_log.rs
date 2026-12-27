@@ -274,9 +274,7 @@ impl AuditLog for SqliteAuditLog {
         if let Some(target) = &query.target {
             // App targets can carry a concrete failure reason after " · ".
             // Filtering by the app id still has to find those failed actions.
-            sql.push_str(
-                " AND (target = ? OR substr(target, 1, length(?) + 3) = ? || ' · ')",
-            );
+            sql.push_str(" AND (target = ? OR substr(target, 1, length(?) + 3) = ? || ' · ')");
             values.push(Box::new(target.clone()));
             values.push(Box::new(target.clone()));
             values.push(Box::new(target.clone()));
@@ -497,15 +495,27 @@ mod tests {
     fn skips_routine_api_activity_when_requested() {
         let log = SqliteAuditLog::open_in_memory().unwrap();
         let user = UserId::new();
-        let api = event(AuditActor::User(user), AuditAction::Activity, AuditOutcome::Success)
-            .with_target("POST /api/v1/shell/streams/example/grant")
-            .unwrap();
-        let navigate = event(AuditActor::User(user), AuditAction::Activity, AuditOutcome::Success)
-            .with_target("navigate /activity")
-            .unwrap();
-        let crash = event(AuditActor::App("com.x".to_owned()), AuditAction::AppCrashed, AuditOutcome::Failure)
-            .with_target("com.x")
-            .unwrap();
+        let api = event(
+            AuditActor::User(user),
+            AuditAction::Activity,
+            AuditOutcome::Success,
+        )
+        .with_target("POST /api/v1/shell/streams/example/grant")
+        .unwrap();
+        let navigate = event(
+            AuditActor::User(user),
+            AuditAction::Activity,
+            AuditOutcome::Success,
+        )
+        .with_target("navigate /activity")
+        .unwrap();
+        let crash = event(
+            AuditActor::App("com.x".to_owned()),
+            AuditAction::AppCrashed,
+            AuditOutcome::Failure,
+        )
+        .with_target("com.x")
+        .unwrap();
         for entry in [api, navigate, crash] {
             log.record(entry).unwrap();
         }
@@ -517,8 +527,12 @@ mod tests {
             })
             .unwrap();
         assert_eq!(visible.len(), 2);
-        assert!(visible.iter().all(|entry| entry.action != AuditAction::Activity
-            || entry.target.as_deref() != Some("POST /api/v1/shell/streams/example/grant")));
+        assert!(
+            visible
+                .iter()
+                .all(|entry| entry.action != AuditAction::Activity
+                    || entry.target.as_deref() != Some("POST /api/v1/shell/streams/example/grant"))
+        );
         let all = log
             .query_system(&AuditQuery {
                 limit: 10,

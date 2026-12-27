@@ -11,7 +11,9 @@ fn error_response(error: SystemUpdateError) -> Value {
 fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
     let Some(command) = arguments.next() else {
-        eprintln!("usage: rumahl-system-update status|apply ARTIFACT|boot-prepare|confirm|watchdog|rollback");
+        eprintln!(
+            "usage: rumahl-system-update status|apply ARTIFACT|boot-prepare|confirm|watchdog|rollback"
+        );
         return ExitCode::FAILURE;
     };
     let mut updater = SystemUpdater::production();

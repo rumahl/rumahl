@@ -20,7 +20,9 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rumahl_core::{AppManifest, ContainerPortProtocol, InstalledApp, InstalledAppSnapshot, RuntimeKind};
+use rumahl_core::{
+    AppManifest, ContainerPortProtocol, InstalledApp, InstalledAppSnapshot, RuntimeKind,
+};
 use serde_json::{Map, Value, json};
 
 pub const APP_SERVICE_PORTS_FILE: &str = "app-service-ports.json";
@@ -104,9 +106,9 @@ fn valid_installation_key(value: &str) -> bool {
 fn valid_mapping_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_KEY_BYTES
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'))
 }
 
 pub fn app_service_ports_path(state_dir: &Path) -> PathBuf {
@@ -265,7 +267,10 @@ pub fn definitions(manifest: &AppManifest) -> Vec<PortDefinition> {
                 if !existing.protocols.contains(&port.protocol()) {
                     existing.protocols.push(port.protocol());
                 }
-                if existing.requested_port.is_some_and(|host| host != port.host()) {
+                if existing
+                    .requested_port
+                    .is_some_and(|host| host != port.host())
+                {
                     existing.requested_port = None;
                 }
             } else {
@@ -346,10 +351,7 @@ fn allocate_auto_port(
             return Ok(port);
         }
     }
-    Err(PortError::new(
-        "app-port-allocation-failed",
-        String::new(),
-    ))
+    Err(PortError::new("app-port-allocation-failed", String::new()))
 }
 
 fn effective_ports_locked<A: PortOwner + ?Sized>(
@@ -378,8 +380,10 @@ fn effective_ports_locked<A: PortOwner + ?Sized>(
     }
 
     let mut entries = store.get(&installation).cloned().unwrap_or_default();
-    let definition_keys: BTreeSet<&str> =
-        definitions.iter().map(|definition| definition.key.as_str()).collect();
+    let definition_keys: BTreeSet<&str> = definitions
+        .iter()
+        .map(|definition| definition.key.as_str())
+        .collect();
     entries.retain(|key, _| definition_keys.contains(key.as_str()));
 
     for definition in &definitions {
@@ -387,10 +391,7 @@ fn effective_ports_locked<A: PortOwner + ?Sized>(
             continue;
         }
         if entries.len() >= MAX_PORTS_PER_APP {
-            return Err(PortError::new(
-                "app-port-allocation-failed",
-                String::new(),
-            ));
+            return Err(PortError::new("app-port-allocation-failed", String::new()));
         }
         let auto_port = allocate_auto_port(&used, &definition.protocols)?;
         used.insert(auto_port);
@@ -419,10 +420,7 @@ fn effective_ports_locked<A: PortOwner + ?Sized>(
                         return Err(PortError::new("app-port-invalid", String::new()));
                     }
                     if reserved_by_os(port) || reserved_ports.contains(&port) {
-                        return Err(PortError::new(
-                            "app-port-reserved",
-                            port.to_string(),
-                        ));
+                        return Err(PortError::new("app-port-reserved", port.to_string()));
                     }
                     if port == entry.auto_port {
                         entry.manual_port = None;
@@ -494,7 +492,8 @@ fn effective_ports_locked<A: PortOwner + ?Sized>(
         store.insert(installation.clone(), entries);
     }
     if store != before {
-        write_store(&path, &store).map_err(|_| PortError::new("app-port-save-failed", String::new()))?;
+        write_store(&path, &store)
+            .map_err(|_| PortError::new("app-port-save-failed", String::new()))?;
     }
     // Keep deterministic display order: manifest order is already preserved
     // by `definitions` and `filter_map`; sorting only the copy above would
@@ -510,7 +509,9 @@ pub fn effective_ports<A: PortOwner + ?Sized>(
     state_dir: &Path,
     reserved_ports: &[u16],
 ) -> Result<Vec<EffectivePort>, PortError> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     effective_ports_locked(app, state_dir, reserved_ports, None)
 }
 
@@ -522,7 +523,9 @@ pub fn update_ports<A: PortOwner + ?Sized>(
     reserved_ports: &[u16],
     changes: &[PortChange],
 ) -> Result<Vec<EffectivePort>, PortError> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     effective_ports_locked(app, state_dir, reserved_ports, Some(changes))
 }
 
@@ -531,7 +534,9 @@ pub fn clear_installation(state_dir: &Path, installation: &str) {
     if !valid_installation_key(installation) {
         return;
     }
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = app_service_ports_path(state_dir);
     let mut store = read_store(&path);
     if store.remove(installation).is_some() {
@@ -543,9 +548,8 @@ pub fn clear_installation(state_dir: &Path, installation: &str) {
 mod tests {
     use super::*;
     use rumahl_core::{
-        AppId, AppVersion, ContainerImageReference, ContainerPort,
-        ContainerService, PublisherId, RuntimeDescriptor, RuntimeEndpointId,
-        RuntimeEntrypoint, RuntimeEntrypointId,
+        AppId, AppVersion, ContainerImageReference, ContainerPort, ContainerService, PublisherId,
+        RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
     };
 
     fn app_with_service_ports(
@@ -643,8 +647,14 @@ mod tests {
             ],
         );
         let initial = effective_ports(&app, &state, &[]).unwrap();
-        let dns = initial.iter().find(|port| port.container_port == 53).unwrap();
-        let web = initial.iter().find(|port| port.container_port == 80).unwrap();
+        let dns = initial
+            .iter()
+            .find(|port| port.container_port == 53)
+            .unwrap();
+        let web = initial
+            .iter()
+            .find(|port| port.container_port == 80)
+            .unwrap();
 
         let updated = update_ports(
             &app,
@@ -692,12 +702,16 @@ mod tests {
             ],
         )
         .unwrap();
-        assert!(updated.iter().any(|port| port.container_port == 53
-            && port.host_port == 53
-            && port.manual));
-        assert!(updated.iter().any(|port| port.container_port == 80
-            && port.host_port == 8081
-            && port.manual));
+        assert!(
+            updated
+                .iter()
+                .any(|port| port.container_port == 53 && port.host_port == 53 && port.manual)
+        );
+        assert!(
+            updated
+                .iter()
+                .any(|port| port.container_port == 80 && port.host_port == 8081 && port.manual)
+        );
 
         let reset = update_ports(
             &app,

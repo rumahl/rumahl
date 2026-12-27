@@ -2,12 +2,7 @@
 use rumahl_account_auth::{SessionToken, VerifiedLocalAccount};
 use rumahl_core::{SessionId, UnixTimestamp};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::Mutex,
-    time::Duration,
-};
+use std::{collections::HashMap, path::Path, sync::Mutex, time::Duration};
 
 /// Last observed client details for one browser session.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

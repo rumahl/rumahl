@@ -321,22 +321,22 @@ impl Administration for LocalAdministration {
                 .store(&state)
                 .map_err(|_| AdminError::Unavailable)?;
         }
-        if next_username.trim().to_ascii_lowercase() != current_username {
-            if let Some(home_root) = self.home_root.as_deref() {
-                let next_name = next_username.trim().to_ascii_lowercase();
-                let old_home = home_root.join(&current_username);
-                let new_home = home_root.join(&next_name);
-                if old_home.is_dir()
-                    && !std::fs::symlink_metadata(&old_home)
-                        .map(|meta| meta.file_type().is_symlink())
-                        .unwrap_or(true)
-                    && !new_home.exists()
-                {
-                    let _ = std::fs::rename(&old_home, &new_home);
-                }
-                if !new_home.exists() {
-                    let _ = crate::user_homes::ensure_user_home(home_root, &next_name);
-                }
+        if next_username.trim().to_ascii_lowercase() != current_username
+            && let Some(home_root) = self.home_root.as_deref()
+        {
+            let next_name = next_username.trim().to_ascii_lowercase();
+            let old_home = home_root.join(&current_username);
+            let new_home = home_root.join(&next_name);
+            if old_home.is_dir()
+                && !std::fs::symlink_metadata(&old_home)
+                    .map(|meta| meta.file_type().is_symlink())
+                    .unwrap_or(true)
+                && !new_home.exists()
+            {
+                let _ = std::fs::rename(&old_home, &new_home);
+            }
+            if !new_home.exists() {
+                let _ = crate::user_homes::ensure_user_home(home_root, &next_name);
             }
         }
         if next_role != current_role {
@@ -453,9 +453,7 @@ impl Administration for LocalAdministration {
             .sessions()
             .sessions()
             .iter()
-            .map(|session| {
-                session_view(&state, session, now, clients.get(session.session_id()))
-            })
+            .map(|session| session_view(&state, session, now, clients.get(session.session_id())))
             .collect::<Result<Vec<_>, _>>()?;
         sessions.sort_by_key(|session| std::cmp::Reverse(session.last_seen_at));
         Ok(sessions)
@@ -484,9 +482,7 @@ impl Administration for LocalAdministration {
         let mut sessions = state
             .sessions()
             .sessions_for_user(&actor)
-            .map(|session| {
-                session_view(&state, session, now, clients.get(session.session_id()))
-            })
+            .map(|session| session_view(&state, session, now, clients.get(session.session_id())))
             .collect::<Result<Vec<_>, _>>()?;
         sessions.sort_by_key(|session| std::cmp::Reverse(session.last_seen_at));
         Ok(sessions)

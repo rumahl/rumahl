@@ -249,7 +249,11 @@ fn now_seconds() -> u64 {
 }
 
 fn other_slot(slot: &str) -> String {
-    if slot == "A" { "B".to_owned() } else { "A".to_owned() }
+    if slot == "A" {
+        "B".to_owned()
+    } else {
+        "A".to_owned()
+    }
 }
 
 /// Extracts `rumahl.slot=A|B` from a kernel command line.
@@ -273,7 +277,10 @@ pub fn encode_grub_env(values: &BTreeMap<String, String>) -> Result<Vec<u8>, Sys
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         {
-            return Err(SystemUpdateError::new("grub-env-invalid", "invalid variable name"));
+            return Err(SystemUpdateError::new(
+                "grub-env-invalid",
+                "invalid variable name",
+            ));
         }
         let mut line = Vec::new();
         line.extend_from_slice(name.as_bytes());
@@ -290,7 +297,10 @@ pub fn encode_grub_env(values: &BTreeMap<String, String>) -> Result<Vec<u8>, Sys
         }
         line.push(b'\n');
         if offset + line.len() >= GRUB_ENV_SIZE {
-            return Err(SystemUpdateError::new("grub-env-too-large", "environment block full"));
+            return Err(SystemUpdateError::new(
+                "grub-env-too-large",
+                "environment block full",
+            ));
         }
         block[offset..offset + line.len()].copy_from_slice(&line);
         offset += line.len();
@@ -329,7 +339,11 @@ pub fn parse_grub_env(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
         while index < line.len() {
             if line[index] == b'\\' && index + 1 < line.len() {
                 index += 1;
-                value.push(if line[index] == b'n' { '\n' } else { line[index] as char });
+                value.push(if line[index] == b'n' {
+                    '\n'
+                } else {
+                    line[index] as char
+                });
             } else {
                 value.push(line[index] as char);
             }
@@ -366,10 +380,16 @@ fn validate_manifest(
     current_schema: i64,
 ) -> Result<(), SystemUpdateError> {
     if manifest.format_version != 1 {
-        return Err(SystemUpdateError::new("unsupported-bundle", "bundle format"));
+        return Err(SystemUpdateError::new(
+            "unsupported-bundle",
+            "bundle format",
+        ));
     }
     if manifest.architecture != "x86_64" {
-        return Err(SystemUpdateError::new("wrong-architecture", "bundle architecture"));
+        return Err(SystemUpdateError::new(
+            "wrong-architecture",
+            "bundle architecture",
+        ));
     }
     if manifest.channel != "stable" && manifest.channel != "beta" {
         return Err(SystemUpdateError::new("unsupported-bundle", "channel"));
@@ -385,7 +405,11 @@ fn validate_manifest(
     if version <= *running_version {
         return Err(SystemUpdateError::new(
             "version-not-newer",
-            format!("{} is not newer than {}", manifest.version, running_version_short(running_version)),
+            format!(
+                "{} is not newer than {}",
+                manifest.version,
+                running_version_short(running_version)
+            ),
         ));
     }
     if let Some(minimum) = manifest.min_installed_version.as_deref() {
@@ -406,17 +430,29 @@ fn validate_manifest(
             return Err(SystemUpdateError::new("unsupported-bundle", "payload size"));
         }
         if payload.raw_size == 0 || payload.raw_size > MAX_ARTIFACT_BYTES {
-            return Err(SystemUpdateError::new("unsupported-bundle", "payload raw size"));
+            return Err(SystemUpdateError::new(
+                "unsupported-bundle",
+                "payload raw size",
+            ));
         }
         if !valid_sha256(&payload.sha256) {
-            return Err(SystemUpdateError::new("unsupported-bundle", "payload digest"));
+            return Err(SystemUpdateError::new(
+                "unsupported-bundle",
+                "payload digest",
+            ));
         }
     }
     if manifest.rootfs.path == manifest.kernel.path {
-        return Err(SystemUpdateError::new("unsupported-bundle", "duplicate payload"));
+        return Err(SystemUpdateError::new(
+            "unsupported-bundle",
+            "duplicate payload",
+        ));
     }
     if manifest.kernel.raw_size > MAX_KERNEL_BYTES {
-        return Err(SystemUpdateError::new("kernel-too-large", "kernel exceeds image limit"));
+        return Err(SystemUpdateError::new(
+            "kernel-too-large",
+            "kernel exceeds image limit",
+        ));
     }
     if manifest.schema_version < current_schema {
         return Err(SystemUpdateError::new(
@@ -441,7 +477,8 @@ fn running_version_short(version: &Version) -> String {
 }
 
 fn sha256_file(path: &Path) -> Result<String, SystemUpdateError> {
-    let mut file = File::open(path).map_err(|error| SystemUpdateError::new("io", error.to_string()))?;
+    let mut file =
+        File::open(path).map_err(|error| SystemUpdateError::new("io", error.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -470,11 +507,7 @@ fn available_space(path: &Path) -> Option<u64> {
     Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
-fn tool_failure(
-    tool: &str,
-    stderr: &[u8],
-    status: std::process::ExitStatus,
-) -> SystemUpdateError {
+fn tool_failure(tool: &str, stderr: &[u8], status: std::process::ExitStatus) -> SystemUpdateError {
     let text = String::from_utf8_lossy(stderr);
     let detail = text.trim();
     let detail = if detail.is_empty() {
@@ -510,13 +543,15 @@ impl SystemUpdater {
     }
 
     fn device_for_slot(&self, slot: &str) -> &Path {
-        if slot == "A" { &self.paths.root_a } else { &self.paths.root_b }
+        if slot == "A" {
+            &self.paths.root_a
+        } else {
+            &self.paths.root_b
+        }
     }
 
     fn devices_available(&self) -> bool {
-        self.paths.boot_device.exists()
-            && self.paths.root_a.exists()
-            && self.paths.root_b.exists()
+        self.paths.boot_device.exists() && self.paths.root_a.exists() && self.paths.root_b.exists()
     }
 
     fn read_os_version(&self) -> Option<String> {
@@ -535,13 +570,19 @@ impl SystemUpdater {
         match fs::read(&path) {
             Ok(bytes) => {
                 if bytes.len() > 128 * 1024 {
-                    return Err(SystemUpdateError::new("state-invalid", "state file too large"));
+                    return Err(SystemUpdateError::new(
+                        "state-invalid",
+                        "state file too large",
+                    ));
                 }
                 serde_json::from_slice(&bytes)
                     .map_err(|error| SystemUpdateError::new("state-invalid", error.to_string()))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SlotState::default()),
-            Err(error) => Err(SystemUpdateError::new("state-unavailable", error.to_string())),
+            Err(error) => Err(SystemUpdateError::new(
+                "state-unavailable",
+                error.to_string(),
+            )),
         }
     }
 
@@ -554,6 +595,7 @@ impl SystemUpdater {
             .map_err(|error| SystemUpdateError::new("state-unavailable", error.to_string()))?;
         let _ = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .write(true)
             .mode(0o600)
             .open(self.state_path());
@@ -630,7 +672,8 @@ impl SystemUpdater {
             .join(format!(".grubenv.{}.write", std::process::id()));
         fs::create_dir_all(&self.paths.state_dir)
             .map_err(|error| SystemUpdateError::new("io", error.to_string()))?;
-        fs::write(&temporary, &bytes).map_err(|error| SystemUpdateError::new("io", error.to_string()))?;
+        fs::write(&temporary, &bytes)
+            .map_err(|error| SystemUpdateError::new("io", error.to_string()))?;
         let output = Command::new("mcopy")
             .env_clear()
             .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
@@ -651,7 +694,10 @@ impl SystemUpdater {
                     String::from_utf8_lossy(&output.stderr).trim()
                 ),
             )),
-            Err(error) => Err(SystemUpdateError::new("boot-config-failed", error.to_string())),
+            Err(error) => Err(SystemUpdateError::new(
+                "boot-config-failed",
+                error.to_string(),
+            )),
         }
     }
 
@@ -662,8 +708,9 @@ impl SystemUpdater {
             if !path.is_file() {
                 continue;
             }
-            let version = rumahl_persistence_sqlite::schema_version(&path)
-                .map_err(|error| SystemUpdateError::new("state-schema-unavailable", error.to_string()))?;
+            let version = rumahl_persistence_sqlite::schema_version(&path).map_err(|error| {
+                SystemUpdateError::new("state-schema-unavailable", error.to_string())
+            })?;
             current = current.max(version);
         }
         Ok(current)
@@ -677,13 +724,19 @@ impl SystemUpdater {
             .env("RUMAHL_STATE_DIR", &self.paths.platform_state_dir)
             .stdin(Stdio::null())
             .output()
-            .map_err(|error| SystemUpdateError::new("platform-command-failed", error.to_string()))?;
+            .map_err(|error| {
+                SystemUpdateError::new("platform-command-failed", error.to_string())
+            })?;
         if output.status.success() {
             Ok(())
         } else {
             Err(SystemUpdateError::new(
                 "platform-command-failed",
-                String::from_utf8_lossy(&output.stderr).trim().chars().take(300).collect::<String>(),
+                String::from_utf8_lossy(&output.stderr)
+                    .trim()
+                    .chars()
+                    .take(300)
+                    .collect::<String>(),
             ))
         }
     }
@@ -706,7 +759,10 @@ impl SystemUpdater {
         };
         let path = self.backup_path(relative)?;
         if !path.is_dir() {
-            return Err(SystemUpdateError::new("backup-missing", "pre-update backup is unavailable"));
+            return Err(SystemUpdateError::new(
+                "backup-missing",
+                "pre-update backup is unavailable",
+            ));
         }
         let path_text = path
             .to_str()
@@ -749,7 +805,10 @@ impl SystemUpdater {
         if status.success() {
             Ok(())
         } else {
-            Err(SystemUpdateError::new("reboot-failed", "systemctl reboot failed"))
+            Err(SystemUpdateError::new(
+                "reboot-failed",
+                "systemctl reboot failed",
+            ))
         }
     }
 
@@ -758,13 +817,22 @@ impl SystemUpdater {
             && let Ok(socket) = std::os::unix::net::UnixDatagram::unbound()
         {
             let _ = socket.set_nonblocking(true);
-            let message = format!("<6>rumahl-system-update[{}]: phase={phase}", std::process::id());
+            let message = format!(
+                "<6>rumahl-system-update[{}]: phase={phase}",
+                std::process::id()
+            );
             let _ = socket.send_to(message.as_bytes(), "/run/systemd/journal/dev-log");
         }
         let path = self.paths.state_dir.join("install-progress.json");
-        let temporary = self.paths.state_dir.join(format!(".install-progress.{}", Uuid::new_v4()));
+        let temporary = self
+            .paths
+            .state_dir
+            .join(format!(".install-progress.{}", Uuid::new_v4()));
         let report = json!({ "phase": phase, "written": written, "total": total });
-        let result = OpenOptions::new().write(true).create_new(true).mode(0o600)
+        let result = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
             .open(&temporary)
             .and_then(|mut file| file.write_all(report.to_string().as_bytes()))
             .and_then(|_| fs::rename(&temporary, path));
@@ -860,7 +928,10 @@ impl SystemUpdater {
         let Some(stdout) = decompressor.stdout.take() else {
             let _ = decompressor.kill();
             let _ = decompressor.wait();
-            return Err(SystemUpdateError::new("bundle-corrupt", "missing decompressor output"));
+            return Err(SystemUpdateError::new(
+                "bundle-corrupt",
+                "missing decompressor output",
+            ));
         };
         let archive = match Command::new("tar")
             .args(tar_args)
@@ -875,15 +946,18 @@ impl SystemUpdater {
             Err(error) => {
                 let _ = decompressor.kill();
                 let _ = decompressor.wait();
-                return Err(SystemUpdateError::new("bundle-corrupt", format!("tar: {error}")));
+                return Err(SystemUpdateError::new(
+                    "bundle-corrupt",
+                    format!("tar: {error}"),
+                ));
             }
         };
         let archive_output = archive
             .wait_with_output()
             .map_err(|error| SystemUpdateError::new("bundle-corrupt", format!("tar: {error}")))?;
-        let decompressor_output = decompressor.wait_with_output().map_err(|error| {
-            SystemUpdateError::new("bundle-corrupt", format!("zstd: {error}"))
-        })?;
+        let decompressor_output = decompressor
+            .wait_with_output()
+            .map_err(|error| SystemUpdateError::new("bundle-corrupt", format!("zstd: {error}")))?;
         if !decompressor_output.status.success() {
             return Err(tool_failure(
                 "zstd",
@@ -899,7 +973,10 @@ impl SystemUpdater {
             } else {
                 detail.chars().take(300).collect::<String>()
             };
-            return Err(SystemUpdateError::new("bundle-corrupt", format!("tar: {detail}")));
+            return Err(SystemUpdateError::new(
+                "bundle-corrupt",
+                format!("tar: {detail}"),
+            ));
         }
         Ok(archive_output.stdout)
     }
@@ -912,7 +989,10 @@ impl SystemUpdater {
         let metadata = fs::symlink_metadata(artifact)
             .map_err(|error| SystemUpdateError::new("artifact-unavailable", error.to_string()))?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(SystemUpdateError::new("invalid-artifact", "artifact must be a regular file"));
+            return Err(SystemUpdateError::new(
+                "invalid-artifact",
+                "artifact must be a regular file",
+            ));
         }
         if metadata.len() == 0 || metadata.len() > MAX_ARTIFACT_BYTES {
             return Err(SystemUpdateError::new("invalid-artifact", "artifact size"));
@@ -938,7 +1018,10 @@ impl SystemUpdater {
         if entries.len() != 4 {
             return Err(SystemUpdateError::new(
                 "bundle-corrupt",
-                format!("archive must contain exactly four entries (found {})", entries.len()),
+                format!(
+                    "archive must contain exactly four entries (found {})",
+                    entries.len()
+                ),
             ));
         }
         for entry in &entries {
@@ -966,7 +1049,9 @@ impl SystemUpdater {
         }
         entries.sort();
         if !entries.iter().any(|entry| entry == "rumahl-update.json")
-            || !entries.iter().any(|entry| entry == "rumahl-update.sig.json")
+            || !entries
+                .iter()
+                .any(|entry| entry == "rumahl-update.sig.json")
         {
             return Err(SystemUpdateError::new(
                 "bundle-corrupt",
@@ -993,7 +1078,10 @@ impl SystemUpdater {
             let metadata = fs::symlink_metadata(path)
                 .map_err(|_| SystemUpdateError::new("bundle-corrupt", "manifest missing"))?;
             if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(SystemUpdateError::new("bundle-corrupt", "manifest not a file"));
+                return Err(SystemUpdateError::new(
+                    "bundle-corrupt",
+                    "manifest not a file",
+                ));
             }
         }
         if fs::metadata(&manifest_path)
@@ -1005,7 +1093,10 @@ impl SystemUpdater {
                 .len()
                 > MAX_SIGNATURE_BYTES
         {
-            return Err(SystemUpdateError::new("bundle-corrupt", "manifest too large"));
+            return Err(SystemUpdateError::new(
+                "bundle-corrupt",
+                "manifest too large",
+            ));
         }
         let manifest_bytes = fs::read(&manifest_path)
             .map_err(|error| SystemUpdateError::new("bundle-corrupt", error.to_string()))?;
@@ -1033,7 +1124,10 @@ impl SystemUpdater {
         ];
         expected.sort();
         if entries != expected {
-            return Err(SystemUpdateError::new("bundle-corrupt", "unexpected archive contents"));
+            return Err(SystemUpdateError::new(
+                "bundle-corrupt",
+                "unexpected archive contents",
+            ));
         }
         let rootfs_path = work.join(&manifest.rootfs.path);
         let kernel_path = work.join(&manifest.kernel.path);
@@ -1044,13 +1138,22 @@ impl SystemUpdater {
             let metadata = fs::symlink_metadata(path)
                 .map_err(|_| SystemUpdateError::new("bundle-corrupt", "payload missing"))?;
             if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(SystemUpdateError::new("bundle-corrupt", "payload not a file"));
+                return Err(SystemUpdateError::new(
+                    "bundle-corrupt",
+                    "payload not a file",
+                ));
             }
             if metadata.len() != payload.size {
-                return Err(SystemUpdateError::new("bundle-corrupt", "payload size mismatch"));
+                return Err(SystemUpdateError::new(
+                    "bundle-corrupt",
+                    "payload size mismatch",
+                ));
             }
             if sha256_file(path)? != payload.sha256 {
-                return Err(SystemUpdateError::new("bundle-corrupt", "payload checksum mismatch"));
+                return Err(SystemUpdateError::new(
+                    "bundle-corrupt",
+                    "payload checksum mismatch",
+                ));
             }
         }
         Ok((manifest, manifest_bytes, rootfs_path, kernel_path))
@@ -1134,11 +1237,17 @@ impl SystemUpdater {
         Ok(())
     }
 
-    fn write_kernel(&self, slot: &str, source: &Path, raw_size: u64) -> Result<(), SystemUpdateError> {
-        let temporary = self
-            .paths
-            .state_dir
-            .join(format!(".kernel.{}.{}", std::process::id(), slot.to_ascii_lowercase()));
+    fn write_kernel(
+        &self,
+        slot: &str,
+        source: &Path,
+        raw_size: u64,
+    ) -> Result<(), SystemUpdateError> {
+        let temporary = self.paths.state_dir.join(format!(
+            ".kernel.{}.{}",
+            std::process::id(),
+            slot.to_ascii_lowercase()
+        ));
         let _ = fs::remove_file(&temporary);
         {
             let file = OpenOptions::new()
@@ -1171,9 +1280,15 @@ impl SystemUpdater {
             Ok(output) if output.status.success() => Ok(()),
             Ok(output) => Err(SystemUpdateError::new(
                 "boot-config-failed",
-                format!("mcopy kernel failed: {}", String::from_utf8_lossy(&output.stderr).trim()),
+                format!(
+                    "mcopy kernel failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
             )),
-            Err(error) => Err(SystemUpdateError::new("boot-config-failed", error.to_string())),
+            Err(error) => Err(SystemUpdateError::new(
+                "boot-config-failed",
+                error.to_string(),
+            )),
         }
     }
 
@@ -1192,36 +1307,57 @@ impl SystemUpdater {
         if result == 0 && size > 0 {
             Ok(size)
         } else {
-            Err(SystemUpdateError::new("slot-unavailable", "block device size unavailable"))
+            Err(SystemUpdateError::new(
+                "slot-unavailable",
+                "block device size unavailable",
+            ))
         }
     }
 
     pub fn apply(&mut self, artifact: &Path) -> Result<Value, SystemUpdateError> {
-        let running = self
-            .running_slot()
-            .ok_or_else(|| SystemUpdateError::new("unsupported", "no A/B slot on the kernel command line"))?;
+        let running = self.running_slot().ok_or_else(|| {
+            SystemUpdateError::new("unsupported", "no A/B slot on the kernel command line")
+        })?;
         if !self.devices_available() {
-            return Err(SystemUpdateError::new("unsupported", "A/B partitions are unavailable"));
+            return Err(SystemUpdateError::new(
+                "unsupported",
+                "A/B partitions are unavailable",
+            ));
         }
-        if self.paths.platform_state_dir.join("../rumahl-recovery/restore-pending.json").exists() {
-            return Err(SystemUpdateError::new("recovery-pending", "finish recovery first"));
+        if self
+            .paths
+            .platform_state_dir
+            .join("../rumahl-recovery/restore-pending.json")
+            .exists()
+        {
+            return Err(SystemUpdateError::new(
+                "recovery-pending",
+                "finish recovery first",
+            ));
         }
         let mut state = self.load_state()?;
         if state.pending_slot.is_some() {
-            return Err(SystemUpdateError::new("update-in-progress", "an update is already pending reboot"));
+            return Err(SystemUpdateError::new(
+                "update-in-progress",
+                "an update is already pending reboot",
+            ));
         }
         let inactive = other_slot(&running);
         let root_device = self.device_for_slot(&inactive).to_path_buf();
         let slot_size = Self::block_device_size(&root_device)?;
         let boot_size = Self::block_device_size(&self.paths.boot_device)?;
         if boot_size < 64 * 1024 * 1024 {
-            return Err(SystemUpdateError::new("slot-unavailable", "boot partition is too small"));
+            return Err(SystemUpdateError::new(
+                "slot-unavailable",
+                "boot partition is too small",
+            ));
         }
-        let running_version_text = self
-            .read_os_version()
-            .ok_or_else(|| SystemUpdateError::new("version-unavailable", "running OS version is missing"))?;
-        let running_version = Version::parse(&running_version_text)
-            .ok_or_else(|| SystemUpdateError::new("version-unavailable", "running OS version is invalid"))?;
+        let running_version_text = self.read_os_version().ok_or_else(|| {
+            SystemUpdateError::new("version-unavailable", "running OS version is missing")
+        })?;
+        let running_version = Version::parse(&running_version_text).ok_or_else(|| {
+            SystemUpdateError::new("version-unavailable", "running OS version is invalid")
+        })?;
         let current_schema = self.current_schema_version()?;
         let artifact_size = fs::metadata(artifact)
             .map_err(|error| SystemUpdateError::new("artifact-unavailable", error.to_string()))?
@@ -1243,10 +1379,16 @@ impl SystemUpdater {
                 self.extract_bundle(artifact, &work)?;
             validate_manifest(&manifest, &running_version, current_schema)?;
             if manifest.rootfs.raw_size > slot_size {
-                return Err(SystemUpdateError::new("payload-too-large", "root filesystem does not fit the slot"));
+                return Err(SystemUpdateError::new(
+                    "payload-too-large",
+                    "root filesystem does not fit the slot",
+                ));
             }
             if manifest.kernel.raw_size > MAX_KERNEL_BYTES {
-                return Err(SystemUpdateError::new("kernel-too-large", "kernel exceeds image limit"));
+                return Err(SystemUpdateError::new(
+                    "kernel-too-large",
+                    "kernel exceeds image limit",
+                ));
             }
             // Persist a fresh pre-update database snapshot. It stays available
             // until the next update is applied so both automatic and manual
@@ -1269,22 +1411,20 @@ impl SystemUpdater {
             let total = manifest.rootfs.raw_size;
             self.report_install_progress("writing", 0, total);
             let mut last_report = std::time::Instant::now();
-            if let Err(error) = Self::stream_decompress(
-                &rootfs_path,
-                &root_device,
-                total,
-                |written| {
+            if let Err(error) =
+                Self::stream_decompress(&rootfs_path, &root_device, total, |written| {
                     if written == total || last_report.elapsed() >= Duration::from_secs(1) {
                         self.report_install_progress("writing", written, total);
                         last_report = std::time::Instant::now();
                     }
-                },
-            ) {
+                })
+            {
                 let _ = fs::remove_dir_all(&backup_path);
                 return Err(error);
             }
             self.report_install_progress("finalizing", 0, 0);
-            if let Err(error) = self.write_kernel(&inactive, &kernel_path, manifest.kernel.raw_size) {
+            if let Err(error) = self.write_kernel(&inactive, &kernel_path, manifest.kernel.raw_size)
+            {
                 let _ = fs::remove_dir_all(&backup_path);
                 return Err(error);
             }
@@ -1416,10 +1556,10 @@ impl SystemUpdater {
                 state.active_slot = Some(running.clone());
                 changed_grub = true;
             }
-            if let Some(version) = self.read_os_version() {
-                if state.slot_versions.get(&running) != Some(&version) {
-                    state.slot_versions.insert(running.clone(), version);
-                }
+            if let Some(version) = self.read_os_version()
+                && state.slot_versions.get(&running) != Some(&version)
+            {
+                state.slot_versions.insert(running.clone(), version);
             }
         }
         let grub_matches = self.read_grub_env().is_some_and(|env| {
@@ -1490,21 +1630,33 @@ impl SystemUpdater {
             .running_slot()
             .ok_or_else(|| SystemUpdateError::new("unsupported", "no A/B slot"))?;
         if !self.devices_available() {
-            return Err(SystemUpdateError::new("unsupported", "A/B partitions are unavailable"));
+            return Err(SystemUpdateError::new(
+                "unsupported",
+                "A/B partitions are unavailable",
+            ));
         }
         let mut state = self.load_state()?;
         if state.pending_slot.is_some() {
-            return Err(SystemUpdateError::new("update-in-progress", "reboot to finish the pending update"));
+            return Err(SystemUpdateError::new(
+                "update-in-progress",
+                "reboot to finish the pending update",
+            ));
         }
         let Some(previous) = state
             .previous_slot
             .clone()
             .filter(|slot| slot != &running && (slot == "A" || slot == "B"))
         else {
-            return Err(SystemUpdateError::new("rollback-unavailable", "no previous slot is available"));
+            return Err(SystemUpdateError::new(
+                "rollback-unavailable",
+                "no previous slot is available",
+            ));
         };
         if !state.rollback_available || state.backup_dir.is_none() {
-            return Err(SystemUpdateError::new("rollback-unavailable", "no pre-update backup is available"));
+            return Err(SystemUpdateError::new(
+                "rollback-unavailable",
+                "no pre-update backup is available",
+            ));
         }
         state.pending_slot = Some(previous.clone());
         state.direction = Some("rollback".to_owned());
@@ -1547,8 +1699,10 @@ mod tests {
         });
         assert!(updater.status()["installProgress"].is_null());
         updater.report_install_progress("writing", 4096, 16384);
-        assert_eq!(updater.status()["installProgress"],
-            json!({ "phase": "writing", "written": 4096, "total": 16384 }));
+        assert_eq!(
+            updater.status()["installProgress"],
+            json!({ "phase": "writing", "written": 4096, "total": 16384 })
+        );
         updater.report_install_progress("finalizing", 0, 0);
         assert_eq!(updater.status()["installProgress"]["phase"], "finalizing");
     }
@@ -1728,8 +1882,7 @@ mod tests {
         let trust_store = directory.path().join("trust.json");
         std::fs::write(
             &trust_store,
-            trust_store_json("test-update-key", "com.rumahl", &generated.public_key())
-                .to_string(),
+            trust_store_json("test-update-key", "com.rumahl", &generated.public_key()).to_string(),
         )
         .unwrap();
         let updater = SystemUpdater::new(SystemUpdatePaths {
@@ -1750,8 +1903,14 @@ mod tests {
         assert_eq!(parsed.version, "1.3.0");
         // Extraction stages the compressed payloads; applying them to a slot
         // streams the decompressed bytes separately.
-        assert_eq!(std::fs::read(&rootfs_path).unwrap(), std::fs::read(&rootfs_zst).unwrap());
-        assert_eq!(std::fs::read(&kernel_path).unwrap(), std::fs::read(&kernel_zst).unwrap());
+        assert_eq!(
+            std::fs::read(&rootfs_path).unwrap(),
+            std::fs::read(&rootfs_zst).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(&kernel_path).unwrap(),
+            std::fs::read(&kernel_zst).unwrap()
+        );
         let raw_rootfs = directory.path().join("raw-rootfs");
         let raw_kernel = directory.path().join("raw-kernel");
         File::create(&raw_rootfs).unwrap();
@@ -1769,11 +1928,7 @@ mod tests {
         let tamper_dir = directory.path().join("tamper");
         std::fs::create_dir(&tamper_dir).unwrap();
         std::fs::write(tamper_dir.join("rumahl-update.json"), tampered_manifest).unwrap();
-        std::fs::write(
-            tamper_dir.join("rumahl-update.sig.json"),
-            &signature,
-        )
-        .unwrap();
+        std::fs::write(tamper_dir.join("rumahl-update.sig.json"), &signature).unwrap();
         std::fs::copy(&rootfs_zst, tamper_dir.join("rootfs.ext4.zst")).unwrap();
         std::fs::copy(&kernel_zst, tamper_dir.join("bzImage.zst")).unwrap();
         let tampered_tar = directory.path().join("tamper.tar");
@@ -1801,7 +1956,10 @@ mod tests {
         let extract_two = directory.path().join("extract-two");
         std::fs::create_dir(&extract_two).unwrap();
         assert_eq!(
-            updater.extract_bundle(&tampered, &extract_two).unwrap_err().code,
+            updater
+                .extract_bundle(&tampered, &extract_two)
+                .unwrap_err()
+                .code,
             "signature-invalid"
         );
     }
@@ -1888,24 +2046,29 @@ mod tests {
         let trust_store = build.join("trust.json");
         std::fs::write(
             &trust_store,
-            trust_store_json("apply-test-key", "com.rumahl", &generated.public_key())
-                .to_string(),
+            trust_store_json("apply-test-key", "com.rumahl", &generated.public_key()).to_string(),
         )
         .unwrap();
 
         let state_dir = directory.path().join("update-state");
         let platform_state = directory.path().join("platform-state");
         std::fs::create_dir(&platform_state).unwrap();
-        rumahl_persistence_sqlite::verify_schema(platform_state.join("platform.sqlite"))
-            .unwrap();
+        rumahl_persistence_sqlite::verify_schema(platform_state.join("platform.sqlite")).unwrap();
         let boot = directory.path().join("boot.vfat");
-        File::create(&boot).unwrap().set_len(96 * 1024 * 1024).unwrap();
+        File::create(&boot)
+            .unwrap()
+            .set_len(96 * 1024 * 1024)
+            .unwrap();
         let output = Command::new("mkfs.vfat")
             .args(["-F", "32", "-n", "boot"])
             .arg(&boot)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         for path in ["::/EFI", "::/EFI/BOOT"] {
             let output = Command::new("mmd")
                 .arg("-i")
@@ -1913,7 +2076,11 @@ mod tests {
                 .arg(path)
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
         let root_a = directory.path().join("root-a");
         let root_b = directory.path().join("root-b");
@@ -1940,10 +2107,8 @@ mod tests {
         assert_eq!(result.get("ok").and_then(Value::as_bool), Some(true));
         assert_eq!(result.get("version").and_then(Value::as_str), Some("1.3.0"));
         assert_eq!(result.get("slot").and_then(Value::as_str), Some("B"));
-        let state: SlotState = serde_json::from_slice(
-            &std::fs::read(state_dir.join("state.json")).unwrap(),
-        )
-        .unwrap();
+        let state: SlotState =
+            serde_json::from_slice(&std::fs::read(state_dir.join("state.json")).unwrap()).unwrap();
         assert_eq!(state.pending_slot.as_deref(), Some("B"));
         assert_eq!(state.previous_slot.as_deref(), Some("A"));
         assert_eq!(state.update_version.as_deref(), Some("1.3.0"));
@@ -1962,8 +2127,11 @@ mod tests {
             .arg(&kernel_check)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert_eq!(std::fs::read(&kernel_check).unwrap(), kernel_raw);
     }
-
 }

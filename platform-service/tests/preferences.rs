@@ -47,7 +47,9 @@ async fn preferences_are_session_scoped_csrf_protected_and_revision_checked() {
         platform_config: None,
         device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
-        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,

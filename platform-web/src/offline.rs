@@ -58,10 +58,9 @@ async fn worker() -> Response {
         "text/javascript; charset=utf-8",
         false,
     );
-    response.headers_mut().insert(
-        "service-worker-allowed",
-        HeaderValue::from_static("/"),
-    );
+    response
+        .headers_mut()
+        .insert("service-worker-allowed", HeaderValue::from_static("/"));
     // A service worker's fetches obey its script CSP. The neutral connectivity
     // probes are the only off-origin requests allowed, so the worker can tell
     // "this device is offline" apart from "rumahl OS is unreachable".
@@ -79,10 +78,9 @@ async fn ready() -> Response {
         "application/json; charset=utf-8",
         false,
     );
-    response.headers_mut().insert(
-        "x-rumahl-ready",
-        HeaderValue::from_static("1"),
-    );
+    response
+        .headers_mut()
+        .insert("x-rumahl-ready", HeaderValue::from_static("1"));
     response
 }
 
@@ -203,7 +201,10 @@ mod tests {
         assert_eq!(worker().await.headers()["service-worker-allowed"], "/");
         let ready = ready().await;
         assert_eq!(ready.status(), axum::http::StatusCode::OK);
-        assert_eq!(ready.headers()[CONTENT_TYPE], "application/json; charset=utf-8");
+        assert_eq!(
+            ready.headers()[CONTENT_TYPE],
+            "application/json; charset=utf-8"
+        );
         assert_eq!(ready.headers()["x-rumahl-ready"], "1");
         assert!(
             page().await.headers()[CACHE_CONTROL]

@@ -287,7 +287,8 @@ mod tests {
             "__CURSOR": "s=abc;i=4", "__REALTIME_TIMESTAMP": "1235000",
             "CONTAINER_NAME": "rumahl-app-test", "PRIORITY": "6",
             "MESSAGE": "\u{1b}[32m[Nest] 194 - LOG [Api] ready\u{1b}[39m\r"
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(coloured["message"], "[Nest] 194 - LOG [Api] ready");
         assert_eq!(line["priority"], 4);
         assert_eq!(line["diagnostics"]["EXIT_STATUS"], "1");

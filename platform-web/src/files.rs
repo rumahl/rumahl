@@ -92,12 +92,7 @@ fn enforce_file_size(
     Ok(())
 }
 
-fn audit_personal_file(
-    state: &GatewayState,
-    user: UserId,
-    name: &str,
-    outcome: AuditOutcome,
-) {
+fn audit_personal_file(state: &GatewayState, user: UserId, name: &str, outcome: AuditOutcome) {
     let mut target = String::from("personal:");
     for character in name.chars() {
         if character.is_control() {

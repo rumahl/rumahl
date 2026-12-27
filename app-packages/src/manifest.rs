@@ -4,18 +4,17 @@ use std::fmt;
 
 use rumahl_core::{
     AppId, AppManifest, AppSettingDeclaration, AppSettingDefault, AppSettingKey, AppSettingKind,
-    AppSettingOption,
-    AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget, ContainerCapability,
-    ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
+    AppSettingOption, AppVersion, CapabilityId, ConnectorDeclaration, ConnectorTarget,
+    ContainerCapability, ContainerDevice, ContainerEndpointProtocol, ContainerEnvironment,
     ContainerEnvironmentName, ContainerEnvironmentValue, ContainerHttpEndpoint,
-    ContainerHttpEndpointError, ContainerImageReference, ContainerNetwork,
-    ContainerPath, ContainerPort, ContainerPortProtocol, ContainerService, ContainerServiceError,
-    ContainerSysctl, ContainerUser, ContainerVolume, ContributionId, NativeArtifact,
-    NativeArtifactError, PackagePath, PermissionId, PermissionRequest, PermissionScope,
-    PreferredStreamSize, PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint,
-    RuntimeEntrypointId, RuntimeEntrypointKind, RuntimeKind, RuntimeLifecycle, StreamPresentation,
-    SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot,
-    SurfaceTone, SystemAppKind,
+    ContainerHttpEndpointError, ContainerImageReference, ContainerNetwork, ContainerPath,
+    ContainerPort, ContainerPortProtocol, ContainerService, ContainerServiceError, ContainerSysctl,
+    ContainerUser, ContainerVolume, ContributionId, NativeArtifact, NativeArtifactError,
+    PackagePath, PermissionId, PermissionRequest, PermissionScope, PreferredStreamSize,
+    PublisherId, RuntimeDescriptor, RuntimeEndpointId, RuntimeEntrypoint, RuntimeEntrypointId,
+    RuntimeEntrypointKind, RuntimeKind, RuntimeLifecycle, StreamPresentation, SurfaceDeclaration,
+    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    SystemAppKind,
 };
 use serde::Deserialize;
 
@@ -657,10 +656,11 @@ impl PackageAppManifest {
                         "service provider kind is invalid",
                     )
                 })?;
-                let isolation = rumahl_core::ServiceIsolation::parse(&service.isolation)
-                    .ok_or(PackageManifestError::InvalidContainerServiceField(
+                let isolation = rumahl_core::ServiceIsolation::parse(&service.isolation).ok_or(
+                    PackageManifestError::InvalidContainerServiceField(
                         "service provider isolation is invalid",
-                    ))?;
+                    ),
+                )?;
                 Some(rumahl_core::ServiceProvider::new(kind, isolation))
             }
             None => None,
@@ -1888,17 +1888,26 @@ mod tests {
         );
         let package = PackageManifest::from_bytes(bytes.as_bytes()).unwrap();
         let app = package.to_app_manifest().unwrap();
-        assert_eq!(app.settings()[0].environment().unwrap().as_str(), "TS_ACCEPT_DNS");
+        assert_eq!(
+            app.settings()[0].environment().unwrap().as_str(),
+            "TS_ACCEPT_DNS"
+        );
         assert_eq!(
             app.settings()[0].default_value(),
             Some(&AppSettingDefault::Boolean(true))
         );
-        assert_eq!(app.settings()[1].environment().unwrap().as_str(), "APP_MODE");
+        assert_eq!(
+            app.settings()[1].environment().unwrap().as_str(),
+            "APP_MODE"
+        );
         assert_eq!(
             app.settings()[1].default_value(),
             Some(&AppSettingDefault::Select("safe".to_owned()))
         );
-        assert_eq!(app.settings()[2].environment().unwrap().as_str(), "TS_HOSTNAME");
+        assert_eq!(
+            app.settings()[2].environment().unwrap().as_str(),
+            "TS_HOSTNAME"
+        );
         assert_eq!(
             app.settings()[3].default_value(),
             Some(&AppSettingDefault::Number("3".to_owned()))

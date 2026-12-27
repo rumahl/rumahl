@@ -293,13 +293,17 @@ mod tests {
                         Some(30443)
                     );
                     assert_eq!(
-                        value.pointer("/proxyHeader/name").and_then(|value| value.as_str()),
+                        value
+                            .pointer("/proxyHeader/name")
+                            .and_then(|value| value.as_str()),
                         Some("X-Hermes-Session-Token")
                     );
-                    assert!(value
-                        .pointer("/proxyHeader/value")
-                        .and_then(|value| value.as_str())
-                        .is_some_and(|value| value == "a".repeat(64)));
+                    assert!(
+                        value
+                            .pointer("/proxyHeader/value")
+                            .and_then(|value| value.as_str())
+                            .is_some_and(|value| value == "a".repeat(64))
+                    );
                 }
                 use std::io::Write;
                 let mut stream = stream;

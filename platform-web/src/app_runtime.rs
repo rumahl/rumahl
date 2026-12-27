@@ -220,7 +220,6 @@ async fn storage(
     }
 }
 
-
 fn environment_response(
     id: &str,
     installation: &str,
@@ -319,7 +318,10 @@ async fn update_environment(
     if object.len() != 1 || !object.contains_key("environment") {
         return error(StatusCode::BAD_REQUEST);
     }
-    let Some(array) = object.get("environment").and_then(serde_json::Value::as_array) else {
+    let Some(array) = object
+        .get("environment")
+        .and_then(serde_json::Value::as_array)
+    else {
         return error(StatusCode::BAD_REQUEST);
     };
     if array.len() > 64 {
@@ -330,11 +332,7 @@ async fn update_environment(
         let Some(item) = entry.as_object() else {
             return error(StatusCode::BAD_REQUEST);
         };
-        if item.len() != 2
-            || item
-                .keys()
-                .any(|key| key != "name" && key != "value")
-        {
+        if item.len() != 2 || item.keys().any(|key| key != "name" && key != "value") {
             return error(StatusCode::BAD_REQUEST);
         }
         let (Some(name), Some(value)) = (
@@ -346,7 +344,9 @@ async fn update_environment(
         if name.is_empty()
             || name.len() > 128
             || value.len() > 4096
-            || value.chars().any(|character| matches!(character, '\0' | '\n' | '\r'))
+            || value
+                .chars()
+                .any(|character| matches!(character, '\0' | '\n' | '\r'))
         {
             return error(StatusCode::BAD_REQUEST);
         }
@@ -372,7 +372,6 @@ async fn update_environment(
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
-
 
 fn lifecycle_response(id: &str, installation: &str, lifecycle: &str) -> Response {
     let mut response = axum::Json(serde_json::json!({
@@ -482,7 +481,6 @@ async fn update_lifecycle(
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
-
 
 fn ports_response(
     id: &str,
@@ -612,9 +610,9 @@ async fn update_ports(
         };
         if key.is_empty()
             || key.len() > 160
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'))
+            || !key.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':')
+            })
         {
             return error(StatusCode::BAD_REQUEST);
         }

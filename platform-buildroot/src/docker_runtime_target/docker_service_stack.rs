@@ -21,7 +21,12 @@ const SERVICE_SECRET_BYTES: usize = 32;
 /// volume and drop privileges to the image user. The container still drops all
 /// other capabilities, runs with no-new-privileges and has no host devices.
 const BASE_CONTAINER_CAPABILITIES: &[&str] = &[
-    "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "SETUID",
+    "SETGID",
+    "KILL",
 ];
 const HERMES_APP_ID: &str = "com.nousresearch.hermes.server";
 
@@ -94,7 +99,9 @@ where
         let mut created = Vec::new();
         let service_count = services.len().max(1) as u16;
         let outcome = (|| {
-            for (index, (service, source)) in services.iter().copied().zip(sources.iter()).enumerate() {
+            for (index, (service, source)) in
+                services.iter().copied().zip(sources.iter()).enumerate()
+            {
                 let slot = index as u16;
                 let pull_start = 8 + slot * 62 / service_count;
                 let pull_span = 62 / service_count;
@@ -117,7 +124,10 @@ where
                         .unwrap_or(&[]),
                     image.as_str(),
                 )?;
-                progress(72 + slot as u8 * 8 / service_count as u8, "Creating app container");
+                progress(
+                    72 + slot as u8 * 8 / service_count as u8,
+                    "Creating app container",
+                );
                 let name = stack_container_name(installation_id, service);
                 let mut arguments = self.service_create_arguments(
                     spec,
@@ -259,10 +269,7 @@ where
                     ["network", "disconnect", network, provider_name.as_str()],
                 )?;
             }
-            let mut arguments = vec![
-                "network".to_owned(),
-                "connect".to_owned(),
-            ];
+            let mut arguments = vec!["network".to_owned(), "connect".to_owned()];
             for alias in &aliases {
                 arguments.push("--alias".to_owned());
                 arguments.push(alias.clone());
@@ -440,11 +447,7 @@ where
                 "-tAc".to_owned(),
                 sql.to_owned(),
             ]);
-            self.run_checked_with_env(
-                "shared service provisioning",
-                &arguments,
-                &environment,
-            )
+            self.run_checked_with_env("shared service provisioning", &arguments, &environment)
         };
         let role_ident = sql_identifier(&user);
         let role_literal = sql_literal(&user);
@@ -453,8 +456,7 @@ where
         let password_literal = sql_literal(&password);
         let role_exists = query(&format!(
             "SELECT 1 FROM pg_roles WHERE rolname = {role_literal}"
-        ))?
-            == "1";
+        ))? == "1";
         if role_exists {
             query(&format!(
                 "ALTER ROLE {role_ident} WITH LOGIN PASSWORD {password_literal}"
@@ -552,11 +554,8 @@ where
                 "-e".to_owned(),
                 sql.clone(),
             ]);
-            match self.run_checked_with_env(
-                "shared service provisioning",
-                &arguments,
-                &environment,
-            ) {
+            match self.run_checked_with_env("shared service provisioning", &arguments, &environment)
+            {
                 Ok(_) => {
                     last_error = None;
                     break;
@@ -843,7 +842,7 @@ where
             .collect::<Vec<_>>();
         let mut present = 0;
         let mut matched = None;
-        for service in effective.iter().copied() {
+        for service in effective.iter() {
             let Some(name) = self.find_service_container(installation_id, service.id())? else {
                 continue;
             };
@@ -991,8 +990,14 @@ where
         let port = http.port();
         let started = Instant::now();
         let deadline = started + self.config.endpoint_readiness_timeout;
-        let total = self.config.endpoint_readiness_timeout.as_secs_f64().max(1.0);
-        let mut last_report = started.checked_sub(Duration::from_secs(2)).unwrap_or(started);
+        let total = self
+            .config
+            .endpoint_readiness_timeout
+            .as_secs_f64()
+            .max(1.0);
+        let mut last_report = started
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or(started);
         let mut last_detail;
         let mut last_state_check = started;
         let mut host = None;
@@ -1289,6 +1294,7 @@ where
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn service_mounts(
         &self,
         spec: &RuntimeInstallationSpec,
@@ -1379,8 +1385,8 @@ where
             }
         };
         for (path, existed) in paths {
-            let metadata = fs::symlink_metadata(path)
-                .map_err(DockerRuntimeTargetError::ServiceStorage)?;
+            let metadata =
+                fs::symlink_metadata(path).map_err(DockerRuntimeTargetError::ServiceStorage)?;
             if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
                 return Err(DockerRuntimeTargetError::InvalidRuntimeSpec);
             }
@@ -1560,7 +1566,13 @@ fn stack_start_order<'a>(
             if external.contains(dependency.as_str()) {
                 continue;
             }
-            visit(*services.get(dependency.as_str())?, services, external, marks, order)?;
+            visit(
+                *services.get(dependency.as_str())?,
+                services,
+                external,
+                marks,
+                order,
+            )?;
         }
         marks.insert(service.id().as_str(), true);
         order.push(service);
@@ -1868,7 +1880,10 @@ mod tests {
         assert!(logged.contains("--cap-add CHOWN"));
         assert!(logged.contains("--cap-drop ALL"));
         let volume_dir = apps_root.join("app.stack").join("data");
-        assert_eq!(std::fs::metadata(volume_dir).unwrap().permissions().mode() & 0o022, 0);
+        assert_eq!(
+            std::fs::metadata(volume_dir).unwrap().permissions().mode() & 0o022,
+            0
+        );
         assert!(logged.contains("--device /dev/net/tun:/dev/net/tun"));
         assert!(logged.contains("--sysctl net.ipv4.ip_forward=1"));
         assert!(logged.contains("--env DB_PASSWORD="));
@@ -1957,12 +1972,7 @@ mod tests {
         let logged = fs::read_to_string(&log).unwrap();
         assert!(logged.contains("--label com.rumahl.service=app"));
         assert!(!logged.contains("--label com.rumahl.service=cache"));
-        assert!(
-            !apps_root
-                .join("app.stack")
-                .join("cache-data")
-                .exists()
-        );
+        assert!(!apps_root.join("app.stack").join("cache-data").exists());
         assert!(logged.contains("--label com.rumahl.service=app"));
         let shared_ids = shared_service_ids(&spec);
         let order = stack_start_order(
@@ -1977,8 +1987,10 @@ mod tests {
         .unwrap();
         assert_eq!(order.len(), 1);
         assert_eq!(order[0].id().as_str(), "app");
-        assert!(provider_container_name(spec.shared_services().first().unwrap())
-            .starts_with("rumahl-app-"));
+        assert!(
+            provider_container_name(spec.shared_services().first().unwrap())
+                .starts_with("rumahl-app-")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

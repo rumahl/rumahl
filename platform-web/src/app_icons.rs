@@ -47,10 +47,7 @@ fn icon_file(state: &GatewayState) -> Option<PathBuf> {
 }
 
 fn valid_icon_url(url: &str) -> bool {
-    if url.is_empty()
-        || url.len() > MAX_URL_BYTES
-        || url.chars().any(char::is_control)
-    {
+    if url.is_empty() || url.len() > MAX_URL_BYTES || url.chars().any(char::is_control) {
         return false;
     }
     let lower = url.to_ascii_lowercase();
@@ -103,7 +100,9 @@ fn read_icons(path: &Path) -> BTreeMap<String, String> {
 
 fn write_icons(path: &Path, icons: &BTreeMap<String, String>) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
-        return Err(std::io::Error::other("app icon cache has no parent directory"));
+        return Err(std::io::Error::other(
+            "app icon cache has no parent directory",
+        ));
     };
     std::fs::create_dir_all(parent)?;
     let mut entries = Map::new();
@@ -166,7 +165,9 @@ async fn save_icons(
     if !state.config.accepts_origin(&headers) {
         return error(StatusCode::FORBIDDEN);
     }
-    if headers.get("content-type").and_then(|value| value.to_str().ok())
+    if headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
         != Some("application/json")
     {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -226,11 +227,20 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(APP_ICONS_FILE);
         let mut icons = BTreeMap::new();
-        icons.insert("com.example.notes".to_owned(), "https://store.example/notes.png".to_owned());
-        icons.insert("com.example.invalid".to_owned(), "javascript:alert(1)".to_owned());
+        icons.insert(
+            "com.example.notes".to_owned(),
+            "https://store.example/notes.png".to_owned(),
+        );
+        icons.insert(
+            "com.example.invalid".to_owned(),
+            "javascript:alert(1)".to_owned(),
+        );
         write_icons(&path, &icons).unwrap();
         let loaded = read_icons(&path);
-        assert_eq!(loaded.get("com.example.notes").map(String::as_str), Some("https://store.example/notes.png"));
+        assert_eq!(
+            loaded.get("com.example.notes").map(String::as_str),
+            Some("https://store.example/notes.png")
+        );
         assert!(!loaded.contains_key("com.example.invalid"));
         assert!(valid_icon_url("/assets/icon.svg"));
         assert!(valid_icon_url("data:image/svg+xml;base64,PHN2Zz4="));

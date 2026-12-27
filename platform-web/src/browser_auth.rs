@@ -111,7 +111,9 @@ impl SessionClientInfo {
 }
 
 fn valid_client_ip(value: &str) -> Option<String> {
-    let value = value.trim().trim_matches(|character| character == '[' || character == ']');
+    let value = value
+        .trim()
+        .trim_matches(|character| character == '[' || character == ']');
     value
         .parse::<IpAddr>()
         .ok()
@@ -133,10 +135,9 @@ pub(crate) async fn track_session_client(
         let client = SessionClientInfo::from_headers(&headers);
         let sessions = Arc::clone(sessions);
         tokio::spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || {
-                sessions.touch_session_client(&token, client)
-            })
-            .await;
+            let _ =
+                tokio::task::spawn_blocking(move || sessions.touch_session_client(&token, client))
+                    .await;
         });
     }
     response
@@ -372,11 +373,7 @@ async fn login(
     let client = SessionClientInfo::from_headers(&headers);
     let sessions = Arc::clone(sessions);
     let result = password_work(&state, move || {
-        sessions.login_session_with_client(
-            &username,
-            std::mem::take(&mut *password),
-            client,
-        )
+        sessions.login_session_with_client(&username, std::mem::take(&mut *password), client)
     })
     .await;
     match result {

@@ -51,7 +51,10 @@ fn parse_options() -> Result<HashMap<String, String>, Box<dyn Error>> {
     Ok(options)
 }
 
-fn required<'a>(options: &'a HashMap<String, String>, key: &str) -> Result<&'a str, Box<dyn Error>> {
+fn required<'a>(
+    options: &'a HashMap<String, String>,
+    key: &str,
+) -> Result<&'a str, Box<dyn Error>> {
     options
         .get(key)
         .map(String::as_str)
@@ -106,7 +109,10 @@ fn run(mut options: HashMap<String, String>) -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let version = required(&options, "--version")?.trim().trim_start_matches(['v', 'V']).to_owned();
+    let version = required(&options, "--version")?
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_owned();
     if !valid_version(&version) {
         return Err("version must use major.minor.patch".into());
     }
@@ -125,7 +131,9 @@ fn run(mut options: HashMap<String, String>) -> Result<(), Box<dyn Error>> {
     if !valid_version(&min_installed_version) {
         return Err("min-installed-version must use major.minor.patch".into());
     }
-    let channel = options.remove("--channel").unwrap_or_else(|| "stable".to_owned());
+    let channel = options
+        .remove("--channel")
+        .unwrap_or_else(|| "stable".to_owned());
     if channel != "stable" && channel != "beta" {
         return Err("channel must be stable or beta".into());
     }
@@ -203,7 +211,10 @@ fn run(mut options: HashMap<String, String>) -> Result<(), Box<dyn Error>> {
         if !status.success() {
             return Err("tar failed".into());
         }
-        let temporary = parent.join(format!(".rumahl-update-output-{}.tar.zst", std::process::id()));
+        let temporary = parent.join(format!(
+            ".rumahl-update-output-{}.tar.zst",
+            std::process::id()
+        ));
         let _ = fs::remove_file(&temporary);
         let status = Command::new("zstd")
             .args(["-q", "-T0", "-3", "-o"])

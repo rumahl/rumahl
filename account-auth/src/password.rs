@@ -296,10 +296,7 @@ impl Argon2idPasswordEngine {
     }
 }
 
-fn verify_sha512_crypt(
-    password: &Password,
-    encoded: &str,
-) -> Result<bool, PasswordEngineError> {
+fn verify_sha512_crypt(password: &Password, encoded: &str) -> Result<bool, PasswordEngineError> {
     let Some(rest) = encoded.strip_prefix("$6$") else {
         return Ok(false);
     };
@@ -330,8 +327,8 @@ fn verify_sha512_crypt(
     if !output.status.success() {
         return Err(PasswordEngineError::VerifierUnavailable);
     }
-    let computed = String::from_utf8(output.stdout)
-        .map_err(|_| PasswordEngineError::VerifierUnavailable)?;
+    let computed =
+        String::from_utf8(output.stdout).map_err(|_| PasswordEngineError::VerifierUnavailable)?;
     let computed = computed.trim();
     let left = computed.as_bytes();
     let right = encoded.as_bytes();

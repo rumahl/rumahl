@@ -150,13 +150,10 @@ impl ShellEvent {
             || !valid_token(stage)
             || app_id.is_some_and(|value| !valid_app_id(value))
             || progress.is_some_and(|value| value > 100)
-            || detail.is_some_and(|value| {
-                value.len() > 200 || value.chars().any(char::is_control)
-            })
+            || detail.is_some_and(|value| value.len() > 200 || value.chars().any(char::is_control))
             || error_code.is_some_and(|value| !valid_token(value))
-            || error_detail.is_some_and(|value| {
-                value.len() > 300 || value.chars().any(char::is_control)
-            })
+            || error_detail
+                .is_some_and(|value| value.len() > 300 || value.chars().any(char::is_control))
         {
             return Err(ShellEventError::Invalid);
         }

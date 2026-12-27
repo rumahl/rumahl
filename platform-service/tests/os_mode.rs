@@ -50,7 +50,9 @@ async fn raising_the_mode_requires_reauthentication() {
         platform_config: None,
         device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
-        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,

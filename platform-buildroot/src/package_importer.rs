@@ -429,11 +429,9 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .journal()
                     .list_incomplete()
                     .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
-                let Some(operation) = select_new_incomplete_operation(
-                    operations,
-                    &app_id,
-                    &before_operations,
-                ) else {
+                let Some(operation) =
+                    select_new_incomplete_operation(operations, &app_id, &before_operations)
+                else {
                     return Err(PackageImportError::Install(Box::new(error)));
                 };
                 let operation_id = *operation.id();
@@ -517,11 +515,9 @@ impl<I: ContainerImageImporter> PackageImporter<I> {
                     .journal()
                     .list_incomplete()
                     .map_err(|journal| PackageImportError::Journal(Box::new(journal)))?;
-                let Some(operation) = select_new_incomplete_operation(
-                    operations,
-                    &app_id,
-                    &before_operations,
-                ) else {
+                let Some(operation) =
+                    select_new_incomplete_operation(operations, &app_id, &before_operations)
+                else {
                     return Err(PackageImportError::Install(Box::new(error)));
                 };
                 let operation_id = *operation.id();

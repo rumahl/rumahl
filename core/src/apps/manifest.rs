@@ -498,7 +498,10 @@ impl fmt::Display for AppManifestError {
                 write!(f, "app manifest cannot declare more than one system kind")
             }
             Self::DuplicateServiceProvider => {
-                write!(f, "app manifest cannot declare more than one service provider")
+                write!(
+                    f,
+                    "app manifest cannot declare more than one service provider"
+                )
             }
             Self::InvalidRuntime(error) => {
                 write!(f, "app runtime descriptor is invalid: {error}")

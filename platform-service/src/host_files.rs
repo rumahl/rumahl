@@ -154,7 +154,7 @@ impl LocalHostFiles {
                     && let Err(error) =
                         crate::user_homes::ensure_user_home(&self.home_root, &account)
                 {
-                    eprintln!("rumahl platform: could not complete home for {account}: {error}");
+                    eprintln!("rumahl platform: could not complete account home: {error}");
                 }
                 self.home_of(user)
             }
@@ -173,11 +173,15 @@ impl LocalHostFiles {
             let normalized = relative.trim_matches('/');
             if !normalized.is_empty() {
                 let first = normalized.split('/').next().unwrap_or("");
-                if let Some((_, actual)) = SYSTEM_VIEW_ROOTS.iter().find(|(name, _)| *name == first) {
+                if let Some((_, actual)) = SYSTEM_VIEW_ROOTS.iter().find(|(name, _)| *name == first)
+                {
                     let root = Path::new(actual)
                         .canonicalize()
                         .map_err(|_| HostError::Missing)?;
-                    let rest = normalized.strip_prefix(first).unwrap_or("").trim_start_matches('/');
+                    let rest = normalized
+                        .strip_prefix(first)
+                        .unwrap_or("")
+                        .trim_start_matches('/');
                     let mut target = root.clone();
                     for segment in rest.split('/') {
                         if segment.is_empty() || segment == "." {
@@ -189,7 +193,10 @@ impl LocalHostFiles {
                         target.push(segment);
                     }
                     let canonical = target.canonicalize().map_err(|_| HostError::Missing)?;
-                    return canonical.starts_with(&root).then_some(canonical).ok_or(HostError::Denied);
+                    return canonical
+                        .starts_with(&root)
+                        .then_some(canonical)
+                        .ok_or(HostError::Denied);
                 }
             }
         }
@@ -328,7 +335,7 @@ impl HostFiles for LocalHostFiles {
                 self.home_of(user)?;
                 self.shared_root()?;
                 let mut entries = vec![directory_entry("shared"), directory_entry(&username)];
-                entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                entries.sort_by_key(|a| a.name.to_lowercase());
                 return Ok(entries);
             }
             _ => {}
@@ -493,7 +500,11 @@ impl HostFiles for LocalHostFiles {
         {
             use std::io::Write;
             use std::os::unix::fs::OpenOptionsExt;
-            let mode = if area == HostArea::Home { HOME_FILE_MODE } else { SHARED_FILE_MODE };
+            let mode = if area == HostArea::Home {
+                HOME_FILE_MODE
+            } else {
+                SHARED_FILE_MODE
+            };
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -707,8 +718,16 @@ mod tests {
         let (temp, host) = roots();
         let user = UserId::new();
         let entries = host.list(HostArea::System, "", user).unwrap();
-        assert!(entries.iter().any(|entry| entry.name == "etc" && entry.directory));
-        assert!(entries.iter().any(|entry| entry.name == "usr" && entry.directory));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.name == "etc" && entry.directory)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.name == "usr" && entry.directory)
+        );
         assert!(!entries.iter().any(|entry| entry.name == "root"));
         let usr = host.list(HostArea::System, "usr", user).unwrap();
         assert!(!usr.is_empty());
@@ -857,15 +876,22 @@ mod tests {
         let (other, _) = account(temp.path(), "bob");
 
         let entries = host.list(HostArea::Home, "", user).unwrap();
-        assert_eq!(entries.len(), rumahl_platform_buildroot::USER_DIRECTORIES.len());
+        assert_eq!(
+            entries.len(),
+            rumahl_platform_buildroot::USER_DIRECTORIES.len()
+        );
         assert!(entries.iter().any(|entry| entry.name == "Documents"));
 
         // Bob's home is provisioned on access and never shows Alice's files.
         let other_entries = host.list(HostArea::Home, "", other).unwrap();
-        assert_eq!(other_entries.len(), rumahl_platform_buildroot::USER_DIRECTORIES.len());
+        assert_eq!(
+            other_entries.len(),
+            rumahl_platform_buildroot::USER_DIRECTORIES.len()
+        );
         assert!(other_entries.iter().all(|entry| entry.name != "notes.txt"));
         assert_eq!(
-            host.read(HostArea::Home, "Documents/notes.txt", other).unwrap_err(),
+            host.read(HostArea::Home, "Documents/notes.txt", other)
+                .unwrap_err(),
             HostError::Missing
         );
         // Unknown users get nothing at all.

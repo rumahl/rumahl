@@ -33,12 +33,7 @@ pub fn dynamic_app_storage_quota(total: u64, available: u64, used: u64) -> u64 {
 /// Effective quota for a configured policy value. `configured == 0` means the
 /// policy store could not be read and keeps enforcement fail-closed. Otherwise
 /// the dynamic filesystem budget is used, with the configured value as floor.
-pub fn effective_app_storage_quota(
-    configured: u64,
-    total: u64,
-    available: u64,
-    used: u64,
-) -> u64 {
+pub fn effective_app_storage_quota(configured: u64, total: u64, available: u64, used: u64) -> u64 {
     if configured == 0 {
         return 0;
     }
@@ -57,9 +52,7 @@ pub fn effective_app_storage_quota_at(root: &Path, configured: u64, used: u64) -
         return 0;
     }
     match crate::sensors::storage_totals(root) {
-        Some((total, available)) => {
-            effective_app_storage_quota(configured, total, available, used)
-        }
+        Some((total, available)) => effective_app_storage_quota(configured, total, available, used),
         None => {
             if configured >= rumahl_core::UNLIMITED_QUOTA_BYTES {
                 dynamic_app_storage_quota(0, 0, used)
@@ -81,7 +74,7 @@ mod tests {
         assert_eq!(storage_reserved_bytes(2 * GIB), 512 * 1024 * 1024);
         assert_eq!(storage_reserved_bytes(20 * GIB), GIB);
         assert_eq!(storage_reserved_bytes(100 * GIB), 4 * GIB);
-        assert_eq!(storage_reserved_bytes(1 * GIB), 512 * 1024 * 1024);
+        assert_eq!(storage_reserved_bytes(GIB), 512 * 1024 * 1024);
     }
 
     #[test]
@@ -121,8 +114,14 @@ mod tests {
     fn full_disk_never_goes_below_current_usage_and_unavailable_policy_blocks() {
         // Available space below the OS reserve leaves no extra budget; the
         // already stored data stays valid instead of producing a negative cap.
-        assert_eq!(dynamic_app_storage_quota(100 * GIB, 1 * GIB, 20 * GIB), 20 * GIB);
+        assert_eq!(
+            dynamic_app_storage_quota(100 * GIB, GIB, 20 * GIB),
+            20 * GIB
+        );
         // An unreadable policy resolves to zero and stays fail-closed.
-        assert_eq!(effective_app_storage_quota(0, 100 * GIB, 80 * GIB, 20 * GIB), 0);
+        assert_eq!(
+            effective_app_storage_quota(0, 100 * GIB, 80 * GIB, 20 * GIB),
+            0
+        );
     }
 }

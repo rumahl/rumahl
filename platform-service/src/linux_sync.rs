@@ -24,9 +24,7 @@ use std::sync::Arc;
 
 fn valid_display(value: &str) -> bool {
     let trimmed = value.trim();
-    !trimmed.is_empty()
-        && trimmed.chars().count() <= 128
-        && !trimmed.chars().any(char::is_control)
+    !trimmed.is_empty() && trimmed.chars().count() <= 128 && !trimmed.chars().any(char::is_control)
 }
 
 /// Imports Linux account changes into rumahl OS. Returns the number of changed
@@ -51,9 +49,11 @@ fn sync_accounts_from_linux(
     audit: Option<&Arc<dyn AuditLog>>,
 ) -> Result<usize, String> {
     let login_store = LinuxLoginStore::new(state_dir.join("linux-login.tsv"));
-    let mut tsv = login_store.record_map().map_err(|error| error.to_string())?;
-    let repository = SqliteAccountStateRepository::open(accounts_path)
+    let mut tsv = login_store
+        .record_map()
         .map_err(|error| error.to_string())?;
+    let repository =
+        SqliteAccountStateRepository::open(accounts_path).map_err(|error| error.to_string())?;
     let mut state = repository.load().map_err(|error| error.to_string())?;
     let credentials = SqlitePasswordCredentialRepository::open(accounts_path)
         .map_err(|error| error.to_string())?;
@@ -190,7 +190,9 @@ fn sync_accounts_from_linux(
     }
 
     if state_changed {
-        repository.store(&state).map_err(|error| error.to_string())?;
+        repository
+            .store(&state)
+            .map_err(|error| error.to_string())?;
         for (user_id, display, active) in new_profiles {
             if active {
                 let _ = repository.save_profile(user_id, &display, "en-US", None);
@@ -206,21 +208,18 @@ fn sync_accounts_from_linux(
     }
     if changed > 0
         && let Some(log) = audit
-    {
-        if let Ok(event) = NewAuditEvent::new(
+        && let Ok(event) = NewAuditEvent::new(
             now,
             AuditActor::Os,
             AuditAction::Maintenance,
             AuditOutcome::Success,
         )
         .with_target("linux-account-sync")
-        {
-            let _ = log.record(event);
-        }
+    {
+        let _ = log.record(event);
     }
     Ok(changed)
 }
-
 
 #[cfg(test)]
 mod tests {

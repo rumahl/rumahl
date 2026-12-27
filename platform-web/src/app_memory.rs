@@ -53,7 +53,9 @@ pub struct AppMemoryInfo {
 pub(crate) fn routes() -> Router<Arc<GatewayState>> {
     Router::new().route(
         "/api/v1/shell/apps/{id}/memory",
-        get(memory).put(update_memory).layer(DefaultBodyLimit::max(4096)),
+        get(memory)
+            .put(update_memory)
+            .layer(DefaultBodyLimit::max(4096)),
     )
 }
 
@@ -117,24 +119,18 @@ pub fn planned_app_memory_growth(
     if info.limit_bytes >= info.maximum_bytes {
         return None;
     }
-    let threshold = info
-        .limit_bytes
-        .saturating_mul(AUTO_GROW_THRESHOLD_PERCENT)
-        / 100;
+    let threshold = info.limit_bytes.saturating_mul(AUTO_GROW_THRESHOLD_PERCENT) / 100;
     if used_bytes < threshold {
         return None;
     }
     let doubled = info.limit_bytes.saturating_mul(2);
-    let headroom = used_bytes
-        .saturating_add((info.maximum_bytes / 8).max(MIN_APP_MEMORY_BYTES));
+    let headroom = used_bytes.saturating_add((info.maximum_bytes / 8).max(MIN_APP_MEMORY_BYTES));
     let next = doubled.max(headroom).min(info.maximum_bytes);
     (next > info.limit_bytes).then_some(next)
 }
 
 fn valid_installation_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && !value.chars().any(char::is_control)
+    !value.is_empty() && value.len() <= 64 && !value.chars().any(char::is_control)
 }
 
 fn read_map(path: &Path) -> BTreeMap<String, u64> {
@@ -167,7 +163,9 @@ fn read_map(path: &Path) -> BTreeMap<String, u64> {
 
 fn write_map(path: &Path, limits: &BTreeMap<String, u64>) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
-        return Err(std::io::Error::other("app memory store has no parent directory"));
+        return Err(std::io::Error::other(
+            "app memory store has no parent directory",
+        ));
     };
     std::fs::create_dir_all(parent)?;
     let mut entries = Map::new();
@@ -219,7 +217,9 @@ pub fn app_memory_info(state_dir: &Path, installation: &str) -> AppMemoryInfo {
         maximum_bytes,
         automatic_bytes,
         configured_bytes,
-        limit_bytes: configured_bytes.unwrap_or(automatic_bytes).min(maximum_bytes),
+        limit_bytes: configured_bytes
+            .unwrap_or(automatic_bytes)
+            .min(maximum_bytes),
     }
 }
 
@@ -277,6 +277,7 @@ async fn identity_of(
     })
 }
 
+#[allow(clippy::result_large_err)]
 fn container_app_exists(
     apps: &Arc<crate::AppAccess>,
     identity: ShellIdentity,
@@ -388,7 +389,9 @@ async fn update_memory(
     if !state.config.accepts_origin(&headers) {
         return http_error(StatusCode::FORBIDDEN);
     }
-    if headers.get("content-type").and_then(|value| value.to_str().ok())
+    if headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
         != Some("application/json")
     {
         return http_error(StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -407,7 +410,9 @@ async fn update_memory(
         return http_error(StatusCode::BAD_REQUEST);
     };
     if object.len() != 2
-        || object.keys().any(|key| key != "installationId" && key != "limitBytes")
+        || object
+            .keys()
+            .any(|key| key != "installationId" && key != "limitBytes")
     {
         return http_error(StatusCode::BAD_REQUEST);
     }
@@ -445,7 +450,7 @@ async fn update_memory(
         return response;
     }
     let previous = app_memory_info(&state_dir, &installation).configured_bytes;
-    if let Err(_) = set_configured_app_memory_limit(&state_dir, &installation, limit) {
+    if set_configured_app_memory_limit(&state_dir, &installation, limit).is_err() {
         return http_error(StatusCode::SERVICE_UNAVAILABLE);
     }
     let effective = app_memory_info(&state_dir, &installation).limit_bytes;
@@ -516,7 +521,10 @@ mod tests {
         assert!(automatic_app_memory_bytes(64 * gib) > 16 * gib);
         // The reserve never removes the minimum app budget on tiny systems.
         assert_eq!(os_reserved_bytes(128 * 1024 * 1024), 64 * 1024 * 1024);
-        assert_eq!(automatic_app_memory_bytes(128 * 1024 * 1024), 64 * 1024 * 1024);
+        assert_eq!(
+            automatic_app_memory_bytes(128 * 1024 * 1024),
+            64 * 1024 * 1024
+        );
     }
 
     #[test]
@@ -572,7 +580,9 @@ mod tests {
         let total = total_memory_bytes();
         let budget = app_memory_budget(total);
         assert!(set_configured_app_memory_limit(temp.path(), key, Some(1024)).is_err());
-        assert!(set_configured_app_memory_limit(temp.path(), key, Some(budget + 1024 * 1024)).is_err());
+        assert!(
+            set_configured_app_memory_limit(temp.path(), key, Some(budget + 1024 * 1024)).is_err()
+        );
         // A limit equal to total RAM is rejected because the OS reserve stays
         // outside the app budget.
         assert!(set_configured_app_memory_limit(temp.path(), key, Some(total)).is_err());

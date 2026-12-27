@@ -43,7 +43,9 @@ fn app(root: &Path) -> Router {
         platform_config: None,
         device_setup: None,
         events: Arc::new(InMemoryShellEvents::new(8)),
-        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(rumahl_platform_web::InMemoryShellEvents::new(8)))),
+        app_operations: Arc::new(rumahl_platform_web::AppOperationManager::new(Arc::new(
+            rumahl_platform_web::InMemoryShellEvents::new(8),
+        ))),
         widgets: Arc::new(NoWidgets),
         streams: None,
         apps: None,
@@ -334,7 +336,11 @@ async fn administrators_manage_users_roles_sessions_and_audit() {
     assert_eq!(renamed["username"], "charlie-two");
     assert_eq!(renamed["displayName"], "Charlie Two");
     let records = std::fs::read_to_string(&login_file).unwrap();
-    assert!(records.lines().any(|line| line.starts_with("charlie-two\tCharlie Two\t")));
+    assert!(
+        records
+            .lines()
+            .any(|line| line.starts_with("charlie-two\tCharlie Two\t"))
+    );
     assert!(!records.lines().any(|line| line.starts_with("charlie\t")));
 
     let (status, _) = call(&app, "GET", "/api/v1/admin/users", Some(&charlie), None).await;
@@ -426,7 +432,14 @@ async fn sessions_expose_browser_client_ip_and_device_details() {
     let root = dir.path();
     let secret = password();
     let db = root.join("accounts.sqlite");
-    provision(&db, "alice", "Alice", secret.clone(), LocalPasswordBlocklist::default()).unwrap();
+    provision(
+        &db,
+        "alice",
+        "Alice",
+        secret.clone(),
+        LocalPasswordBlocklist::default(),
+    )
+    .unwrap();
     let app = app(root);
     let response = app
         .clone()
@@ -457,8 +470,7 @@ async fn sessions_expose_browser_client_ip_and_device_details() {
         .unwrap()
         .trim_start_matches("__Host-rumahl_session=")
         .to_owned();
-    let (status, sessions) =
-        call(&app, "GET", "/api/v1/admin/sessions", Some(&cookie), None).await;
+    let (status, sessions) = call(&app, "GET", "/api/v1/admin/sessions", Some(&cookie), None).await;
     assert_eq!(status, StatusCode::OK);
     let session = &sessions["sessions"][0];
     assert!(session["userAgent"].as_str().unwrap().contains("iPhone"));

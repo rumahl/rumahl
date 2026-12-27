@@ -55,12 +55,12 @@ impl Reservation {
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if let Ok(mut active) = ACTIVE.lock() {
-            if let Some(count) = active.get_mut(&self.0) {
-                *count -= 1;
-                if *count == 0 {
-                    active.remove(&self.0);
-                }
+        if let Ok(mut active) = ACTIVE.lock()
+            && let Some(count) = active.get_mut(&self.0)
+        {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.0);
             }
         }
     }
@@ -230,13 +230,12 @@ pub(crate) async fn recovery_session(
     };
     let authenticate_auth = auth.clone();
     let authenticate_token = token.clone();
-    let valid = tokio::task::spawn_blocking(move || {
-        authenticate_auth.verify_session(&authenticate_token)
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or(false);
+    let valid =
+        tokio::task::spawn_blocking(move || authenticate_auth.verify_session(&authenticate_token))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false);
     if !valid {
         return error(StatusCode::UNAUTHORIZED);
     }
@@ -355,9 +354,8 @@ async fn settings(
         Ok(value) => value,
         Err(status) => return error(status),
     };
-    let native = is_developer
-        && host_enabled()
-        && (account_shell_enabled() || admin(&state, user).await);
+    let native =
+        is_developer && host_enabled() && (account_shell_enabled() || admin(&state, user).await);
     json(serde_json::json!({
         "keep": kept(keep_path(&state, user, device).as_ref()),
         "sandbox": image().is_some(),
@@ -398,10 +396,10 @@ async fn save(
                 .truncate(false)
                 .write(true)
                 .open(path)?;
-        } else if let Err(cause) = std::fs::remove_file(path) {
-            if cause.kind() != std::io::ErrorKind::NotFound {
-                return Err(cause);
-            }
+        } else if let Err(cause) = std::fs::remove_file(path)
+            && cause.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(cause);
         }
         Ok(())
     })
@@ -659,6 +657,7 @@ async fn drive(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn bridge<W, R>(
     socket: &mut WebSocket,
     state: &Arc<GatewayState>,

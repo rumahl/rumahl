@@ -15,6 +15,7 @@ const MAX_NOTIFICATIONS: usize = 512;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum NotificationRequest {
     NotificationShow {
         key: String,

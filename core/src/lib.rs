@@ -16,10 +16,10 @@ pub mod policies;
 pub use policies::{
     DEFAULT_APP_STORAGE_QUOTA_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_PASSWORD_ATTEMPT_LIMIT,
     DEFAULT_PASSWORD_LOCKOUT_SECONDS, DEFAULT_PASSWORD_MIN_LENGTH, DEFAULT_PERSONAL_QUOTA_BYTES,
-    DEFAULT_SESSION_SECONDS, PolicyAssignment, PolicyDefault, PolicyDefinition, PolicyKey,
-    MAX_PERSONAL_FILE_BYTES, UNLIMITED_QUOTA_BYTES,
-    PolicyKeyError, PolicyKind, PolicySubject, PolicyValue, policy_catalog, policy_definition,
-    resolve_device_policy, resolve_policy, validate_assignment,
+    DEFAULT_SESSION_SECONDS, MAX_PERSONAL_FILE_BYTES, PolicyAssignment, PolicyDefault,
+    PolicyDefinition, PolicyKey, PolicyKeyError, PolicyKind, PolicySubject, PolicyValue,
+    UNLIMITED_QUOTA_BYTES, policy_catalog, policy_definition, resolve_device_policy,
+    resolve_policy, validate_assignment,
 };
 pub mod resources;
 pub mod runtime;
@@ -42,19 +42,19 @@ pub use app_operations::{
 pub use apps::{
     APP_NETWORK_PERMISSION, AppLifecycle, AppLifecycleError, AppManifest, AppManifestError,
     AppManifestValidationError, AppManifestValidator, AppSettingDeclaration, AppSettingDefault,
-    AppSettingError,
-    AppSettingKey, AppSettingKind, AppSettingOption, AppUninstallResult, AppVersion,
-    AppVersionError, CommandContributionDeclaration, CommandContributionDeclarationError,
-    ConnectorDeclaration, ConnectorTarget, ConnectorTargetError, ContributionDeclaration,
-    InstalledApp, InstalledAppError, InstalledAppRegistry, InstalledAppRegistryError,
-    MAX_APP_SETTINGS, OidcCallbackPath, OidcCallbackPathError, OidcClientDeclaration,
-    OidcClientDeclarationError, OidcClientType, OidcScope, PlatformDeregistrationReport,
-    PlatformRegistrar, PlatformRegistrarError, PlatformRegistration, PlatformRegistrationError,
-    PreferredStreamSize, RESERVED_SYSTEM_CAPABILITIES, RuntimeLifecycle,
-    STREAMING_ENGINE_CAPABILITY, SearchContributionDeclaration, StreamPresentation,
-    StreamPresentationError, SurfaceDeclaration, SurfaceIcon, SurfaceKind, SurfacePlacement,
-    SurfaceSize, SurfaceSlot, SurfaceTone, SystemAppKind, SystemAppKindParseError,
-    is_reserved_system_capability, is_system_publisher, system_component_for_capability,
+    AppSettingError, AppSettingKey, AppSettingKind, AppSettingOption, AppUninstallResult,
+    AppVersion, AppVersionError, CommandContributionDeclaration,
+    CommandContributionDeclarationError, ConnectorDeclaration, ConnectorTarget,
+    ConnectorTargetError, ContributionDeclaration, InstalledApp, InstalledAppError,
+    InstalledAppRegistry, InstalledAppRegistryError, MAX_APP_SETTINGS, OidcCallbackPath,
+    OidcCallbackPathError, OidcClientDeclaration, OidcClientDeclarationError, OidcClientType,
+    OidcScope, PlatformDeregistrationReport, PlatformRegistrar, PlatformRegistrarError,
+    PlatformRegistration, PlatformRegistrationError, PreferredStreamSize,
+    RESERVED_SYSTEM_CAPABILITIES, RuntimeLifecycle, STREAMING_ENGINE_CAPABILITY,
+    SearchContributionDeclaration, StreamPresentation, StreamPresentationError, SurfaceDeclaration,
+    SurfaceIcon, SurfaceKind, SurfacePlacement, SurfaceSize, SurfaceSlot, SurfaceTone,
+    SystemAppKind, SystemAppKindParseError, is_reserved_system_capability, is_system_publisher,
+    system_component_for_capability,
 };
 
 pub use context::{CorrelationId, CorrelationIdError, OperationContext};
@@ -104,10 +104,9 @@ pub use runtime::{
     RuntimeChannelRegistry, RuntimeController, RuntimeDescriptor, RuntimeDescriptorError,
     RuntimeEndpointId, RuntimeEndpointIdError, RuntimeEntrypoint, RuntimeEntrypointId,
     RuntimeEntrypointIdError, RuntimeEntrypointKind, RuntimeEntrypointTarget, RuntimeEvent,
-    RuntimeKind, RuntimeLogLine, RuntimeLogPage, RuntimeLogQuery, RuntimeRouter,
-    RuntimeProgressReporter, RuntimeRoutingError, RuntimeStatus, RuntimeUsage,
-    ServiceIsolation, ServiceProvider, ServiceSharing, ServiceSharingEnv,
-    native_abi_matches_host,
+    RuntimeKind, RuntimeLogLine, RuntimeLogPage, RuntimeLogQuery, RuntimeProgressReporter,
+    RuntimeRouter, RuntimeRoutingError, RuntimeStatus, RuntimeUsage, ServiceIsolation,
+    ServiceProvider, ServiceSharing, ServiceSharingEnv, native_abi_matches_host,
 };
 
 pub use permissions::{

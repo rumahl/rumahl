@@ -120,10 +120,11 @@ impl PersistentApps {
     ) -> Result<HashMap<String, serde_json::Value>, AppAccessError> {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
-        let declared: HashSet<String> = crate::app_settings_schema::effective_settings(app.manifest())
-            .into_iter()
-            .map(|setting| setting.key().as_str().to_owned())
-            .collect();
+        let declared: HashSet<String> =
+            crate::app_settings_schema::effective_settings(app.manifest())
+                .into_iter()
+                .map(|setting| setting.key().as_str().to_owned())
+                .collect();
         let mut values = HashMap::new();
         for stored in store_error(store.load(&installation.to_string()))? {
             if stored.secret || !declared.contains(&stored.key) {
@@ -146,11 +147,12 @@ impl PersistentApps {
     ) -> Result<Vec<String>, AppAccessError> {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
-        let declared: HashSet<String> = crate::app_settings_schema::effective_settings(app.manifest())
-            .into_iter()
-            .filter(|setting| matches!(setting.kind(), AppSettingKind::Secret))
-            .map(|setting| setting.key().as_str().to_owned())
-            .collect();
+        let declared: HashSet<String> =
+            crate::app_settings_schema::effective_settings(app.manifest())
+                .into_iter()
+                .filter(|setting| matches!(setting.kind(), AppSettingKind::Secret))
+                .map(|setting| setting.key().as_str().to_owned())
+                .collect();
         let mut keys: Vec<String> = store_error(store.load(&installation.to_string()))?
             .into_iter()
             .filter(|stored| stored.secret && declared.contains(&stored.key))
@@ -169,11 +171,8 @@ impl PersistentApps {
         let app = self.app(identity, installation)?;
         let store = self.settings_store()?;
         let settings = crate::app_settings_schema::effective_settings(app.manifest());
-        let before_environment = crate::app_environment::declared_environment(
-            app.manifest(),
-            &installation,
-            store,
-        );
+        let before_environment =
+            crate::app_environment::declared_environment(app.manifest(), &installation, store);
         let mut writes: Vec<(String, AppSettingWrite)> = Vec::new();
 
         for (key, value) in values {
@@ -293,19 +292,15 @@ impl PersistentApps {
                 return Err(AppAccessError::Denied);
             }
         }
-        let after_environment = crate::app_environment::declared_environment(
-            app.manifest(),
-            &installation,
-            store,
-        );
+        let after_environment =
+            crate::app_environment::declared_environment(app.manifest(), &installation, store);
         if after_environment != before_environment
             && app.manifest().runtime().kind() == rumahl_core::RuntimeKind::Container
             && let Ok(control) = self.runtime_control(identity, installation)
             && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+            && control.stop(&installation).is_ok()
         {
-            if control.stop(&installation).is_ok() {
-                let _ = control.start(&installation);
-            }
+            let _ = control.start(&installation);
         }
         Ok(())
     }
@@ -649,7 +644,9 @@ impl PersistentApps {
         if app.manifest().runtime().kind() != rumahl_core::RuntimeKind::Container {
             return Err(AppAccessError::Action {
                 code: "app-environment-container-only".to_owned(),
-                detail: Some("environment variables are only available for container apps".to_owned()),
+                detail: Some(
+                    "environment variables are only available for container apps".to_owned(),
+                ),
                 retryable: false,
             });
         }
@@ -659,28 +656,28 @@ impl PersistentApps {
             .map(|entry| (entry.name, entry.value))
             .collect();
         let previous = crate::app_environment::load(state_dir, &installation.to_string());
-        if let Err(detail) = crate::app_environment::save(state_dir, &installation.to_string(), &raw) {
+        if let Err(detail) =
+            crate::app_environment::save(state_dir, &installation.to_string(), &raw)
+        {
             return Err(AppAccessError::Action {
                 code: "app-environment-invalid".to_owned(),
                 detail: Some(detail.to_owned()),
                 retryable: false,
             });
         }
-        let changed = crate::app_environment::load(state_dir, &installation.to_string()) != previous;
+        let changed =
+            crate::app_environment::load(state_dir, &installation.to_string()) != previous;
         let mut restarted = false;
         if changed
             && let Ok(control) = self.runtime_control(identity, installation)
             && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+            && control.stop(&installation).is_ok()
+            && control.start(&installation).is_ok()
         {
-            if control.stop(&installation).is_ok() && control.start(&installation).is_ok() {
-                restarted = true;
-            }
+            restarted = true;
         }
         let entries = self.app_environment_impl(identity, installation)?;
-        Ok(rumahl_platform_web::AppEnvironmentUpdate {
-            entries,
-            restarted,
-        })
+        Ok(rumahl_platform_web::AppEnvironmentUpdate { entries, restarted })
     }
 
     pub(crate) fn app_lifecycle_impl(
@@ -691,13 +688,11 @@ impl PersistentApps {
         let app = self.app(identity, installation)?;
         let manifest_default = app.manifest().lifecycle();
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
-        Ok(crate::app_lifecycle::resolve(
-            manifest_default,
-            state_dir,
-            &installation.to_string(),
+        Ok(
+            crate::app_lifecycle::resolve(manifest_default, state_dir, &installation.to_string())
+                .as_str()
+                .to_owned(),
         )
-        .as_str()
-        .to_owned())
     }
 
     pub(crate) fn update_app_lifecycle_impl(
@@ -789,12 +784,7 @@ impl PersistentApps {
         let state_dir = self.root.parent().ok_or(AppAccessError::Unavailable)?;
         let reserved = crate::app_ports::reserved_ports_from_env();
         crate::app_service_ports::effective_ports(&app, state_dir, &reserved)
-            .map(|ports| {
-                ports
-                    .into_iter()
-                    .map(Self::app_service_port_info)
-                    .collect()
-            })
+            .map(|ports| ports.into_iter().map(Self::app_service_port_info).collect())
             .map_err(Self::app_service_port_error)
     }
 
@@ -826,27 +816,21 @@ impl PersistentApps {
         let after = crate::app_service_ports::update_ports(&app, state_dir, &reserved, &changes)
             .map_err(Self::app_service_port_error)?;
         let changed = before.len() != after.len()
-            || before
-                .iter()
-                .zip(after.iter())
-                .any(|(left, right)| {
-                    left.key != right.key
-                        || left.host_port != right.host_port
-                        || left.manual != right.manual
-                });
+            || before.iter().zip(after.iter()).any(|(left, right)| {
+                left.key != right.key
+                    || left.host_port != right.host_port
+                    || left.manual != right.manual
+            });
         let mut restarted = false;
         if changed
             && let Ok(control) = self.runtime_control(identity, installation)
             && matches!(control.status(&installation), Ok(RuntimeStatus::Running))
+            && control.stop(&installation).is_ok()
+            && control.start(&installation).is_ok()
         {
-            if control.stop(&installation).is_ok() && control.start(&installation).is_ok() {
-                restarted = true;
-            }
+            restarted = true;
         }
-        let ports = after
-            .into_iter()
-            .map(Self::app_service_port_info)
-            .collect();
+        let ports = after.into_iter().map(Self::app_service_port_info).collect();
         Ok(rumahl_platform_web::AppServicePortUpdate { ports, restarted })
     }
 

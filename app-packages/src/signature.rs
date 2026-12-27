@@ -408,7 +408,10 @@ mod document_signature_tests {
     #[test]
     fn detached_document_signatures_verify_and_reject_tampering() {
         let generated = GeneratedKey::generate("update-key").unwrap();
-        let envelope_bytes = generated.key_store().sign_bytes(b"signed manifest").unwrap();
+        let envelope_bytes = generated
+            .key_store()
+            .sign_bytes(b"signed manifest")
+            .unwrap();
         let envelope = SignatureEnvelope::from_bytes(&envelope_bytes).unwrap();
         let trust_json = trust_store_json("update-key", "com.rumahl", &generated.public_key());
         let trust = TrustStore::from_bytes(trust_json.to_string().as_bytes()).unwrap();

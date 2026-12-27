@@ -171,11 +171,7 @@ impl<P: AppRuntimeProvider> AppRuntimeProvider for Arc<P> {
         (**self).usage(installation_id)
     }
 
-    fn update_memory_limit(
-        &self,
-        app: &InstalledApp,
-        limit_bytes: u64,
-    ) -> Result<(), Self::Error> {
+    fn update_memory_limit(&self, app: &InstalledApp, limit_bytes: u64) -> Result<(), Self::Error> {
         (**self).update_memory_limit(app, limit_bytes)
     }
 

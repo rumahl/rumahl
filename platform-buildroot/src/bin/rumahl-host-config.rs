@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_REQUEST: usize = 8192;
-static SYSTEM_UPDATE_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SYSTEM_UPDATE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Clone)]
 struct Config {
@@ -222,27 +223,29 @@ fn serve(
             return Ok(());
         }
         let config = config.clone();
-        let worker = std::thread::Builder::new().name("system-update".into()).spawn(move || {
-            let response = match system_update_apply(&config, &value) {
-                Ok(value) => {
-                    let ok = value.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
-                    if ok {
-                        eprintln!("<6>system-update result=success");
-                    } else {
-                        eprintln!("<3>system-update result=failure");
+        let worker = std::thread::Builder::new()
+            .name("system-update".into())
+            .spawn(move || {
+                let response = match system_update_apply(&config, &value) {
+                    Ok(value) => {
+                        let ok = value.get("ok").and_then(serde_json::Value::as_bool) == Some(true);
+                        if ok {
+                            eprintln!("<6>system-update result=success");
+                        } else {
+                            eprintln!("<3>system-update result=failure");
+                        }
+                        value
                     }
-                    value
+                    Err(error) => {
+                        eprintln!("<3>system-update result=failure code={}", error.0);
+                        serde_json::json!({ "ok": false, "error": error.0, "detail": error.1 })
+                    }
+                };
+                SYSTEM_UPDATE_RUNNING.store(false, Ordering::Release);
+                if serde_json::to_writer(&mut stream, &response).is_ok() {
+                    let _ = stream.write_all(b"\n");
                 }
-                Err(error) => {
-                    eprintln!("<3>system-update result=failure code={}", error.0);
-                    serde_json::json!({ "ok": false, "error": error.0, "detail": error.1 })
-                }
-            };
-            SYSTEM_UPDATE_RUNNING.store(false, Ordering::Release);
-            if serde_json::to_writer(&mut stream, &response).is_ok() {
-                let _ = stream.write_all(b"\n");
-            }
-        });
+            });
         if let Err(error) = worker {
             SYSTEM_UPDATE_RUNNING.store(false, Ordering::Release);
             return Err(error.into());
@@ -314,8 +317,12 @@ fn serve(
         {
             serde_json::json!({ "ok": false, "error": "update-in-progress" })
         }
-        "system-update-confirm" => system_update_helper(config, &["confirm"], Duration::from_secs(30)),
-        "system-update-rollback" => system_update_helper(config, &["rollback"], Duration::from_secs(60)),
+        "system-update-confirm" => {
+            system_update_helper(config, &["confirm"], Duration::from_secs(30))
+        }
+        "system-update-rollback" => {
+            system_update_helper(config, &["rollback"], Duration::from_secs(60))
+        }
         "web-settings" => {
             let state = state.lock().map_err(|_| "state lock poisoned")?;
             serde_json::json!({
@@ -353,23 +360,35 @@ fn serve(
         "network-wired-apply" => match apply_wired_config(config, &value) {
             Ok(()) => match restart_network_services() {
                 Ok(()) => serde_json::json!({ "ok": true }),
-                Err(error) => serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error })
+                }
             },
-            Err(error) => serde_json::json!({ "ok": false, "error": "invalid-network-setting", "detail": error }),
+            Err(error) => {
+                serde_json::json!({ "ok": false, "error": "invalid-network-setting", "detail": error })
+            }
         },
         "network-wifi-apply" => match apply_wifi_profile(config, &value) {
             Ok(()) => match restart_wifi_services() {
                 Ok(()) => serde_json::json!({ "ok": true }),
-                Err(error) => serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error })
+                }
             },
-            Err(error) => serde_json::json!({ "ok": false, "error": "invalid-wifi-setting", "detail": error }),
+            Err(error) => {
+                serde_json::json!({ "ok": false, "error": "invalid-wifi-setting", "detail": error })
+            }
         },
         "network-wifi-forget" => match forget_wifi_profile(config, &value) {
             Ok(()) => match restart_wifi_services() {
                 Ok(()) => serde_json::json!({ "ok": true }),
-                Err(error) => serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "error": "network-reload-failed", "detail": error })
+                }
             },
-            Err(error) => serde_json::json!({ "ok": false, "error": "invalid-wifi-setting", "detail": error }),
+            Err(error) => {
+                serde_json::json!({ "ok": false, "error": "invalid-wifi-setting", "detail": error })
+            }
         },
         "ping" => serde_json::json!({ "ok": true }),
         "set-hostname" => {
@@ -394,7 +413,13 @@ fn serve(
             }
         }
         "system-reboot" => system_power(config, state, "restarting", "reboot", "reboot-failed"),
-        "system-poweroff" => system_power(config, state, "shutting-down", "poweroff", "poweroff-failed"),
+        "system-poweroff" => system_power(
+            config,
+            state,
+            "shutting-down",
+            "poweroff",
+            "poweroff-failed",
+        ),
         "terminal-open" => match terminal_open(config, &value) {
             Ok(socket) => serde_json::json!({ "ok": true, "socket": socket }),
             Err(error) => serde_json::json!({ "ok": false, "error": error }),
@@ -403,17 +428,16 @@ fn serve(
             Ok(socket) => serde_json::json!({ "ok": true, "socket": socket }),
             Err(error) => serde_json::json!({ "ok": false, "error": error }),
         },
-        "linux-auth-sync" => match run_command(
-            "/usr/bin/python3",
-            &["/usr/libexec/rumahl-linux-auth.py"],
-        ) {
-            Ok(()) => serde_json::json!({ "ok": true }),
-            Err(error) => serde_json::json!({
-                "ok": false,
-                "error": "linux-auth-sync-failed",
-                "detail": error.to_string(),
-            }),
-        },
+        "linux-auth-sync" => {
+            match run_command("/usr/bin/python3", &["/usr/libexec/rumahl-linux-auth.py"]) {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({
+                    "ok": false,
+                    "error": "linux-auth-sync-failed",
+                    "detail": error.to_string(),
+                }),
+            }
+        }
         "linux-auth-state" => linux_auth_state(),
         "process-signal" => process_signal(&value),
         _ => serde_json::json!({ "ok": false, "error": "unknown operation" }),
@@ -428,7 +452,10 @@ fn serve(
 /// can remove trees created by arbitrary container UIDs with restrictive
 /// modes that the unprivileged platform service cannot delete.
 fn app_data_remove(config: &Config, value: &serde_json::Value) -> serde_json::Value {
-    let app_id = value.get("appId").and_then(|value| value.as_str()).unwrap_or("");
+    let app_id = value
+        .get("appId")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
     if app_id.is_empty()
         || app_id.len() > 255
         || app_id == "."
@@ -461,7 +488,10 @@ fn app_data_remove(config: &Config, value: &serde_json::Value) -> serde_json::Va
 /// that the unprivileged platform service cannot traverse. Only metadata is
 /// read; symlinks are never followed and the walk is bounded.
 fn app_storage_usage(config: &Config, value: &serde_json::Value) -> serde_json::Value {
-    let app_id = value.get("appId").and_then(|value| value.as_str()).unwrap_or("");
+    let app_id = value
+        .get("appId")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
     if app_id.is_empty()
         || app_id.len() > 255
         || app_id == "."
@@ -562,11 +592,16 @@ fn linux_auth_state() -> serde_json::Value {
         if hash.is_empty() || hash.starts_with('*') {
             active = false;
         }
-        let password_hash = hash
-            .starts_with("$6$")
-            .then(|| serde_json::Value::String(hash.to_owned()))
-            .unwrap_or(serde_json::Value::Null);
-        let display = if display.is_empty() { username } else { display };
+        let password_hash = if hash.starts_with("$6$") {
+            serde_json::Value::String(hash.to_owned())
+        } else {
+            serde_json::Value::Null
+        };
+        let display = if display.is_empty() {
+            username
+        } else {
+            display
+        };
         accounts.push(serde_json::json!({
             "username": username,
             "displayName": display.chars().take(128).collect::<String>(),
@@ -644,7 +679,10 @@ fn process_command(pid: u32) -> String {
 }
 
 fn process_signal(value: &serde_json::Value) -> serde_json::Value {
-    let username = value.get("username").and_then(serde_json::Value::as_str).unwrap_or("");
+    let username = value
+        .get("username")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
     if !valid_linux_username(username) {
         return serde_json::json!({ "ok": false, "error": "invalid-username" });
     }
@@ -654,7 +692,10 @@ fn process_signal(value: &serde_json::Value) -> serde_json::Value {
     if account.uid < 1000 {
         return serde_json::json!({ "ok": false, "error": "unknown-account" });
     }
-    let admin = value.get("admin").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let admin = value
+        .get("admin")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     let signal = match value.get("signal").and_then(serde_json::Value::as_str) {
         Some("terminate") => libc::SIGTERM,
         Some("kill") => libc::SIGKILL,
@@ -679,16 +720,22 @@ fn process_signal(value: &serde_json::Value) -> serde_json::Value {
             continue;
         }
         if protected_process(pid, &process_command(pid), "") {
-            results.push(serde_json::json!({ "pid": pid, "ok": false, "error": "core-process-protected" }));
+            results.push(
+                serde_json::json!({ "pid": pid, "ok": false, "error": "core-process-protected" }),
+            );
             continue;
         }
         if !admin {
             let Some(owner) = process_uid(pid) else {
-                results.push(serde_json::json!({ "pid": pid, "ok": false, "error": "permission-denied" }));
+                results.push(
+                    serde_json::json!({ "pid": pid, "ok": false, "error": "permission-denied" }),
+                );
                 continue;
             };
             if owner != account.uid {
-                results.push(serde_json::json!({ "pid": pid, "ok": false, "error": "permission-denied" }));
+                results.push(
+                    serde_json::json!({ "pid": pid, "ok": false, "error": "permission-denied" }),
+                );
                 continue;
             }
         }
@@ -738,13 +785,8 @@ fn linux_account(username: &str) -> Option<LinuxAccount> {
 fn random_socket_token() -> String {
     let mut bytes = [0_u8; 16];
     // Safety: getrandom writes at most bytes.len() into the provided buffer.
-    let filled = unsafe {
-        libc::getrandom(
-            bytes.as_mut_ptr() as *mut libc::c_void,
-            bytes.len(),
-            0,
-        )
-    };
+    let filled =
+        unsafe { libc::getrandom(bytes.as_mut_ptr() as *mut libc::c_void, bytes.len(), 0) };
     if filled == bytes.len() as isize {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     } else {
@@ -763,15 +805,11 @@ fn recovery_boot_requested(cmdline: &str) -> bool {
 }
 
 fn recovery_boot() -> bool {
-    std::fs::read_to_string("/proc/cmdline")
-        .is_ok_and(|cmdline| recovery_boot_requested(&cmdline))
+    std::fs::read_to_string("/proc/cmdline").is_ok_and(|cmdline| recovery_boot_requested(&cmdline))
 }
 
 fn launch_terminal_socket(config: &Config, username: &str) -> Result<String, &'static str> {
-    let parent = config
-        .socket
-        .parent()
-        .ok_or("terminal-unavailable")?;
+    let parent = config.socket.parent().ok_or("terminal-unavailable")?;
     let directory = parent.join("terminal");
     std::fs::create_dir_all(&directory).map_err(|_| "terminal-unavailable")?;
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750))
@@ -848,7 +886,7 @@ fn terminal_open(config: &Config, value: &serde_json::Value) -> Result<String, &
     };
     if account.uid < 1000
         || account.gid < 1000
-        || account.home != PathBuf::from(format!("/user/{username}"))
+        || account.home.as_path() != std::path::Path::new(&format!("/user/{username}"))
         || !matches!(account.shell.as_str(), "/bin/sh" | "/bin/bash")
     {
         return Err("unknown-account");
@@ -902,10 +940,7 @@ fn platform_service_ports(config: &Config) -> Vec<u16> {
     let Ok(metadata) = std::fs::symlink_metadata(&path) else {
         return Vec::new();
     };
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.len() > 512 * 1024
-    {
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 512 * 1024 {
         return Vec::new();
     }
     let Ok(bytes) = std::fs::read(&path) else {
@@ -945,7 +980,10 @@ fn allocate_http_port(config: &Config, state: &State) -> io::Result<u16> {
         if port > 1023
             && !reserved.contains(&port)
             && !state.ports.values().any(|candidate| *candidate == port)
-            && !state.http_ports.values().any(|candidate| *candidate == port)
+            && !state
+                .http_ports
+                .values()
+                .any(|candidate| *candidate == port)
         {
             return Ok(port);
         }
@@ -969,7 +1007,10 @@ fn allocate_port_pair(config: &Config, state: &State) -> io::Result<(u16, u16)> 
             && tls_port != http_port
             && !reserved.contains(&tls_port)
             && !reserved.contains(&http_port)
-            && !state.ports.values().any(|candidate| *candidate == tls_port || *candidate == http_port)
+            && !state
+                .ports
+                .values()
+                .any(|candidate| *candidate == tls_port || *candidate == http_port)
             && !state
                 .http_ports
                 .values()
@@ -978,7 +1019,9 @@ fn allocate_port_pair(config: &Config, state: &State) -> io::Result<(u16, u16)> 
             return Ok((tls_port, http_port));
         }
     }
-    Err(io::Error::other("could not allocate free HTTPS/HTTP app ports"))
+    Err(io::Error::other(
+        "could not allocate free HTTPS/HTTP app ports",
+    ))
 }
 
 fn allocate(config: &Config, state: &mut State, installation: &str) -> io::Result<u16> {
@@ -995,9 +1038,7 @@ fn allocate(config: &Config, state: &mut State, installation: &str) -> io::Resul
     }
     let (port, http_port) = allocate_port_pair(config, state)?;
     state.ports.insert(installation.to_owned(), port);
-    state
-        .http_ports
-        .insert(installation.to_owned(), http_port);
+    state.http_ports.insert(installation.to_owned(), http_port);
     write_app_conf(config, state, installation)?;
     save_state(config, state)?;
     write_ports_file(config, state)?;
@@ -1123,7 +1164,12 @@ fn container_location(upstream: &Upstream, ancestors: &str) -> String {
     let proxy_header = upstream
         .proxy_header
         .as_ref()
-        .map(|header| format!("        proxy_set_header {} {};\n", header.name, header.value))
+        .map(|header| {
+            format!(
+                "        proxy_set_header {} {};\n",
+                header.name, header.value
+            )
+        })
         .unwrap_or_default();
     format!(
         r#"    # Container apps receive large media uploads directly; their own app
@@ -1240,9 +1286,7 @@ fn http_redirect_block(state: &State, https_port: u16) -> String {
     } else {
         format!(":{https_port}")
     };
-    format!(
-        "    if ($scheme = http) {{ return 301 https://$host{port_suffix}$request_uri; }}\n"
-    )
+    format!("    if ($scheme = http) {{ return 301 https://$host{port_suffix}$request_uri; }}\n")
 }
 
 fn write_http_redirect(config: &Config, state: &State) -> io::Result<()> {
@@ -1252,7 +1296,9 @@ fn write_http_redirect(config: &Config, state: &State) -> io::Result<()> {
         "# HTTP stays available on port 80.\n"
     };
     atomic_write(
-        &config.app_conf_dir.with_file_name("rumahl-http-redirect.inc"),
+        &config
+            .app_conf_dir
+            .with_file_name("rumahl-http-redirect.inc"),
         body.as_bytes(),
         0o644,
     )
@@ -1372,11 +1418,13 @@ fn load_state(config: &Config) -> io::Result<State> {
         return Ok(State::default());
     };
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let mut state = State::default();
-    state.redirect_http_to_https = value
-        .get("redirectHttpToHttps")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+    let mut state = State {
+        redirect_http_to_https: value
+            .get("redirectHttpToHttps")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        ..State::default()
+    };
     if let Some(ports) = value.get("ports").and_then(|value| value.as_object()) {
         for (installation, port) in ports {
             if !valid_installation(installation) {
@@ -1397,7 +1445,10 @@ fn load_state(config: &Config) -> io::Result<State> {
             if let Some(port) = port.as_u64().and_then(|port| u16::try_from(port).ok())
                 && port > 1023
                 && state.ports.get(installation) != Some(&port)
-                && !state.http_ports.values().any(|candidate| *candidate == port)
+                && !state
+                    .http_ports
+                    .values()
+                    .any(|candidate| *candidate == port)
             {
                 state.http_ports.insert(installation.clone(), port);
             }
@@ -1425,8 +1476,8 @@ fn load_state(config: &Config) -> io::Result<State> {
             if address.is_loopback() || !docker_private(address) {
                 continue;
             }
-            let proxy_header = proxy_header_from_json(upstream.get("proxyHeader"))
-                .map_err(io::Error::other)?;
+            let proxy_header =
+                proxy_header_from_json(upstream.get("proxyHeader")).map_err(io::Error::other)?;
             state.upstreams.insert(
                 installation.clone(),
                 Upstream {
@@ -1609,7 +1660,10 @@ fn run_command(program: &str, arguments: &[&str]) -> Result<(), Box<dyn std::err
     let status = Command::new(program)
         .args(arguments)
         .env_clear()
-        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1800,7 +1854,10 @@ fn run_helper_capture(
                 return Err(io::Error::other(if detail.is_empty() {
                     format!("helper {} exited with {status}", arguments.join(" "))
                 } else {
-                    format!("helper {} exited with {status}: {detail}", arguments.join(" "))
+                    format!(
+                        "helper {} exited with {status}: {detail}",
+                        arguments.join(" ")
+                    )
                 }));
             }
             None if Instant::now() >= deadline => {
@@ -1823,7 +1880,14 @@ fn system_update_helper(
     }
     match run_helper_capture(&config.system_update, arguments, timeout) {
         Ok(output) => match serde_json::from_slice::<serde_json::Value>(&output) {
-            Ok(value) if value.get("ok").and_then(serde_json::Value::as_bool).is_some() => value,
+            Ok(value)
+                if value
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .is_some() =>
+            {
+                value
+            }
             Ok(_) => serde_json::json!({ "ok": false, "error": "invalid-helper-response" }),
             Err(error) => serde_json::json!({
                 "ok": false,
@@ -1929,21 +1993,16 @@ fn valid_ssid(value: &str) -> bool {
 }
 
 fn valid_wifi_password(value: &str) -> bool {
-    (8..=63).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| (0x20..=0x7e).contains(&byte))
+    (8..=63).contains(&value.len()) && value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 fn valid_network_ipv4(value: &str) -> bool {
-    value
-        .parse::<Ipv4Addr>()
-        .is_ok_and(|address| {
-            !address.is_unspecified()
-                && !address.is_loopback()
-                && !address.is_multicast()
-                && !address.is_broadcast()
-        })
+    value.parse::<Ipv4Addr>().is_ok_and(|address| {
+        !address.is_unspecified()
+            && !address.is_loopback()
+            && !address.is_multicast()
+            && !address.is_broadcast()
+    })
 }
 
 fn valid_network_ip(value: &str) -> bool {
@@ -2098,8 +2157,12 @@ fn apply_wired_config(config: &Config, value: &serde_json::Value) -> Result<(), 
     atomic_write(&config.network_dir.join(&name), body.as_bytes(), 0o644)
         .map_err(|error| error.to_string())?;
     std::fs::create_dir_all(&config.network_runtime_dir).map_err(|error| error.to_string())?;
-    atomic_write(&config.network_runtime_dir.join(&name), body.as_bytes(), 0o644)
-        .map_err(|error| error.to_string())?;
+    atomic_write(
+        &config.network_runtime_dir.join(&name),
+        body.as_bytes(),
+        0o644,
+    )
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -2357,7 +2420,10 @@ fn stop_apps_for_power() {
     let containers = Command::new("/usr/bin/docker")
         .args(["ps", "-q", "--filter", "label=com.rumahl.managed"])
         .env_clear()
-        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        )
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -2381,11 +2447,7 @@ fn stop_apps_for_power() {
             .map(str::to_owned)
             .chain(containers)
             .collect();
-        let _ = run_command_owned_timeout(
-            "/usr/bin/docker",
-            &arguments,
-            Duration::from_secs(35),
-        );
+        let _ = run_command_owned_timeout("/usr/bin/docker", &arguments, Duration::from_secs(35));
     }
     let _ = run_command_timeout(
         "/usr/bin/systemctl",
@@ -2411,7 +2473,10 @@ fn run_command_owned_timeout(
     let mut child = Command::new(program)
         .args(arguments)
         .env_clear()
-        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2434,8 +2499,11 @@ fn run_command_owned_timeout(
 }
 
 fn restart_network_services() -> Result<(), String> {
-    run_command("/usr/bin/systemctl", &["restart", "systemd-networkd.service"])
-        .map_err(|error| error.to_string())?;
+    run_command(
+        "/usr/bin/systemctl",
+        &["restart", "systemd-networkd.service"],
+    )
+    .map_err(|error| error.to_string())?;
     let _ = run_command(
         "/usr/bin/systemctl",
         &["try-restart", "systemd-resolved.service"],
@@ -2651,7 +2719,9 @@ mod tests {
         assert!(conf.contains(&format!("listen {http_port};")));
         assert!(conf.contains(&format!("listen {port} ssl;")));
         assert!(conf.contains("proxy_pass http://172.19.0.2:8123;"));
-        assert!(conf.contains(&format!("proxy_set_header X-Hermes-Session-Token {header_token};")));
+        assert!(conf.contains(&format!(
+            "proxy_set_header X-Hermes-Session-Token {header_token};"
+        )));
         assert!(conf.contains("auth_request /_rumahl/authorize;"));
         assert!(conf.contains("proxy_hide_header X-Frame-Options;"));
         assert!(conf.contains("proxy_hide_header Content-Security-Policy;"));
@@ -2691,24 +2761,23 @@ mod tests {
         std::fs::create_dir_all(&config.app_conf_dir).unwrap();
         let mut state = State::default();
         let installation = "01a27aee-c2f3-76a2-9705-e6b67fc6e891";
-        set_upstream(
-            &config,
-            &mut state,
-            installation,
-            "172.19.0.2",
-            8123,
-        )
-        .unwrap();
+        set_upstream(&config, &mut state, installation, "172.19.0.2", 8123).unwrap();
         let port = state.ports[installation];
         let conf_path = config.app_conf_dir.join(format!("{port}.conf"));
-        assert!(!std::fs::read_to_string(&conf_path).unwrap().contains("$scheme = http"));
+        assert!(
+            !std::fs::read_to_string(&conf_path)
+                .unwrap()
+                .contains("$scheme = http")
+        );
 
         state.redirect_http_to_https = true;
         save_state(&config, &state).unwrap();
         write_http_redirect(&config, &state).unwrap();
         write_all_app_confs(&config, &state).unwrap();
         let include = std::fs::read_to_string(
-            config.app_conf_dir.with_file_name("rumahl-http-redirect.inc"),
+            config
+                .app_conf_dir
+                .with_file_name("rumahl-http-redirect.inc"),
         )
         .unwrap();
         assert!(include.contains("if ($scheme = http) { return 301 https://$host$request_uri; }"));
@@ -2732,28 +2801,37 @@ mod tests {
         assert!(!load_state(&config).unwrap().redirect_http_to_https);
 
         write_host_lifecycle(&config, "restarting").unwrap();
-        let lifecycle = std::fs::read_to_string(
-            config.app_conf_dir.with_file_name("rumahl-lifecycle.json"),
-        )
-        .unwrap();
+        let lifecycle =
+            std::fs::read_to_string(config.app_conf_dir.with_file_name("rumahl-lifecycle.json"))
+                .unwrap();
         assert!(lifecycle.contains("\"restarting\""));
     }
 
     #[test]
     fn proxy_header_names_and_values_are_strict() {
         assert!(proxy_header_from_json(None).unwrap().is_none());
-        assert!(proxy_header_from_json(Some(&serde_json::json!({
-            "name": "X-Hermes-Session-Token",
-            "value": "a".repeat(64),
-        }))).unwrap().is_some());
-        assert!(proxy_header_from_json(Some(&serde_json::json!({
-            "name": "X-Forwarded-For",
-            "value": "a".repeat(64),
-        }))).is_err());
-        assert!(proxy_header_from_json(Some(&serde_json::json!({
-            "name": "X-Hermes-Session-Token",
-            "value": "not-a-token",
-        }))).is_err());
+        assert!(
+            proxy_header_from_json(Some(&serde_json::json!({
+                "name": "X-Hermes-Session-Token",
+                "value": "a".repeat(64),
+            })))
+            .unwrap()
+            .is_some()
+        );
+        assert!(
+            proxy_header_from_json(Some(&serde_json::json!({
+                "name": "X-Forwarded-For",
+                "value": "a".repeat(64),
+            })))
+            .is_err()
+        );
+        assert!(
+            proxy_header_from_json(Some(&serde_json::json!({
+                "name": "X-Hermes-Session-Token",
+                "value": "not-a-token",
+            })))
+            .is_err()
+        );
     }
 
     #[test]
@@ -2785,7 +2863,7 @@ mod tests {
             ("172.19.0.2", 0),
             ("not-an-address", 8080),
         ] {
-            assert!(!set_upstream(&config, &mut state, installation, host, port).is_ok());
+            assert!(set_upstream(&config, &mut state, installation, host, port).is_err());
         }
         assert!(state.ports.is_empty());
         assert!(state.upstreams.is_empty());
@@ -2793,9 +2871,21 @@ mod tests {
         // (Nginx Proxy Manager uses 81); the proxy forwards to the private
         // container address and does not bind that port on the host.
         set_upstream(&config, &mut state, installation, "172.19.0.2", 81).unwrap();
-        assert_eq!(state.upstreams.get(installation).map(|upstream| upstream.port), Some(81));
+        assert_eq!(
+            state
+                .upstreams
+                .get(installation)
+                .map(|upstream| upstream.port),
+            Some(81)
+        );
         let saved = load_state(&config).unwrap();
-        assert_eq!(saved.upstreams.get(installation).map(|upstream| upstream.port), Some(81));
+        assert_eq!(
+            saved
+                .upstreams
+                .get(installation)
+                .map(|upstream| upstream.port),
+            Some(81)
+        );
     }
 
     #[test]
@@ -2823,9 +2913,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let config = test_config(directory.path());
         std::fs::create_dir_all(&config.network_dir).unwrap();
-        apply_wired_config(&config, &serde_json::json!({
-            "interface": "eth0", "mode": "auto"
-        })).unwrap();
+        apply_wired_config(
+            &config,
+            &serde_json::json!({
+                "interface": "eth0", "mode": "auto"
+            }),
+        )
+        .unwrap();
         let file = config.network_dir.join("10-rumahl-eth0.network");
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains("Name=eth0"));
@@ -2834,14 +2928,18 @@ mod tests {
         assert!(content.contains("SendHostname=no"));
         assert!(content.contains("IPv6PrivacyExtensions=false"));
 
-        apply_wired_config(&config, &serde_json::json!({
-            "interface": "eth0",
-            "mode": "static",
-            "address": "192.168.1.50",
-            "prefix": 24,
-            "gateway": "192.168.1.1",
-            "dns": ["1.1.1.1", "9.9.9.9", "1.1.1.1"]
-        })).unwrap();
+        apply_wired_config(
+            &config,
+            &serde_json::json!({
+                "interface": "eth0",
+                "mode": "static",
+                "address": "192.168.1.50",
+                "prefix": 24,
+                "gateway": "192.168.1.1",
+                "dns": ["1.1.1.1", "9.9.9.9", "1.1.1.1"]
+            }),
+        )
+        .unwrap();
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains("DHCP=no"));
         assert!(content.contains("Address=192.168.1.50/24"));
@@ -2852,7 +2950,10 @@ mod tests {
         assert_eq!(settings["wired"][0]["mode"], "static");
         assert_eq!(settings["wired"][0]["address"], "192.168.1.50");
         assert_eq!(settings["wired"][0]["prefix"], 24);
-        assert_eq!(settings["wired"][0]["dns"], serde_json::json!(["1.1.1.1", "9.9.9.9"]));
+        assert_eq!(
+            settings["wired"][0]["dns"],
+            serde_json::json!(["1.1.1.1", "9.9.9.9"])
+        );
     }
 
     #[test]
@@ -2869,7 +2970,13 @@ mod tests {
         ] {
             assert!(apply_wired_config(&config, &value).is_err(), "{value}");
         }
-        assert!(!config.network_dir.exists() || std::fs::read_dir(&config.network_dir).unwrap().next().is_none());
+        assert!(
+            !config.network_dir.exists()
+                || std::fs::read_dir(&config.network_dir)
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
     }
 
     #[test]
@@ -2881,12 +2988,23 @@ mod tests {
         std::fs::create_dir_all(app.join("private")).unwrap();
         std::fs::write(app.join("private/db.bin"), vec![0_u8; 4096]).unwrap();
         std::fs::write(app.join("top.txt"), b"hello").unwrap();
-        std::fs::set_permissions(&app.join("private/db.bin"), std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::set_permissions(&app.join("private"), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let usage = app_storage_usage(&config, &serde_json::json!({ "appId": "com.rumahl.immich" }));
+        std::fs::set_permissions(
+            app.join("private/db.bin"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        std::fs::set_permissions(app.join("private"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let usage = app_storage_usage(
+            &config,
+            &serde_json::json!({ "appId": "com.rumahl.immich" }),
+        );
         assert_eq!(usage["ok"], true);
         assert_eq!(usage["bytes"], 4101);
-        let missing = app_storage_usage(&config, &serde_json::json!({ "appId": "com.rumahl.missing" }));
+        let missing = app_storage_usage(
+            &config,
+            &serde_json::json!({ "appId": "com.rumahl.missing" }),
+        );
         assert_eq!(missing["ok"], true);
         assert_eq!(missing["bytes"], 0);
         for bad in ["", ".", "..", "../etc", "a/b", "bad id"] {
@@ -2919,12 +3037,26 @@ mod tests {
         let app = config.apps_root.join("com.adguard.home.server");
         std::fs::create_dir_all(app.join("conf/private")).unwrap();
         std::fs::write(app.join("conf/private/AdGuardHome.yaml"), b"http: {}\n").unwrap();
-        std::fs::set_permissions(app.join("conf/private"), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::set_permissions(app.join("conf/private/AdGuardHome.yaml"), std::fs::Permissions::from_mode(0o600)).unwrap();
-        let removed = app_data_remove(&config, &serde_json::json!({ "appId": "com.adguard.home.server" }));
+        std::fs::set_permissions(
+            app.join("conf/private"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            app.join("conf/private/AdGuardHome.yaml"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let removed = app_data_remove(
+            &config,
+            &serde_json::json!({ "appId": "com.adguard.home.server" }),
+        );
         assert_eq!(removed["ok"], true);
         assert!(!app.exists());
-        let missing = app_data_remove(&config, &serde_json::json!({ "appId": "com.adguard.home.server" }));
+        let missing = app_data_remove(
+            &config,
+            &serde_json::json!({ "appId": "com.adguard.home.server" }),
+        );
         assert_eq!(missing["ok"], true);
         for bad in ["", ".", "..", "../etc", "a/b", "bad id"] {
             let value = app_data_remove(&config, &serde_json::json!({ "appId": bad }));
@@ -2944,23 +3076,47 @@ mod tests {
         assert!(content.contains("Passphrase=correct horse battery"));
         assert!(content.contains("AutoConnect=true"));
         assert!(content.contains("Hidden=true"));
-        assert_eq!(std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let settings = network_settings_value(&config);
         assert_eq!(settings["wifi"][0]["ssid"], "Home Network");
         assert_eq!(settings["wifi"][0]["security"], "psk");
         assert!(!settings.to_string().contains("correct horse battery"));
-        apply_wifi_profile(&config, &serde_json::json!({
-            "ssid": "Home Network", "security": "open"
-        })).unwrap();
+        apply_wifi_profile(
+            &config,
+            &serde_json::json!({
+                "ssid": "Home Network", "security": "open"
+            }),
+        )
+        .unwrap();
         assert!(!profile.exists());
         assert!(config.iwd_dir.join("Home Network.open").exists());
         forget_wifi_profile(&config, &serde_json::json!({"ssid": "Home Network"})).unwrap();
-        assert!(network_settings_value(&config)["wifi"].as_array().unwrap().is_empty());
-        assert!(apply_wifi_profile(&config, &serde_json::json!({
-            "ssid": "../etc", "security": "open"
-        })).is_err());
-        assert!(apply_wifi_profile(&config, &serde_json::json!({
-            "ssid": "Home", "security": "psk", "password": "short"
-        })).is_err());
+        assert!(
+            network_settings_value(&config)["wifi"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            apply_wifi_profile(
+                &config,
+                &serde_json::json!({
+                    "ssid": "../etc", "security": "open"
+                })
+            )
+            .is_err()
+        );
+        assert!(
+            apply_wifi_profile(
+                &config,
+                &serde_json::json!({
+                    "ssid": "Home", "security": "psk", "password": "short"
+                })
+            )
+            .is_err()
+        );
     }
 }

@@ -157,9 +157,7 @@ mod tests {
         let path = directory.path().join("database.sqlite");
         {
             let connection = Connection::open(&path).unwrap();
-            connection
-                .execute_batch("PRAGMA user_version = 7")
-                .unwrap();
+            connection.execute_batch("PRAGMA user_version = 7").unwrap();
         }
         assert_eq!(schema_version(&path).unwrap(), 7);
         let connection = Connection::open(&path).unwrap();

@@ -249,7 +249,7 @@ impl KeyStore {
     }
 
     pub fn sign_bytes(&self, document: &[u8]) -> Result<Vec<u8>, PackageSignError> {
-        Ok(self.signer()?.sign_bytes(document)?)
+        self.signer()?.sign_bytes(document)
     }
 }
 

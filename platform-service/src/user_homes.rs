@@ -77,7 +77,7 @@ fn ensure_shared_directory(home_root: &Path) -> io::Result<PathBuf> {
         }
         Err(error) => return Err(error),
     }
-    Ok(shared.canonicalize()?)
+    shared.canonicalize()
 }
 
 fn merge_directory(source: &Path, target: &Path) -> io::Result<()> {
@@ -202,10 +202,9 @@ pub fn ensure_account_homes(
     for account in state.accounts().accounts() {
         match ensure_user_home(home_root, account.username().as_str()) {
             Ok(_) => ensured += 1,
-            Err(error) => eprintln!(
-                "rumahl platform: home for {} unavailable: {error}",
-                account.username().as_str()
-            ),
+            Err(error) => {
+                eprintln!("rumahl platform: account home unavailable: {error}");
+            }
         }
     }
     Ok(ensured)

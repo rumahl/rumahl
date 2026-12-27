@@ -231,10 +231,7 @@ impl AppSettingDeclaration {
                 }
             }
             (AppSettingKind::Boolean, AppSettingDefault::Boolean(_)) => {}
-            (
-                AppSettingKind::Select { options },
-                AppSettingDefault::Select(value),
-            ) => {
+            (AppSettingKind::Select { options }, AppSettingDefault::Select(value)) => {
                 if !options.iter().any(|option| option.value() == value) {
                     return Err(AppSettingError::InvalidDefault);
                 }
@@ -442,15 +439,12 @@ mod tests {
     #[test]
     fn declarations_can_map_to_environment_and_declare_typed_defaults() {
         let env = ContainerEnvironmentName::parse("TS_ACCEPT_DNS").unwrap();
-        let setting = AppSettingDeclaration::new(
-            key("accept_dns"),
-            "Accept DNS",
-            AppSettingKind::Boolean,
-        )
-        .unwrap()
-        .with_environment(env)
-        .with_default(AppSettingDefault::Boolean(true))
-        .unwrap();
+        let setting =
+            AppSettingDeclaration::new(key("accept_dns"), "Accept DNS", AppSettingKind::Boolean)
+                .unwrap()
+                .with_environment(env)
+                .with_default(AppSettingDefault::Boolean(true))
+                .unwrap();
         assert_eq!(setting.environment().unwrap().as_str(), "TS_ACCEPT_DNS");
         assert_eq!(
             setting.default_value().unwrap().as_environment_value(),
@@ -473,21 +467,19 @@ mod tests {
             AppSettingDeclaration::new(
                 key("mode"),
                 "Mode",
-                AppSettingKind::Select { options: options.clone() }
+                AppSettingKind::Select {
+                    options: options.clone()
+                }
             )
             .unwrap()
             .with_default(AppSettingDefault::Select("b".to_owned()))
             .is_err()
         );
         assert!(
-            AppSettingDeclaration::new(
-                key("mode"),
-                "Mode",
-                AppSettingKind::Select { options }
-            )
-            .unwrap()
-            .with_default(AppSettingDefault::Select("a".to_owned()))
-            .is_ok()
+            AppSettingDeclaration::new(key("mode"), "Mode", AppSettingKind::Select { options })
+                .unwrap()
+                .with_default(AppSettingDefault::Select("a".to_owned()))
+                .is_ok()
         );
     }
 }

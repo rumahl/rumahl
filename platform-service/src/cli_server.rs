@@ -36,7 +36,11 @@ pub struct CliContext {
 }
 
 fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
-    let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     // Safety: getsockopt writes one ucred into the buffer.
     let result = unsafe {
@@ -58,9 +62,7 @@ fn uid_username(uid: u32) -> Option<String> {
     let text = std::fs::read_to_string("/etc/passwd").ok()?;
     for line in text.lines() {
         let fields: Vec<&str> = line.split(':').collect();
-        if fields.len() >= 3
-            && fields[2].parse::<u32>().ok() == Some(uid)
-            && !fields[0].is_empty()
+        if fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid) && !fields[0].is_empty()
         {
             return Some(fields[0].to_owned());
         }
@@ -68,7 +70,10 @@ fn uid_username(uid: u32) -> Option<String> {
     None
 }
 
-fn identity_for_connection(context: &CliContext, stream: &UnixStream) -> Result<ShellIdentity, String> {
+fn identity_for_connection(
+    context: &CliContext,
+    stream: &UnixStream,
+) -> Result<ShellIdentity, String> {
     let uid = peer_uid(stream).map_err(|_| "authentication-failed".to_owned())?;
     if uid < 1000 {
         return Err("permission-denied".to_owned());
@@ -105,7 +110,9 @@ fn audit(
     let at = UnixTimestamp::now().unwrap_or_else(|_| UnixTimestamp::from_seconds(0));
     let base = || NewAuditEvent::new(at, AuditActor::User(user), action, outcome);
     let event = match target {
-        Some(target) => base().with_target(target.to_owned()).unwrap_or_else(|_| base()),
+        Some(target) => base()
+            .with_target(target.to_owned())
+            .unwrap_or_else(|_| base()),
         None => base(),
     };
     let _ = context.audit.record(event);
@@ -145,7 +152,11 @@ fn send_line(stream: &mut UnixStream, value: &Value) -> std::io::Result<()> {
     stream.flush()
 }
 
-fn find_app(context: &CliContext, identity: ShellIdentity, target: &str) -> Result<rumahl_platform_web::CatalogApp, AppAccessError> {
+fn find_app(
+    context: &CliContext,
+    identity: ShellIdentity,
+    target: &str,
+) -> Result<rumahl_platform_web::CatalogApp, AppAccessError> {
     let catalog = context.apps.catalog(identity)?;
     catalog
         .into_iter()
@@ -163,14 +174,22 @@ fn wait_operation(
     loop {
         thread::sleep(Duration::from_millis(150));
         let Some(snapshot) = context.operations.get(owner, operation_id) else {
-            return send_line(stream, &error_line("operation-not-found", Some(operation_id)));
+            return send_line(
+                stream,
+                &error_line("operation-not-found", Some(operation_id)),
+            );
         };
         let key = (
             snapshot.stage.as_str().to_owned(),
             snapshot.progress,
             snapshot.detail.clone(),
         );
-        if key != last && matches!(snapshot.state, rumahl_platform_web::AppOperationState::Running) {
+        if key != last
+            && matches!(
+                snapshot.state,
+                rumahl_platform_web::AppOperationState::Running
+            )
+        {
             send_line(
                 stream,
                 &json!({
@@ -223,7 +242,11 @@ fn handle_authenticated(
     stream: &mut UnixStream,
     identity: ShellIdentity,
 ) -> Result<(), String> {
-    let mut reader = BufReader::new(stream.try_clone().map_err(|_| "communication-failed".to_owned())?);
+    let mut reader = BufReader::new(
+        stream
+            .try_clone()
+            .map_err(|_| "communication-failed".to_owned())?,
+    );
     let mut line = String::new();
     (&mut reader)
         .take(MAX_REQUEST)
@@ -280,7 +303,9 @@ fn handle_authenticated(
                 };
                 if path.is_empty()
                     || path.len() > 1024
-                    || path.split('/').any(|segment| segment.is_empty() || segment == "." || segment == "..")
+                    || path
+                        .split('/')
+                        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
                 {
                     let _ = send_line(stream, &error_line("invalid-package", None));
                     return Ok(());
@@ -289,11 +314,23 @@ fn handle_authenticated(
                     let _ = send_line(stream, &error_line("invalid-package", None));
                     return Ok(());
                 };
-                upload.push(PackageUploadFile { path: path.to_owned(), bytes });
+                upload.push(PackageUploadFile {
+                    path: path.to_owned(),
+                    bytes,
+                });
             }
-            let allow_unsigned = request.get("allowUnsigned").and_then(Value::as_bool).unwrap_or(false);
-            let app_id = request.get("appId").and_then(Value::as_str).map(str::to_owned);
-            let title = request.get("title").and_then(Value::as_str).map(str::to_owned);
+            let allow_unsigned = request
+                .get("allowUnsigned")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let app_id = request
+                .get("appId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let title = request
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let operation_kind = if command == "update" {
                 AppOperationKind::Update
             } else {
@@ -302,33 +339,58 @@ fn handle_authenticated(
             let apps = context.apps.clone();
             let audit_context = context.clone();
             let audit_id = app_id.clone();
-            let started = context.operations.start(owner, app_id, title, operation_kind, move |reporter| {
-                let progress: AppProgressReporter = Arc::new(move |update| reporter.update(update));
-                match apps.import_package_with_progress(identity, upload.clone(), allow_unsigned, Some(progress)) {
-                    Ok(app) => {
-                        let at = UnixTimestamp::now().unwrap_or_else(|_| UnixTimestamp::from_seconds(0));
-                        let base = || {
-                            NewAuditEvent::new(
-                                at,
-                                AuditActor::User(owner),
-                                AuditAction::AppInstalled,
-                                AuditOutcome::Success,
-                            )
-                        };
-                        let event = base().with_target(app.id.clone()).unwrap_or_else(|_| base());
-                        let _ = audit_context.audit.record(event);
-                        Ok(Some(imported_result(&app)))
-                    }
-                    Err(error) => {
-                        let target = failure_target(audit_id.as_deref().unwrap_or("app"), &error);
-                        audit(&audit_context, owner, AuditAction::AppInstalled, AuditOutcome::Failure, Some(&target));
-                        Err(error)
-                    }
-                }
-            });
+            let started =
+                context
+                    .operations
+                    .start(owner, app_id, title, operation_kind, move |reporter| {
+                        let progress: AppProgressReporter =
+                            Arc::new(move |update| reporter.update(update));
+                        match apps.import_package_with_progress(
+                            identity,
+                            upload.clone(),
+                            allow_unsigned,
+                            Some(progress),
+                        ) {
+                            Ok(app) => {
+                                let at = UnixTimestamp::now()
+                                    .unwrap_or_else(|_| UnixTimestamp::from_seconds(0));
+                                let base = || {
+                                    NewAuditEvent::new(
+                                        at,
+                                        AuditActor::User(owner),
+                                        AuditAction::AppInstalled,
+                                        AuditOutcome::Success,
+                                    )
+                                };
+                                let event = base()
+                                    .with_target(app.id.clone())
+                                    .unwrap_or_else(|_| base());
+                                let _ = audit_context.audit.record(event);
+                                Ok(Some(imported_result(&app)))
+                            }
+                            Err(error) => {
+                                let target =
+                                    failure_target(audit_id.as_deref().unwrap_or("app"), &error);
+                                audit(
+                                    &audit_context,
+                                    owner,
+                                    AuditAction::AppInstalled,
+                                    AuditOutcome::Failure,
+                                    Some(&target),
+                                );
+                                Err(error)
+                            }
+                        }
+                    });
             match started {
                 Ok(snapshot) => {
-                    audit(context, owner, AuditAction::AppOperationStarted, AuditOutcome::Success, snapshot.app_id.as_deref().or(Some("app")));
+                    audit(
+                        context,
+                        owner,
+                        AuditAction::AppOperationStarted,
+                        AuditOutcome::Success,
+                        snapshot.app_id.as_deref().or(Some("app")),
+                    );
                     let _ = wait_operation(context, stream, owner, &snapshot.id);
                 }
                 Err(error) => {
@@ -341,7 +403,10 @@ fn handle_authenticated(
             match find_app(context, identity, target) {
                 Ok(app) => {
                     let apps = context.apps.clone();
-                    let with_cascade = request.get("cascade").and_then(Value::as_bool).unwrap_or(false);
+                    let with_cascade = request
+                        .get("cascade")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let audit_context = context.clone();
                     let audit_id = app.id.clone();
                     let id = app.id.clone();
@@ -357,25 +422,47 @@ fn handle_authenticated(
                             apps.uninstall(identity, &id, &installation)
                         } {
                             Ok(()) => {
-                                audit(&audit_context, owner, AuditAction::AppUninstalled, AuditOutcome::Success, Some(&audit_id));
+                                audit(
+                                    &audit_context,
+                                    owner,
+                                    AuditAction::AppUninstalled,
+                                    AuditOutcome::Success,
+                                    Some(&audit_id),
+                                );
                                 Ok(Some(json!({ "id": audit_id })))
                             }
                             Err(error) => {
                                 let target = failure_target(&audit_id, &error);
-                                audit(&audit_context, owner, AuditAction::AppUninstalled, AuditOutcome::Failure, Some(&target));
+                                audit(
+                                    &audit_context,
+                                    owner,
+                                    AuditAction::AppUninstalled,
+                                    AuditOutcome::Failure,
+                                    Some(&target),
+                                );
                                 Err(error)
                             }
                         },
                     );
                     match started {
                         Ok(snapshot) => {
-                            audit(context, owner, AuditAction::AppOperationStarted, AuditOutcome::Success, snapshot.app_id.as_deref());
+                            audit(
+                                context,
+                                owner,
+                                AuditAction::AppOperationStarted,
+                                AuditOutcome::Success,
+                                snapshot.app_id.as_deref(),
+                            );
                             let _ = wait_operation(context, stream, owner, &snapshot.id);
                         }
-                        Err(error) => { let _ = send_line(stream, &failure_json(error)); }
+                        Err(error) => {
+                            let _ = send_line(stream, &failure_json(error));
+                        }
                     }
                 }
-                Err(error) => { let _ = send_line(stream, &failure_json(error)); }
+                Err(error) => {
+                    let _ = send_line(stream, &failure_json(error));
+                }
             }
         }
         "start" | "stop" => {
@@ -383,7 +470,11 @@ fn handle_authenticated(
             match find_app(context, identity, target) {
                 Ok(app) => {
                     let starting = command == "start";
-                    let action = if starting { RuntimeAction::Start } else { RuntimeAction::Stop };
+                    let action = if starting {
+                        RuntimeAction::Start
+                    } else {
+                        RuntimeAction::Stop
+                    };
                     let apps = context.apps.clone();
                     let audit_context = context.clone();
                     let audit_id = app.id.clone();
@@ -393,15 +484,30 @@ fn handle_authenticated(
                         owner,
                         Some(app.id.clone()),
                         Some(app.title.clone()),
-                        if starting { AppOperationKind::Start } else { AppOperationKind::Stop },
+                        if starting {
+                            AppOperationKind::Start
+                        } else {
+                            AppOperationKind::Stop
+                        },
                         move |reporter| {
-                            let progress: AppProgressReporter = Arc::new(move |update| reporter.update(update));
-                            match apps.runtime_with_progress(identity, &id, &installation, action, progress) {
+                            let progress: AppProgressReporter =
+                                Arc::new(move |update| reporter.update(update));
+                            match apps.runtime_with_progress(
+                                identity,
+                                &id,
+                                &installation,
+                                action,
+                                progress,
+                            ) {
                                 Ok(state) => {
                                     audit(
                                         &audit_context,
                                         owner,
-                                        if starting { AuditAction::AppRuntimeStarted } else { AuditAction::AppRuntimeStopped },
+                                        if starting {
+                                            AuditAction::AppRuntimeStarted
+                                        } else {
+                                            AuditAction::AppRuntimeStopped
+                                        },
                                         AuditOutcome::Success,
                                         Some(&audit_id),
                                     );
@@ -412,7 +518,11 @@ fn handle_authenticated(
                                     audit(
                                         &audit_context,
                                         owner,
-                                        if starting { AuditAction::AppRuntimeStarted } else { AuditAction::AppRuntimeStopped },
+                                        if starting {
+                                            AuditAction::AppRuntimeStarted
+                                        } else {
+                                            AuditAction::AppRuntimeStopped
+                                        },
                                         AuditOutcome::Failure,
                                         Some(&target),
                                     );
@@ -423,13 +533,23 @@ fn handle_authenticated(
                     );
                     match started {
                         Ok(snapshot) => {
-                            audit(context, owner, AuditAction::AppOperationStarted, AuditOutcome::Success, snapshot.app_id.as_deref());
+                            audit(
+                                context,
+                                owner,
+                                AuditAction::AppOperationStarted,
+                                AuditOutcome::Success,
+                                snapshot.app_id.as_deref(),
+                            );
                             let _ = wait_operation(context, stream, owner, &snapshot.id);
                         }
-                        Err(error) => { let _ = send_line(stream, &failure_json(error)); }
+                        Err(error) => {
+                            let _ = send_line(stream, &failure_json(error));
+                        }
                     }
                 }
-                Err(error) => { let _ = send_line(stream, &failure_json(error)); }
+                Err(error) => {
+                    let _ = send_line(stream, &failure_json(error));
+                }
             }
         }
         _ => {

@@ -48,6 +48,7 @@ fn valid_log_bound(value: &str) -> bool {
         })
 }
 
+#[allow(clippy::result_large_err)]
 fn parse_query(query: &HashMap<String, String>) -> Result<(String, RuntimeLogQuery), Response> {
     if query.is_empty() || query.len() > 4 {
         return Err(error(StatusCode::BAD_REQUEST));

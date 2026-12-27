@@ -44,7 +44,8 @@ pub struct LinuxAccountState {
 /// Reads the live Linux account database through the root broker. Returns
 /// `None` when the broker is absent (development instances) or malformed.
 pub fn read_linux_login_accounts() -> Option<Vec<LinuxAccountState>> {
-    let value = crate::host_config::request(&serde_json::json!({ "op": "linux-auth-state" })).ok()?;
+    let value =
+        crate::host_config::request(&serde_json::json!({ "op": "linux-auth-state" })).ok()?;
     if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
         return None;
     }
@@ -67,18 +68,22 @@ pub use sensors::{
 
 mod recovery_auth;
 pub use recovery_auth::{
-    DEFAULT_AUTH_FILE, RECOVERY_COOKIE, RECOVERY_SESSION_SECONDS, RecoveryAuth,
-    RecoveryAuthError, auth_file_path_from_env, canonicalize_password, generate_password_file,
-    write_password_file,
+    DEFAULT_AUTH_FILE, RECOVERY_COOKIE, RECOVERY_SESSION_SECONDS, RecoveryAuth, RecoveryAuthError,
+    auth_file_path_from_env, canonicalize_password, generate_password_file, write_password_file,
 };
 mod recovery_settings;
 mod repair_limiter;
-pub use recovery_settings::{RecoverySettings, is_disabled as recovery_app_disabled, load as load_recovery_settings};
+pub use recovery_settings::{
+    RecoverySettings, is_disabled as recovery_app_disabled, load as load_recovery_settings,
+};
 
 mod theme_policy;
 
 mod recovery_tools;
-pub use recovery_tools::{read_boot, read_logs, read_network, read_system, recovery_boot, recovery_boot_requested, run_network_test};
+pub use recovery_tools::{
+    read_boot, read_logs, read_network, read_system, recovery_boot, recovery_boot_requested,
+    run_network_test,
+};
 
 pub use backend::{
     PlatformShellBackend, ShellAuthenticationError, ShellBackend, ShellBackendError, ShellIdentity,
@@ -105,16 +110,17 @@ pub use browser_auth::{BrowserSessions, LoginAccount, SESSION_SECONDS, SessionCl
 
 mod apps;
 pub use apps::{
-    AppAccess, AppAccessError, AppAccessScope, AppAsset, AppData, AppDataEntry, AppDependency, AppFileAccess,
-    AppFileAction, AppFileDeny, AppFileOutcome, AppGrantInfo, AppGrantState, AppHostResponse,
-    AppLaunch, AppNetworkError, AppNetworkOrigin, AppNetworkRequest, AppOperationStage, AppProgressUpdate,
-    AppEnvironmentEntry, AppEnvironmentUpdate, AppPermissionRequestInfo, AppPortProvider,
-    AppServicePort, AppServicePortChange, AppServicePortUpdate,
-    AppProgressReporter, AppProvider, AppRuntimeEnvEntry, AppRuntimeEnvironment, AppSettingInfo,
-    AppSettingOptionInfo, AppSettingsInfo, AppStorageInfo, BrowserDelivery, CapabilityOutcome,
-    CapabilityResource, CapabilityResult, CatalogApp, ContainerEndpointInfo, GrantIssue,
-    GrantValidityChoice, ImportedApp, LaunchPresentation, PackageEncodedFile, PackageUploadFile,
-    PreparedNetworkRequest, RuntimeAction, RuntimeState, StreamProfile, StreamSession, app_error,
+    AppAccess, AppAccessError, AppAccessScope, AppAsset, AppData, AppDataEntry, AppDependency,
+    AppEnvironmentEntry, AppEnvironmentUpdate, AppFileAccess, AppFileAction, AppFileDeny,
+    AppFileOutcome, AppGrantInfo, AppGrantState, AppHostResponse, AppLaunch, AppNetworkError,
+    AppNetworkOrigin, AppNetworkRequest, AppOperationStage, AppPermissionRequestInfo,
+    AppPortProvider, AppProgressReporter, AppProgressUpdate, AppProvider, AppRuntimeEnvEntry,
+    AppRuntimeEnvironment, AppServicePort, AppServicePortChange, AppServicePortUpdate,
+    AppSettingInfo, AppSettingOptionInfo, AppSettingsInfo, AppStorageInfo, BrowserDelivery,
+    CapabilityOutcome, CapabilityResource, CapabilityResult, CatalogApp, ContainerEndpointInfo,
+    GrantIssue, GrantValidityChoice, ImportedApp, LaunchPresentation, PackageEncodedFile,
+    PackageUploadFile, PreparedNetworkRequest, RuntimeAction, RuntimeState, StreamProfile,
+    StreamSession, app_error,
 };
 mod app_operations;
 pub use app_operations::{
@@ -144,13 +150,13 @@ pub use policy::{PasswordRules, PolicyEngine};
 mod os_mode;
 mod terminal;
 
+mod activity_journal;
 mod app_grants;
 mod app_icons;
 mod app_logs;
-mod activity_journal;
 pub mod app_memory;
-pub mod app_storage;
 mod app_runtime;
+pub mod app_storage;
 mod platform_config;
 pub use platform_config::{PlatformConfig, PlatformConfigEntry, is_display_safe_name};
 mod files;

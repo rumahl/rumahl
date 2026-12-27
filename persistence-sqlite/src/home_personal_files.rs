@@ -439,7 +439,8 @@ impl PersonalFiles for HomePersonalFiles {
                         .map_err(|_| E::Conflict)
                         .and_then(|mut file| {
                             use std::io::Write;
-                            let _ = file.set_permissions(std::fs::Permissions::from_mode(HOME_FILE_MODE));
+                            let _ = file
+                                .set_permissions(std::fs::Permissions::from_mode(HOME_FILE_MODE));
                             file.write_all(&sealed).map_err(|_| E::Unavailable)
                         });
                 if let Err(error) = written {

@@ -65,12 +65,7 @@ pub(crate) fn app_storage_usage(app_id: &str) -> Option<Result<u64, ()>> {
     ) {
         Ok(value) => {
             if value.get("ok").and_then(Value::as_bool) == Some(true) {
-                Some(
-                    value
-                        .get("bytes")
-                        .and_then(Value::as_u64)
-                        .ok_or(()),
-                )
+                Some(value.get("bytes").and_then(Value::as_u64).ok_or(()))
             } else {
                 Some(Err(()))
             }

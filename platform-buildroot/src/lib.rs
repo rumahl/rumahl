@@ -73,10 +73,9 @@ pub use package_importer::{
 pub use runtime_provider::{
     RuntimeControlTarget, RuntimeControlTargetOutcome, RuntimeEndpointAddress,
     RuntimeEndpointAddressError, RuntimeInstallationSpec, RuntimeSpecFlags, SharedServiceBinding,
-    UnixAppRuntimeProvider,
-    UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderConfigError, UnixAppRuntimeProviderError,
-    UnixRuntimeControlServer, UnixRuntimeControlServerConfig, UnixRuntimeControlServerConfigError,
-    UnixRuntimeControlServerError,
+    UnixAppRuntimeProvider, UnixAppRuntimeProviderConfig, UnixAppRuntimeProviderConfigError,
+    UnixAppRuntimeProviderError, UnixRuntimeControlServer, UnixRuntimeControlServerConfig,
+    UnixRuntimeControlServerConfigError, UnixRuntimeControlServerError,
 };
 pub use runtime_secret_server::{
     RuntimeOidcClientSecret, RuntimeSecretRemoval, RuntimeSecretTarget, RuntimeSecretTargetOutcome,
