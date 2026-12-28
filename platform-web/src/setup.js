@@ -631,13 +631,20 @@
       await wait(initialDelay);
       for (let attempt = 0; attempt < 180; attempt += 1) {
         try {
-          const response = await fetch("/login", {
+          // The public readiness probe is lightweight and is not an
+          // authentication route. Only open the sign-in page once the
+          // platform is actually back.
+          const response = await fetch("/api/v1/ready", {
             method: "GET",
             credentials: "same-origin",
             cache: "no-store",
             redirect: "manual",
           });
-          if (response.ok || response.type === "opaqueredirect") {
+          let ready = false;
+          if (response.ok) {
+            try { ready = (await response.json()).ready === true; } catch { /* ignore */ }
+          }
+          if (ready) {
             const elapsed = Date.now() - startedAt;
             if (sawDown || elapsed >= 15000) {
               setStatus(message("opening"), false, false);

@@ -1290,6 +1290,7 @@ platform-buildroot/image/nginx.conf
 platform-buildroot/image/package/rumahl-shell/Config.in
 platform-buildroot/image/package/rumahl-shell/rumahl-shell.mk
 platform-buildroot/image/run-qemu.sh
+platform-buildroot/nginx/rumahl-host-check.inc
 platform-buildroot/nginx/rumahl-proxy.inc
 platform-buildroot/nginx/rumahl.conf
 platform-buildroot/recovery/host.py
@@ -1416,6 +1417,7 @@ platform-web/src/apps.rs
 platform-web/src/backend.rs
 platform-web/src/boot.html
 platform-web/src/browser_auth.rs
+platform-web/src/error.html
 platform-web/src/events.rs
 platform-web/src/files.rs
 platform-web/src/host_config.rs
