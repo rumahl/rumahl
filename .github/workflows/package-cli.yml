@@ -102,24 +102,25 @@ jobs:
           tag="$RELEASE_TAG"
           version="${tag#rumahl-package-}"
           notes="$(mktemp)"
-          cat > "$notes" <<NOTES
-          Standalone rumahl-package signing CLI ${version}.
+          cat > "$notes" <<'NOTES'
+          Standalone rumahl-package signing CLI __VERSION__.
 
-          Download the binary for your architecture, verify it with \`SHA256SUMS\`, and make it executable:
+          Download the binary for your architecture, verify it with `SHA256SUMS`, and make it executable:
 
-          \`\`\`sh
-          curl --fail --location --output rumahl-package \\
-            https://github.com/rumahl/rumahl/releases/download/${tag}/rumahl-package-linux-x86_64
-          curl --fail --location --output SHA256SUMS \\
-            https://github.com/rumahl/rumahl/releases/download/${tag}/SHA256SUMS
+          ```sh
+          curl --fail --location --output rumahl-package \
+            https://github.com/rumahl/rumahl/releases/download/__TAG__/rumahl-package-linux-x86_64
+          curl --fail --location --output SHA256SUMS \
+            https://github.com/rumahl/rumahl/releases/download/__TAG__/SHA256SUMS
           sha256sum --check SHA256SUMS --ignore-missing
           chmod +x rumahl-package
           ./rumahl-package --version
-          \`\`\`
+          ```
 
-          On aarch64 Linux use \`rumahl-package-linux-aarch64\` instead.
+          On aarch64 Linux use `rumahl-package-linux-aarch64` instead.
           The tool is self-contained and needs no Rust toolchain.
           NOTES
+          sed -i "s/__VERSION__/${version}/g; s/__TAG__/${tag}/g" "$notes"
           assets=(
             dist/rumahl-package-linux-x86_64
             dist/rumahl-package-linux-aarch64
