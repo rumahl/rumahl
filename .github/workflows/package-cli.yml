@@ -108,16 +108,17 @@ jobs:
           Download the binary for your architecture, verify it with `SHA256SUMS`, and make it executable:
 
           ```sh
-          curl --fail --location --output rumahl-package \
+          curl --fail --location --output rumahl-package-linux-x86_64 \
             https://github.com/rumahl/rumahl/releases/download/__TAG__/rumahl-package-linux-x86_64
           curl --fail --location --output SHA256SUMS \
             https://github.com/rumahl/rumahl/releases/download/__TAG__/SHA256SUMS
           sha256sum --check SHA256SUMS --ignore-missing
-          chmod +x rumahl-package
+          chmod +x rumahl-package-linux-x86_64
+          mv rumahl-package-linux-x86_64 rumahl-package
           ./rumahl-package --version
           ```
 
-          On aarch64 Linux use `rumahl-package-linux-aarch64` instead.
+          On aarch64 Linux download `rumahl-package-linux-aarch64` and rename it to `rumahl-package`.
           The tool is self-contained and needs no Rust toolchain.
           NOTES
           sed -i "s/__VERSION__/${version}/g; s/__TAG__/${tag}/g" "$notes"
