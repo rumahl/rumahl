@@ -20,6 +20,7 @@ mod digest;
 mod manifest;
 mod native;
 mod publish;
+mod publisher;
 mod sign;
 mod signature;
 mod verifier;
@@ -36,6 +37,10 @@ pub use native::{
 pub use publish::{
     PublishedAssets, WebAssetPublishError, WebAssetPublisher, WebAssetPublisherConfig,
     WebAssetPublisherConfigError,
+};
+pub use publisher::{
+    MAX_PUBLISHER_REGISTRATION_BYTES, PUBLISHER_REGISTRATION_KIND, PublisherRegistration,
+    PublisherRegistrationError, canonical_document, current_unix_seconds,
 };
 pub use sign::{
     GeneratedKey, KeyStore, PackageSignError, PackageSigner, trust_store_json, write_key_store,

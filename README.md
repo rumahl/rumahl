@@ -57,6 +57,30 @@ Rust rebuilds. See [the developer guide](docs/development.md) for first login,
 local certificate trust, WSL/shared folders, and running a prebuilt service on
 rumahl OS. Development data stays separate from the installed system.
 
+## Signing tool
+
+`rumahl-package` signs and verifies app packages and creates signed publisher
+key registration requests. Standalone Linux binaries are published on the
+[`rumahl-package-v0.1.0` release](https://github.com/rumahl/rumahl/releases/tag/rumahl-package-v0.1.0):
+`rumahl-package-linux-x86_64`, `rumahl-package-linux-aarch64` and `SHA256SUMS`.
+No Rust or Node.js toolchain is needed to run the downloaded binary.
+
+```sh
+rumahl-package --version
+rumahl-package keygen --key-id com.example-2026-1 --publisher com.example --keystore ~/keys/com.example-2026-1.json
+rumahl-package register --keystore ~/keys/com.example-2026-1.json --publisher com.example --github alice --out publisher-registration.json
+rumahl-package verify-registration --file publisher-registration.json
+rumahl-package sign --package dist/notes --manifest manifest.template.json --keystore ~/keys/com.example-2026-1.json
+rumahl-package verify --package dist/notes --trust-store trust.json
+```
+
+Publisher registration requests are submitted to the public store repository;
+see the signing documentation there for the approval, root signing, rotation
+and device trust flow. The documented `keygen`, `register`,
+`verify-registration`, `sign` and `verify` commands work from the downloaded
+binary; contributors can also build it with `cargo build --release -p
+rumahl-app-packages --bin rumahl-package`.
+
 ## Licensing
 
 rumahl is source-available with a layered license model:
