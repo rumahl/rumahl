@@ -11,8 +11,8 @@ test("updates settings lists OS, all apps together and themes", async () => {
   expect(await screen.findByRole("heading", { name: "Updates" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "rumahl OS" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Apps" })).toBeInTheDocument();
-  expect(await screen.findByText("Notes")).toBeInTheDocument();
-  expect(document.querySelectorAll(".updates-app-row")).toHaveLength(5);
+  expect(await screen.findByText("No installed apps.")).toBeInTheDocument();
+  expect(document.querySelectorAll(".updates-app-row")).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "Native apps" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Themes" })).toBeInTheDocument();
   expect(screen.queryByText(/Plugins/i)).toBeNull();

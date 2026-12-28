@@ -27,5 +27,8 @@ Attribution (not required by the license, provided as courtesy):
   wallpapers/wallpaper-jonny-james.jpg
     Jonny James (https://unsplash.com/photos/3no88nSvK88)
 
+  wallpapers/wallpaper-ashim-dsilva.jpg
+    Ashim D’Silva (https://unsplash.com/photos/scenery-of-mountain-canyon-WeYamle9fDM)
+
   wallpapers/monstera.jpg
     Unsplash; photographer and source URL still to be confirmed.

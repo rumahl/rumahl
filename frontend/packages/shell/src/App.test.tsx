@@ -29,7 +29,16 @@ describe("protected shell behavior", () => {
   });
 
   test("projects commands into the shell-owned command palette", () => {
-    render(<App snapshot={fixtureSnapshot} initialLocation="/" />);
+    const snapshot = {
+      ...fixtureSnapshot,
+      contributions: [{
+        kind: "command" as const,
+        id: "com.rumahl.apps.install",
+        title: "Install app",
+        capability: "com.rumahl.apps.install"
+      }]
+    };
+    render(<App snapshot={snapshot} initialLocation="/" />);
 
     fireEvent.keyDown(window, { key: "k", metaKey: true });
 

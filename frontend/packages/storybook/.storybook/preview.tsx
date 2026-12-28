@@ -131,7 +131,7 @@ const ACCENTS: Record<string, string> = {
  * where glass colours come from the desktop picture and the primary colour.
  */
 const WALLPAPERS: Record<string, { url: string; tone: string }> = {
-  monstera: { url: "/wallpapers/monstera.jpg", tone: "#0c1619" },
+  canyon: { url: "/wallpapers/os-antelope-canyon.webp", tone: "#2a1822" },
   rodenn: { url: "/wallpapers/wallpaper-john-rodenn.jpg", tone: "#202225" },
   towner: { url: "/wallpapers/wallpaper-john-towner.jpg", tone: "#202225" },
   jonny: { url: "/wallpapers/wallpaper-jonny-james.jpg", tone: "#202225" }
@@ -250,7 +250,7 @@ const preview: Preview = {
         title: "Wallpaper",
         icon: "photo",
         items: [
-          { value: "monstera", title: "Monstera" },
+          { value: "canyon", title: "Antelope Canyon" },
           { value: "rodenn", title: "Roden" },
           { value: "towner", title: "Towner" },
           { value: "jonny", title: "Jonny" }
@@ -267,7 +267,7 @@ const preview: Preview = {
     theme: "default",
     device: "desktop",
     background: "window",
-    wallpaper: "monstera"
+    wallpaper: "canyon"
   },
   decorators: [
     (Story, context) => {
@@ -289,7 +289,7 @@ const preview: Preview = {
       const bg = context.globals.background;
       const isWindow = bg === "window";
       const inDocs = context.viewMode === "docs";
-      const wp = WALLPAPERS[context.globals.wallpaper as string] ?? WALLPAPERS.monstera;
+      const wp = WALLPAPERS[context.globals.wallpaper as string] ?? WALLPAPERS.canyon;
       // Whole-app stories (Layout/*) are applications: they bring their own
       // background by covering the whole surface with the app window material
       // (no wallpaper showing through), edge to edge. Individual components

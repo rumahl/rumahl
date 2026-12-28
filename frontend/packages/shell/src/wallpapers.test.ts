@@ -26,7 +26,7 @@ test("saves several custom wallpapers and keeps them selectable", () => {
   expect(resolveWallpaper("custom")).toContain("AAAA");
   const left = removeCustomWallpaper("one");
   expect(left.map((entry) => entry.id)).toEqual(["two"]);
-  expect(resolveWallpaper(customWallpaperValue("one"))).toContain("monstera");
+  expect(resolveWallpaper(customWallpaperValue("one"))).toContain("wallpaper-ashim-dsilva");
 });
 
 test("migrates the legacy single custom wallpaper", () => {

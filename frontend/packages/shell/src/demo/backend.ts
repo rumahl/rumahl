@@ -1,6 +1,5 @@
 import { parseRumahlPath } from "../apps/fsClient";
 import type { ShellSnapshotV1 } from "@rumahl/contracts";
-import type { ExtensionContribution } from "@rumahl/contracts";
 import { parseShellSnapshot } from "@rumahl/contracts/parse";
 import { SHELL_EVENT_VERSION } from "@rumahl/contracts/events";
 import { SHELL_EVENTS_ENDPOINT, type EventSocket, type OpenEvents } from "../live-updates";
@@ -9,23 +8,12 @@ import { SHELL_SNAPSHOT_ENDPOINT, type ShellRequest } from "../snapshot-client";
 import { parseWorkspace } from "../preferences/Workspace";
 import { validProfile } from "../preferences/AccountProfile";
 import type { Preferences, OsModeSettings } from "../preferences/client";
+import type { AuditEvent, ProcessInfo } from "../apps/recovery-client";
 import { demoSnapshot } from "./snapshot";
-import { DEMO_OWNER_ID, demoApps, loadDemoState, saveDemoState, type DemoFile, type DemoFileContent, type DemoState } from "./state";
+import { DEMO_OWNER_ID, loadDemoState, saveDemoState, type DemoFile, type DemoFileContent, type DemoState } from "./state";
+import { DemoTelemetry, seedAuditEvents } from "./telemetry";
 
 const DEFAULT_THEME = "com.rumahl.default";
-const DEFAULT_WIDGET_ORIGIN = "https://demo-widget.rumahl.com";
-const LEASE = "0".repeat(64);
-const WIDGETS: Readonly<Record<string, string>> = {
-  "com.example.home.dashboard": "home",
-  "com.example.weather.current": "weather",
-  "com.example.energy.today": "energy"
-};
-
-const WIDGET_CONTRIBUTIONS: readonly ExtensionContribution[] = [
-  { kind: "widget", id: "com.example.home.dashboard", title: "Home", slot: "dashboard_widgets", entrypoint: "dashboard", size: "large" },
-  { kind: "widget", id: "com.example.weather.current", title: "Weather", slot: "dashboard_widgets", entrypoint: "weather", size: "medium" },
-  { kind: "widget", id: "com.example.energy.today", title: "Energy", slot: "dashboard_widgets", entrypoint: "energy", size: "small" }
-];
 
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
@@ -36,10 +24,6 @@ function json(value: unknown, status = 200): Response {
 
 function noContent(): Response {
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
-}
-
-function origin(value: string): string {
-  return value.replace(/\/+$/, "");
 }
 
 function contentBytes(file: DemoFile): Uint8Array<ArrayBuffer> | null {
@@ -85,9 +69,14 @@ function validName(name: string): boolean {
 export class DemoBackend {
   private snapshot: ShellSnapshotV1;
   private state: DemoState;
+  private readonly telemetry = new DemoTelemetry();
+  private readonly auditEvents: AuditEvent[];
+  private nextAuditSequence: number;
+  private readonly processStates = new Map<number, string>();
+  private readonly terminatedPids = new Set<number>();
   private readonly sockets = new Set<DemoEventSocket>();
-  private readonly widgetOrigin: string;
   private webSettings = { redirectHttpToHttps: false };
+  private systemUpdateSettings = { channel: "stable" as "stable" | "beta", autoDownload: false, sequential: true, checkedAt: Math.floor(Date.now() / 1000) - 600 };
   private networkSettings = {
     available: true,
     wired: [{ interface: "eth0", mode: "auto" as "auto" | "static", address: null as string | null, prefix: null as number | null, gateway: null as string | null, dns: [] as string[] }],
@@ -95,18 +84,26 @@ export class DemoBackend {
   };
 
   constructor(options: { widgetOrigin?: string } = {}) {
-    this.widgetOrigin = origin(options.widgetOrigin ?? DEFAULT_WIDGET_ORIGIN);
+    void options;
     this.state = loadDemoState();
+    this.auditEvents = seedAuditEvents();
+    this.nextAuditSequence = this.auditEvents.reduce((highest, event) => Math.max(highest, event.sequence), 0) + 1;
     const profile = this.state.profile;
+    const observed = Date.now();
     this.snapshot = parseShellSnapshot({
       ...demoSnapshot,
       user: validProfile(profile) && profile.ownerId === DEMO_OWNER_ID
         ? { ...demoSnapshot.user, displayName: profile.displayName, locale: profile.locale }
         : demoSnapshot.user,
       revision: "demo-only-revision-001",
-      apps: demoApps.map(({ id, title, launchable }) => ({ id, title, launchable })),
-      systemStatus: { ...demoSnapshot.systemStatus, installedAppCount: demoApps.length + 3 },
-      contributions: WIDGET_CONTRIBUTIONS
+      apps: [],
+      systemStatus: {
+        ...demoSnapshot.systemStatus,
+        installedAppCount: 0,
+        observedAtUnixMs: observed,
+        lastActivityAtUnixMs: observed
+      },
+      contributions: []
     });
   }
 
@@ -158,18 +155,53 @@ export class DemoBackend {
     if (path === "/api/v1/shell/store/fetch" && method === "GET") return this.storeFetch(url);
     if (path === "/api/v1/shell/store/image" && method === "GET") return this.storeImage(url);
     if (path === SHELL_SNAPSHOT_ENDPOINT && method === "GET") return json(this.snapshot);
-    if (path === "/api/v1/shell/apps" && method === "GET") return json({ catalogVersion: 1, apps: demoApps });
+    if (path === "/api/v1/shell/apps" && method === "GET") return json({ catalogVersion: 1, apps: [] });
+    if (path === "/api/v1/shell/apps/operations" && method === "GET") return json({ operationListVersion: 1, operations: [] });
+    if (path === "/api/v1/shell/apps/status" && method === "GET") return json({ statusVersion: 1, apps: [] });
     if (path === "/api/v1/shell/streams" && method === "GET") return json({ sessions: [] });
-    if (path === "/api/v1/shell/report" && method === "POST") return noContent();
-    if (path === "/api/v1/shell/system-updates" && method === "GET") return json({
-      systemUpdateVersion: 1, disabled: "development", repository: "https://github.com/rumahl/rumahl",
-      installedVersion: "demo", channel: "stable", autoDownload: false, sequential: true, chainTarget: null, checking: false,
-      checkedAt: 0, error: null, installing: false, update: null, download: null,
-      system: { ok: false, activeSlot: null, nextSlot: null, bootOk: false, bootCount: 0, rollbackArmed: false, updatedVersion: null }
+    if (path === "/api/v1/shell/theme-policy" && method === "GET") return json({ allowFullAccessThemes: true });
+    if (path === "/api/v1/shell/app-icons" && method === "GET") return json({ appIconsVersion: 1, icons: {} });
+    if (path === "/api/v1/shell/app-icons" && method === "PUT") return noContent();
+    if (path === "/api/v1/shell/warnings" && method === "GET") return json({
+      warningsVersion: 1, revision: "demo-1", observedAt: Math.floor(Date.now() / 1000), warnings: []
     });
-    if (path.startsWith("/api/v1/shell/system-updates/") && method === "POST") return json({ error: "updates disabled in demo" }, 501);
+    if (path === "/api/v1/shell/report" && method === "POST") {
+      const body = await this.body(init);
+      if (typeof body.action === "string" && body.action.trim()) {
+        this.recordAudit("user:demo", "activity", "success", body.action.trim().slice(0, 200));
+      }
+      return noContent();
+    }
+    if (path === "/api/v1/shell/health" && method === "GET") {
+      return json(this.telemetry.health(Date.now(), this.auditEvents[0]?.sequence ?? 0));
+    }
+    if (path === "/api/v1/recovery/settings" && method === "GET") return json({ autoRepair: true, safeMode: false, disabledApps: [] });
+    if (path === "/api/v1/recovery/settings" && method === "PUT") return noContent();
+    if (path === "/api/v1/recovery/sensors" && method === "GET") return json(this.telemetry.sensors());
+    if (path === "/api/v1/recovery/components" && method === "GET") return json({ recoveryVersion: 1, components: this.telemetry.components() });
+    if (path === "/api/v1/recovery/audit" && method === "GET") return json(this.audit(url));
+    if (path === "/api/v1/recovery/restart" && method === "POST") return noContent();
+    if (path === "/api/v1/shell/processes" && method === "GET") return json(this.processSnapshot());
+    if (path === "/api/v1/shell/processes/action" && method === "POST") return this.processAction(init);
+    if (path === "/api/v1/shell/activity/journal" && method === "GET") return json(this.telemetry.journal(url));
+    if (path === "/api/v1/shell/system-updates" && method === "GET") return json(this.systemUpdateStatus());
+    if (path === "/api/v1/shell/system-updates" && method === "PUT") {
+      return this.body(init).then((body) => {
+        if (body.channel === "stable" || body.channel === "beta") this.systemUpdateSettings.channel = body.channel;
+        if (typeof body.autoDownload === "boolean") this.systemUpdateSettings.autoDownload = body.autoDownload;
+        if (typeof body.sequential === "boolean") this.systemUpdateSettings.sequential = body.sequential;
+        return json(this.systemUpdateStatus());
+      });
+    }
+    if (path === "/api/v1/shell/system-updates/check" && method === "POST") {
+      this.systemUpdateSettings.checkedAt = Math.floor(Date.now() / 1000);
+      return json(this.systemUpdateStatus());
+    }
+    if (path.startsWith("/api/v1/shell/system-updates/") && method === "POST") {
+      return json({ error: "updates are read-only in the demo" }, 501);
+    }
     if (path === "/api/v1/shell/system" && method === "GET") return json(this.systemInfo());
-    if (path === "/api/v1/shell/system/storage" && method === "GET") return json(demoStorageDetail());
+    if (path === "/api/v1/shell/system/storage" && method === "GET") return json(this.telemetry.storageDetail(this.state.files));
     if (path === "/api/v1/shell/system/network-settings" && method === "GET") return json(this.networkSettings);
     if (path === "/api/v1/shell/system/web-settings" && method === "GET") return json({ available: true, redirectHttpToHttps: this.webSettings.redirectHttpToHttps });
     if (path === "/api/v1/shell/system/web-settings" && method === "POST") {
@@ -191,7 +223,10 @@ export class DemoBackend {
         { id: "internet", target: "1.1.1.1:53", ok: true }
       ]
     });
-    if (path === "/api/v1/device/addresses" && method === "GET") return json({ addresses: [] });
+    if (path === "/api/v1/device/addresses" && method === "GET") {
+      const wired = this.networkSettings.wired.find((entry) => entry.interface === "eth0");
+      return json({ addresses: wired?.mode === "static" && wired.address ? [wired.address] : ["192.168.1.20"] });
+    }
     if (path === "/api/v1/shell/sessions" && method === "GET") {
       const now = Math.floor(Date.now() / 1000);
       return json({ sessions: [{
@@ -253,68 +288,6 @@ export class DemoBackend {
       return json({ capabilityVersion: 1, capability, outcome: "denied" });
     }
 
-    const widget = path.match(/^\/api\/v1\/shell\/widgets\/([^/]+)\/frame$/);
-    if (widget?.[1] && method === "GET") {
-      const contributionId = decodeURIComponent(widget[1]);
-      const frame = WIDGETS[contributionId];
-      if (!frame) return json({ error: "widget not found" }, 404);
-      return json({ frameVersion: 1, contributionId, frameUrl: `${this.widgetOrigin}/widgets/${frame}/` });
-    }
-
-    const launch = path.match(/^\/api\/v1\/shell\/apps\/([^/]+)\/launch$/);
-    if (launch?.[1] && method === "POST") {
-      const app = demoApps.find((item) => item.id === decodeURIComponent(launch[1]!));
-      if (!app || !app.launchable) return json({ error: "app not found" }, 404);
-      const body = await this.body(init);
-      if (typeof body.installationId === "string" && body.installationId !== app.installationId)
-        return json({ error: "installation mismatch" }, 409);
-      return json({
-        launchVersion: 1,
-        id: app.id,
-        installationId: app.installationId,
-        lease: LEASE,
-        frameUrl: `${this.widgetOrigin}/apps/${encodeURIComponent(app.id)}/`,
-        renewAfterSeconds: 30
-      });
-    }
-
-    const settings = path.match(/^\/api\/v1\/shell\/apps\/([^/]+)\/settings$/);
-    if (settings?.[1] && method === "GET") {
-      const app = demoApps.find((item) => item.id === decodeURIComponent(settings[1]!));
-      if (!app) return json({ error: "app not found" }, 404);
-      return json({
-        id: app.id,
-        installationId: app.installationId,
-        manifest: [
-          { key: "notifications", title: "Notifications", description: "Show notifications from this app.", type: "boolean", required: false, options: [] },
-          { key: "startOnLogin", title: "Start on sign-in", type: "boolean", required: false, options: [] },
-          { key: "appearance", title: "Appearance", type: "select", required: true, options: [
-            { value: "system", label: "Match the OS" },
-            { value: "light", label: "Light" },
-            { value: "dark", label: "Dark" }
-          ] }
-        ],
-        extended: null
-      });
-    }
-
-    const data = path.match(/^\/api\/v1\/shell\/apps\/([^/]+)\/data$/);
-    if (data?.[1] && method === "GET") {
-      const app = demoApps.find((item) => item.id === decodeURIComponent(data[1]!));
-      if (!app) return json({ error: "app not found" }, 404);
-      const requested = url.searchParams.get("path") ?? "";
-      if (!requested) return json({ dataVersion: 1, kind: "directory", path: "", entries: [
-        { name: "config.json", directory: false, size: 48 },
-        { name: "README.md", directory: false, size: 120 }
-      ] });
-      if (requested === "config.json") return json({ dataVersion: 1, kind: "file", path: "config.json", size: 48, contentType: "application/json", text: '{"theme":"system","notifications":true}' });
-      if (requested === "README.md") return json({ dataVersion: 1, kind: "file", path: "README.md", size: 120, contentType: "text/markdown", text: `# ${app.title}\n\nThis private demo data directory belongs to ${app.title}.\n` });
-      return json({ error: "not found" }, 404);
-    }
-
-    const runtime = path.match(/^\/api\/v1\/shell\/apps\/([^/]+)\/runtime$/);
-    if (runtime?.[1] && method === "POST") return noContent();
-
     return json({ error: "demo route not found" }, 404);
   };
 
@@ -342,7 +315,7 @@ export class DemoBackend {
   }
 
   private systemInfo() {
-    const value = demoSystemInfo();
+    const value = this.telemetry.systemInfo();
     const wired = this.networkSettings.wired.find((entry) => entry.interface === "eth0");
     if (wired?.mode === "static" && wired.address && wired.prefix) {
       const adapter = value.system.network.interfaces[0];
@@ -351,6 +324,125 @@ export class DemoBackend {
       value.system.network.dns = [...wired.dns];
     }
     return value;
+  }
+
+  private systemUpdateStatus() {
+    return {
+      systemUpdateVersion: 1,
+      disabled: null,
+      repository: "https://github.com/rumahl/rumahl",
+      installedVersion: SHELL_VERSION,
+      channel: this.systemUpdateSettings.channel,
+      autoDownload: this.systemUpdateSettings.autoDownload,
+      sequential: this.systemUpdateSettings.sequential,
+      chainTarget: null,
+      checking: false,
+      checkedAt: this.systemUpdateSettings.checkedAt,
+      error: null,
+      errorDetail: null,
+      installing: false,
+      selectedVersion: null,
+      update: null,
+      updates: [],
+      download: null,
+      system: {
+        ok: true,
+        activeSlot: "A",
+        nextSlot: "B",
+        bootOk: true,
+        bootCount: 1,
+        rollbackArmed: false,
+        rollbackAvailable: true,
+        updatedVersion: null,
+        installProgress: null
+      }
+    };
+  }
+
+  private recordAudit(actor: string, action: string, outcome: AuditEvent["outcome"], target: string | null) {
+    this.auditEvents.unshift({
+      sequence: this.nextAuditSequence++,
+      at: Math.floor(Date.now() / 1000),
+      actor,
+      action,
+      outcome,
+      target
+    });
+    if (this.auditEvents.length > 500) this.auditEvents.length = 500;
+  }
+
+  private audit(url: URL) {
+    const action = url.searchParams.get("action") ?? "";
+    const actor = url.searchParams.get("actor") ?? "";
+    const outcome = url.searchParams.get("outcome") ?? "";
+    const target = url.searchParams.get("target") ?? "";
+    const sinceValue = url.searchParams.get("since");
+    const since = sinceValue !== null && sinceValue.trim() !== "" ? Number(sinceValue) : Number.NaN;
+    const limitValue = url.searchParams.get("limit");
+    const requestedLimit = limitValue !== null && limitValue.trim() !== "" ? Number(limitValue) : Number.NaN;
+    const limit = Number.isFinite(requestedLimit) ? Math.min(500, Math.max(0, Math.trunc(requestedLimit))) : 100;
+    const offsetValue = url.searchParams.get("offset");
+    const requestedOffset = offsetValue !== null && offsetValue.trim() !== "" ? Number(offsetValue) : Number.NaN;
+    const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.trunc(requestedOffset)) : 0;
+    const events = this.auditEvents.filter((event) =>
+      (!action || event.action === action) &&
+      (!actor || event.actor === actor) &&
+      (!outcome || event.outcome === outcome) &&
+      (!target || (event.target ?? "").includes(target)) &&
+      (!Number.isFinite(since) || event.at >= since)
+    );
+    const page = events.slice(offset, offset + limit);
+    const nextOffset = limit > 0 && page.length === limit && offset + page.length < events.length
+      ? offset + page.length
+      : null;
+    return { recoveryVersion: 1, events: page, nextOffset };
+  }
+
+  private processSnapshot() {
+    const processes: ProcessInfo[] = this.telemetry.processes()
+      .filter((process) => !this.terminatedPids.has(process.pid))
+      .map((process) => {
+        const state = this.processStates.get(process.pid);
+        return state ? { ...process, state } : process;
+      });
+    return {
+      processesVersion: 1,
+      at: Math.floor(Date.now() / 1000),
+      count: processes.length,
+      processes
+    };
+  }
+
+  private processAction(init: RequestInit | undefined): Promise<Response> {
+    return this.body(init).then((body) => {
+      const action = body.action;
+      const pids = Array.isArray(body.pids)
+        ? body.pids.filter((pid): pid is number => typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0)
+        : [];
+      if ((action !== "terminate" && action !== "kill" && action !== "suspend" && action !== "resume") || pids.length === 0) {
+        return json({ error: "invalid-request" }, 400);
+      }
+      const current = this.telemetry.processes();
+      const results = pids.map((pid) => {
+        const process = current.find((entry) => entry.pid === pid);
+        if (!process || this.terminatedPids.has(pid)) return { pid, ok: false, error: "not-found" };
+        if (process.protected) return { pid, ok: false, error: "protected" };
+        if (action === "suspend") this.processStates.set(pid, "T");
+        else if (action === "resume") this.processStates.set(pid, "S");
+        else {
+          this.processStates.delete(pid);
+          this.terminatedPids.add(pid);
+        }
+        return { pid, ok: true };
+      });
+      this.recordAudit(
+        "user:demo",
+        "maintenance",
+        results.some((result) => !result.ok) ? "denied" : "success",
+        "process-action"
+      );
+      return json({ results });
+    });
   }
 
   private applyDemoWired(init: RequestInit | undefined): Promise<Response> {
@@ -638,7 +730,7 @@ export class DemoBackend {
     }
     const area = areaParam === "system" ? "system" : "apps";
     const entries = area === "apps"
-      ? requested === "" ? demoApps.map((app) => ({ name: app.id.split(".").pop() ?? app.id, directory: true, size: 0, modified: 1_790_000_000 }))
+      ? requested === "" ? []
         : [{ name: "manifest.json", directory: false, size: 128, modified: 1_790_000_000 }]
       : requested === "" ? [
           { name: "etc", directory: true, size: 0, modified: 1_790_000_000 },
@@ -654,86 +746,6 @@ export class DemoBackend {
       : path.endsWith("rumahl.conf") ? "mode=advanced\nsync=local\n" : "Demo host file\n";
     return new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   }
-}
-
-function demoSystemInfo() {
-  const gib = 1024 ** 3;
-  const total = 64 * gib;
-  const used = 23.4 * gib;
-  return {
-    systemInfoVersion: 1,
-    at: Math.floor(Date.now() / 1000),
-    hardware: {
-      sensors: {
-        sensorsVersion: 1,
-        host: "rumahl-demo",
-        uptime: 3 * 86_400 + 4 * 3_600 + 12 * 60,
-        cores: 8,
-        level: "information",
-        at: Math.floor(Date.now() / 1000),
-        metrics: [
-          { id: "cpu", label: "CPU load", value: 18.5, unit: "%", level: "information" },
-          { id: "memory", label: "Memory", value: 36.6, unit: "%", level: "information" },
-          { id: "temperature", label: "Temperature", value: 44.2, unit: "°C", level: "information" }
-        ]
-      },
-      cpuModel: "rumahl Demo Processor (8 cores)",
-      memoryTotal: 16 * gib,
-      memoryUsed: 6.2 * gib,
-      disks: [
-        { name: "sda", kind: "disk", size: 512 * gib, mount: null, fstype: null, model: "Demo SSD 512 GB", percent: null, level: "information" },
-        { name: "sda1", parent: "sda", kind: "part", size: 510 * gib, mount: "/", fstype: "ext4", model: null, percent: 38.4, level: "information" }
-      ]
-    },
-    system: {
-      network: {
-        hostname: "rumahl-demo",
-        interfaces: [{
-          name: "eth0", state: "up", mac: "02:00:00:00:00:01", addresses: ["192.168.1.20/24", "fe80::200:ff:fe00:1/64"],
-          kind: "ethernet", mtu: 1500, speedMbps: 1000, rxBytes: 4_812_345_678, txBytes: 934_567_890
-        }],
-        gateway: "192.168.1.1" as string | null,
-        dns: ["1.1.1.1", "9.9.9.9"] as string[],
-        dnsSearch: ["home.arpa"],
-        level: "information"
-      },
-      storage: {
-        mount: "/",
-        total,
-        used,
-        available: total - used,
-        percent: 36.6,
-        level: "information"
-      },
-      os: {
-        version: SHELL_VERSION,
-        osRelease: { NAME: "rumahl OS", VERSION: SHELL_VERSION, VERSION_ID: SHELL_VERSION, PRETTY_NAME: `rumahl OS ${SHELL_VERSION}` },
-        build: "demo-build",
-        kernel: "6.12.0-rumahl-demo"
-      }
-    }
-  };
-}
-
-function demoStorageDetail() {
-  const gib = 1024 ** 3;
-  const total = 64 * gib;
-  const used = 23.4 * gib;
-  return {
-    storageInfoVersion: 1,
-    at: Math.floor(Date.now() / 1000),
-    root: { mount: "/", total, used, available: total - used, percent: 36.6, level: "information" },
-    disks: [
-      { name: "sda", kind: "disk", size: 512 * gib, mount: null, fstype: null, model: "Demo SSD 512 GB", percent: null, level: "information" },
-      { name: "sda1", parent: "sda", kind: "part", size: 510 * gib, mount: "/", fstype: "ext4", model: null, percent: 38.4, level: "information" }
-    ],
-    personal: { usedBytes: 1.25 * gib, quotaBytes: 4 * gib },
-    apps: [
-      { id: "com.example.notes", installationId: "00000000-0000-4000-8000-000000000101", title: "Notes", usedBytes: 182 * 1024 ** 2, quotaBytes: 256 * 1024 ** 2, system: null },
-      { id: "com.example.files", installationId: "00000000-0000-4000-8000-000000000102", title: "Files", usedBytes: 24 * 1024 ** 2, quotaBytes: 256 * 1024 ** 2, system: null }
-    ],
-    appQuotaBytes: 256 * 1024 ** 2
-  };
 }
 
 class DemoEventSocket implements EventSocket {

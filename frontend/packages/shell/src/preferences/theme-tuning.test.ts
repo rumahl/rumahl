@@ -5,7 +5,7 @@ const classicTheme = loadThemePackage("classic");
 import { readFileSync } from "node:fs";
 import { paletteTokens } from "@rumahl/ui/palette";
 import { applyThemeTuning } from "./theme-tuning";
-import wallpaperUrl from "../assets/monstera.jpg";
+import wallpaperUrl from "../assets/wallpaper-ashim-dsilva.jpg";
 import { describe, expect, test } from "vitest";
 import { defaultTheme } from "@rumahl/ui";
 import { defineTheme } from "@rumahl/ui/sdk";
@@ -15,8 +15,8 @@ import { emptyAppearance, parseAppearance } from "./Workspace";
 test("automatic colour survives parsing and follows wallpaper changes", () => {
   const appearance = parseAppearance({ ...emptyAppearance, autoColor: true });
   const first = applyTuning(defaultTheme.tokens, appearance);
-  expect(first["color.accent"]).toBe("#0c1619");
-  expect(wallpaperSeed(`url(${wallpaperUrl})`, "#ffffff")).toBe("#0c1619");
+  expect(first["color.accent"]).toBe("#2a1822");
+  expect(wallpaperSeed(`url(${wallpaperUrl})`, "#ffffff")).toBe("#2a1822");
   const second = applyTuning(defaultTheme.tokens, {
     ...appearance,
     tokens: {

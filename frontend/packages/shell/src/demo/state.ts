@@ -1,4 +1,3 @@
-import type { InstalledApp } from "../apps/client";
 import type { ProfileData } from "../preferences/AccountProfile";
 import type { OsModeSettings, Preferences } from "../preferences/client";
 import type { Workspace } from "../preferences/Workspace";
@@ -6,7 +5,7 @@ import { emptyAppearance } from "../preferences/Workspace";
 
 /** Stable demo account id (UUID-shaped, never used for real authentication). */
 export const DEMO_OWNER_ID = "01990000-0000-7000-8000-000000000001";
-const STORAGE_KEY = "rumahl.demo.state.v10";
+const STORAGE_KEY = "rumahl.demo.state.v11";
 
 export type DemoShellMode = "desktop" | "launcher" | "mobile";
 export type DemoOsMode = "guided" | "advanced" | "developer";
@@ -36,23 +35,15 @@ export interface DemoState {
   nextFileId: number;
 }
 
-/** Sample apps shown by the demo. Their frames are served by demo-widget.rumahl.com. */
-export const demoApps: readonly InstalledApp[] = [
-  { id: "com.rumahl.demo.notes", installationId: "01990000-0000-7000-8000-000000000101", title: "Notes", version: "1.4.0", launchable: true, runtime: "web", lifecycle: "on-demand" },
-  { id: "com.rumahl.demo.weather", installationId: "01990000-0000-7000-8000-000000000102", title: "Weather", version: "2.1.0", launchable: true, runtime: "web", lifecycle: "on-demand" },
-  { id: "com.rumahl.demo.photos", installationId: "01990000-0000-7000-8000-000000000103", title: "Photos", version: "1.2.0", launchable: true, runtime: "web", lifecycle: "on-demand" },
-  { id: "com.rumahl.demo.music", installationId: "01990000-0000-7000-8000-000000000104", title: "Music", version: "3.0.1", launchable: true, runtime: "web", lifecycle: "on-demand" },
-  { id: "com.rumahl.demo.home", installationId: "01990000-0000-7000-8000-000000000105", title: "Home", version: "1.0.0", launchable: true, runtime: "web", lifecycle: "on-demand" }
-];
-
 const welcome = `# Welcome to rumahl OS
 
 This is a fully interactive demo. Nothing leaves your browser:
 
-- rearrange desktop icons and apps
-- create folders, files and notes
-- switch themes and shell modes
-- open the sample apps and widgets
+- rearrange desktop icons, files and widgets
+- create folders, files and edit documents
+- switch themes, wallpapers and shell modes
+- explore Activity Manager with simulated CPU, memory, disk and network data
+- browse the real rumahl Store catalog and inspect system settings
 
 The demo resets when you clear its site data.
 `;
@@ -61,21 +52,24 @@ const notes = `# Demo notes
 
 - [x] Try the launcher
 - [x] Open the file manager
-- [ ] Change the accent colour
-- [ ] Pin a widget to the desktop
+- [ ] Change the accent colour or wallpaper
+- [ ] Open Activity Manager and watch the simulated load
+- [ ] Explore the Store catalogue
 `;
 
 const architecture = `rumahl OS runs local services behind a small shell.
 The demo replaces the HTTP gateway with an in-browser fixture backend,
 so the same React runtime and contracts are exercised without a server.
+System sensors, processes, logs and storage are simulated locally.
 `;
 
 const releaseNotes = `# Release notes
 
 ## Demo build
-- sample apps for notes, weather, photos, music and home
+- built-in Files, Editor, Activity Manager, Store, Pets and Settings
+- simulated live CPU, memory, temperature, disk and network telemetry
+- simulated audit trail, journal and process list
 - persistent preferences, workspace and files
-- interactive home widgets
 `;
 
 const shopping = `Milk
@@ -102,10 +96,7 @@ function seedWorkspace(): Workspace {
   return {
     version: 1,
     windows: [],
-    folders: [
-      { id: "work", name: "Work", apps: ["com.rumahl.demo.notes"] },
-      { id: "media", name: "Media", apps: ["com.rumahl.demo.photos", "com.rumahl.demo.music"] }
-    ],
+    folders: [],
     desktop: { order: [], hidden: [], widgets: true },
     launcherView: null,
     appearance: { ...emptyAppearance },

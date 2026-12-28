@@ -12,11 +12,15 @@ REUSE scope; each asset's license and attribution travel with the checkout.
 
 In `rumahl/assets` under `wallpapers/`:
 
+The rumahl OS default is `wallpapers/wallpaper-ashim-dsilva.jpg` (Antelope
+Canyon by Ashim D’Silva).
+
 | File | Photographer | Source | License |
 | --- | --- | --- | --- |
 | `wallpapers/wallpaper-john-rodenn.jpg` | John Rodenn Castillo | https://unsplash.com/photos/rQqWOHZ96OM | Unsplash License |
 | `wallpapers/wallpaper-john-towner.jpg` | John Towner | https://unsplash.com/photos/JgOeRuGD_Y4 | Unsplash License |
 | `wallpapers/wallpaper-jonny-james.jpg` | Jonny James | https://unsplash.com/photos/3no88nSvK88 | Unsplash License |
+| `wallpapers/wallpaper-ashim-dsilva.jpg` | Ashim D’Silva | https://unsplash.com/photos/scenery-of-mountain-canyon-WeYamle9fDM | Unsplash License |
 | `wallpapers/monstera.jpg` | Unsplash; **source to confirm** | — | Unsplash License |
 
 These files are **not** project-owned and may **not** be relicensed. Their
@@ -25,8 +29,8 @@ license and attribution live in `rumahl/assets`
 
 > Open item: the Unsplash License permits commercial use, so these wallpapers do
 > not contribute to the intended friction against commercial 1:1
-> redistribution. `monstera.jpg` also still needs its photographer and source
-> URL confirmed.
+> redistribution. `monstera.jpg` is no longer the default and still needs its
+> photographer and source URL confirmed.
 
 ## First-party artwork — multi-license (`rumahl/assets`)
 

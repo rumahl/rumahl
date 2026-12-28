@@ -1,9 +1,9 @@
 {
   "version": 1,
   "repository": "https://github.com/rumahl/assets",
-  "commit": "f88d2ba36e83899a5e93ca9a6de602f6bca12232",
-  "archive": "https://github.com/rumahl/assets/archive/f88d2ba36e83899a5e93ca9a6de602f6bca12232.tar.gz",
-  "sha256": "5655bc9c1ba63f3db4ebd5ac9b4bdb1077ccff1a8f5fe98b76ab0e93ed48796e",
+  "commit": "c8d96242d05b6eb8fa8e82cdb1ae752acd006ec8",
+  "archive": "https://github.com/rumahl/assets/archive/c8d96242d05b6eb8fa8e82cdb1ae752acd006ec8.tar.gz",
+  "sha256": "ad3bea142d07816584d052117d59a3c427feabce51fa76bfec654019648b99ee",
   "extractTo": "assets/upstream",
   "stripComponents": 1
 }

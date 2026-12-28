@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { parseLaunch } from "../apps/client";
 import { DemoBackend } from "./backend";
-import { demoApps } from "./state";
-
-const widgetOrigin = "https://demo-widget.rumahl.com";
+import { DemoTelemetry } from "./telemetry";
 const json = (response: Response) => response.json() as Promise<Record<string, unknown>>;
 
 beforeEach(() => localStorage.clear());
@@ -21,27 +18,84 @@ describe("demo backend", () => {
     expect(await json(await new DemoBackend().request(path))).toEqual({ ...initial, displayName: "Mara", locale: "de-DE" });
   });
 
-  test("serves a shell snapshot and the sample app catalog", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+  test("serves a shell snapshot without fake sample apps or contributions", async () => {
+    const backend = new DemoBackend();
     const snapshot = await json(await backend.request("/api/v1/shell/snapshot"));
     expect(snapshot.snapshotVersion).toBe(1);
-    expect(snapshot.apps).toHaveLength(demoApps.length);
+    expect(snapshot.apps).toEqual([]);
+    expect(snapshot.contributions).toEqual([]);
+    expect(snapshot.systemStatus).toMatchObject({ installedAppCount: 0 });
     const catalog = await json(await backend.request("/api/v1/shell/apps"));
-    expect(catalog.catalogVersion).toBe(1);
-    expect((catalog.apps as unknown[]).length).toBe(demoApps.length);
+    expect(catalog).toEqual({ catalogVersion: 1, apps: [] });
+    const operations = await json(await backend.request("/api/v1/shell/apps/operations"));
+    expect(operations).toEqual({ operationListVersion: 1, operations: [] });
+    const statuses = await json(await backend.request("/api/v1/shell/apps/status"));
+    expect(statuses).toEqual({ statusVersion: 1, apps: [] });
   });
 
-  test("exposes widget sizes in the snapshot", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
-    const snapshot = await json(await backend.request("/api/v1/shell/snapshot"));
-    const widgets = snapshot.contributions as { id: string; size?: string }[];
-    expect(widgets.find((widget) => widget.id === "com.example.home.dashboard")?.size).toBe("large");
-    expect(widgets.find((widget) => widget.id === "com.example.weather.current")?.size).toBe("medium");
-    expect(widgets.find((widget) => widget.id === "com.example.energy.today")?.size).toBe("small");
+  test("simulates live sensors, processes, audit events and journals", async () => {
+    const backend = new DemoBackend();
+    const sensors = await json(await backend.request("/api/v1/recovery/sensors"));
+    expect(sensors).toMatchObject({ sensorsVersion: 1, host: "rumahl-demo", cores: 8 });
+    expect(sensors.metrics as unknown[]).toHaveLength(3);
+    expect(sensors.coreUsage as unknown[]).toHaveLength(8);
+    expect(sensors.network).toBeTruthy();
+    expect(sensors.disk).toBeTruthy();
+    const info = await json(await backend.request("/api/v1/shell/system"));
+    expect(info.hardware).toBeTruthy();
+    expect((info.hardware as { sensors: { metrics: unknown[] } }).sensors.metrics).toHaveLength(3);
+    const processes = await json(await backend.request("/api/v1/shell/processes"));
+    expect(processes.processesVersion).toBe(1);
+    expect(processes.count as number).toBeGreaterThan(5);
+    const audit = await json(await backend.request("/api/v1/recovery/audit?limit=10"));
+    expect((audit.events as unknown[]).length).toBeGreaterThan(5);
+    expect(audit.nextOffset).toBe(10);
+    const filtered = await json(await backend.request("/api/v1/recovery/audit?action=sign-in"));
+    expect(filtered.events).toMatchObject([{ action: "sign-in", outcome: "success" }]);
+    await backend.request("/api/v1/shell/report", { method: "POST", body: JSON.stringify({ action: "navigate /app/files" }) });
+    const latest = await json(await backend.request("/api/v1/recovery/audit?limit=1"));
+    expect(latest.events).toMatchObject([{ action: "activity", target: "navigate /app/files" }]);
+    const journal = await json(await backend.request("/api/v1/shell/activity/journal?channel=system"));
+    expect(journal.journalVersion).toBe(1);
+    expect((journal.entries as unknown[]).length).toBeGreaterThan(5);
+  });
+
+  test("telemetry changes smoothly over time", () => {
+    const telemetry = new DemoTelemetry(1_700_000_000_000);
+    const first = telemetry.sensors(1_700_000_000_000);
+    const second = telemetry.sensors(1_700_000_007_000);
+    expect(first.metrics.map((metric) => metric.value)).not.toEqual(second.metrics.map((metric) => metric.value));
+    expect(second.network!.rxBytesTotal).toBeGreaterThan(first.network!.rxBytesTotal);
+    expect(second.uptime).toBeGreaterThan(first.uptime ?? 0);
+  });
+
+  test("applies process actions and blocks protected core processes", async () => {
+    const backend = new DemoBackend();
+    const before = await json(await backend.request("/api/v1/shell/processes"));
+    const list = before.processes as { pid: number; protected: boolean; state: string }[];
+    const userProcess = list.find((process) => !process.protected)!;
+    const coreProcess = list.find((process) => process.protected)!;
+    const suspended = await backend.request("/api/v1/shell/processes/action", {
+      method: "POST",
+      body: JSON.stringify({ action: "suspend", pids: [userProcess.pid, coreProcess.pid] })
+    });
+    expect(await json(suspended)).toEqual({ results: [
+      { pid: userProcess.pid, ok: true },
+      { pid: coreProcess.pid, ok: false, error: "protected" }
+    ] });
+    const after = await json(await backend.request("/api/v1/shell/processes"));
+    expect((after.processes as { pid: number; state: string }[]).find((process) => process.pid === userProcess.pid)?.state).toBe("T");
+    const terminated = await backend.request("/api/v1/shell/processes/action", {
+      method: "POST",
+      body: JSON.stringify({ action: "terminate", pids: [userProcess.pid] })
+    });
+    expect(await json(terminated)).toEqual({ results: [{ pid: userProcess.pid, ok: true }] });
+    const final = await json(await backend.request("/api/v1/shell/processes"));
+    expect((final.processes as { pid: number }[]).some((process) => process.pid === userProcess.pid)).toBe(false);
   });
 
   test("persists preferences and rejects stale revisions", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+    const backend = new DemoBackend();
     const initial = await json(await backend.request("/api/v1/shell/preferences?device=test"));
     expect(initial.effective).toMatchObject({ shellMode: "desktop" });
     const updated = await json(await backend.request("/api/v1/shell/preferences?device=test", {
@@ -59,7 +113,7 @@ describe("demo backend", () => {
   });
 
   test("resolves folder links into personal store IDs and reports missing paths", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+    const backend = new DemoBackend();
     const folder = await json(await backend.request("/api/v1/files?parent=root&name=Projects&directory=true", { method: "POST" }));
     const path = "/api/v1/shell/fs/resolve?path=/user/demo/Projects";
     expect(await json(await backend.request(path))).toMatchObject({
@@ -73,7 +127,7 @@ describe("demo backend", () => {
   });
 
   test("empty documents can be found, reopened and cleared", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+    const backend = new DemoBackend();
     const file = await json(await backend.request("/api/v1/files?parent=root&name=blank.txt&directory=false", { method: "POST", body: "" }));
     const result = await backend.request("/api/v1/files?parent=root&q=Blank&offset=0&limit=1");
     expect(result.headers.get("x-total-count")).toBe("1");
@@ -86,7 +140,7 @@ describe("demo backend", () => {
   });
 
   test("lists, creates and downloads demo files", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+    const backend = new DemoBackend();
     const root = await json(await backend.request("/api/v1/files?parent=root")) as unknown as { name: string; id: string }[];
     expect(root.map((entry) => entry.name)).toContain("Welcome.md");
     const created = await json(await backend.request("/api/v1/files?parent=root&name=notes.txt&directory=false", { method: "POST", body: "hello" }));
@@ -109,7 +163,7 @@ describe("demo backend", () => {
   });
 
   test("keeps created files and preferences in browser storage across reloads", async () => {
-    const first = new DemoBackend({ widgetOrigin });
+    const first = new DemoBackend();
     await first.request("/api/v1/files?parent=root&name=persisted.txt&directory=false", { method: "POST", body: "cached" });
     const preferences = await json(await first.request("/api/v1/shell/preferences?device=test"));
     await first.request("/api/v1/shell/preferences?device=test", {
@@ -118,30 +172,22 @@ describe("demo backend", () => {
       body: JSON.stringify({ settingsVersion: 1, revision: preferences.revision, scope: "device", key: "shell.mode", value: "launcher" })
     });
 
-    const second = new DemoBackend({ widgetOrigin });
+    const second = new DemoBackend();
     const root = await json(await second.request("/api/v1/files?parent=root")) as unknown as { name: string }[];
     expect(root.map((entry) => entry.name)).toContain("persisted.txt");
     const restored = await json(await second.request("/api/v1/shell/preferences?device=test"));
     expect(restored.effective).toMatchObject({ shellMode: "launcher" });
   });
 
-  test("stores the workspace and accepts demo app launches on the widget origin", async () => {
-    const backend = new DemoBackend({ widgetOrigin });
+  test("stores the workspace and no longer launches removed sample apps", async () => {
+    const backend = new DemoBackend();
     const workspace = await json(await backend.request("/api/v1/shell/workspace?device=test"));
-    expect(workspace.device).toMatchObject({ version: 1 });
-    const launch = await json(await backend.request(`/api/v1/shell/apps/${encodeURIComponent(demoApps[0]!.id)}/launch`, {
+    expect(workspace.device).toMatchObject({ version: 1, folders: [] });
+    expect((await backend.request("/api/v1/shell/apps/com.rumahl.demo.weather/launch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ installationId: demoApps[0]!.installationId })
-    }));
-    const parsed = parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com", { frameOrigin: widgetOrigin });
-    expect(parsed).toMatchObject({ kind: "web", frameUrl: `${widgetOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
-    expect(() => parseLaunch(launch, demoApps[0]!, "https://demo.rumahl.com")).toThrow();
-    const sameOrigin = "https://demo.rumahl.com";
-    const sameOriginLaunch = { ...launch, frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` };
-    expect(parseLaunch(sameOriginLaunch, demoApps[0]!, sameOrigin, { frameOrigin: sameOrigin }))
-      .toMatchObject({ kind: "web", frameUrl: `${sameOrigin}/apps/${encodeURIComponent(demoApps[0]!.id)}/` });
-    const widget = await json(await backend.request("/api/v1/shell/widgets/com.example.home.dashboard/frame"));
-    expect(widget.frameUrl).toBe(`${widgetOrigin}/widgets/home/`);
+      body: JSON.stringify({ installationId: "01990000-0000-7000-8000-000000000102" })
+    })).status).toBe(404);
+    expect((await backend.request("/api/v1/shell/widgets/com.example.home.dashboard/frame")).status).toBe(404);
   });
 });

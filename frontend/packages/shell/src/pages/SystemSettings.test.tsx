@@ -73,10 +73,10 @@ test("storage page shows breakdown, volumes, personal files and app data", async
   expect(screen.getByText("Storage breakdown")).toBeInTheDocument();
   expect(screen.getByText("System and other")).toBeInTheDocument();
   expect(screen.getAllByText("Personal files").length).toBeGreaterThan(0);
-  expect(screen.getByText("Notes")).toBeInTheDocument();
+  expect(screen.getByText("No app data reported.")).toBeInTheDocument();
+  expect(screen.queryByText("Notes")).toBeNull();
   expect(screen.getAllByText("Storage limit").length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Open Files" })).toHaveAttribute("href", "/app/files");
-  expect(screen.getAllByRole("link", { name: "Manage" }).some((link) => link.getAttribute("href") === "/settings/apps/com.example.notes")).toBe(true);
   expect(screen.getAllByText("System volume").length).toBeGreaterThan(0);
   expect(screen.getAllByRole("progressbar", { name: "Personal files" }).length).toBeGreaterThan(0);
   const navigation = screen.getByRole("navigation", { name: "Settings" });
