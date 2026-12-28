@@ -1,4 +1,4 @@
-import monstera from "./assets/monstera.jpg";
+import ashimDSilva from "./assets/wallpaper-ashim-dsilva.jpg";
 import johnRoden from "./assets/wallpaper-john-rodenn.jpg";
 import johnTowner from "./assets/wallpaper-john-towner.jpg";
 import jonnyJames from "./assets/wallpaper-jonny-james.jpg";
@@ -12,7 +12,7 @@ interface Photo { url: string; tone: string }
  * colours to sample synchronously).
  */
 const PHOTOS: { [key: string]: Photo } = {
-  default: { url: monstera, tone: "#0c1619" },
+  default: { url: ashimDSilva, tone: "#2a1822" },
   "photo:rodenn": { url: johnRoden, tone: "#202225" },
   "photo:towner": { url: johnTowner, tone: "#202225" },
   "photo:jonny": { url: jonnyJames, tone: "#202225" }

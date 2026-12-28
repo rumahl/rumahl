@@ -72,7 +72,7 @@ describe("theme selection", () => {
       await waitFor(() => expect(document.querySelector(".shell")).toHaveAttribute("data-scheme", "dark"));
       expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-accent")).toBe("#c81d1d");
       expect(document.documentElement.style.getPropertyValue("--rumahl-ui-color-canvas-background")).toBe("#020101");
-      expect(document.documentElement.style.getPropertyValue("--rumahl-ui-texture-wallpaper")).toContain("monstera");
+      expect(document.documentElement.style.getPropertyValue("--rumahl-ui-texture-wallpaper")).toContain("wallpaper-ashim-dsilva");
     } finally {
       vi.unstubAllGlobals();
     }

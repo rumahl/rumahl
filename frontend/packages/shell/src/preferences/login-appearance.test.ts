@@ -48,7 +48,7 @@ it("keeps the standard theme with missing or corrupt storage", () => {
 });
 
 it("restores bundled wallpaper but rejects external images and unknown tokens", () => {
-  for (const wallpaper of ["url(/assets/monstera-abc.jpg)", "url(https://example.com/tracker.png)"]) {
+  for (const wallpaper of ["url(/assets/wallpaper-ashim-dsilva-abc.jpg)", "url(https://example.com/tracker.png)"]) {
     localStorage.setItem("rumahl.login.appearance.v1", JSON.stringify({ version: 1, tokens: {
       "texture.wallpaper": wallpaper,
       "unknown.token": "red"
