@@ -9,7 +9,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
 use rumahl_core::{
-    AppSettingKind, InstallationId, PermissionScope, RuntimeEntrypointTarget, RuntimeKind,
+    AppSettingDefault, AppSettingKind, InstallationId, PermissionScope, RuntimeEntrypointTarget,
+    RuntimeKind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -90,6 +91,11 @@ impl PackageSigner {
 
     pub fn public_key(&self) -> [u8; ED25519_SEED_LENGTH] {
         self.signing_key.verifying_key().to_bytes()
+    }
+
+    /// Signs arbitrary bytes and returns the raw 64-byte Ed25519 signature.
+    pub fn sign_raw(&self, document: &[u8]) -> [u8; 64] {
+        self.signing_key.sign(document).to_bytes()
     }
 
     /// Writes `package.json` and `package.sig.json` into `root`.
@@ -345,7 +351,7 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                     }),
                 })
                 .collect::<Vec<_>>();
-            json!({
+            let mut value = json!({
                 "id": service.id().as_str(),
                 "image": service.image().as_str(),
                 "environment": environment,
@@ -394,7 +400,37 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                 "user": service.user().as_str(),
                 "readOnlyRootfs": service.read_only_rootfs(),
                 "command": service.command(),
-            })
+            });
+            if let Some(kind) = service.service_kind() {
+                value["serviceKind"] = json!(kind.as_str());
+            }
+            value["sharing"] = json!(service.sharing().as_str());
+            if let Some(sharing_env) = service.sharing_env() {
+                let mut env = serde_json::Map::new();
+                if let Some(host) = sharing_env.host() {
+                    env.insert("host".into(), json!(host.as_str()));
+                }
+                if let Some(port) = sharing_env.port() {
+                    env.insert("port".into(), json!(port.as_str()));
+                }
+                if let Some(database) = sharing_env.database() {
+                    env.insert("database".into(), json!(database.as_str()));
+                }
+                if let Some(user) = sharing_env.user() {
+                    env.insert("user".into(), json!(user.as_str()));
+                }
+                if let Some(password) = sharing_env.password() {
+                    env.insert("password".into(), json!(password.as_str()));
+                }
+                value["sharingEnv"] = Value::Object(env);
+            }
+            if let Some(version) = service.min_version() {
+                value["minVersion"] = json!(version.to_string());
+            }
+            if let Some(version) = service.fixed_version() {
+                value["fixedVersion"] = json!(version.to_string());
+            }
+            value
         })
         .collect::<Vec<_>>();
 
@@ -423,6 +459,19 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
                     });
                     if let Some(description) = setting.description() {
                         value["description"] = json!(description);
+                    }
+                    if let Some(environment) = setting.environment() {
+                        value["env"] = json!(environment.as_str());
+                    }
+                    if let Some(default) = setting.default_value() {
+                        value["default"] = match default {
+                            AppSettingDefault::Text(text)
+                            | AppSettingDefault::Select(text) => json!(text),
+                            AppSettingDefault::Number(text) => {
+                                serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!(text))
+                            }
+                            AppSettingDefault::Boolean(boolean) => json!(boolean),
+                        };
                     }
                     if let AppSettingKind::Select { options } = setting.kind() {
                         value["options"] = json!(options
@@ -494,10 +543,19 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
         if let Some(rate) = stream.preferred_frame_rate() {
             profile["preferredFrameRate"] = json!(rate);
         }
+        if let Some(version) = stream.min_engine_version() {
+            profile["minEngineVersion"] = json!(version.to_string());
+        }
         value["app"]["streamPresentation"] = profile;
     }
     if let Some(system) = manifest.app().system() {
         value["app"]["system"] = json!(system.as_str());
+    }
+    if let Some(provider) = manifest.app().service_provider() {
+        value["app"]["service"] = json!({
+            "kind": provider.kind().as_str(),
+            "isolation": provider.isolation().as_str(),
+        });
     }
     if let Some(distribution) = manifest.app().distribution() {
         let mut metadata = json!({
@@ -997,6 +1055,123 @@ mod tests {
         assert_eq!(
             app.surfaces()[0].entrypoint().map(|value| value.as_str()),
             Some("main")
+        );
+    }
+
+    #[test]
+    fn signs_service_provider_settings_env_defaults_and_min_engine_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.cloud",
+                "version": "1.0.0",
+                "displayName": "Cloud",
+                "runtime": {
+                    "kind": "container",
+                    "services": [{
+                        "id": "database",
+                        "serviceKind": "postgresql",
+                        "sharing": "optional",
+                        "image": "docker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "environment": [{ "name": "POSTGRES_PASSWORD", "secret": "admin-password" }],
+                        "volumes": [{ "name": "data", "path": "/var/lib/postgresql/data" }]
+                    }],
+                    "entrypoints": []
+                },
+                "service": { "kind": "postgresql", "isolation": "database" },
+                "lifecycle": "always-on",
+                "settings": [
+                    { "key": "mode", "title": "Mode", "type": "select", "options": [{"value": "a", "label": "A"}], "env": "APP_MODE", "default": "a" },
+                    { "key": "retries", "title": "Retries", "type": "number", "env": "APP_RETRIES", "default": 3 }
+                ]
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        key().sign(directory.path(), &manifest).unwrap();
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(signed["app"]["service"], value["app"]["service"]);
+        assert_eq!(signed["app"]["settings"][0]["env"], "APP_MODE");
+        assert_eq!(signed["app"]["settings"][0]["default"], "a");
+        assert_eq!(signed["app"]["settings"][1]["env"], "APP_RETRIES");
+        assert_eq!(signed["app"]["settings"][1]["default"], 3);
+        assert_eq!(
+            signed["app"]["runtime"]["services"][0]["serviceKind"],
+            "postgresql"
+        );
+        assert_eq!(
+            signed["app"]["runtime"]["services"][0]["sharing"],
+            "optional"
+        );
+        assert_eq!(
+            signed["app"]["runtime"]["services"][0]["environment"],
+            value["app"]["runtime"]["services"][0]["environment"]
+        );
+        assert_eq!(
+            signed["app"]["runtime"]["services"][0]["volumes"][0]["name"],
+            "data"
+        );
+        assert_eq!(
+            signed["app"]["runtime"]["services"][0]["volumes"][0]["path"],
+            "/var/lib/postgresql/data"
+        );
+        let reloaded = PackageManifest::from_bytes(&serde_json::to_vec(&signed).unwrap()).unwrap();
+        assert_eq!(reloaded.app().runtime().services().len(), 1);
+        assert_eq!(
+            reloaded.app().runtime().services()[0]
+                .service_kind()
+                .unwrap()
+                .as_str(),
+            "postgresql"
+        );
+        assert_eq!(
+            reloaded
+                .app()
+                .service_provider()
+                .unwrap()
+                .isolation()
+                .as_str(),
+            "database"
+        );
+    }
+
+    #[test]
+    fn signs_the_minimum_stream_engine_version_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("runtime")).unwrap();
+        fs::write(directory.path().join("runtime/server.oci"), b"fixture").unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.stream-demo",
+                "version": "1.0.0",
+                "displayName": "Stream demo",
+                "runtime": {
+                    "kind": "container",
+                    "entrypoints": [
+                        { "id": "desktop", "kind": "container-artifact", "path": "runtime/server.oci" }
+                    ]
+                },
+                "streamPresentation": {
+                    "appEntrypoint": "desktop",
+                    "minEngineVersion": "1.2.3"
+                }
+            },
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        key().sign(directory.path(), &manifest).unwrap();
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            signed["app"]["streamPresentation"]["minEngineVersion"],
+            "1.2.3"
         );
     }
 }

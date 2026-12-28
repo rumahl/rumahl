@@ -615,6 +615,10 @@ impl PackageAppManifest {
         &self.connectors
     }
 
+    pub fn service_provider(&self) -> Option<&rumahl_core::ServiceProvider> {
+        self.service_provider.as_ref()
+    }
+
     pub fn settings(&self) -> &[AppSettingDeclaration] {
         &self.settings
     }

@@ -5,24 +5,38 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rumahl_app_packages::{
-    GeneratedKey, KeyStore, PackageManifest, PackageVerifier, TrustStore, trust_store_json,
-    write_key_store,
+    GeneratedKey, KeyStore, PackageManifest, PackageVerifier, PublisherRegistration, TrustStore,
+    current_unix_seconds, trust_store_json, write_key_store,
 };
 use serde_json::{Value, json};
 
 const HELP: &str = "\
 Usage:
+  rumahl-package --version
   rumahl-package keygen --key-id ID --publisher PUBLISHER --keystore FILE [--trust-store FILE]
+  rumahl-package register --keystore FILE --publisher PUBLISHER --github ACCOUNT [--github-org ORG] --out FILE
+  rumahl-package verify-registration --file FILE
   rumahl-package sign --package DIR --manifest TEMPLATE.json --keystore FILE
   rumahl-package verify --package DIR --trust-store FILE
 ";
 
 fn main() -> ExitCode {
-    if std::env::args().any(|argument| argument == "--help" || argument == "-h") {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    match run(std::env::args().skip(1).collect()) {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--version" || argument == "-V")
+    {
+        println!("rumahl-package {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    match run(arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("rumahl-package: {error}");
@@ -38,8 +52,14 @@ fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
 
     match command.as_str() {
         "keygen" => keygen(&options),
+        "register" => register(&options),
+        "verify-registration" => verify_registration(&options),
         "sign" => sign(&options),
         "verify" => verify(&options),
+        "version" => {
+            println!("rumahl-package {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         other => Err(format!("unknown command '{other}'").into()),
     }
 }
@@ -66,6 +86,69 @@ fn keygen(options: &HashMap<String, String>) -> Result<(), Box<dyn Error>> {
             serde_json::to_string_pretty(&document)?
         );
     }
+    Ok(())
+}
+
+fn register(options: &HashMap<String, String>) -> Result<(), Box<dyn Error>> {
+    let keystore_path = PathBuf::from(required(options, "--keystore")?);
+    let publisher = required(options, "--publisher")?;
+    let github = required(options, "--github")?;
+    let github_org = options.get("--github-org").map(String::as_str);
+    let out_path = PathBuf::from(required(options, "--out")?);
+
+    let keystore_bytes = fs::read(&keystore_path)?;
+    let keystore = KeyStore::parse(&keystore_bytes)?;
+    let signer = keystore.signer()?;
+    let created_at = current_unix_seconds()?;
+    let registration =
+        PublisherRegistration::create(&signer, publisher, github, github_org, created_at)?;
+    let bytes = registration.to_json_bytes()?;
+    fs::write(&out_path, &bytes)?;
+
+    println!(
+        "Wrote signed publisher registration for {} with key {} to {}.",
+        registration.publisher_id(),
+        registration.key_id(),
+        out_path.display()
+    );
+    println!();
+    println!("Public key: {}", registration.public_key_encoded());
+    println!("GitHub account: {}", registration.github_account());
+    if let Some(org) = registration.github_org() {
+        println!("GitHub organization: {org}");
+    }
+    println!();
+    println!(
+        "Next: add this file as publishers/{}/{}.json in a pull request to rumahl/apps.",
+        registration.publisher_id(),
+        registration.key_id()
+    );
+    println!("A maintainer verifies the proof and GitHub identity, then adds the public key");
+    println!("to the root-signed store trust document. Never share the private keystore.");
+    Ok(())
+}
+
+fn verify_registration(options: &HashMap<String, String>) -> Result<(), Box<dyn Error>> {
+    let file = PathBuf::from(required(options, "--file")?);
+    let bytes = fs::read(&file)?;
+    let registration = PublisherRegistration::verify(&bytes)?;
+    println!(
+        "Verified publisher registration for {}.",
+        registration.publisher_id()
+    );
+    println!("Key id: {}", registration.key_id());
+    println!("Public key: {}", registration.public_key_encoded());
+    println!("GitHub account: {}", registration.github_account());
+    if let Some(org) = registration.github_org() {
+        println!("GitHub organization: {org}");
+    }
+    println!("Created at: {}", registration.created_at());
+    println!();
+    println!("Trust-store entry:");
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&registration.trust_entry())?
+    );
     Ok(())
 }
 

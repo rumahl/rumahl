@@ -296,7 +296,7 @@ pub(crate) fn valid_key_id(value: &str) -> bool {
         && value.len() <= MAX_KEY_ID_LENGTH
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 impl fmt::Display for SignatureEnvelopeError {
