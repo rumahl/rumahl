@@ -127,13 +127,16 @@ jobs:
             dist/rumahl-package-linux-aarch64
             dist/SHA256SUMS
           )
+          # This repository also publishes rumahl OS releases. Keep standalone
+          # CLI releases out of the "Latest" slot and never mark them latest.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "rumahl-package ${version}" --notes-file "$notes"
+            gh release edit "$tag" --title "rumahl-package ${version}" --notes-file "$notes" --latest=false
             gh release upload "$tag" "${assets[@]}" --clobber
           else
             gh release create "$tag" "${assets[@]}" \
               --title "rumahl-package ${version}" \
               --notes-file "$notes" \
-              --target "$GITHUB_SHA"
+              --target "$GITHUB_SHA" \
+              --latest=false
           fi
           rm -f "$notes"
