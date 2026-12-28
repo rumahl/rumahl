@@ -22,8 +22,7 @@ describe("server-rendered shell", () => {
     const snapshot = {
       ...demoSnapshot,
       contributions: [
-        { ...demoSnapshot.contributions[0], title: maliciousTitle },
-        ...demoSnapshot.contributions.slice(1)
+        { kind: "command", id: "com.example.safe", title: maliciousTitle, capability: "com.example.safe" }
       ]
     };
     const html = await documentFor(snapshot);
