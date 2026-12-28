@@ -1,0 +1,98 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#050505"><title>rumahl OS</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{min-height:100%}
+body{margin:0;min-height:100svh;background:#050505;color:#fff;font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;padding:32px 24px;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(circle at 50% 42%,#ffffff0d,transparent 32%),radial-gradient(circle at 50% 115%,#ffffff08,transparent 44%);pointer-events:none}
+.panel{position:relative;max-width:500px;display:grid;gap:14px;justify-items:center;text-align:center}
+.mark{width:clamp(72px,8.2vw,108px);aspect-ratio:1;display:grid;place-items:center;margin-bottom:18px;position:relative;color:#fff}
+.mark::before{content:"";position:absolute;inset:-58%;border-radius:50%;background:radial-gradient(circle,#ffffff33 0%,#ffffff12 32%,#ffffff08 53%,transparent 70%);opacity:.28;animation:glow 3.4s ease-in-out infinite}
+.mark svg{display:block;width:100%;height:100%;filter:drop-shadow(0 0 44px #ffffff16)}
+.code{margin:0;padding:4px 11px;border:1px solid #ffffff26;border-radius:999px;background:#ffffff0d;color:#b7c0ce;font:600 11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em}
+.code[hidden]{display:none}
+h1{margin:0;font-size:clamp(23px,2.4vw,29px);font-weight:600;letter-spacing:-.03em;line-height:1.2}
+p{margin:0;max-width:470px;color:#9aa2ae;font-size:14px;line-height:1.65}
+.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.actions button,.actions a{border:1px solid #ffffff26;background:#ffffff0d;color:#fff;border-radius:11px;padding:9px 17px;font:inherit;font-weight:550;cursor:pointer;text-decoration:none;transition:background .15s ease,border-color .15s ease}
+.actions button:hover,.actions a:hover{background:#ffffff1a;border-color:#ffffff40}
+.actions button:focus-visible,.actions a:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.actions [hidden]{display:none}
+@keyframes glow{0%,100%{opacity:.16;transform:scale(.9)}50%{opacity:.45;transform:scale(1.08)}}
+@media (prefers-reduced-motion:reduce){.mark::before{animation:none!important}}
+</style></head><body data-rumahl-error><main class="panel" id="error-panel"><div class="mark" aria-hidden="true"><svg viewBox="0 0 251 472" fill="currentColor"><path d="M 9.47163 471.21342 Q 0 471.21342 0 461.74179 V 203.63996 C 0 80.50881 80.50883 0 201.27207 0 H 241.52649 Q 250.99811 0 250.99811 9.47163 V 94.71626 Q 250.99811 104.18789 241.52649 104.18789 H 210.74370 C 144.44231 104.18789 101.81999 144.44230 101.81999 210.74369 V 461.74179 Q 101.81999 471.21342 92.34836 471.21342 Z"/></svg></div><p class="code" id="code" hidden></p><h1 id="title">Request failed</h1><p id="description">The request could not be completed. Please try again.</p><div class="actions"><button type="button" id="retry">Try again</button><a href="/" id="home">Open rumahl OS</a></div></main><script>
+(function(){
+'use strict';
+var copy = {
+  en: {
+    400: ['Invalid request', 'The request could not be processed. Check the address and try again.'],
+    403: ['Access denied', 'You do not have access to this page or action.'],
+    404: ['Page not found', 'This page does not exist or has moved.'],
+    405: ['Method not allowed', 'This action is not available at this address.'],
+    408: ['Request timed out', 'The request took too long. Please try again.'],
+    411: ['Request incomplete', 'The request was incomplete. Please try again.'],
+    413: ['Request too large', 'The request is too large for this connection.'],
+    414: ['Address too long', 'The address is too long for this device.'],
+    421: ['Wrong address', 'This address does not belong to this device.'],
+    429: ['Too many requests', 'Please wait a moment and try again.'],
+    431: ['Request too large', 'The request headers are too large.'],
+    500: ['Internal error', 'Something went wrong on the device. Please try again.'],
+    501: ['Not supported', 'This request is not supported by the device.'],
+    502: ['Service unreachable', 'rumahl OS is not reachable right now. Please try again shortly.'],
+    503: ['Service unavailable', 'rumahl OS is temporarily unavailable. Please try again shortly.'],
+    504: ['Request timed out', 'rumahl OS did not respond in time. Please try again.'],
+    505: ['Not supported', 'This browser request version is not supported.'],
+    fallback: ['Request failed', 'The request could not be completed. Please try again.']
+  },
+  de: {
+    400: ['Ungültige Anfrage', 'Die Anfrage konnte nicht verarbeitet werden. Prüfe die Adresse und versuche es erneut.'],
+    403: ['Zugriff verweigert', 'Du hast keinen Zugriff auf diese Seite oder Aktion.'],
+    404: ['Seite nicht gefunden', 'Diese Seite existiert nicht oder wurde verschoben.'],
+    405: ['Methode nicht erlaubt', 'Diese Aktion ist unter dieser Adresse nicht verfügbar.'],
+    408: ['Zeitüberschreitung', 'Die Anfrage hat zu lange gedauert. Bitte versuche es erneut.'],
+    411: ['Anfrage unvollständig', 'Die Anfrage war unvollständig. Bitte versuche es erneut.'],
+    413: ['Anfrage zu groß', 'Die Anfrage ist zu groß für diese Verbindung.'],
+    414: ['Adresse zu lang', 'Die Adresse ist zu lang für dieses Gerät.'],
+    421: ['Falsche Adresse', 'Diese Adresse gehört nicht zu diesem Gerät.'],
+    429: ['Zu viele Anfragen', 'Bitte warte einen Moment und versuche es dann erneut.'],
+    431: ['Anfrage zu groß', 'Die Anfrage-Header sind zu groß.'],
+    500: ['Interner Fehler', 'Auf dem Gerät ist ein Fehler aufgetreten. Bitte versuche es erneut.'],
+    501: ['Nicht unterstützt', 'Diese Anfrage wird vom Gerät nicht unterstützt.'],
+    502: ['Dienst nicht erreichbar', 'rumahl OS ist gerade nicht erreichbar. Bitte versuche es gleich erneut.'],
+    503: ['Dienst nicht verfügbar', 'rumahl OS ist vorübergehend nicht verfügbar. Bitte versuche es gleich erneut.'],
+    504: ['Zeitüberschreitung', 'rumahl OS antwortet nicht rechtzeitig. Bitte versuche es erneut.'],
+    505: ['Nicht unterstützt', 'Diese Browser-Anfrage wird nicht unterstützt.'],
+    fallback: ['Anfrage fehlgeschlagen', 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es erneut.']
+  }
+};
+var storedLocale = null;
+try { storedLocale = localStorage.getItem('rumahl.locale'); } catch (e) {}
+var locale = String(storedLocale || navigator.language || document.documentElement.lang || 'en').toLowerCase();
+var lang = locale.indexOf('de') === 0 ? 'de' : 'en';
+var table = copy[lang];
+document.documentElement.lang = lang;
+var status = 0;
+try {
+  var navigation = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+  if (navigation && typeof navigation.responseStatus === 'number' && navigation.responseStatus >= 400) {
+    status = navigation.responseStatus;
+  }
+} catch (e) {}
+var entry = table[status] || table.fallback;
+var title = document.getElementById('title');
+var description = document.getElementById('description');
+var code = document.getElementById('code');
+var retry = document.getElementById('retry');
+var home = document.getElementById('home');
+title.textContent = entry[0];
+description.textContent = entry[1];
+document.title = entry[0] + ' · rumahl OS';
+if (status) {
+  code.textContent = String(status);
+  code.hidden = false;
+}
+retry.textContent = lang === 'de' ? 'Erneut versuchen' : 'Try again';
+home.textContent = lang === 'de' ? 'rumahl OS öffnen' : 'Open rumahl OS';
+if (location.hostname.indexOf('.apps.') >= 0) home.hidden = true;
+retry.addEventListener('click', function(){ location.reload(); });
+})();
+</script></body></html>

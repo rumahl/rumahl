@@ -235,7 +235,8 @@ html[data-theme="com.rumahl.hallows"] :is(h1, #login-time, #login-date) {
 }
 
 /* The stock gateway theme exposes these values under the older shell names. */
-html[data-login] {
+html[data-login],
+html.setup-document {
   --rumahl-ui-color-canvas-background: var(--rumahl-color-canvas-background);
   --rumahl-ui-color-panel-background: var(--rumahl-color-panel-background);
   --rumahl-ui-color-text-primary: var(--rumahl-color-text-primary);

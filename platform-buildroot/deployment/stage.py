@@ -251,10 +251,13 @@ copy(repo / "platform-buildroot/deployment/rumahl.sysusers", "usr/lib/sysusers.d
 copy(repo / "platform-buildroot/deployment/rumahl-tmpfiles.conf", "usr/lib/tmpfiles.d/rumahl.conf")
 copy(repo / "platform-buildroot/nginx/rumahl.conf", "etc/nginx/rumahl.conf")
 copy(repo / "platform-buildroot/nginx/rumahl-proxy.inc", "etc/nginx/rumahl-proxy.inc")
+copy(repo / "platform-buildroot/nginx/rumahl-host-check.inc", "etc/nginx/rumahl-host-check.inc")
 copy(repo / "platform-web/src/app_file_bridge.js", "usr/share/rumahl/app-file-bridge.js")
 (root / "usr/share/rumahl/app-file-bridge.js").chmod(0o644)
 copy(repo / "platform-web/src/boot.html", "usr/share/rumahl/boot.html")
 (root / "usr/share/rumahl/boot.html").chmod(0o644)
+copy(repo / "platform-web/src/error.html", "usr/share/rumahl/error.html")
+(root / "usr/share/rumahl/error.html").chmod(0o644)
 # Standalone Recovery Environment assets. The web availability guard serves
 # these itself when the platform service fails, so Live RRE takes over without
 # depending on the failed process.
