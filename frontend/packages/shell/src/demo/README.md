@@ -7,19 +7,21 @@ uses.
 
 ## What the demo contains
 
-- sample apps (Notes, Weather, Photos, Music, Home) served under `/apps/*`
-- interactive desktop widgets (Home, Weather, Energy)
+- the built-in rumahl OS apps (Files, Editor, Activity Manager, Store, Pets and
+  Settings) — no fake sample apps that pretend to be installed products
 - a seeded file store (Desktop, Documents, Downloads, Pictures, Music) with
   editable files on the desktop
+- simulated live system telemetry: CPU load and per-core usage, memory,
+  temperature, network/disk rates, processes, audit trail, journal and storage
 - persistent preferences, workspace, OS mode and files in `localStorage`
-- theme switching, launcher pages, app windows, read-only host roots and
-  per-app settings/data views
+- theme switching, launcher pages, app windows, read-only host roots and the
+  official read-only Store catalogue
 
-The widget and sample-app host is a standalone static page
-(`demo-widget.html`). By default it is served by the same demo deployment under
-`/apps/*` and `/widgets/*`; the frames still run in an opaque sandbox. For a
-stronger origin boundary the same page can be deployed separately and selected
-with `RUMAHL_DEMO_WIDGET_ORIGIN`. Production app frames stay bound to their
+Real apps replace the former sample apps over time. The isolated app host
+(`demo-widget.html`) stays available under `/apps/*` and `/widgets/*` for
+future demo app frames and continues to run in an opaque sandbox. For a
+stronger origin boundary the host can be deployed separately and selected with
+`RUMAHL_DEMO_WIDGET_ORIGIN`. Production app frames stay bound to their
 per-installation origins; the demo frame origin is accepted only when the demo
 entry passes `demo: { frameOrigin }` to `startShell`.
 
@@ -41,7 +43,7 @@ pnpm --dir frontend/packages/shell build:demo
 The demo build produces `dist-demo/` with:
 
 - `index.html` — the shell
-- `demo-widget.html` — the widget/app host
+- `demo-widget.html` — the isolated frame host for future demo apps/widgets
 - `/apps/<app-id>/` and `/widgets/<slug>/` routed to the host by the supplied
   Vercel/Netlify config
 

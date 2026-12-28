@@ -27,29 +27,9 @@ export const demoSnapshot = {
   mode: "desktop",
   systemStatus: {
     protection: "active",
-    installedAppCount: 12,
+    installedAppCount: 0,
     observedAtUnixMs: 1_790_106_120_000,
     lastActivityAtUnixMs: 1_790_105_880_000
   },
-  contributions: [
-    {
-      kind: "command",
-      id: "com.rumahl.apps.install",
-      title: "Install app",
-      capability: "com.rumahl.apps.install"
-    },
-    {
-      kind: "search_provider",
-      id: "com.example.notes.search",
-      title: "Search notes",
-      capability: "com.example.notes.search"
-    },
-    {
-      kind: "widget",
-      id: "com.example.home.dashboard",
-      title: "Home",
-      slot: "dashboard_widgets",
-      entrypoint: "dashboard"
-    }
-  ]
+  contributions: []
 } as const satisfies ShellSnapshotV1;

@@ -46,7 +46,6 @@ const DEMO_DISABLED: readonly FeatureId[] = [
   "recovery",
   "recovery.offline",
   "recovery.center",
-  "activity",
   "session.signOut",
   "app.install"
 ];

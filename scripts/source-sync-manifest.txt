@@ -546,6 +546,7 @@ frontend/packages/shell/src/demo/seed-themes.test.ts
 frontend/packages/shell/src/demo/seed-themes.ts
 frontend/packages/shell/src/demo/snapshot.ts
 frontend/packages/shell/src/demo/state.ts
+frontend/packages/shell/src/demo/telemetry.ts
 frontend/packages/shell/src/demo/widget.html
 frontend/packages/shell/src/embedded-snapshot.ts
 frontend/packages/shell/src/features/ShellFeatures.tsx
