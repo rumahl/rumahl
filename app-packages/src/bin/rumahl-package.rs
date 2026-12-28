@@ -113,10 +113,6 @@ fn register(options: &HashMap<String, String>) -> Result<(), Box<dyn Error>> {
     );
     println!();
     println!("Public key: {}", registration.public_key_encoded());
-    println!("GitHub account: {}", registration.github_account());
-    if let Some(org) = registration.github_org() {
-        println!("GitHub organization: {org}");
-    }
     println!();
     println!(
         "Next: add this file as publishers/{}/{}.json in a pull request to rumahl/apps.",
@@ -138,10 +134,6 @@ fn verify_registration(options: &HashMap<String, String>) -> Result<(), Box<dyn 
     );
     println!("Key id: {}", registration.key_id());
     println!("Public key: {}", registration.public_key_encoded());
-    println!("GitHub account: {}", registration.github_account());
-    if let Some(org) = registration.github_org() {
-        println!("GitHub organization: {org}");
-    }
     println!("Created at: {}", registration.created_at());
     println!();
     println!("Trust-store entry:");
