@@ -26,6 +26,7 @@ export function useGridSelection() {
   function move(event: PointerEvent<HTMLElement>) {
     const origin = start.current;
     if (!origin || origin.pointer !== event.pointerId) return;
+    if ((event.buttons & 1) === 0) { end(); return; }
     const host = event.currentTarget;
     // Keep the marquee in viewport coordinates: it lives in the desktop layer,
     // behind all windows and beneath the top bar and dock, and is not clipped
