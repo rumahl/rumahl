@@ -703,6 +703,7 @@ export function DesktopHome() {
 
   return <main className={`desktop-home${currentFolder ? " is-folder-open" : ""}`} aria-label={t("desktop.label")} onContextMenu={openShortcutsMenu}
     onPointerDown={begin} onPointerMove={movePointer} onPointerUp={endPointer} onPointerCancel={endPointer}
+    onLostPointerCapture={event => { if (event.target === event.currentTarget) end(); }}
     onDragOver={event => {
       if (!hasOsDrag(event.dataTransfer) && !Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
