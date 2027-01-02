@@ -535,6 +535,30 @@ fn manifest_value(manifest: &PackageManifest, files: &[Value]) -> Value {
         },
         "files": files,
     });
+    if let Some(icon) = manifest.icon() {
+        value["icon"] = json!(icon);
+    }
+    if let Some(path) = manifest.icon_path() {
+        value["iconPath"] = json!(path);
+    }
+    if let Some(icon) = manifest.store_icon() {
+        value["storeIcon"] = json!(icon);
+    }
+    if let Some(path) = manifest.store_icon_path() {
+        value["storeIconPath"] = json!(path);
+    }
+    if let Some(icon) = manifest.app().icon() {
+        value["app"]["icon"] = json!(icon);
+    }
+    if let Some(path) = manifest.app().icon_path() {
+        value["app"]["iconPath"] = json!(path);
+    }
+    if let Some(icon) = manifest.app().store_icon() {
+        value["app"]["storeIcon"] = json!(icon);
+    }
+    if let Some(path) = manifest.app().store_icon_path() {
+        value["app"]["storeIconPath"] = json!(path);
+    }
     if let Some(stream) = manifest.app().stream_presentation() {
         let mut profile = json!({ "appEntrypoint": stream.app_entrypoint().as_str() });
         if let Some(size) = stream.preferred_size() {
@@ -823,6 +847,58 @@ mod tests {
             serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
                 .unwrap();
         assert_eq!(signed["app"]["distribution"], value["app"]["distribution"]);
+    }
+
+    #[test]
+    fn signs_artwork_hints_into_the_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("frontend")).unwrap();
+        fs::write(
+            directory.path().join("frontend/index.html"),
+            b"<html>notes</html>",
+        )
+        .unwrap();
+        let value = json!({
+            "formatVersion": 1,
+            "publisherId": "com.rumahl",
+            "app": {
+                "appId": "com.rumahl.notes",
+                "version": "1.0.0",
+                "displayName": "Notes",
+                "runtime": { "kind": "web", "entrypoints": [
+                    { "id": "main", "kind": "web-asset", "path": "frontend/index.html" }
+                ] },
+                "icon": "data:image/png;base64,AAAA",
+                "iconPath": "assets/app.png",
+                "storeIcon": "data:image/png;base64,BBBB",
+                "storeIconPath": "assets/store.png"
+            },
+            "icon": "data:image/svg+xml;base64,CCCC",
+            "storeIconPath": "assets/top-store.png",
+            "files": []
+        });
+        let manifest = PackageManifest::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let signer = key();
+        signer.sign(directory.path(), &manifest).unwrap();
+        let signed: Value =
+            serde_json::from_slice(&fs::read(directory.path().join(MANIFEST_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(signed["app"]["icon"], value["app"]["icon"]);
+        assert_eq!(signed["app"]["iconPath"], value["app"]["iconPath"]);
+        assert_eq!(signed["app"]["storeIcon"], value["app"]["storeIcon"]);
+        assert_eq!(
+            signed["app"]["storeIconPath"],
+            value["app"]["storeIconPath"]
+        );
+        assert_eq!(signed["icon"], value["icon"]);
+        assert_eq!(signed["storeIconPath"], value["storeIconPath"]);
+        let reloaded = PackageManifest::from_bytes(&serde_json::to_vec(&signed).unwrap()).unwrap();
+        assert_eq!(
+            reloaded.app().store_icon(),
+            Some("data:image/png;base64,BBBB")
+        );
+        assert_eq!(reloaded.app().store_icon_path(), Some("assets/store.png"));
+        assert_eq!(reloaded.store_icon_path(), Some("assets/top-store.png"));
     }
 
     #[test]

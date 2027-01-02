@@ -44,6 +44,10 @@ pub struct PackageManifest {
     format_version: u32,
     publisher_id: PublisherId,
     app: PackageAppManifest,
+    icon: Option<String>,
+    icon_path: Option<String>,
+    store_icon: Option<String>,
+    store_icon_path: Option<String>,
     files: Vec<PackageFile>,
 }
 
@@ -64,6 +68,10 @@ pub struct PackageAppManifest {
     system: Option<SystemAppKind>,
     service_provider: Option<rumahl_core::ServiceProvider>,
     distribution: Option<AppDistribution>,
+    icon: Option<String>,
+    icon_path: Option<String>,
+    store_icon: Option<String>,
+    store_icon_path: Option<String>,
 }
 
 /// How the software is obtained, as declared inside the signed manifest.
@@ -215,6 +223,14 @@ struct RawManifest {
     app: RawApp,
     #[serde(default)]
     files: Vec<RawFile>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    icon_path: Option<String>,
+    #[serde(default)]
+    store_icon: Option<String>,
+    #[serde(default)]
+    store_icon_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +260,18 @@ struct RawApp {
     service: Option<RawServiceProvider>,
     #[serde(default)]
     distribution: Option<RawDistribution>,
+    /// Optional app artwork hints. The shell uses them for custom ZIPs and
+    /// store packages; the signed payload still verifies every icon file like
+    /// any other asset. `storeIcon*` may name a separate App Store listing
+    /// icon; when only one icon is declared it is used for both.
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    icon_path: Option<String>,
+    #[serde(default)]
+    store_icon: Option<String>,
+    #[serde(default)]
+    store_icon_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -514,6 +542,23 @@ impl PackageManifest {
         &self.files
     }
 
+    /// Optional legacy/package-level app icon hint, preserved by the signer.
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
+    pub fn icon_path(&self) -> Option<&str> {
+        self.icon_path.as_deref()
+    }
+
+    pub fn store_icon(&self) -> Option<&str> {
+        self.store_icon.as_deref()
+    }
+
+    pub fn store_icon_path(&self) -> Option<&str> {
+        self.store_icon_path.as_deref()
+    }
+
     /// Rebuilds the trusted core manifest used by the platform registration.
     pub fn to_app_manifest(&self) -> Result<AppManifest, PackageManifestError> {
         self.app.to_app_manifest(&self.publisher_id)
@@ -529,6 +574,10 @@ impl PackageManifest {
         let publisher_id = PublisherId::parse(raw.publisher_id)
             .map_err(|_| PackageManifestError::InvalidPublisherId)?;
 
+        let icon = raw.icon;
+        let icon_path = raw.icon_path;
+        let store_icon = raw.store_icon;
+        let store_icon_path = raw.store_icon_path;
         let app = PackageAppManifest::from_raw(raw.app)?;
 
         if raw.files.len() > MAX_FILES {
@@ -577,6 +626,10 @@ impl PackageManifest {
             format_version: raw.format_version,
             publisher_id,
             app,
+            icon,
+            icon_path,
+            store_icon,
+            store_icon_path,
             files,
         })
     }
@@ -597,6 +650,22 @@ impl PackageAppManifest {
 
     pub fn runtime(&self) -> &RuntimeDescriptor {
         &self.runtime
+    }
+
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
+    pub fn icon_path(&self) -> Option<&str> {
+        self.icon_path.as_deref()
+    }
+
+    pub fn store_icon(&self) -> Option<&str> {
+        self.store_icon.as_deref()
+    }
+
+    pub fn store_icon_path(&self) -> Option<&str> {
+        self.store_icon_path.as_deref()
     }
 
     pub fn lifecycle(&self) -> RuntimeLifecycle {
@@ -651,6 +720,10 @@ impl PackageAppManifest {
         if display_name.chars().count() > MAX_DISPLAY_NAME_CHARACTERS {
             return Err(PackageManifestError::DisplayNameTooLong);
         }
+        let icon = raw.icon;
+        let icon_path = raw.icon_path;
+        let store_icon = raw.store_icon;
+        let store_icon_path = raw.store_icon_path;
 
         let runtime = parse_runtime(raw.runtime)?;
         let service_provider = match raw.service {
@@ -776,6 +849,10 @@ impl PackageAppManifest {
             system,
             service_provider,
             distribution,
+            icon,
+            icon_path,
+            store_icon,
+            store_icon_path,
         })
     }
 
@@ -2054,6 +2131,24 @@ mod tests {
         assert_eq!(http.health_path(), Some("/"));
         let manifest = package.to_app_manifest().unwrap();
         assert_eq!(manifest.lifecycle(), RuntimeLifecycle::AlwaysOn);
+    }
+
+    #[test]
+    fn accepts_artwork_hints_at_app_and_package_level() {
+        let bytes = br#"{"formatVersion":1,"publisherId":"com.example","app":{"appId":"com.example.notes","version":"1.0.0","displayName":"Notes","icon":"data:image/png;base64,AAAA","iconPath":"assets/app.png","storeIcon":"data:image/png;base64,BBBB","storeIconPath":"assets/store.png","runtime":{"kind":"web","entrypoints":[{"id":"main","kind":"web-asset","path":"index.html"}]}},"icon":"data:image/svg+xml;base64,CCCC","iconPath":"assets/icon.svg","storeIcon":"data:image/png;base64,DDDD","storeIconPath":"assets/store-icon.png","files":[]}"#;
+        let manifest = PackageManifest::from_bytes(bytes).unwrap();
+        assert_eq!(manifest.app().icon(), Some("data:image/png;base64,AAAA"));
+        assert_eq!(manifest.app().icon_path(), Some("assets/app.png"));
+        assert_eq!(
+            manifest.app().store_icon(),
+            Some("data:image/png;base64,BBBB")
+        );
+        assert_eq!(manifest.app().store_icon_path(), Some("assets/store.png"));
+        assert_eq!(manifest.icon(), Some("data:image/svg+xml;base64,CCCC"));
+        assert_eq!(manifest.icon_path(), Some("assets/icon.svg"));
+        assert_eq!(manifest.store_icon(), Some("data:image/png;base64,DDDD"));
+        assert_eq!(manifest.store_icon_path(), Some("assets/store-icon.png"));
+        assert!(manifest.to_app_manifest().is_ok());
     }
 
     #[test]
