@@ -366,15 +366,15 @@ fn now_unix_seconds() -> u64 {
 }
 
 fn update_cache_path() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("RUMAHL_PACKAGE_CACHE_FILE") {
-        if !path.trim().is_empty() {
-            return Some(PathBuf::from(path));
-        }
+    if let Ok(path) = std::env::var("RUMAHL_PACKAGE_CACHE_FILE")
+        && !path.trim().is_empty()
+    {
+        return Some(PathBuf::from(path));
     }
-    if let Ok(cache) = std::env::var("XDG_CACHE_HOME") {
-        if !cache.trim().is_empty() {
-            return Some(PathBuf::from(cache).join("rumahl-package/update-check.json"));
-        }
+    if let Ok(cache) = std::env::var("XDG_CACHE_HOME")
+        && !cache.trim().is_empty()
+    {
+        return Some(PathBuf::from(cache).join("rumahl-package/update-check.json"));
     }
     std::env::var("HOME")
         .ok()
@@ -443,14 +443,14 @@ fn write_update_cache(path: &Path, update: Option<&CachedUpdate>) {
 
 fn refresh_update_cache() -> Option<CachedUpdate> {
     let path = update_cache_path();
-    if let Some(path) = path.as_deref() {
-        if let Some(cached) = read_update_cache(path) {
-            return if cached.version.is_empty() {
-                None
-            } else {
-                Some(cached)
-            };
-        }
+    if let Some(path) = path.as_deref()
+        && let Some(cached) = read_update_cache(path)
+    {
+        return if cached.version.is_empty() {
+            None
+        } else {
+            Some(cached)
+        };
     }
     let latest = match fetch_latest_release() {
         Ok(release) => Some(CachedUpdate {
