@@ -62,11 +62,14 @@ rumahl OS. Development data stays separate from the installed system.
 `rumahl-package` signs and verifies app packages and creates signed publisher
 key registration requests. Standalone Linux binaries are published from the
 dedicated [`rumahl/rumahl-package` repository](https://github.com/rumahl/rumahl-package)
-on the [`rumahl-package-v0.1.1` release](https://github.com/rumahl/rumahl-package/releases/tag/rumahl-package-v0.1.1):
+on the [`rumahl-package-v0.1.2` release](https://github.com/rumahl/rumahl-package/releases/tag/rumahl-package-v0.1.2):
 `rumahl-package-linux-x86_64`, `rumahl-package-linux-aarch64` and `SHA256SUMS`.
 No Rust or Node.js toolchain is needed to run the downloaded binary. Keeping
 CLI releases there leaves this repository's Releases exclusively for rumahl OS
-images and updates.
+images and updates. The CLI checks GitHub for a newer release when it runs and
+prints a notice; `rumahl-package update` downloads, verifies and installs the
+latest binary in place. Set `RUMAHL_PACKAGE_AUTO_UPDATE=1` to install updates
+automatically before running a command.
 
 ```sh
 rumahl-package --version
@@ -75,13 +78,14 @@ rumahl-package register --keystore ~/keys/com.example-2026-1.json --publisher co
 rumahl-package verify-registration --file publisher-registration.json
 rumahl-package sign --package dist/notes --manifest manifest.template.json --keystore ~/keys/com.example-2026-1.json
 rumahl-package verify --package dist/notes --trust-store trust.json
+rumahl-package update
 ```
 
 Publisher registration requests are submitted to the public store repository;
 see the signing documentation there for the approval, root signing, rotation
 and device trust flow. The documented `keygen`, `register`,
-`verify-registration`, `sign` and `verify` commands work from the downloaded
-binary; contributors can also build it with `cargo build --release -p
+`verify-registration`, `sign`, `verify` and `update` commands work from the
+downloaded binary; contributors can also build it with `cargo build --release -p
 rumahl-app-packages --bin rumahl-package`.
 
 ## Licensing
