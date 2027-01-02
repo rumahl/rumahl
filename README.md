@@ -62,7 +62,7 @@ rumahl OS. Development data stays separate from the installed system.
 `rumahl-package` signs and verifies app packages and creates signed publisher
 key registration requests. Standalone Linux binaries are published from the
 dedicated [`rumahl/rumahl-package` repository](https://github.com/rumahl/rumahl-package)
-on the [`rumahl-package-v0.1.0` release](https://github.com/rumahl/rumahl-package/releases/tag/rumahl-package-v0.1.0):
+on the [`rumahl-package-v0.1.1` release](https://github.com/rumahl/rumahl-package/releases/tag/rumahl-package-v0.1.1):
 `rumahl-package-linux-x86_64`, `rumahl-package-linux-aarch64` and `SHA256SUMS`.
 No Rust or Node.js toolchain is needed to run the downloaded binary. Keeping
 CLI releases there leaves this repository's Releases exclusively for rumahl OS
